@@ -49,6 +49,19 @@ ACTION = re.compile(r"整理|移到|移動到|複製到|搬到|加到|標上|cop
 COMPLEX = re.compile(r"比較|每月|每年|誰|趨勢|哪一年|which year|compare", re.IGNORECASE)
 SINGLE = re.compile(r"這張|this photo")
 YES_NO = re.compile(r"有沒有|有嗎|是否有|any\b|are there|is there", re.IGNORECASE)
+# 「哪個月拍最多？」: a question about the library, answered from the month or year counts (ASK-AGG-001)
+MOST = re.compile(
+    r"哪(?:一)?(?:個)?(月|年)(?:份)?.{0,6}(最多|最少)|(最多|最少).{0,6}(?:是)?哪(?:一)?(?:個)?(月|年)"
+    r"|(?:which|what) (month|year).{0,20}\b(most|fewest|least)\b",
+    re.IGNORECASE,
+)
+# words that ask, not words to look for: 「那 2025 年的呢？」 searched 「那 呢」 and found nothing (ASK-RET-005)
+QUESTION_WORDS = re.compile(
+    r"^\s*(?:那麼|那|還有|然後|另外)|有哪些|拍了哪些|拍了什麼|都拍了?些?什麼|是什麼|什麼|哪些|[呢嗎吧啊呀耶]"
+)
+EMPTY_WORDS = re.compile(r"[的了在和與跟、，。？?！!\s]|照片|相片|圖片|photos?|pictures?", re.IGNORECASE)
+# 「拍了什麼」 over a date or a person: the answer also says what the photos mostly show (ASK-RET-006)
+WHAT_IS_IN = re.compile(r"拍了?(?:些)?什麼|有哪些|拍了哪些|what did i (?:take|shoot)", re.IGNORECASE)
 EDITED = "使用你編輯的條件"
 # where or when the photo was taken, not where someone in it stands (ASK-ONE-005): 「她站在哪裡？」 got the GPS answer
 WHERE = re.compile(
@@ -239,6 +252,8 @@ def route(q: str, context: dict[str, Any]) -> str:
     one = len(context.get("photo_ids") or []) == 1
     if one and context.get("scope") == "photo" and not ACTION.search(q):
         return "single"  # asked from the photo itself (「問這張」): about it, whatever the words (ASK-ONE-004)
+    if MOST.search(q) and not ACTION.search(q):
+        return "most"
     if G.is_statistic(q) and not COMPLEX.search(q):
         return "count"
     if ACTION.search(q):
@@ -404,6 +419,21 @@ def _count_words(text_q: str) -> str:
     from .labels import tokenizer
 
     return " ".join(w for w in tokenizer().words(text_q) if w not in COUNT_FILLER and not G.STAT.fullmatch(w))
+
+
+def searchable(text: str) -> str:
+    """The words of a question that name something to look for; "" when only question words are left."""
+    t = re.sub(r"\s+", " ", QUESTION_WORDS.sub(" ", text)).strip()
+    return t if EMPTY_WORDS.sub("", t) else ""
+
+
+def _period(value: str) -> tuple[str, str, str]:
+    """A month (2025-01) or a year (2025) facet value: its words and its [from, to) dates."""
+    if "-" in value:
+        y, mo = (int(x) for x in value.split("-"))
+        nxt = f"{y + 1}-01-01" if mo == 12 else f"{y}-{mo + 1:02d}-01"
+        return f"{y} 年 {mo} 月", f"{y}-{mo:02d}-01", nxt
+    return f"{value} 年", f"{value}-01-01", f"{int(value) + 1}-01-01"
 
 
 def _count_label(args: dict[str, Any]) -> str:
@@ -753,7 +783,12 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             summary = "完成"
         yield "step.completed", completed(sid, t0, "ok", summary, name)
 
-    text_q = p["text"] if body.filters is not None else (p["text"] or body.message)
+    if body.filters is not None:
+        text_q = p["text"]
+    else:  # question words are not searched; a date or a person alone is the whole question (ASK-RET-005)
+        words_q = searchable(p["text"] or "")
+        text_q = words_q if p["filters"] else (words_q or body.message)
+    facet_tags: list[dict[str, Any]] = []
     card: dict[str, Any] | None = None
     # a person in the question while faces are not open to AI assistants: say where to open them, never 「0 張」
     # (ASK-GRD-008; mcp.faces_enabled, 05 §3.2.3)
@@ -766,6 +801,28 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             if cloud
             else "要依人物回答，請先在「設定 › 人臉」開啟人臉辨識。"
         )
+    elif intent == "most":
+        # which month or year has the most (or fewest) photos: the facet counts, then that period's photos
+        # (ASK-AGG-001); 「哪個月拍最多？」 had searched its words and answered 「找不到」
+        mm = MOST.search(body.message)
+        assert mm is not None
+        unit = next(g for g in (mm.group(1), mm.group(4), mm.group(5)) if g)
+        field = "month" if unit.lower() in ("月", "month") else "year"
+        fewest = any(g and g.lower() in ("最少", "fewest", "least") for g in (mm.group(2), mm.group(3), mm.group(6)))
+        soft = {k: v for k, v in filters.items() if k != "tags_any"}
+        yield from run("list_facets", {"fields": [field], "filters": soft, "limit": 100})
+        try:
+            vals = json.loads(tool_msgs[-1]["content"]).get("facets", {}).get(field) or []
+        except (ValueError, IndexError):
+            vals = []
+        if vals:
+            pick = (min if fewest else max)(vals, key=lambda v: (int(v["count"]), str(v["value"])))
+            words, frm, to = _period(str(pick["value"]))
+            yield from run(
+                "search_photos",
+                {"filters": {**soft, "taken_at": {"from": frm, "to": to}}, "limit": 50, "return_selection": True},
+            )
+            final = f"拍{'最少' if fewest else '最多'}的是 {words}，共 {int(pick['count']):,} 張。"
     elif intent == "count":
         # the same search as the grid (ASK-GRD-007): a tag the planner found ranks, it does not hide untagged photos;
         # the words of the question count unless a filter (a year, a person) is all there is
@@ -849,7 +906,13 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             if body.context.get("photo_ids"):
                 args = {"query": text_q, "limit": 50}
             yield from run("search_photos", args)
-            rest_words = G.unmatched_words(p["text"] or "", p["planner"]["explain"]) if p["filters"] else ""
+            if total and not text_q and soft and WHAT_IS_IN.search(body.message):
+                yield from run("list_facets", {"fields": ["tag"], "filters": soft, "limit": 3})
+                try:
+                    facet_tags = json.loads(tool_msgs[-1]["content"]).get("facets", {}).get("tag") or []
+                except (ValueError, IndexError):
+                    facet_tags = []
+            rest_words = G.unmatched_words(text_q or "", p["planner"]["explain"]) if p["filters"] else ""
             if total and rest_words and not hits_text:
                 # words the planner could not turn into filters matched no text: the hits satisfy only part of the
                 # question (10 §8.4). Look at the top 12 when vectors found candidates; otherwise nothing matches.
@@ -913,6 +976,11 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
                     if n == 0
                     else f"有，找到 {total:,} 張，其中 {n:,} 張看得出「{sw['word']}」，排在前面。"
                 )
+        if not answer and total and intent == "retrieval":
+            # a find is said in words, not only drawn as a grid (ASK-RET-006); what the photos mostly show when the
+            # question was 「拍了什麼」 over a date or a person
+            mostly = "、".join(f"{t['display']}（{int(t['count']):,} 張）" for t in facet_tags if t.get("display"))
+            answer = f"找到 {total:,} 張" + (f"，主要是{mostly}" if mostly else "") + "。"
         tried: list[dict[str, Any]] = []
         if total == 0 and answer:
             # nothing found: the related words that find photos, as the search page offers them; 沙坑 answered 0 and

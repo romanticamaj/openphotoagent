@@ -123,4 +123,33 @@ describe("one photo with faces (ADR-0049 addendum 8)", () => {
     fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
     expect(dlg.contains(document.activeElement)).toBe(true);
   });
+
+  it("[SHARE-048] 回歸：人臉提醒開著時，點後面不會把焦點帶走；→ 不換照片，Esc 只關提醒（驗證第 149 輪：點了照片後 → 換到第 2 張而提醒還在，Esc 連燈箱一起關）", async () => {
+    s.faces = ["p0"];
+    const onClose = vi.fn();
+    const shared = sh.share.mock.calls.length;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Lightbox start={0} grid={grid} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "分享" }));
+    const dlg = await screen.findByRole("alertdialog");
+    // a press on the dimmed backdrop keeps focus where it is
+    expect(fireEvent.mouseDown(dlg.parentElement!)).toBe(false);
+    // focus that landed on the Lightbox anyway: its keys belong to the faces question while it is open
+    const box = screen.getByTestId("lightbox");
+    box.focus();
+    const at = screen.getByTestId("lightbox-position").textContent;
+    fireEvent.keyDown(box, { key: "ArrowRight" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId("lightbox-position").textContent).toBe(at);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(dlg.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(sh.share.mock.calls.length).toBe(shared);
+  });
 });

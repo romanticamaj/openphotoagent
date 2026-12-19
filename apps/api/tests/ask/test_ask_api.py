@@ -514,3 +514,50 @@ def test_ask_ret_004_nothing_found_offers_a_related_word(m):
     assert "「遊樂場」" in text and "2 張" in text, text
     sug = next((d for e, d in ev if e == "suggest"), None)
     assert sug == {"items": [{"q": "遊樂場", "n": 2}]}, sug
+
+
+def _said(ev):
+    return "".join(d["text"] for e, d in ev if e == "token")
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-005")
+def test_ask_ret_005_question_words_are_not_searched(m):
+    """回歸 (audit round 149): 「那 2025 年的呢？」 showed the chip 日期 2025 and answered 「找不到」, while 「2025 年的照片」
+    found 424: the leftover 「那 呢」 was matched as text. Question and filler words are never searched."""
+    for q in ("那 2025 年的呢？", "2025 年的呢", "那2025年的照片呢？"):
+        ev = ask(m, q, FakeLLM())
+        photos = next(d for e, d in ev if e == "photos")
+        assert photos["total"] == 6, (q, photos["total"])
+        assert not _said(ev).startswith("找不到"), (q, _said(ev))
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-006")
+def test_ask_ret_006_a_found_answer_is_a_sentence(m):
+    """回歸 (audit round 149): 「2026年6月拍了什麼？」 and 「在教室畫畫的照片有哪些？」 drew only a grid, with no words.
+    A turn that finds photos says how many; 「拍了什麼」 over a date also says what they mostly show."""
+    text = _said(ask(m, "2025年拍了什麼？", FakeLLM()))
+    assert text.startswith("找到 6 張"), text
+    assert "貓" in text and text.index("貓") < text.index("狗"), text  # the most common first
+    text = _said(ask(m, "海邊的貓的照片有哪些？", FakeLLM()))
+    assert text.startswith("找到 5 張"), text
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-AGG-001")
+def test_ask_agg_001_which_month_has_the_most(m):
+    """回歸 (audit round 149): 「哪個月拍最多照片？」 searched the words and answered 「找不到符合條件的照片。」: a question
+    about the library read as "no photos". The month with the most photos is named, counted, and its photos shown."""
+    from datetime import UTC, datetime
+
+    for i in range(2):
+        m.add(f"2025/mar{i}.jpg", caption="花", taken=datetime(2025, 3, 5 + i, tzinfo=UTC))
+    m.index()
+    ev = ask(m, "哪個月拍最多照片？", FakeLLM())
+    text = _said(ev)
+    assert "2025 年 1 月" in text and "6 張" in text, text
+    photos = next(d for e, d in ev if e == "photos")
+    assert photos["total"] == 6, photos
+    text = _said(ask(m, "哪一年拍最多照片？", FakeLLM()))
+    assert "2025 年" in text and "8 張" in text, text

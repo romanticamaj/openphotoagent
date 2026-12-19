@@ -361,6 +361,14 @@ export function Lightbox({
       if (e.key === "Tab") trapFocus(e, dialog.current);
       return;
     }
+    // the faces question is open: a click on the photo behind it brought focus here, where → changed the photo under
+    // 「仍要分享」 and Esc closed both (round 149, SHARE-048). Its keys answer the question; Tab goes back into it
+    if (faceAsk) {
+      e.preventDefault();
+      if (e.key === "Escape") faceNo();
+      else if (e.key === "Tab") dialog.current?.querySelector<HTMLElement>("[role=alertdialog] button")?.focus();
+      return;
+    }
     const k: Record<string, () => void> = {
       Escape: close,
       ArrowLeft: () => step(-1),
@@ -761,7 +769,8 @@ export function Lightbox({
         />
       ) : null}
       {faceAsk ? (
-        <div className="fixed inset-0 z-40 grid place-items-center bg-black/50">
+        // a press on the dimmed backdrop keeps focus in the question (SHARE-048)
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/50" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
           <div
             role="alertdialog"
             aria-modal="true"
