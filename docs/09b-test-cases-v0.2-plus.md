@@ -380,6 +380,10 @@
 | MCP-TOOL-035 | `update_labels` 需要實際變更 | 不存在的 category；只有 note；與現況相同的 category 或標籤 | `CATEGORY_UNKNOWN`（訊息指向 `list_categories`）／`NO_CHANGE`，不寫入 review；`list_categories` 列出全部可用的 key（含 0 張的） | v0.2 |
 | MCP-TOOL-036 | 回歸：修正後的 caption 會顯示 | `update_labels(caption)` 後 `get_photo` | caption 為新內容且可被搜尋到，分類不變；相同內容再送一次回 `NO_CHANGE` | v0.2 |
 | MCP-TOOL-037 | 工具說明寫出必要資訊 | 讀 `propose_organize`、`search_photos`、`count_photos`、`update_labels`、`search_videos` 的 description 與 server instructions | 範例樣板可通過編譯；列出可用變數與 action；說明 `degraded`、`list_tags`、`list_categories`；instructions 不提 MCP 權杖拿不到的 `apply_organize` | v0.2 |
+| MCP-TOOL-038 | `list_operations` 讀取 app 正在做的事 | 掃描中（3/10）、已完成的模型下載、一份計畫的預覽工作／計畫／套用三列；`status=active`、`limit=1`；捨棄計畫 | 新的在前；progress 只有 done／total／unit，eta 只有 state 與 p10／p50／p90 秒數，附經過時間與起訖時間；計畫相關列有 `plan_id` 與 `plan_status`（捨棄後為 `discarded`）；符合 outputSchema | v0.4 tools |
+| MCP-TOOL-039 | `list_proposals` 追蹤自己提出的計畫 | 同一權杖提出兩份計畫；請求套用、逾時；計畫狀態改為 applying／applied／partially_applied／undone／failed；內容被改動、被捨棄、被取代；`limit=51` | 新的在前；未決定為 `waiting_for_person`，有核准請求時 `approval_url` 與 `apply_organize` 回傳的相同；逾時為 `expired` 且不改寫 approval；其餘依序為各狀態、`stale`、`discarded`、`superseded`；`message` 說明由使用者親自決定；`limit` 上限 50 | v0.4 tools |
+| MCP-TOOL-040 | `get_capabilities` 說明能做與不能做的事 | 限定資料夾、有 `faces:read` 與 `videos:read` 的權杖，人臉設定關閉；另一個權杖存在；非本機連線 | `scopes`、`tools` 與 `tools/list` 一致；缺權限的 tool 只列名稱；人臉工具在 `setting_off`；非本機時 `search_videos` 在 `local_only`；`media_policy` 取權杖與設定較嚴者；`apply_changes=person_in_app`；回應沒有任何權杖 id、名稱、PAT 或路徑 | v0.4 tools |
+| MCP-TOOL-041 | 三個追蹤工具不改變任何狀態 | 依序呼叫 `list_operations`、`list_proposals`、`get_capabilities`；另帶多餘參數 | job、output_plan、output_action、approval、operation、worker_task、audit_log、review、event 內容不變；`mcp_call_log` 各一筆 `ok`；只使用一般讀取額度；annotations 為唯讀；多餘參數回 `INVALID_ARGUMENT` | S |
 
 ### 3.2 MCP-SCOPE：授權矩陣（每 tool × 每 scope）
 
@@ -398,6 +402,8 @@
 | apply_organize／undo_organize | · | · | · | · | · | · | · | ✓（且 `mcp.allow_apply_requests=true`；結果只會是待核准） | · | · |
 | list_people／get_person／find_photos_of_person | · | · | · | · | · | · | · | · | ✓（且 `mcp.faces_enabled=true`） | · |
 
+> （v0.4 tools）`list_operations`、`get_capabilities` 屬 `photos:read` 一列，`list_proposals` 屬 `organize:propose` 一列（MCP-SCOPE-014）；`search_videos` 只看 `videos:read`（MCP-SCOPE-012）。純授權函式的測試矩陣已包含這四個 tool。
+
 | ID | 標題 | 前置／輸入 | 預期 | 層 | # |
 |----|------|-----------|------|----|---|
 | MCP-SCOPE-001 | 全矩陣（見上） | 保留 0.3.0 的 27 tools × 10 scopes，0.4.0 為 28 tools × 11 單一 scope token，加上全部 scope 與無 scope | `tools/list` 恰為可呼叫的集合；其餘一律 -32601 並記錄拒絕原因（ADR-0009） | C | #68 |
@@ -413,6 +419,8 @@
 | MCP-SCOPE-011 | 存下的 cursor／selection 重放時重新檢查人臉權限（回歸，安全審查） | 開放人臉時取得 cursor 與 selection，之後關閉 | cursor 的人名回到文字（0 張）；用 selection 建集合回 `MCP_INSUFFICIENT_SCOPE` | I | #78 |
 | MCP-SCOPE-012 | 影片獨立授權 | 既有唯讀 token、明示影片唯讀 token、多人環境 | 0.2／0.3 工具清單不變，舊 token 無影片，僅影片 token 無照片，遠端不提供影片授權 | I/S | #68 |
 | MCP-SCOPE-013 | 來源資料夾計數與提案邊界 | 只授權父來源下一個子資料夾，指定輸出路徑 | list_folders 不得透露兄弟資料夾筆數。提案拒絕絕對路徑且不新增草稿 | I/S | #68 |
+| MCP-SCOPE-014 | 追蹤工具依 scope 隱藏 | 只有 `videos:read`、只有 `photos:read`、加上 `organize:propose` 的權杖 | 沒有 `photos:read` 時三個工具都不列出、呼叫回 `-32601`（`insufficient_scope`）；`list_proposals` 需要 `organize:propose`；沒有新增 scope，預設 PAT 仍只有 `photos:read` | I/S | #68 |
+| MCP-SCOPE-015 | 看不到別的權杖與 app 內建立的計畫 | 兩個各限定資料夾的權杖各提出一份計畫；不限資料夾的權杖；把計畫來源改為 assistant／video；影片索引與影片複製的工作；計畫內容移出授權資料夾 | `list_proposals` 只有自己的計畫；`list_operations` 只有依 `get_organize_plan` 規則看得到的計畫；assistant／video 來源與 `video.*` 工作永不列出；回應不含對方的 plan id 或權杖 id | S | #68 |
 | MCP-PREF-001 | 回歸，同時停用 MCP 與收緊縮圖權限 | PostgreSQL 同時提交兩組不同設定 | 僅覆寫明示欄位，兩個結果都保留。關閉後的下一個呼叫立即拒絕 | I/S | #68、#70 |
 | MCP-PREF-002 | 回歸，其他設定不可恢復過期授權 | 工作區同時更新助手、整合、人臉偏好或索引版本。舊記錄可能是空物件或 null | 兩處更新都保留，明確清除或取代的區段不殘留舊設定。相同欄位以最後寫入為準 | I/S | #68、#70 |
 | MCP-PREF-003 | 回歸，隱私設定儲存中 | 快速重按開關、調整縮圖或從連線修復重送 | 同一時間只送一次，停用整組設定並顯示進度，最後依伺服器確認值顯示 | C | #68、#70 |
@@ -446,6 +454,9 @@
 | MCP-FOLD-014 | 舊授權只綁定一次，之後不跟著被重用的名稱走 | 移除 token folder_scopes 裡的 `_worker`；三種情況：別名唯一、有兩台同名、尚未註冊；第一次使用後再改變註冊狀態 | 唯一：綁到 w1，看得到影片，之後出現同名的第二台也不變；同名或未註冊：綁定為空字串，查不到影片、`get_photo` 回 NOT_FOUND，之後別名變成唯一或補註冊也維持不變 | I/S | #68 |
 | MCP-FOLD-015 | 新授權建立時別名不存在，之後掛上也不會生效 | w1 沒有任何 root 時建立限定資料夾的 PAT，之後 w1 註冊 inbox | `search_videos` 為空；`get_photo` 回 NOT_FOUND | I/S | #68 |
 | MCP-FOLD-016 | `filters.folders` 只接受相對路徑 | `/home/me/photos`、`C:/Users/…`、`C:\Users\me`、`2025/../..`、`//server/share`，經 `search_photos`、`count_photos`、`list_tags`、`run_labeling_job` | 一律 `PATH_INVALID`（曾回 0 筆）；`2025/trip` 與 `2025/` 正常 | S | #68 |
+| MCP-FOLD-017 | 無法對應到授權資料夾的工作不列出 | 來源 `photos/2025/a` 的掃描與分析、另一來源的掃描、沒有來源的分析、模型下載、重建索引、人臉分群；權杖限定 `2025`、`2025/a`、`2025/a/sub`、`2025/b`、不限定 | 限定 `2025` 或 `2025/a` 只看到該來源的掃描與分析（`folder` 為 PathRef）；來源比授權資料夾大、或無法對應時不列出；自己用 `run_labeling_job` 啟動的工作看得到；同別名在另一部電腦上不算；人臉工作需要 `faces:read` 且設定開啟 | S | #68 |
+| MCP-FOLD-018 | 追蹤工具不回絕對路徑，檔名是不可信文字 | operation 的 progress、error、result、subject、waiting_reason 與 task payload 內含磁碟代號、`/home/…` 與測試根目錄；來源與目的資料夾名稱為注入字串 | 三個工具的完整回應（含文字摘要）沒有磁碟代號、絕對路徑或 worker id；`error_code` 只回代碼；資料夾名稱只出現在 `UntrustedText`（`origin=filename`、`injection_suspect=true`），文字摘要不含該字串 | S | #68 |
+| MCP-FOLD-019 | 回歸：不能用 `update_labels` 探測授權資料夾外的分類 | 自訂分類只存在於授權資料夾外的照片；限定資料夾的權杖以該分類與不存在的分類呼叫 `update_labels`、`list_categories` | 兩者回應相同（`CATEGORY_UNKNOWN`），不寫入 review；`list_categories` 不列出；資料夾內的自訂分類與固定分類仍可用；不限資料夾的權杖照常 | S | #68 |
 | MCP-MEDIA-001 | 預設不外送縮圖 | 桌面、預設 PAT | 所有回應無 image content；附 `media_withheld_reason=scope_missing` | I | #70 |
 | MCP-MEDIA-002 | 取最嚴格 | `photos:media` + `mcp_media_policy=thumb_256` + egress `full` | 影像最長邊 ≤ 256；policy `none` 時即使有 scope 也不給 | U/I | #70 |
 | MCP-MEDIA-003 | 人臉縮圖三重政策 | `faces:media` + `mcp_face_media_policy=none`（預設） | 無人臉影像，`media_withheld_reason=policy` | I | #84 |

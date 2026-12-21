@@ -203,6 +203,7 @@ claude mcp add --transport http openphotoagent https://photos.example.com/mcp
 | 相簿 | `create_collection` `add_to_collection` `remove_from_collection` `list_collections` |
 | 任務 | `run_labeling_job` `get_job_status` `cancel_job` |
 | 整理 | `propose_organize` `get_organize_plan` `apply_organize`¹ `undo_organize` |
+| 了解現況 | `get_capabilities` `list_operations` `list_proposals`（唯讀：這個連線能做什麼、app 正在做什麼、agent 提出的計畫後來如何） |
 
 ¹ `apply_organize` 不會自己執行，只會送出核准請求，必須由你在 app 裡按下核准才會套用。
 ² 要先開啟人物辨識，**並且**另外允許 agent 使用才會出現。agent 永遠拿不到臉部特徵向量，也不能上傳人臉照片來找人。

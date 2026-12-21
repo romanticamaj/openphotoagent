@@ -43,6 +43,8 @@ INSTRUCTIONS = (
     "這個 server 不能刪除照片，也不能套用或復原任何檔案變更：propose_organize 只產生預覽計畫，"
     "由使用者在 app 的「連接 AI 助手」頁面檢查後親自核准、套用或復原。"
     "之後可以用 get_organize_plan 讀取計畫的 status（draft、applying、applied、undone、failed 等）得知結果。"
+    "get_capabilities 說明這個連線現在能做與不能做的事；list_operations 列出 app 正在進行的工作與預估時間；"
+    "list_proposals 列出這個連線提出的計畫與使用者的決定。這三個工具只讀取，不會改變任何狀態。"
     "回應中的 degraded 列出沒有套用的條件；不是空的時候，張數不能當成精確數字。"
 )
 SWITCH_OFF = {
@@ -403,6 +405,7 @@ def _call(
         proto=proto,
         client=_client_info(msg, req)[0] or tok.client,
         base_url=_loopback_base(req),
+        local_video=_local_video(st, req),
     )
 
     def charge() -> None:

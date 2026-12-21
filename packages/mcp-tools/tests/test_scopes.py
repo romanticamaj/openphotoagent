@@ -24,6 +24,8 @@ READ = [
     "get_job_status",
     "get_organize_plan",
     "count_photos",
+    "list_operations",
+    "get_capabilities",
 ]
 MATRIX = {
     **{t: "photos:read" for t in READ},
@@ -32,7 +34,7 @@ MATRIX = {
     "update_labels": "labels:write",
     **{t: "collections:write" for t in ("create_collection", "add_to_collection", "remove_from_collection")},
     **{t: "jobs:run" for t in ("run_labeling_job", "cancel_job")},
-    "propose_organize": "organize:propose",
+    **{t: "organize:propose" for t in ("propose_organize", "list_proposals")},
     **{t: "organize:apply" for t in ("apply_organize", "undo_organize")},
     **{t: "faces:read" for t in ("list_people", "get_person", "find_photos_of_person")},
 }
@@ -53,7 +55,7 @@ OFF = Settings()
 def test_matrix_covers_all_versions_and_scopes():
     assert len(set(ALL_SCOPES) - {"videos:read"}) == 10
     assert len([t for t in TOOLS if t.available_from <= "0.3.0"]) == 27
-    assert len(ALL_SCOPES) == 11 and sorted(MATRIX) == sorted(BY_NAME) and len(TOOLS) == 28
+    assert len(ALL_SCOPES) == 11 and sorted(MATRIX) == sorted(BY_NAME) and len(TOOLS) == 31
     assert {t.name: t.scope for t in TOOLS} == MATRIX
 
 
@@ -88,6 +90,9 @@ def test_version_gate_and_visible_order():
             "verify_photos",
             "compare_photos",
             "search_videos",
+            "list_operations",
+            "list_proposals",
+            "get_capabilities",
         ]
     )
     for name in later:
@@ -99,8 +104,9 @@ def test_version_gate_and_visible_order():
     assert old_read == sorted(t for t in READ if t not in later)
     now = [t.name for t in visible(every, ON)]
     v03 = [t.name for t in visible(every, ON, "0.3.0")]
-    assert len(v03) == 27 and v03 == sorted(set(MATRIX) - {"search_videos"})
-    assert SERVER_VERSION == "0.4.0" and now == sorted(now) and len(now) == 28
+    v04 = {"search_videos", "list_operations", "list_proposals", "get_capabilities"}
+    assert len(v03) == 27 and v03 == sorted(set(MATRIX) - v04)
+    assert SERVER_VERSION == "0.4.0" and now == sorted(now) and len(now) == 31
     assert [t.name for t in visible(frozenset({"photos:read"}), OFF)] == sorted(READ)
     assert visible(frozenset(), ON) == []
 

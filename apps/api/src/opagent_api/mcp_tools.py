@@ -14,9 +14,10 @@ import hashlib
 import io
 import json
 import posixpath
+import re
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any
 
 from opagent_core.ids import uuid7
@@ -31,6 +32,7 @@ from opagent_db.schema import (
     search_doc,
     source,
     worker,
+    worker_task,
 )
 from opagent_mcp.handles import HandleError, Signer
 from opagent_mcp.media import IMAGE_BUDGET, effective_size
@@ -67,6 +69,7 @@ class Ctx:
     images: list[dict[str, Any]] | None = None
     base_url: str | None = None  # the loopback address this request was answered on, when it is one
     charge: Any = None  # takes the tool's own rate token once the request proved valid (MCP-RATE-006)
+    local_video: bool = False  # this transport is the computer itself: local-only tools are offered (ADR-0059)
 
     def signer(self) -> Signer:
         return Signer(self.st.handle_key)
@@ -670,9 +673,12 @@ def _taxonomy() -> list[str]:
     return [str(c["key"]) for c in preset("by-content-12").categories]
 
 
-def _known_categories(c: Any) -> set[str]:
-    """The taxonomy plus every category a photo already has (a person's own categories)."""
-    used = c.execute(select(search_doc.c.category).where(search_doc.c.category.is_not(None)).distinct()).scalars()
+def _known_categories(ctx: Ctx, c: Any) -> set[str]:
+    """The taxonomy plus every category a photo this token can see already has (a person's own categories).
+    Never one that only exists outside the token's folders: accepting it would say it exists (MCP-FOLD-019)."""
+    used = c.execute(
+        select(search_doc.c.category).where(_scoped_docs(ctx, c, None), search_doc.c.category.is_not(None)).distinct()
+    ).scalars()
     return {*_taxonomy(), *(str(k) for k in used)}
 
 
@@ -917,7 +923,7 @@ def update_labels(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         vis = visible_locations(ctx, c, ids)
         if any(i not in vis for i in ids):
             raise ToolError("NOT_FOUND", "找不到這張照片")
-        if category is not None and category not in _known_categories(c):
+        if category is not None and category not in _known_categories(ctx, c):
             raise ToolError(
                 "CATEGORY_UNKNOWN",
                 f"沒有「{category[:40]}」這個分類。category 必須是 list_categories 回傳的 key。",
@@ -1273,8 +1279,6 @@ def _approval_status(ctx: Ctx, ap: Any) -> str:
 
 
 def _aware(ts: Any) -> Any:
-    from datetime import UTC
-
     return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
@@ -1491,7 +1495,18 @@ def find_photos_of_person(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- result shaping
 def count_of(out: dict[str, Any]) -> int | None:
-    for k in ("results", "videos", "groups", "tags", "categories", "folders", "actions", "people"):
+    for k in (
+        "results",
+        "videos",
+        "groups",
+        "tags",
+        "categories",
+        "folders",
+        "actions",
+        "people",
+        "operations",
+        "proposals",
+    ):
         if isinstance(out.get(k), list):
             return len(out[k])
     if isinstance(out.get("updated"), int):
@@ -1535,6 +1550,25 @@ def _text(name: str, out: dict[str, Any]) -> str:
         return (
             f"已產生預覽計畫 {out['plan_id']}：{out['summary']['actions']} 個動作，{out['conflicts']} 個衝突。"
             "沒有改動任何檔案。請使用者在 app 內檢查計畫並親自核准。"
+        )
+    if name == "list_operations":  # the app's own words only: folder names stay inside structuredContent
+        lines = [f"{len(out['operations'])} 項工作（新的在前）。這個工具只讀取，不會改變任何工作。"]
+        for o in out["operations"]:
+            prog = o.get("progress") or {}
+            amount = f" {prog.get('done')}/{prog.get('total')}" if prog.get("total") else ""
+            plan = f" · 計畫 {o['plan_id']}（{o['plan_status']}）" if o.get("plan_id") else ""
+            lines.append(f"- {o['type']} · {o['status']}{amount}{plan}")
+        return "\n".join(lines)
+    if name == "list_proposals":
+        lines = [f"這個連線提出的整理計畫共 {len(out['proposals'])} 份（新的在前）。"]
+        lines += [f"- {p['plan_id']} · {p['state']}：{p['message']}" for p in out["proposals"]]
+        return "\n".join(lines)
+    if name == "get_capabilities":
+        un = out["unavailable"]
+        return (
+            f"{out['message']}\n可用的 tools：{', '.join(out['tools'])}。\n"
+            f"缺少權限：{', '.join(un['missing_scope']) or '無'}；設定未開啟：{', '.join(un['setting_off']) or '無'}；"
+            f"只限本機：{', '.join(un['local_only']) or '無'}。"
         )
     return json.dumps(out, ensure_ascii=False, default=str)[:4000]
 
@@ -1679,8 +1713,6 @@ def _vlm(ctx: Ctx, mode: str, ids: list[str], text_: str) -> dict[str, Any] | No
     """``vlm_ask`` RPC on the interactive lane; ``None`` when the worker does not answer in time (queued)."""
     import time
 
-    from opagent_db.schema import worker_task
-
     with ctx.st.engine.begin() as c:
         srcs = _sources(c)
         items = []
@@ -1755,3 +1787,277 @@ def compare_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if out.get("queued"):
         return {"answer": None, "job_id": out["task_id"], "status": "queued"}
     return {"answer": untrusted(out.get("answer") or "", "vlm_caption")}
+
+
+# ---------------------------------------------------------------- following the app (05 §3.3.6)
+OPS_SCAN = 500  # newest rows read to find the ones this token may see
+_CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
+LOCAL_ORIGINS = ("assistant", "video")  # drafts made at the desktop are decided and followed there (ADR-0080)
+
+
+def _code(v: Any) -> str | None:
+    """A 06 §4.7 code, or nothing: free text in these columns may name files."""
+    return v if isinstance(v, str) and _CODE.match(v) else None
+
+
+def _num(v: Any) -> int | float | None:
+    return v if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+
+def _plan_state(c: Any, ctx: Ctx, plan_id: str) -> tuple[Any, Any] | None:
+    """(plan, its job) when this token may read the plan — the rule ``get_organize_plan`` applies, and never a
+    draft made at the desktop."""
+    p = c.execute(select(output_plan).where(output_plan.c.id == plan_id)).first()
+    if p is None:
+        return None
+    j = c.execute(select(job).where(job.c.id == p.job_id)).first()
+    if j is None or (j.params or {}).get("origin") in LOCAL_ORIGINS:
+        return None
+    try:
+        _visible_plan_actions(c, ctx, p.id)
+    except ToolError:
+        return None
+    return p, j
+
+
+def _plan_status(p: Any, j: Any) -> str:
+    if p.status == "draft" and (j.params or {}).get("outcome") == "discarded":
+        return "discarded"
+    if p.status == "draft" and j.plan_id is not None and j.plan_id != p.id:
+        return "superseded"
+    return str(p.status)
+
+
+def _operation_view(ctx: Ctx, c: Any, row: Any, srcs: dict[str, Any]) -> dict[str, Any] | None:
+    """One operation as this token may see it, or ``None``. What cannot be tied to something the token could
+    otherwise read is left out when the token is limited to folders (MCP-FOLD-017)."""
+    if row.type.startswith("video."):  # local videos are followed in the app (ADR-0059, ADR-0080)
+        return None
+    if row.type.startswith("face.") and not ("faces:read" in ctx.tok.scopes and ctx.settings.faces_enabled):
+        return None
+    restricted = bool(ctx.tok.folders) or ctx.tok.outputs is not None
+    subject = row.subject if isinstance(row.subject, dict) else {}
+    kind, sid = subject.get("kind"), subject.get("id")
+    sid = sid if isinstance(sid, str) else None
+    t = j = None
+    plan_id: str | None = None
+    if kind == "task" and sid:
+        t = c.execute(select(worker_task).where(worker_task.c.id == sid)).first()
+        if t is not None and t.job_id:
+            j = c.execute(select(job).where(job.c.id == t.job_id)).first()
+        payload = (t.payload or {}) if t is not None else {}
+        if payload.get("video_copy") is True:
+            return None
+        if row.type in ("output.apply", "output.undo"):
+            plan_id = payload.get("plan_id") if isinstance(payload.get("plan_id"), str) else None
+            if plan_id is None:
+                return None
+    elif kind == "job" and sid:
+        j = c.execute(select(job).where(job.c.id == sid)).first()
+    elif kind == "plan" and sid:
+        plan_id = sid
+    params = (j.params or {}) if j is not None else {}
+    if params.get("origin") in LOCAL_ORIGINS:
+        return None
+    if plan_id is None and j is not None and j.plan_id:
+        plan_id = j.plan_id
+    plan_status = folder = None
+    if plan_id is not None:
+        seen = _plan_state(c, ctx, plan_id)
+        if seen is None:
+            return None
+        plan_status = _plan_status(*seen)
+        j = j if j is not None else seen[1]
+    elif j is not None and params.get("origin") == "mcp" and params.get("token_id") == ctx.tok.id:
+        pass  # a job this token started
+    else:
+        payload = (t.payload or {}) if t is not None else {}
+        s = srcs.get(str(payload.get("source_id") or params.get("source_id") or ""))
+        if s is not None:
+            sub = s.sub_path.strip("/")
+            if restricted and not _covered(ctx.tok.folders, s.worker_id, s.root_alias, sub):
+                return None  # a source wider than the folder counts files the token may not see
+            folder = path_ref(s.root_alias, sub)
+        elif restricted:
+            return None
+    prog = row.progress if isinstance(row.progress, dict) else {}
+    eta = row.eta if isinstance(row.eta, dict) else {}
+    ended = row.status in ("succeeded", "failed", "cancelled")
+    state = eta.get("state") if isinstance(eta.get("state"), str) and _code(eta["state"]) else None
+    out_eta: dict[str, Any] = {"state": state or ("none" if ended else "rough")}
+    for k in ("p10_s", "p50_s", "p90_s"):
+        if _num(eta.get(k)) is not None:
+            out_eta[k] = eta[k]
+    error = row.error if isinstance(row.error, dict) else {}
+
+    def ts(v: Any) -> str | None:
+        return v.isoformat() if v is not None else None
+
+    return {
+        "id": row.id,
+        "type": row.type,
+        "status": row.status,
+        "waiting_reason": _code(row.waiting_reason),
+        "error_code": _code(error.get("code")),
+        "progress": {
+            "done": _num(prog.get("done")),
+            "total": _num(prog.get("total")),
+            "unit": "bytes" if prog.get("unit") == "bytes" else "items",
+        }
+        if _num(prog.get("done")) is not None or _num(prog.get("total")) is not None
+        else None,
+        "eta": out_eta,
+        "elapsed_ms": int(row.active_ms or 0),
+        "created_at": ts(row.created_at),
+        "started_at": ts(row.started_at),
+        "finished_at": ts(row.finished_at),
+        "job_id": j.id if j is not None else None,
+        "job_status": j.status if j is not None else None,
+        "plan_id": plan_id,
+        "plan_status": plan_status,
+        "folder": folder,
+    }
+
+
+def list_operations(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    from .routes_ops import ACTIVE
+
+    limit = int(args.get("limit") or 20)
+    q = select(operation)
+    if args.get("status") == "active":
+        q = q.where(operation.c.status.in_(ACTIVE))
+    out: list[dict[str, Any]] = []
+    with ctx.st.engine.begin() as c:
+        srcs = _sources(c)
+        for row in c.execute(q.order_by(operation.c.created_at.desc(), operation.c.id.desc()).limit(OPS_SCAN)):
+            view = _operation_view(ctx, c, row, srcs)
+            if view is not None:
+                out.append(view)
+                if len(out) >= limit:
+                    break
+    return {"operations": out}
+
+
+PROPOSAL_MESSAGES = {
+    "waiting_for_person": "這份計畫在等使用者決定：請使用者到 app 的「連接 AI 助手」頁面檢查，"
+    "由使用者親自核准或捨棄。檔案尚未變動。",
+    "approved": "使用者已核准這份計畫，即將開始套用。",
+    "applying": "使用者已核准，app 正在套用這份計畫。",
+    "applied": "這份計畫已套用完成。使用者可以在 app 內復原。",
+    "partially_applied": "這份計畫只套用了一部分；請使用者在 app 內查看哪些項目沒有完成。",
+    "undoing": "app 正在復原這份計畫。",
+    "undone": "這份計畫已由使用者復原，檔案回到套用前的位置。",
+    "failed": "這份計畫套用失敗；請使用者在 app 內查看原因。",
+    "rejected": "使用者拒絕了這份計畫的套用請求。檔案沒有變動。",
+    "discarded": "使用者捨棄了這份計畫。檔案沒有變動；需要時請重新提出。",
+    "superseded": "這份計畫已被較新的計畫取代，不會再套用。",
+    "expired": "核准請求已逾時，使用者沒有決定。檔案沒有變動；需要時請再請求一次。",
+    "stale": "計畫建立之後內容已變更，不能再核准。請重新提出計畫。",
+}
+
+
+def list_proposals(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    """This token's own proposals and where each one stands. Reads only: an expired request is reported as
+    expired, not marked so."""
+    st, now = ctx.st, ctx.st.clock.now()
+    mine = (
+        select(output_plan, job.c.params, job.c.plan_id.label("current"), job.c.created_at)
+        .select_from(output_plan.join(job, job.c.id == output_plan.c.job_id))
+        .where(job.c.params["origin"].astext == "mcp", job.c.params["token_id"].astext == ctx.tok.id)
+        .order_by(job.c.created_at.desc(), output_plan.c.id.desc())
+        .limit(int(args.get("limit") or 20))
+    )
+    out: list[dict[str, Any]] = []
+    with st.engine.begin() as c:
+        for p in c.execute(mine).all():
+            params = p.params or {}
+            try:
+                _visible_plan_actions(c, ctx, p.id)
+            except ToolError:
+                continue  # the grant no longer covers what the plan touches
+            ap = c.execute(
+                select(approval)
+                .where(approval.c.plan_id == p.id, approval.c.token_id == ctx.tok.id)
+                .order_by(approval.c.created_at.desc(), approval.c.id.desc())
+                .limit(1)
+            ).first()
+            waiting = ap is not None and ap.status == "pending" and _aware(ap.expires_at) > now
+            if p.status == "superseded" or (p.status == "draft" and p.current is not None and p.current != p.id):
+                state = "superseded"
+            elif p.status != "draft":
+                state = str(p.status)
+            elif params.get("outcome") == "discarded":
+                state = "discarded"
+            elif params.get("proposal_hash") != plan_hash(c, p.id) or (ap is not None and ap.status == "stale"):
+                state = "stale"
+            elif ap is not None and ap.kind == "apply" and ap.status in ("rejected", "expired", "approved"):
+                state = str(ap.status)
+            elif ap is not None and ap.kind == "apply" and not waiting:
+                state = "expired"
+            else:
+                state = "waiting_for_person"
+            if state not in PROPOSAL_MESSAGES:
+                continue
+            link = waiting and state in ("waiting_for_person", "applied", "partially_applied")
+            target = params.get("target")
+            dest: dict[str, Any] = target if isinstance(target, dict) else {}
+            message = PROPOSAL_MESSAGES[state]
+            if link and state == "waiting_for_person":
+                message = (
+                    "已請使用者核准這份計畫：請把 approval_url 交給使用者，由使用者在 app 內親自決定。檔案尚未變動。"
+                )
+            out.append(
+                {
+                    "plan_id": p.id,
+                    "plan_uri": f"plan://{p.id}",
+                    "state": state,
+                    "plan_status": str(p.status),
+                    "action": params.get("action") if isinstance(params.get("action"), str) else None,
+                    "total": int((p.summary or {}).get("total") or 0),
+                    "target": path_ref(str(dest["root_alias"]), str(dest.get("sub_path") or "").strip("/"))
+                    if dest.get("root_alias")
+                    else None,
+                    "created_at": p.created_at.isoformat() if p.created_at else None,
+                    "approval_url": approval_url(st, ap.id, ctx.base_url) if link and ap is not None else None,
+                    "expires_at": _aware(ap.expires_at).astimezone(UTC).isoformat()
+                    if link and ap is not None
+                    else None,
+                    "message": message,
+                }
+            )
+    return {"proposals": out}
+
+
+def get_capabilities(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    """What this token can do now and why not otherwise. Says nothing about other tokens, and names no path."""
+    from opagent_mcp.scopes import ALL_SCOPES, allowed
+    from opagent_mcp.tools import TOOLS
+
+    tools: list[str] = []
+    off: dict[str, list[str]] = {"missing_scope": [], "setting_off": [], "local_only": []}
+    for t in sorted(TOOLS, key=lambda t: t.name):
+        ok, reason = allowed(t, ctx.tok.scopes, ctx.settings)
+        if ok and t.scope == "videos:read" and not ctx.local_video:
+            off["local_only"].append(t.name)
+        elif ok:
+            tools.append(t.name)
+        elif reason == "insufficient_scope":
+            off["missing_scope"].append(t.name)
+        elif reason == "setting_disabled":
+            off["setting_off"].append(t.name)
+        # a tool this server does not ship yet does not exist (ADR-0009)
+    policy = (ctx.tok.media_policy or ctx.settings.media_policy) if "photos:media" in ctx.tok.scopes else "none"
+    return {
+        "scopes": [s for s in ALL_SCOPES if s in ctx.tok.scopes],
+        "tools": tools,
+        "unavailable": off,
+        "settings": {
+            "faces_enabled": bool(ctx.settings.faces_enabled),
+            "apply_requests_enabled": bool(ctx.settings.allow_apply_requests),
+            "media_policy": policy if policy in ("none", "thumb_256", "thumb_512", "thumb_1024") else "none",
+            "folder_restricted": bool(ctx.tok.folders) or ctx.tok.outputs is not None,
+        },
+        "apply_changes": "person_in_app",
+        "message": "套用、核准與復原檔案變更一律由使用者在 app 內親自操作，AI 助手只能提出預覽計畫並讀取結果。"
+        "需要其他權限或設定時，請使用者到 app 的「連接 AI 助手」頁面調整。",
+    }

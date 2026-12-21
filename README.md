@@ -203,6 +203,7 @@ Then just ask:
 | Collections | `create_collection` `add_to_collection` `remove_from_collection` `list_collections` |
 | Jobs | `run_labeling_job` `get_job_status` `cancel_job` |
 | Organize | `propose_organize` `get_organize_plan` `apply_organize`¹ `undo_organize` |
+| Follow along | `get_capabilities` `list_operations` `list_proposals` (read-only: what this connection may do, what the app is working on, what became of the agent's proposals) |
 
 ¹ `apply_organize` never executes on its own. It returns an approval request, and only you, in the app, can apply the plan.
 ² Off unless you enable people recognition **and** allow it for agents. Agents never get face embeddings and can't upload a face to search with.

@@ -432,13 +432,13 @@ sequenceDiagram
 
 | Scope | 對應 02 permission | 允許的 tools | 預設 |
 |-------|-------------------|-------------|------|
-| `photos:read` | asset:read | search_photos, get_photo（無縮圖）, find_similar, find_duplicates, list_tags, list_categories, list_facets, list_folders, list_collections, get_job_status, get_organize_plan | ✓ 預設授予 |
+| `photos:read` | asset:read | search_photos, get_photo（無縮圖）, find_similar, find_duplicates, list_tags, list_categories, list_facets, list_folders, list_collections, get_job_status, get_organize_plan, list_operations, get_capabilities | ✓ 預設授予 |
 | `photos:media` | asset:read + media | get_photo / search 回傳**縮圖影像內容**、`photo://…/thumb` resource | 同意畫面勾選（預設勾選僅 all-in-one） |
 | `photos:describe` | asset:describe（新） | describe_photo、search 的 `rerank:true`（消耗 GPU） | 否 |
 | `labels:write` | review:write | update_labels（修正 tag/category/caption，等同人工覆核） | 否 |
 | `collections:write` | collection:write（新） | create_collection, add_to_collection, remove_from_collection | 否 |
 | `jobs:run` | job:create | run_labeling_job, cancel_job（只產生結果/標註，**不動檔案**） | 否 |
-| `organize:propose` | job:create（dry_run） | propose_organize | 否 |
+| `organize:propose` | job:create（dry_run） | propose_organize, list_proposals（只讀取這個 token 自己提出的計畫） | 否 |
 | `organize:apply` | output:apply（**僅能「請求」套用**） | apply_organize, undo_organize → 一律進人工核准（§3.6） | 否；且 workspace 需開啟 `mcp.allow_apply_requests` |
 
 > **（ADR-0015）** `organize:apply` 依 CLAUDE.md §3 **永遠不發給 MCP token**：PAT 精靈與 OAuth 同意流程都不會授予它，請求中帶有它時直接剔除。上表保留它，只是為了說明 `apply_organize`／`undo_organize` 在桌面版只能「請求核准」（§3.6），不能直接執行。
@@ -486,6 +486,9 @@ sequenceDiagram
 | `list_people` / `get_person` / `find_photos_of_person`（審查補充，07 §5.2，v0.2） | 列出已命名人物、人物詳情、找某人的照片（回傳 `selection_id`） | faces:read | readOnly, idempotent | 低 |
 | `count_photos`（審查補充，10 §8.3，v0.3） | 依 filter 計數（Ask 的統計題，數字只能來自工具） | photos:read | readOnly, idempotent | 低 |
 | `verify_photos` / `compare_photos`（審查補充，10 §8.3，v0.3） | 以 VLM 逐張檢查條件（yes/no/unsure + 理由）／多張比較 | photos:describe | readOnly | **GPU** |
+| `list_operations`（v0.4 tools，§3.3.6） | app 正在進行或最近結束的長時間工作：類型、狀態、進度、ETA、起訖時間；計畫相關的附 `plan_id` 與 `plan_status` | photos:read | readOnly, idempotent | 低 |
+| `list_proposals`（v0.4 tools，§3.3.6） | 這個 token 提出的整理計畫與目前狀態（等使用者決定、已套用、已復原、已捨棄…），附 `approval_url` 與可轉述的一句話 | organize:propose | readOnly, idempotent | 低 |
+| `get_capabilities`（v0.4 tools，§3.3.6） | 這個 token 現在能做什麼、不能做什麼與原因 | photos:read | readOnly, idempotent | 低 |
 
 - **跨呼叫狀態一律用 server 發的 handle**（2026-07-28 移除 session 後的規格建議）：`cursor`（搜尋分頁，含 query hash + 位移，簽章、10 分鐘有效）、`plan_id`、`job_id`、`collection_id`、`selection_id`（見下）。
 - **`selection_id`**：`search_photos` 可回傳一個代表「這次查詢完整結果集」的 handle（簽章的 query 快照，而非 ID 列表），讓 agent 把「剛剛那 3,214 張」交給 `run_labeling_job` / `propose_organize` / `add_to_collection`，不必把幾千個 ID 塞進 context。
@@ -703,6 +706,22 @@ sequenceDiagram
 ```
 
 內部：轉成一次性 `pipeline_revision`（只含 `output_rule`）+ `job(kind=apply_output, mode=dry_run)`，走 02 §4.1 第 6 步（CP 產 plan → Worker `plan.probe` 衝突探測）。回傳前 20 筆範例動作與統計（各資料夾數量、衝突數、總容量），**完整明細只放在 `plan://{id}` resource 與 UI**。
+
+#### 3.3.6 追蹤 app 的唯讀工具（v0.4 tools）
+
+讓 AI 助手知道 app 在做什麼、自己提出的計畫後來如何、這個連線能做什麼。三個工具都只讀取：不改變任何狀態，只計入一般讀取額度，並與其他唯讀工具一樣寫入 `mcp_call_log`。沒有新增 scope。
+
+| Tool | Input | Output（structuredContent） |
+|------|-------|-----------------------------|
+| `list_operations` | `status`(`active`/`all`，預設 all), `limit`(≤50, 20) | `operations: [{id, type, status, waiting_reason, error_code, progress{done,total,unit}, eta{state,p10_s,p50_s,p90_s}, elapsed_ms, created_at, started_at, finished_at, job_id, job_status, plan_id, plan_status, folder: PathRef}]`，新的在前 |
+| `list_proposals` | `limit`(≤50, 20) | `proposals: [{plan_id, plan_uri, state, plan_status, action, total, target: PathRef, created_at, approval_url, expires_at, message}]`，新的在前 |
+| `get_capabilities` | （無） | `scopes[], tools[], unavailable{missing_scope[], setting_off[], local_only[]}, settings{faces_enabled, apply_requests_enabled, media_policy, folder_restricted}, apply_changes: "person_in_app", message` |
+
+- **`list_operations` 的可見範圍**（MCP-SCOPE-015、MCP-FOLD-017）：計畫相關的列（預覽工作、`output.plan`、`output.apply`、`output.undo`）只在該計畫依 `get_organize_plan` 的規則對這個 token 可見時列出；app 內建立的草稿（來源為內建助手或影片複製，ADR-0080）與 `video.*` 工作永不列出。掃描與分析只在其來源**整個**位於 token 的資料夾範圍內時列出（來源比授權資料夾大時，進度數字會包含看不到的檔案，因此不列）；token 自己用 `run_labeling_job` 啟動的工作一律可見。token 限定資料夾時，無法對應到授權資料夾的工作（模型下載、重建索引、沒有來源的分析等）不列出。人臉工作需要 `faces:read` 且 `mcp.faces_enabled`。
+- **不回絕對路徑與自由文字**（MCP-FOLD-018）：`progress` 只有三個計數欄位，`eta` 只有狀態與秒數，`waiting_reason`／`error_code` 只回 06 §4.7 的代碼；operation 的 `result`、`error.message`、task payload 都不輸出。位置一律是 `PathRef`（root 別名 + 相對路徑，路徑為 `UntrustedText`）；文字摘要只用 app 自己的字。
+- **`list_proposals`** 只列 `origin=mcp` 且由這個 token 建立的計畫。`state`：`waiting_for_person`、`approved`、`applying`、`applied`、`partially_applied`、`undoing`、`undone`、`failed`、`rejected`、`discarded`、`superseded`、`expired`、`stale`。有尚未逾時的核准請求時，`approval_url` 與 `apply_organize`／`undo_organize` 回傳的相同（§3.6）；逾時只回報 `expired`，不改寫 approval。
+- **`get_capabilities`** 的 `unavailable.missing_scope` 只列 tool 名稱（名稱在公開的 manifest 內，不是秘密；`tools/list` 與直接呼叫仍依 W-3 處理）。不回任何 token id、其他 token 的資訊或路徑；資料夾範圍請用 `list_folders`。尚未上市的 tool 視同不存在（ADR-0009）。
+- **（MCP-FOLD-019）`update_labels` 接受的分類** = 固定分類表 + 這個 token 看得到的照片上已有的分類；只存在於授權資料夾外的自訂分類與不存在的分類回應相同（`CATEGORY_UNKNOWN`）。
 
 ### 3.4 Resources 與 Prompts
 

@@ -49,7 +49,8 @@ def test_additive_read_only_video_tool():
     assert MANIFEST_VERSION == "1.0.0"
     assert new.annotations == {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}
     on = Settings(allow_apply_requests=True, faces_enabled=True)
-    assert [t.name for t in visible(ALL_SCOPES, on, "0.3.0")] == sorted(set(BY_NAME) - {TOOL})
+    v04 = {TOOL, "list_operations", "list_proposals", "get_capabilities"}  # every tool added since 0.3
+    assert [t.name for t in visible(ALL_SCOPES, on, "0.3.0")] == sorted(set(BY_NAME) - v04)
     assert len(visible(ALL_SCOPES, on, "0.3.0")) == 27
     assert [t.name for t in visible([SCOPE], on)] == [TOOL]
 

@@ -655,6 +655,14 @@
       "x-available-from": "0.2.0",
       "x-scope": "photos:read"
     },
+    "get_capabilities": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+      "x-available-from": "0.4.0",
+      "x-scope": "photos:read"
+    },
     "get_job_status": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1214,6 +1222,29 @@
       "x-available-from": "0.2.0",
       "x-scope": "photos:read"
     },
+    "list_operations": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 20,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "status": {
+          "default": "all",
+          "description": "active：只列出尚未結束的",
+          "enum": [
+            "active",
+            "all"
+          ]
+        }
+      },
+      "type": "object",
+      "x-available-from": "0.4.0",
+      "x-scope": "photos:read"
+    },
     "list_people": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1228,6 +1259,21 @@
       "type": "object",
       "x-available-from": "0.2.0",
       "x-scope": "faces:read"
+    },
+    "list_proposals": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 20,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-available-from": "0.4.0",
+      "x-scope": "organize:propose"
     },
     "list_tags": {
       "$defs": {

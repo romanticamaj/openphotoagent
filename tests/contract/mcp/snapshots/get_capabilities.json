@@ -1,0 +1,108 @@
+{
+  "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "這個權杖現在能做什麼、不能做什麼與原因：已授予的 scopes、可用的 tools、因為缺少權限（missing_scope）、app 設定未開啟（setting_off）或只限本機（local_only）而不能用的 tools，以及人臉、套用請求、縮圖與資料夾限制等設定。套用、核准與復原檔案變更一律由使用者在 app 內親自操作，沒有任何 tool 可以代替。需要更多權限時，請使用者到 app 的「連接 AI 助手」頁面調整。",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "name": "get_capabilities",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "apply_changes": {
+        "const": "person_in_app"
+      },
+      "message": {
+        "type": "string"
+      },
+      "scopes": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "settings": {
+        "additionalProperties": false,
+        "properties": {
+          "apply_requests_enabled": {
+            "type": "boolean"
+          },
+          "faces_enabled": {
+            "type": "boolean"
+          },
+          "folder_restricted": {
+            "description": "true：只看得到 list_folders 的資料夾",
+            "type": "boolean"
+          },
+          "media_policy": {
+            "enum": [
+              "none",
+              "thumb_256",
+              "thumb_512",
+              "thumb_1024"
+            ]
+          }
+        },
+        "required": [
+          "faces_enabled",
+          "apply_requests_enabled",
+          "media_policy",
+          "folder_restricted"
+        ],
+        "type": "object"
+      },
+      "tools": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "additionalProperties": false,
+        "properties": {
+          "local_only": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "missing_scope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "setting_off": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing_scope",
+          "setting_off",
+          "local_only"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "scopes",
+      "tools",
+      "unavailable",
+      "settings",
+      "apply_changes",
+      "message"
+    ],
+    "type": "object"
+  },
+  "title": "這個連線能做什麼"
+}
