@@ -80,18 +80,15 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .page :where(h1:not(.sr-only)) { letter-spacing: -.025em; text-wrap: balance; }
 .page :where(h1, h2, h3):focus-visible { outline-offset: 4px; }
 .page :where(h1, h2, h3, small) { overflow-wrap: anywhere; }
-.studio-results, .studio-import { padding: var(--inset); }
 /* one scroll area: the page. The section holds its own hidden status lines (.sr-only is absolute), so they scroll
    with it and do not make the window taller than the shell (SRCH-UI-068) */
 .studio-results { position: relative; }
 /* focus arrives on the heading by program, for a screen reader: no ring on it (SRCH-UI-068) */
 .studio-results h1:focus-visible { outline: none; }
-.studio-import header h1 { font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.3; }
 .import-video { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 13px 16px; background: var(--surface); border-radius: 12px; border: 1px solid var(--border); }
 .import-video p { flex: 1 1 180px; color: var(--text-muted); }
 .import-video .studio-icon { color: var(--accent-ink); }
 .studio-results > div:first-child { flex-wrap: wrap; row-gap: 4px; }
-.studio-results h1, .studio-settings h1 { font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; }
 .studio-results > ul:empty, .studio-results > div:empty:not([role]) { display: none; }
 .studio-results [role="grid"], .studio-results [data-testid="search-skeleton"] { gap: 5px; grid-template-columns: repeat(auto-fill,minmax(min(172px,100%),1fr)); }
 .studio-results .tile { border-radius: 8px; background-color: var(--surface-2); }
@@ -134,7 +131,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .film-setup .empty-state > :last-child:not(h2, p) { margin-top: 10px; }
 .films:has(.visual-references > div:not([hidden])) .empty-state { padding-block: 24px; }
 .search-failure { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; padding: 20px; background: var(--surface); border-radius: 12px; }
-.studio-settings { width: min(100%, 860px); margin: 0 auto; padding: var(--inset); display: grid; gap: 28px; }
+.studio-settings { display: grid; gap: 28px; }
 .studio-settings h2 { font-size: 16px; font-weight: 620; margin-bottom: 12px; }
 .studio-settings header p { margin-top: 6px; color: var(--text-muted); }
 .studio-pref { display: flex; flex-wrap: wrap; gap: 16px; }

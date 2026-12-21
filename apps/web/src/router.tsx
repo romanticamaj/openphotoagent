@@ -393,11 +393,7 @@ const exploreRoute = createRoute({
 const organize = createRoute({
   getParentRoute: () => root,
   path: "/organize",
-  component: () => (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
-      <OrganizeWizard />
-    </div>
-  ),
+  component: OrganizeWizard, // the page brings its own frame (SHELL-001)
 });
 
 export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, videos, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]) });

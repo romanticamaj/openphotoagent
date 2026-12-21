@@ -10,6 +10,7 @@ import "./photo-desk.css";
 import { PhotoGrid, type GridApi } from "./PhotoGrid";
 import { all, chosen, NONE, pick, span, type Selection } from "./selection";
 import { withTransition } from "./transition";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 const FaceOptInCard = lazy(() => import("../people/FaceOptInCard").then((m) => ({ default: m.FaceOptInCard })));
 const TimelineBatch = lazy(() => withLanguage(import("./TimelineBatch")));
@@ -68,9 +69,9 @@ export function PhotosPage() {
     return () => window.removeEventListener("keydown", esc);
   }, [choosing, picking, open]);
   return (
-    <div className="photo-desk flex h-full flex-col">
+    <PageShell width="wide" as="div" className="photo-desk flex h-full flex-col">
       <header className="desk-tools">
-        <h1>{t("viewer.title")}</h1>
+        <PageTitle>{t("viewer.title")}</PageTitle>
         {total != null && <span className="tnum">{t("photoDesk.total", { n: total.toLocaleString(i18n.language) })}</span>}
         <div className="desk-sizes" role="group" aria-label={t("photoDesk.size")}>
           {sizes.map((size, index) => (
@@ -127,6 +128,6 @@ export function PhotosPage() {
         />
         </Suspense>
       )}
-    </div>
+    </PageShell>
   );
 }

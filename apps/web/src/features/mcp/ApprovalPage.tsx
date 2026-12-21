@@ -9,6 +9,7 @@ import { ApiError, api, type Approval } from "../../lib/api";
 import { useServerEvent } from "../../lib/events";
 import { useOutputSpace } from "../organize/OutputSpace";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "./ProposalWarning";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 export function ApprovalPage() {
   const { approvalId } = useParams({ strict: false }) as { approvalId: string };
@@ -56,9 +57,9 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
     : null);
   const when = new Date(ap.requested_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" });
   return (
-    <section className="mx-auto max-w-3xl space-y-4 p-8" aria-labelledby="ap-title" data-testid="approval"
+    <PageShell width="narrow" className="space-y-4" aria-labelledby="ap-title" data-testid="approval"
       onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
-      <h1 id="ap-title" className="text-2xl font-semibold">{t(`approval.title.${ap.kind}`)}</h1>
+      <PageTitle id="ap-title">{t(`approval.title.${ap.kind}`)}</PageTitle>
       <p data-testid="approval-requester">
         {t("approval.requestedBy", { client: ap.client ?? "?", grant: ap.grant?.number ?? "?", time: when })}
       </p>
@@ -119,7 +120,7 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
         </>
       )}
       {decide.data?.status === "approved" && <Link to="/plans/$planId" params={{ planId: ap.plan_id }}>{t("approval.follow")}</Link>}
-    </section>
+    </PageShell>
   );
 }
 

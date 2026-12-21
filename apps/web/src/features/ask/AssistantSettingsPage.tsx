@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type AssistantSettings } from "../../lib/api";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 export function AssistantSettingsPage() {
   const { t } = useTranslation();
@@ -26,10 +27,10 @@ export function AssistantSettingsPage() {
     setSaved(true);
   };
   return (
-    <section className="mx-auto max-w-2xl space-y-5 p-8" aria-labelledby="assistant-h">
-      <h1 id="assistant-h" className="text-xl font-semibold">
+    <PageShell width="narrow" className="space-y-5" aria-labelledby="assistant-h">
+      <PageTitle id="assistant-h">
         {t("ask.settings.title")}
-      </h1>
+      </PageTitle>
       <fieldset className="space-y-2">
         <legend className="font-medium">{t("ask.settings.provider")}</legend>
         <label className="flex items-center gap-2">
@@ -85,6 +86,6 @@ export function AssistantSettingsPage() {
           {t("ask.settings.saved")}
         </p>
       ) : null}
-    </section>
+    </PageShell>
   );
 }

@@ -9,6 +9,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type Review } from "../../lib/api";
 import { waitForJob } from "../organize/OrganizeWizard";
 import "./review.css";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 function candidateKeys(r: Review): string[] {
   const raw = r.suggested?.candidates ?? [];
@@ -122,8 +123,8 @@ export function ReviewPage({ jobId }: { jobId: string }) {
   if (loadingNames || (!cur && (list.isPending || saving))) return <p role="status" className="org-busy">{t("common.working")}</p>;
   if (list.isSuccess && !cur) {
     return (
-      <section className="space-y-4 p-8">
-        <h1 className="text-lg font-semibold">{t("review.title")}</h1>
+      <PageShell width="narrow" className="space-y-4">
+        <PageTitle>{t("review.title")}</PageTitle>
         <EmptyState
           icon="review"
           title={t("review.none")}
@@ -134,11 +135,16 @@ export function ReviewPage({ jobId }: { jobId: string }) {
               ? { label: t("review.backToPlan"), onClick: () => void nav({ to: "/plans/$planId", params: { planId: job.data!.plan_id! } }) }
               : undefined}
         />
-      </section>
+      </PageShell>
     );
   }
   return (
-    <section className="review-studio" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+    <PageShell width="narrow" className="review-page" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+      {/* the title is where every page's title is; the photo and the choices share the row under it (SHELL-001) */}
+      <PageTitle id="review-h">
+        {t("review.title")} <span data-testid="review-remaining" className="tnum text-[var(--text-muted)]">{t("review.remaining", { n: remaining })}</span>
+      </PageTitle>
+      <div className="review-studio">
       <div className="flex items-center justify-center bg-[var(--canvas)]">
         {cur && (
           <img
@@ -152,9 +158,6 @@ export function ReviewPage({ jobId }: { jobId: string }) {
         )}
       </div>
       <aside className="space-y-4">
-        <h1 id="review-h" className="text-lg font-semibold">
-          {t("review.title")} <span data-testid="review-remaining" className="tnum text-[var(--text-muted)]">{t("review.remaining", { n: remaining })}</span>
-        </h1>
         {cur ? (
           <p data-testid="review-reason" className="review-reason">
             {t(`review.why.${REASONS.has(cur.reason ?? "") ? cur.reason : "low_confidence"}`)}
@@ -197,6 +200,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
           </Button>
         )}
       </aside>
+      </div>
       {askSkip && (
         <div role="dialog" aria-modal="true" aria-labelledby="skip-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && !submitting.current && setAskSkip(false)}>
           <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
@@ -218,6 +222,6 @@ export function ReviewPage({ jobId }: { jobId: string }) {
           </div>
         </div>
       )}
-    </section>
+    </PageShell>
   );
 }

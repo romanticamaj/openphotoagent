@@ -10,6 +10,7 @@ import { FolderPicker } from "../../components/FolderPicker";
 import { LibraryFolders } from "../../components/LibraryFolders";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
 import { ApiError, api, type LibrarySource } from "../../lib/api";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 export function ImportPage() {
   const { t } = useTranslation();
@@ -47,9 +48,9 @@ export function ImportPage() {
     },
   });
   return (
-    <div className="studio-import mx-auto max-w-5xl space-y-6 p-8">
+    <PageShell width="narrow" as="div" className="studio-import space-y-6">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold">{t("library.importTitle")}</h1>
+        <PageTitle>{t("library.importTitle")}</PageTitle>
         <p className="text-[var(--text-muted)]">{t("library.importLede")}</p>
       </header>
       {caps.data?.single_user !== false ? <div className="import-video">
@@ -81,6 +82,6 @@ export function ImportPage() {
       </section>
       <h2 className="font-semibold">{t("library.orAddNew")}</h2>
       <FolderPicker title={t("library.pickTitle")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
-    </div>
+    </PageShell>
   );
 }

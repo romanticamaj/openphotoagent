@@ -11,6 +11,7 @@ import { StudioIcon } from "../../components/StudioIcon";
 import { ConnectWizard } from "./ConnectWizard";
 import { ProposalInbox } from "./ProposalInbox";
 import "./connections.css";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 const settingsKey = ["mcp-settings"] as const;
 
@@ -55,9 +56,9 @@ export function IntegrationsPage() {
   };
   const live = (tokens.data ?? []).filter((x) => !x.revoked);
   return (
-    <section className="connections mx-auto max-w-4xl" aria-labelledby="mcp-title">
+    <PageShell width="narrow" className="connections" aria-labelledby="mcp-title">
       <header className="flex items-center justify-between">
-        <h1 id="mcp-title" className="text-2xl font-semibold">{t("mcp.title")}</h1>
+        <PageTitle id="mcp-title">{t("mcp.title")}</PageTitle>
         {!wizard ? <Button disabledReason={local ? null : { code: "LOCAL_ONLY", message: t("connect.localOnly") }}
           onClick={() => setWizard(true)}><StudioIcon name="connect" /> {t("mcp.connect")}</Button> : null}
       </header>
@@ -120,7 +121,7 @@ export function IntegrationsPage() {
         </fieldset>
       )}
       <p className="text-xs text-[var(--text-muted)]">{t("mcp.trifecta")}</p>
-    </section>
+    </PageShell>
   );
 }
 

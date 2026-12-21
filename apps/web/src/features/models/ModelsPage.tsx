@@ -14,6 +14,7 @@ import { HubCatalog } from "./HubCatalog";
 import { AssignmentStatus, ModelAssignment } from "./ModelAssignment";
 import { VariantDownload } from "./VariantDownload";
 import "./models.css";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 function useWorker() {
   const cache = useQueryClient();
@@ -228,8 +229,8 @@ export function ModelsPage() {
   const { t } = useTranslation();
   const [explore, setExplore] = useState(false);
   return (
-    <section className="model-studio" aria-labelledby="model-heading">
-      <h1 id="model-heading">{t("models.title")}</h1>
+    <PageShell width="narrow" className="model-studio" aria-labelledby="model-heading">
+      <PageTitle id="model-heading">{t("models.title")}</PageTitle>
       <div className="model-tabs" role="group" aria-label={t("models.title")}>
         <button type="button" aria-pressed={!explore} onClick={() => setExplore(false)}>
           <StudioIcon name="model" size={17} />{t("modelHub.local")}
@@ -239,7 +240,7 @@ export function ModelsPage() {
         </button>
       </div>
       {explore ? <HubCatalog back={() => setExplore(false)} /> : <LocalModels />}
-    </section>
+    </PageShell>
   );
 }
 
@@ -260,23 +261,23 @@ export function ModelCard({ modelId }: { modelId: string }) {
   const m = q.data;
   const back = <Link to="/models" className="model-action"><StudioIcon name="prev" size={15} />{t("models.back")}</Link>;
   if (!wid || !m) return (
-    <section className="model-studio">
+    <PageShell width="narrow" className="model-studio">
       {back}
       <Unavailable waiting={roots.isPending || Boolean(wid && q.isPending)} retry={() => wid ? void q.refetch() : void roots.refetch()} />
-    </section>
+    </PageShell>
   );
   if (face && !faces.data?.enabled) return (
-    <section className="model-studio">
+    <PageShell width="narrow" className="model-studio">
       {back}
       <p role="status">{t(faces.isPending ? "common.working" : "modelHub.faceOff")}</p>
       <Link className="model-action" to="/settings/faces">{t("faces.learnMore")}</Link>
-    </section>
+    </PageShell>
   );
   return (
-    <article className="model-studio" aria-labelledby="model-h">
+    <PageShell width="narrow" as="article" className="model-studio" aria-labelledby="model-h">
       {back}
       <header>
-        <h1 id="model-h">{m.display_name}</h1>
+        <PageTitle id="model-h">{m.display_name}</PageTitle>
         <div className="model-notes">
           <p data-testid="license">{t("models.license", { spdx: m.license.spdx })}</p>
           <p data-testid="capabilities">{t("models.capabilities", { list: m.capabilities.join("、") })}</p>
@@ -326,6 +327,6 @@ export function ModelCard({ modelId }: { modelId: string }) {
           })}
         </ul>
       </div>
-    </article>
+    </PageShell>
   );
 }

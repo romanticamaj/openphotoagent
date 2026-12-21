@@ -1,8 +1,7 @@
-.review-studio { display:grid; min-height:100%; grid-template-columns:minmax(0,1fr) clamp(19rem,30%,25rem); align-items:start; }
+.review-studio { display:grid; margin-block-start:1rem; gap:clamp(1rem,2vw,2rem); grid-template-columns:minmax(0,1fr) clamp(19rem,30%,25rem); align-items:start; }
 .review-studio > div:first-child { border-radius:var(--radius-md); align-self:stretch; padding:.5rem; min-height:50vh; }
-.review-studio > aside { padding:clamp(1rem,2vw,2rem); min-width:0; overflow-wrap:anywhere; }
-.review-studio h1 { display:flex; align-items:center; justify-content:space-between; font-size:1.3rem; }
-.review-studio h1 span { font-size:.875rem; }
+.review-studio > aside { min-width:0; overflow-wrap:anywhere; }
+.review-page .page-title span { margin-inline-start:.5rem; font-size:.875rem; font-weight:400; letter-spacing:0; }
 .review-reason, .review-error { padding:.75rem; background:var(--surface); border-inline-start:3px solid var(--accent); }
 .review-error { border-color:var(--danger); }
 .review-studio li button { padding:.45rem .7rem; border:1px solid transparent; font-size:.9rem; min-height:2.5rem; }

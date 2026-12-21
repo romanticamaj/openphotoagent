@@ -11,6 +11,7 @@ import type { GridApi } from "../viewer/PhotoGrid";
 import { api, mediaUrl, type FaceCandidate, type PersonRow, type PurgeReport } from "../../lib/api";
 
 import { useFaceSettings } from "./FaceOptInCard";
+import { PageShell, PageTitle } from "../../components/PageShell";
 export { FaceOptInCard, useFaceSettings } from "./FaceOptInCard";
 
 type Mark = "none" | "yes" | "no";
@@ -411,18 +412,18 @@ export function PeoplePage({ initial }: { initial?: string } = {}) {
   }, [wallReady]);
   if (selected) {
     return (
-      <section className="space-y-4 p-6" aria-label={selected.name ?? t("faces.unnamed")}>
+      <PageShell width="wide" className="space-y-4" aria-label={selected.name ?? t("faces.unnamed")}>
         <button type="button" className="text-sm text-[var(--text-muted)] underline" onClick={back}>
           {t("faces.backToPeople")}
         </button>
         <PersonPanel key={selected.id} person={selected} onClose={back} />
-      </section>
+      </PageShell>
     );
   }
   return (
-    <section className="space-y-4 p-6" aria-labelledby="people-h">
+    <PageShell width="wide" className="space-y-4" aria-labelledby="people-h">
       <header className="flex items-center justify-between">
-        <h1 id="people-h" className="text-xl font-semibold">{t("faces.people")}</h1>
+        <PageTitle id="people-h">{t("faces.people")}</PageTitle>
         <Link to="/people/review" className="underline">{t("faces.review")}</Link>
       </header>
       {q.isSuccess && q.data.people.length === 0 ? <p className="text-[var(--text-muted)]">{t("faces.grouping")}</p> : null}
@@ -451,7 +452,7 @@ export function PeoplePage({ initial }: { initial?: string } = {}) {
       </ul>
       {(q.data?.others ?? 0) > 0 && <p className="text-sm text-[var(--text-muted)]">{t("faces.others", { n: q.data!.others })}</p>}
       <p className="text-xs text-[var(--text-muted)]">{t("faces.transparency")}</p>
-    </section>
+    </PageShell>
   );
 }
 
@@ -476,18 +477,20 @@ export function FaceReview() {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [cur, yes, no]);
-  if (q.isLoading) return <p role="status" className="p-6">{t("common.loading")}</p>;
+  if (q.isLoading) return <PageShell width="narrow"><p role="status">{t("common.loading")}</p></PageShell>;
   if (!cur)
     return (
-      <p data-testid="face-review-done" className="p-6">
-        {t("faces.reviewDone")}
-      </p>
+      <PageShell width="narrow">
+        <p data-testid="face-review-done">
+          {t("faces.reviewDone")}
+        </p>
+      </PageShell>
     );
   return (
-    <section className="space-y-3 p-6" aria-live="polite">
-      <h1 data-testid="face-question" className="text-xl font-semibold">
+    <PageShell width="narrow" className="space-y-3" aria-live="polite">
+      <PageTitle data-testid="face-question">
         {t("faces.isThis", { name: cur.person ?? t("faces.unnamed") })}
-      </h1>
+      </PageTitle>
       <p className="text-sm text-[var(--text-muted)]">
         {t("faces.score")} <span data-testid="face-score" className="tnum">{(cur.score ?? 0).toFixed(2)}</span>
       </p>
@@ -497,7 +500,7 @@ export function FaceReview() {
         <Button variant="ghost" onClick={() => no.mutate()}>{t("faces.no")}</Button>
         <Button variant="ghost" onClick={next}>{t("faces.skip")}</Button>
       </div>
-    </section>
+    </PageShell>
   );
 }
 
@@ -530,8 +533,8 @@ export function FaceSettingsPage() {
     onSuccess: (r) => (setOff(false), setReport(r.purged), refresh(), void qc.invalidateQueries({ queryKey: ["people"] })),
   });
   return (
-    <section className="mx-auto max-w-2xl space-y-4 p-8" aria-labelledby="faces-h">
-      <h1 id="faces-h" className="text-xl font-semibold">{t("faces.settings")}</h1>
+    <PageShell width="narrow" className="space-y-4" aria-labelledby="faces-h">
+      <PageTitle id="faces-h">{t("faces.settings")}</PageTitle>
       <p className="text-sm text-[var(--text-muted)]">{t("faces.explain")}</p>
       {s.data?.enabled ? (
         <Button variant="ghost" onClick={() => setOff(true)}>{t("faces.disable")}</Button>
@@ -575,6 +578,6 @@ export function FaceSettingsPage() {
           </Button>
         </div>
       )}
-    </section>
+    </PageShell>
   );
 }

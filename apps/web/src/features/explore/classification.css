@@ -1,4 +1,3 @@
-.classification { max-width:112rem; margin-inline:auto; }
 .classification .explore-row { padding-block:.3rem; }
 .classification .explore-grid { grid-template-columns:repeat(auto-fill,minmax(min(11.8rem,100%),1fr)); gap: .65rem; }
 .classification .explore-tile { width:100%; height:100%; }
@@ -28,7 +27,6 @@
 @keyframes classify-in { from { opacity:.35; } }
 @keyframes classify-open { from { opacity:.4; transform:translateY(-3px); } }
 
-.classification h1 { font-size:clamp(1.35rem,2.5vw,1.8rem); letter-spacing:-.025em; }
 .classification .explore-tile { background:transparent; }
 .classification .explore-tile img { border-radius:var(--radius-photo); }
 .classification .explore-caption { width:100%; padding:0 .18rem .3rem; min-height:0; color:var(--text-muted); -webkit-line-clamp:1; }

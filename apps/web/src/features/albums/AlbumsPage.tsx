@@ -10,6 +10,7 @@ import { api, mediaUrl } from "../../lib/api";
 import { turnStyle } from "../../lib/turn";
 import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 const UNDO_MS = 8000;
 const STAR = "★"; // a symbol, not words to translate
@@ -32,9 +33,9 @@ export function AlbumsPage() {
   });
   const albums = list.data?.albums ?? [];
   return (
-    <section className="space-y-4 p-4" aria-labelledby="albums-h">
+    <PageShell width="wide" className="space-y-4" aria-labelledby="albums-h">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 id="albums-h" className="text-xl font-semibold">{t("albums.title")}</h1>
+        <PageTitle id="albums-h">{t("albums.title")}</PageTitle>
         <form
           className="ml-auto flex gap-2"
           onSubmit={(e) => {
@@ -82,7 +83,7 @@ export function AlbumsPage() {
           </li>
         ))}
       </ul>
-    </section>
+    </PageShell>
   );
 }
 
@@ -151,7 +152,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
   );
   const fav = q.data?.kind === "favorites";
   return (
-    <section className="space-y-4 p-4" aria-labelledby="album-h">
+    <PageShell width="wide" className="space-y-4" aria-labelledby="album-h">
       <Link to="/albums" className="text-sm text-[var(--text-muted)] underline">{t("albums.back")}</Link>
       <div className="flex flex-wrap items-center gap-3">
         {renaming !== null ? (
@@ -187,7 +188,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
             {renameNeeded ? <span role="alert" className="self-center text-sm text-[var(--danger,#f87171)]">{t("albums.nameNeeded")}</span> : null}
           </form>
         ) : (
-          <h1 id="album-h" className="text-xl font-semibold">{fav ? `★ ${t("albums.favorites")}` : q.data?.name}</h1>
+          <PageTitle id="album-h">{fav ? `★ ${t("albums.favorites")}` : q.data?.name}</PageTitle>
         )}
         <span className="tnum text-[var(--text-muted)]">{t("albums.count", { n: photos.length.toLocaleString() })}</span>
         {/* the whole album at once, as the selection bars do (ADR-0054, COL-031) */}
@@ -238,6 +239,6 @@ export function AlbumPage({ albumId }: { albumId: string }) {
         ))}
       </ul>
       {viewing !== null ? <Lightbox start={viewing} grid={grid} onClose={() => (setViewing(null), refresh())} /> : null}
-    </section>
+    </PageShell>
   );
 }

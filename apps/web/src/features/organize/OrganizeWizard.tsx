@@ -20,6 +20,7 @@ import { Destination, SampleTree } from "./Destination";
 import { folderProblem, useDestination } from "./destinationRules";
 import { exampleDraftKey } from "./exampleDraft";
 import "./organize.css";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 type Method = "by-date" | "by-content-12" | "custom";
 
@@ -171,9 +172,9 @@ export function OrganizeWizard() {
     // 整理 starts from what is already in the library (IMP-033): photo sources as tiles; a folder outside the library
     // stays one click away, folded, so the page no longer looks like 匯入 (ADR-0044)
     return (
-      <div className="org-workspace org-start">
+      <PageShell width="narrow" as="div" className="org-workspace org-start">
         <header className="space-y-1">
-          <h1 className="text-xl font-semibold">{t("organize.title")}</h1>
+          <PageTitle>{t("organize.title")}</PageTitle>
           <p className="text-[var(--text-muted)]">{t("organize.intro")}</p>
         </header>
         {frame(1)}
@@ -210,7 +211,7 @@ export function OrganizeWizard() {
           </nav>
         </div>
         <p className="org-assurance"><StudioIcon name="review" />{t("organize.confirmFirst")}</p>
-      </div>
+      </PageShell>
     );
   }
 
@@ -219,7 +220,7 @@ export function OrganizeWizard() {
     return (
       <>
         {live}
-        <div className="org-workspace">{frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} /></div>
+        <PageShell width="narrow" as="div" className="org-workspace">{frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} /></PageShell>
       </>
     );
   }
@@ -279,9 +280,9 @@ export function OrganizeWizard() {
   }
 
   return (
-    <section className="org-workspace">
+    <PageShell width="narrow" className="org-workspace">
       <div className="org-toolbar">
-        <h1 ref={stepTitle} tabIndex={-1}>{t("organize.title")}</h1>
+        <PageTitle ref={stepTitle} tabIndex={-1}>{t("organize.title")}</PageTitle>
         {/* busy for the reason written under 「預覽」: it points there, and the title row keeps its height (ORG-UI-082) */}
         {busy && actionReason === busy
           ? <ActionButton primary={false} reason={busy} noteId="why-org-preview" onClick={changeSource}>{t("organize.changeSource")}</ActionButton>
@@ -400,7 +401,7 @@ export function OrganizeWizard() {
       </div>
 
 
-    </section>
+    </PageShell>
   );
 }
 

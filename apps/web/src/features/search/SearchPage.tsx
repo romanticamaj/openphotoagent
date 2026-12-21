@@ -24,6 +24,7 @@ import { readOnlyDemo } from "../../lib/demo";
 import { QuickSuggestions } from "../explore/QuickSuggestions";
 import { TrashButton } from "../../components/TrashButton";
 import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, relaxedText, softView, tileLabel, type Chip, weakNeedsMore, weakTail, withoutPerson, withoutWords } from "./searchPlan";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 const sameChips = (a: Chip[], b: Chip[]) => a.length === b.length && a.every((c, i) => JSON.stringify(c) === JSON.stringify(b[i]));
 
@@ -216,12 +217,12 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
     if (loadWeak) void res.fetchNextPage(); // all the folded ones, not one more page (SRCH-SEM-009)
   }, [loadWeak, res]);
   return (
-    <section className="studio-results space-y-4" aria-labelledby="search-h">
+    <PageShell width="wide" className="studio-results space-y-4" aria-labelledby="search-h">
       <div className="flex items-baseline gap-3">
-        <h1 id="search-h" className="text-lg font-semibold">
+        <PageTitle id="search-h">
           {/* a memory theme's photos are titled with the theme (audit round 83) */}
           {tag && year && !q && chips.some((c) => c.kind === "tag" && c.value === tag) && chips.some((c) => c.kind === "year" && c.value === year) ? themeTitle(t, Number(year), { ...tagNames, ...first?.tag_names }[tag] ?? name ?? tag, first?.today) : first?.no_words ? t("search.noWordsTitle") : q && title ? title : q ? t("search.resultsFor", { q }) : t("search.results")}
-        </h1>
+        </PageTitle>
         {/* nothing found with words set aside: 「找不到」 says it once below (SRCH-UI-052), the count reads 「0 張」 as on
             every page that finds nothing (SRCH-UI-053, audit round 124) */}
         {/* marks alone: no echo and no 「0 張」 over the ask for words (SRCH-UI-060) */}
@@ -536,7 +537,7 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
           {toast}
         </div>
       )}
-    </section>
+    </PageShell>
   );
 }
 

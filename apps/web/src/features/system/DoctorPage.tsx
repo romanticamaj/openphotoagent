@@ -5,6 +5,7 @@ import { Button } from "../../components/Button";
 import { ProblemCard } from "../../components/ProblemCard";
 import { api } from "../../lib/api";
 import { checkKey } from "../../lib/i18n";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 export function DoctorPage() {
   const { t } = useTranslation();
@@ -15,9 +16,9 @@ export function DoctorPage() {
   const by = (s: string) => rs.filter((r) => r.status === s);
   const title = (id: string) => t(`checks.${checkKey(id)}.title`, { defaultValue: id });
   return (
-    <section className="mx-auto max-w-3xl space-y-6 p-8" aria-labelledby="doctor-h">
+    <PageShell width="narrow" className="space-y-6" aria-labelledby="doctor-h">
       <div className="flex items-center gap-4">
-        <h1 id="doctor-h" className="text-xl font-semibold">{t("doctor.title")}</h1>
+        <PageTitle id="doctor-h">{t("doctor.title")}</PageTitle>
         <Button variant="ghost" onClick={() => void doc.refetch()}>
           {t("doctor.recheck")}
         </Button>
@@ -52,6 +53,6 @@ export function DoctorPage() {
           ))}
         </ul>
       </details>
-    </section>
+    </PageShell>
   );
 }

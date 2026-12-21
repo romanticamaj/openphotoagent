@@ -15,6 +15,7 @@ import { BasemapBanner, basemapOfferDismissed, basemapSource, basemapStyle, dism
 import { endpoint } from "../../lib/platform";
 import { clusterPoints, type Cluster, type GeoPoint } from "./cluster";
 import { boundsOf, unwrapRings, spanMeters } from "./geo";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 const DARK = { sea: "#0d0f12", land: "#2c3138", border: "#5c6570" };
 const LIGHT = { sea: "#dfe7ee", land: "#f7f5f0", border: "#9aa4ad" };
@@ -140,10 +141,10 @@ export function MapPage() {
   }, [clusters, t, streets]);
 
   return (
-    <section className="flex h-full flex-col gap-3 p-4" aria-labelledby="map-h">
-      <h1 id="map-h" className="text-xl font-semibold">
+    <PageShell width="wide" className="flex h-full flex-col gap-3" aria-labelledby="map-h">
+      <PageTitle id="map-h">
         {t("map.title")}
-      </h1>
+      </PageTitle>
       {bm.data ? (
         <BasemapBanner
           status={bm.data}
@@ -180,6 +181,6 @@ export function MapPage() {
           </ul>
         </div>
       ) : null}
-    </section>
+    </PageShell>
   );
 }

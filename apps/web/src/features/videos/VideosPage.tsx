@@ -21,6 +21,7 @@ type Filters = { q?: string; source?: string; from?: string; to?: string; visual
 const active = (op: Operation) => ["running", "queued", "waiting", "cancelling", "pausing"].includes(op.status);
 const stalled = (op: Operation) => ["paused", "interrupted"].includes(op.status);
 import { nextDay, validDay } from "./videoDates";
+import { PageShell, PageTitle } from "../../components/PageShell";
 const sourceName = (s: { root_alias: string; sub_path: string }) => [s.root_alias, s.sub_path].filter(Boolean).join("/");
 
 function Issue({ message, retry, label }: { message: string; retry?: () => void; label?: string }) {
@@ -73,7 +74,7 @@ export function VideosPage(filters: Filters = {}) {
   const { t } = useTranslation();
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: () => api.capabilities(), enabled: false });
   if (caps.data?.single_user === false) return (
-    <div className="films"><h1>{t("film.title")}</h1><p>{t("frameIssue.local")}</p><Link to="/">{t("nav.photos")}</Link></div>
+    <PageShell width="wide" as="div" className="films"><PageTitle>{t("film.title")}</PageTitle><p>{t("frameIssue.local")}</p><Link to="/">{t("nav.photos")}</Link></PageShell>
   );
   return <LocalVideos {...filters} />;
 }
@@ -161,11 +162,11 @@ function LocalVideos(filters: Filters) {
     <StudioIcon name="import" size={16} /> {t("film.add")}
   </Button> : null;
   return (
-    <div className="films">
+    <PageShell width="wide" as="div" className="films">
       {filters.prepare && !readOnlyDemo() && <VideoPreparation key={filters.prepare} id={filters.prepare} dismiss={() => change({ prepare: undefined })} />}
       <header className="film-head">
         <div>
-          <h1>{t("film.title")}</h1>
+          <PageTitle>{t("film.title")}</PageTitle>
           <p>{info?.indexed ? t("film.summary", { n: number(info.indexed), p: number(info.previewed), e: number(embedded) }) : t("film.intro")}</p>
         </div>
         {!readOnlyDemo() && all.length && !fresh ? <Button variant="ghost" aria-expanded={manage} onClick={() => setManage(!manage)}>
@@ -296,6 +297,6 @@ function LocalVideos(filters: Filters) {
           secondary={basis === "created" ? { label: t("film.reset"), onClick: clear } : undefined} /> : null}
       </> : null}
       {selected ? <VideoPreview {...selected} onDismiss={() => select(null)} /> : null}
-    </div>
+    </PageShell>
   );
 }

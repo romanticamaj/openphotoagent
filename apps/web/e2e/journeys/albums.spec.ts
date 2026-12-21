@@ -35,6 +35,8 @@ test("[E2E-COL-001] ★ 收藏、加入新相簿、在相簿裡看照片並移�
 
 test("[COL-010] 相簿裡的照片排成格子，不疊在一起", async ({ page }) => {
   await page.goto("/");
+  // months that share a row fill in as they load: pick tiles by position once the grid rests (ADR-0081)
+  await expect(page.getByTestId("photo-grid")).toHaveAttribute("data-settled", "true");
   for (const i of [0, 1, 2]) {
     await page.getByRole("gridcell").nth(i).click();
     const lb = page.getByTestId("lightbox");

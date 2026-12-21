@@ -1108,6 +1108,10 @@
 | EMPTY-005 | 還沒有影片索引時不顯示日期與畫面篩選，除非網址已帶篩選條件 | 影片頁，索引為空：只有一個資料夾；有兩個資料夾；網址帶 from=2025-01-01 | 空狀態「準備你的第一個影片索引」（48 px 圖示）；一個資料夾時沒有日期欄、「搜尋相似畫面」與下拉選單；兩個資料夾時只有選擇要建立索引的資料夾那一個下拉選單；網址帶篩選時日期欄與「搜尋相似畫面」都顯示 | C | #— |
 | EMPTY-006 | 沒有符合的影片時用共用的空狀態；有索引的影片保留全部篩選 | 影片頁，q=xyz 查無結果；之後為有結果的清單 | 空狀態標題「沒有符合的影片」，說明含「試試較短的關鍵字」，有「清除搜尋與篩選」按鈕；有影片時日期欄與 2 個下拉選單都在 | C | #— |
 | EMPTY-007 | 還沒有影片索引時沒有篩選列：有多個資料夾時，在建立索引的卡片裡選「要建立索引的資料夾」；已有索引時資料夾仍是篩選條件（UX 稽核 153） | 影片頁，2 個來源、沒有索引的影片；選第二個來源；之後為已有索引的清單 | 沒有 `.film-filters`；卡片 `.film-setup` 內有看得見標籤的下拉選單，沒有「所有資料夾」選項、預設未選，未選前不估算；選擇後導向 `/videos?source=s2`，卡片寫出「42 部影片」；已有索引時沒有這個選單，篩選列有下拉選單 | C | #— |
+| SHELL-001 | 每個路由的頁面都畫在共用的頁框裡，寬度只有兩種，標題用同一個元件（UX 稽核 153：14 個路由的 h1 有 12 種左緣、3 種字級） | 讀 `router.tsx` 的所有 path，對照測試內的路由表；讀各頁元件原始碼 | router 的 path 集合等於路由表加上 `/welcome`（首次使用流程，全螢幕）；每個頁面元件的每個 `<PageShell>` 都帶表上的 `width`（格狀頁 wide、表單與閱讀頁 narrow），且有 `<PageTitle>`；router 不再替頁面包 `max-w-`／`mx-auto` | C | #— |
+| SHELL-002 | 頁面不自訂標題字級，也不自訂頁寬 | 掃描 `src/features`、`src/components` 的 tsx 與所有 css | 除了 PageShell、開機失敗、找不到頁面、登入與首次使用，其他檔案沒有 `<h1>`；`<PageTitle>` 不帶 className，`<PageShell>` 不帶 `max-w-`、`mx-auto`、`p-*`；除共用規則外，沒有 CSS 規則對 h1 或 `.page-title` 設 font-size、font-weight、line-height、letter-spacing | C | #— |
+| SHELL-003 | 頁框只定義一次：同一個左右留白、同一個上緣、一個 narrow 寬度、一個標題字級 | 讀 `styles.css` 與各功能的 css | `:where(.page-shell)` 的 padding 為 `var(--page-top) var(--inset) var(--inset)`；narrow 的 max-width 為 `--page-narrow` 加兩側留白並置中；`.page-title` 為 clamp(22px, 2vw, 30px)／650／1.28、min-height 40px；`--page-narrow` 與 `--page-top` 各只定義一次；只有照片頁（內部自行捲動）把頁框 padding 設為 0，改由工具列用同一組變數 | C | #— |
+| SHELL-004 | PageShell 保留頁面自己的元素、地標與事件；PageTitle 是可接收焦點的 h1 | 以 `as="article"`、aria-labelledby、className 繪製 narrow 頁框與帶 ref、tabIndex 的標題；再繪製預設的 wide 頁框 | 元素是 ARTICLE，`data-page="narrow"`，class 為 `page-shell org-plan`；h1 class 為 `page-title`，ref 指向它且可 focus；預設元素是 SECTION，`data-page="wide"` | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

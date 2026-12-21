@@ -14,6 +14,7 @@ import { Events, type StoryAll } from "../memories/Events";
 import { Themes } from "../memories/Themes";
 import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 type Pick = { kind: "category" | "tag"; value: string; tag?: string } | null;
 const TOP_TAGS = 16;
@@ -117,19 +118,19 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
   };
   if (all.isSuccess && analysed === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-        <h1 className="text-base font-semibold">{t("explore.none")}</h1>
+      <PageShell width="wide" as="div" className="space-y-3">
+        <PageTitle>{t("explore.none")}</PageTitle>
         <p className="max-w-md text-[var(--text-muted)]">{t("explore.noneHint")}</p>
-        <Link to="/import" className="rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 font-semibold text-[var(--accent-fg)]">
+        <Link to="/import" className="inline-block rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 font-semibold text-[var(--accent-fg)]">
           {t("viewer.emptyAction")}
         </Link>
-      </div>
+      </PageShell>
     );
   }
   return (
-    <div className="classification space-y-4 p-4 md:p-6">
+    <PageShell width="wide" as="div" className="classification space-y-4">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold">{t("explore.title")}</h1>
+        <PageTitle>{t("explore.title")}</PageTitle>
         <p data-testid="explore-summary" className="text-[var(--text-muted)]">
           {t(readOnlyDemo() ? "studio.demoCategories" : "explore.analysed", { n: num(analysed) })}
           {left ? ` ${t("explore.left", { n: num(left) })}` : ""}
@@ -208,6 +209,6 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
               : undefined
           }
           onClose={() => setMemory(null)} /> : null}
-    </div>
+    </PageShell>
   );
 }

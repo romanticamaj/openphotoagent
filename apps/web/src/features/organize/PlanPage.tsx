@@ -15,6 +15,7 @@ import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } f
 import { UndoReport } from "./UndoReport";
 import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { StudioIcon } from "../../components/StudioIcon";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 const MOVE_TEXT_ABOVE = 10_000;
 const GROUP_ABOVE = 6;
@@ -105,8 +106,8 @@ function PlanContent({ planId }: { planId: string }) {
   const busy = approve.isPending || discard.isPending ? { code: "BUSY", message: t("common.working") } : null;
 
   return (
-    <section className="org-plan mx-auto max-w-4xl space-y-6 p-4 md:p-8" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
-      <h1 ref={pageTitle} tabIndex={-1} className="text-xl font-semibold">{t(video ? "videoDraft.plan" : isTrash ? "organize.planTitleTrash" : "organize.planTitle")}</h1>
+    <PageShell width="narrow" className="org-plan space-y-6" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+      <PageTitle ref={pageTitle} tabIndex={-1}>{t(video ? "videoDraft.plan" : isTrash ? "organize.planTitleTrash" : "organize.planTitle")}</PageTitle>
       {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
       {(interrupted || (status !== "applied" && status !== "undone")) && (
         <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
@@ -216,7 +217,7 @@ function PlanContent({ planId }: { planId: string }) {
       )}
       {undoBlocker ? video ? <VideoStale /> : <ProposalWarning reason={undoBlocker} assistant={assistant} /> : (undo.error || cancel.error) && <Blockers error={undo.error ?? cancel.error} />}
       {confirming && !blocked && status === "draft" && !p.discarded && <MoveDialog n={moves} readOnly={p.read_only_moves} pending={approve.isPending} onCancel={() => setConfirming(false)} onConfirm={(text) => approve.mutate({ move_confirmed: true, confirm_text: text })} />}
-    </section>
+    </PageShell>
   );
 }
 

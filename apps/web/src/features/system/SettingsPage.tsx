@@ -9,6 +9,7 @@ import { switchLanguage } from "../../lib/i18n";
 import { api } from "../../lib/api";
 
 import { applyTheme } from "../../lib/theme";
+import { PageShell, PageTitle } from "../../components/PageShell";
 
 function stored(): string {
   try {
@@ -31,9 +32,9 @@ export function SettingsPage() {
   const [theme, setTheme] = useState(stored);
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
   return (
-    <section className="studio-settings" aria-labelledby="settings-h">
+    <PageShell width="narrow" className="studio-settings" aria-labelledby="settings-h">
       <header>
-        <h1 id="settings-h">{t("settings.title")}</h1>
+        <PageTitle id="settings-h">{t("settings.title")}</PageTitle>
         <p>{t("studio.settingsIntro")}</p>
       </header>
       <section className="studio-pref" aria-label={t("studio.preferences")}>
@@ -94,6 +95,6 @@ export function SettingsPage() {
           ))}
         </ul>
       </section>
-    </section>
+    </PageShell>
   );
 }

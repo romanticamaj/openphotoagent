@@ -616,6 +616,14 @@ body {
 /* one size for a page's title (VIEW-101: 18, 20 or 29 px by route). Unlayered, so it is above the utility classes on
    the headings; at zero class specificity, so a page's own rule still decides */
 :where(.page h1:not(.sr-only)) { font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; }
+/* one frame for every page (SHELL-001..003): the title starts at the same left edge and top offset on every route.
+   "wide" is the full width (grids); "narrow" is one centred column (forms, reading). Zero specificity: a page's own
+   class may add to the frame (a taller foot); the utility layer cannot undo it */
+:root { --page-top: clamp(16px, 1.6vw, 24px); --page-narrow: 1000px; }
+:where(.page-shell) { box-sizing: border-box; width: 100%; min-width: 0; padding: var(--page-top) var(--inset) var(--inset); }
+:where(.page-shell[data-page="narrow"]) { max-width: calc(var(--page-narrow) + 2 * var(--inset)); margin-inline: auto; }
+/* as tall as a button, so a row of actions beside the title does not move it */
+.page-title { min-height: 40px; align-content: center; font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; letter-spacing: -.025em; text-wrap: balance; }
 
 /* an address that is no page (VIEW-100) */
 .not-found {

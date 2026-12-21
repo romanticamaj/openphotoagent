@@ -1,6 +1,4 @@
-.org-workspace { margin-inline: auto; width: min(100%, 86rem); display: grid; gap: 1.25rem; min-width: 0; container-type: inline-size; }
-.org-workspace h1, .org-plan h1 { font-size: clamp(1.35rem,2.5vw,1.8rem); font-weight: 600; letter-spacing:-.025em; }
-.org-start { max-width: 66rem; }
+.org-workspace { display: grid; gap: 1.25rem; min-width: 0; container-type: inline-size; }
 .org-start header { max-width: 45rem; }
 .org-head { display: grid; gap: .85rem; }
 .org-workspace .organize-steps { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; padding: 0; }
