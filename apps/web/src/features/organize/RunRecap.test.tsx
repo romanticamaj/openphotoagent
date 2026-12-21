@@ -115,12 +115,63 @@ describe("a run that finished before the board showed it", () => {
     expect(hold.textContent).toBe("");
     expect(screen.queryByTestId("plan-status")).toBeNull(); // the heading says it (audit 152)
     await waitFor(() => expect(screen.getByTestId("plan-actions")).toBeTruthy(), { timeout: 2000 });
-    expect(screen.queryByTestId("plan-status-hold")).toBeNull();
-    expect(screen.getByTestId("done-title").className).not.toContain("org-run-head");
+    // Changed in UX round 156-7 (the reviewer measured the heading jumping from y=217 to y=163 here): these two lines
+    // asserted that the kept row and the heading's box went away when the recap ended, which only moved the jump to
+    // that moment. They stay for as long as this page is open (ORG-UI-094).
+    expect(screen.getByTestId("plan-status-hold")).toBeTruthy();
+    expect(screen.getByTestId("done-title").className).toContain("org-run-head");
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(`${process.cwd()}/src/features/organize/organize.css`, "utf-8").replace(/\s+/g, " ");
     expect(css).toContain(".org-run-head { box-sizing:border-box; min-height:2.75rem; margin:0; }");
     expect(css).toContain(".org-status-hold { min-height:1.25rem; }");
+  });
+
+  it("[ORG-UI-094] 看板換成摘要時「整理完成」的標題不動：上方狀態列的位置與標題的高度在這一頁上一直保留；直接打開已完成的計畫時沒有那一列空白（UX 稽核 156-7：標題從 y=217 跳到 y=163）", async () => {
+    motion(false);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    const view = show();
+    await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已完成 0／5 個檔案"));
+    api.plan.mockResolvedValue(applied());
+    const title = await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    const before = [...title.closest(".org-plan")!.children].indexOf(title.parentElement!);
+    await waitFor(() => expect(screen.getByTestId("plan-actions")).toBeTruthy(), { timeout: 2000 });
+    // the same elements above the heading, the heading in the same box: nothing above it changed height
+    const hold = screen.getByTestId("plan-status-hold");
+    expect(hold.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect([...title.closest(".org-plan")!.children].indexOf(title.parentElement!)).toBe(before);
+    expect(title.className).toContain("org-run-head");
+    view.unmount();
+    // opened on a finished plan: there was no status line to keep the place of
+    show();
+    await screen.findByTestId("done-title");
+    expect(screen.queryByTestId("plan-status-hold")).toBeNull();
+    expect(screen.getByTestId("done-title").className).not.toContain("org-run-head");
+  });
+
+  it("[MOTION-061] 補播時資料夾卡片的張數從第一格起就是最後的數字（不在「整理完成 5／5」底下寫 0 張），只有縮圖還在飛；復原的補播也是（UX 稽核 156-7：690 ms 寫完成、卡片到 1.2 s 還是 0 張）", async () => {
+    motion(false);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    const view = show();
+    await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已完成 0／5 個檔案"));
+    expect(cardTexts()).toEqual(["sorted/藝術0 張", "sorted/風景0 張"]);
+    api.plan.mockResolvedValue(applied());
+    await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    // the very frame that says it is finished
+    expect(screen.getByTestId("run-board")).toBeTruthy();
+    expect(cardTexts()).toEqual(["sorted/藝術3 張", "sorted/風景2 張"]);
+    // …while the record of it is still playing: not every thumbnail has landed
+    expect(document.querySelectorAll(".org-run-thumbs img").length).toBeLessThan(5);
+    await waitFor(() => expect(document.querySelectorAll(".org-run-thumbs img").length).toBe(5), { timeout: 2000 });
+    view.unmount();
+
+    const undo = (restored: number, state: string) => ({ undo_progress: { state, restored, total: 5, conflicts: 0, can_retry: false, blocker: null } });
+    api.plan.mockResolvedValue(plan("undoing", "done", undo(0, "running")));
+    show();
+    await waitFor(() => expect(screen.getByTestId("undo-count").textContent).toBe("已復原 0／5 個檔案"));
+    api.plan.mockResolvedValue(plan("undone", "undone", undo(5, "done")));
+    await screen.findByTestId("undone-title", undefined, { timeout: 2000 });
+    expect(screen.getByTestId("run-board")).toBeTruthy();
+    expect(cardTexts()).toEqual(["sorted/藝術0 張", "sorted/風景0 張"]);
   });
 
   it("[MOTION-060] 補播結束後看板淡出、摘要淡入（200 ms 內交疊），不是硬切；淡出的看板只是影像（aria-hidden、不接操作），減少動態時沒有", async () => {

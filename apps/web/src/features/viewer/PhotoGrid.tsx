@@ -15,7 +15,8 @@ import type { Layout } from "./layout";
 import { DAY_H, fitRow, single, thumbVariant, visibleTiles } from "./layout";
 import { layoutAsync } from "./layoutClient";
 import { Scrubber } from "./Scrubber";
-import { HEADER_H, TimelineModel, estimateWidth, flowHeight, fluidMonths, monthLabel, reflowTop, timelineSize, type Bucket, type Density } from "./timeline";
+import { HEADER_H, TimelineModel, estimateWidth, flowHeight, fluidMonths, mergedMonths, monthLabel, reflowTop, timelineSize, type Bucket, type Density } from "./timeline";
+import { formatDate, formatMonthRange } from "../../lib/dates";
 
 
 /** The first grid photo has come: the memory card's thumbnails may load now (round 142, MEM-056). Once a page. */
@@ -37,7 +38,7 @@ function EmptyLibrary() {
       {working ? null : (
         <>
           <p className="max-w-md text-[var(--text-muted)]">{t("viewer.emptyHint")}</p>
-          <Link to="/import" className="rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 font-semibold text-[var(--accent-fg)]">
+          <Link to="/import" className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-4 font-semibold text-[var(--accent-fg)]">
             {t("viewer.emptyAction")}
           </Link>
         </>
@@ -198,6 +199,7 @@ export function PhotoGrid({
     if (estimateWidth(b.count, target * 0.25) >= innerWidth) return Infinity;
     return flowLayout(i)?.width ?? estimateWidth(b.count, target);
   }), innerWidth, target);
+  const merges = mergedMonths(places, list, innerWidth);
   const placed = useRef(new Map<string, Layout>());
   /** a month's photos in its place in a shared row: stretched to it, at the row's height */
   const placedLayout = (i: number): Layout | undefined => {
@@ -463,6 +465,9 @@ export function PhotoGrid({
             const top = flow ? model.anchor(v.index) : v.start;
             const rowH = flow ? flowHeight(place.h ?? target) : v.size;
             const label = monthLabel(b.month, i18n.language) ?? t("viewer.unknownDate");
+            // a narrow screen, a row of months with a photo or two each: one range over the row (VIEW-125)
+            const merged = merges[v.index];
+            const range = merged && merged !== "in" ? formatMonthRange(list[merged.to].month, list[merged.from].month, i18n.language) : null;
             const local = scrollTop - top - HEADER_H;
             const tiles = l && assets ? visibleTiles(l, local, viewport, fast ? FAST_OVERSCAN_ROWS : 2) : [];
             const rowOf = new Map<number, number>();
@@ -486,7 +491,11 @@ export function PhotoGrid({
               >
                 <div className="bucket-header" role="row" aria-rowindex={rowBase[v.index] + 1}>
                   {/* a heading inside the column header (VIEW-096): screen readers step month by month */}
-                  <span role="columnheader" title={flow ? label : undefined}><h2>{label}</h2></span>
+                  <span role="columnheader" title={flow && !merged ? label : undefined} data-merged={merged ? "" : undefined}>
+                    {/* still this month's own heading, read but not drawn; the range is drawn and not read twice */}
+                    <h2 className={merged ? "sr-only" : undefined}>{label}</h2>
+                    {range ? <span data-month-range="" aria-hidden="true">{range}</span> : null}
+                  </span>
                   {/* beside other months there is room for the name only; the count is the photos themselves */}
                   {flow ? null : <span className="tnum text-[var(--text-muted)]">{t("viewer.count", { count: b.count })}</span>}
                 </div>
@@ -600,5 +609,5 @@ function localDay(iso: string): string {
 
 export function dayLabel(iso: string | null, lang: string): string | null {
   if (!iso) return null;
-  return new Intl.DateTimeFormat(lang, { month: "long", day: "numeric", weekday: "short" }).format(new Date(iso));
+  return formatDate(iso, "weekday", lang) || null;
 }

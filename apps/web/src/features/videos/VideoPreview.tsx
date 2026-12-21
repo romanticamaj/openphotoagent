@@ -6,6 +6,7 @@ import { videoFrame, type VideoClip } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { platform } from "../../lib/platform";
 import { DecoderHelp } from "./DecoderHelp";
+import { formatDate, isoDay } from "../../lib/dates";
 
 function clock(ms: number, exact = false) {
   const secs = Math.floor(ms / 1000);
@@ -15,9 +16,7 @@ function clock(ms: number, exact = false) {
   return h + digits(Math.floor(secs / 60) % 60) + ":" + digits(secs % 60) + fraction;
 }
 // These are dates in the source calendar. A different browser timezone must not move a hit across midnight.
-const when = (s: string, locale: string) => new Date(s.slice(0, 10)).toLocaleDateString(locale, {
-  year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
-});
+const when = (s: string, locale: string) => formatDate(isoDay(s), "day", locale, "UTC");
 const location = (v: VideoClip) => v.root_alias + "/" + v.rel_path;
 
 /** Only fetch Worker-generated previews close to the viewport. Drop URLs, including when a request completes late. */

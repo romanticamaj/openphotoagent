@@ -4,7 +4,6 @@
 .connections > h2 { margin-bottom: -10px; }
 .connections:where(*) fieldset { min-width: 0; }
 .connections fieldset > label, .connect-wizard label { cursor: pointer; }
-.connections input[type="radio"] { flex: none; width: 16px; height: 16px; }
 .connections :is([role="alert"], .connect-warning) { color: var(--text); border-left: 3px solid var(--warning); padding: 8px 14px; }
 .connections > fieldset, .connections [data-testid="mcp-app"], .connect-empty, .mcp-inbox li {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px;

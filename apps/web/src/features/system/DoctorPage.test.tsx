@@ -28,7 +28,9 @@ it("[EMPTY-010] 每一項檢查都通過：一張「一切正常」的摘要卡�
   expect(box.textContent).toContain("18 項檢查都通過");
   expect(screen.getByTestId("doctor-summary").textContent).toBe("18 正常 · 0 注意 · 0 需處理");
   const list = within(card).getByText(/正常 \(18\)/).closest("details")!;
-  expect(list.open).toBe(false);
+  // Changed in UX round 156-7 (the reviewer rejected the closed list): with nothing to fix, what passed is the
+  // page's content, so it is open under the card. It was `false`.
+  expect(list.open).toBe(true);
   expect(list.querySelectorAll("li")).toHaveLength(18);
 });
 
@@ -63,10 +65,24 @@ it("[DOC-025] 一切正常時摘要卡是主角：用白話寫出檢查了哪些
   expect(again).toHaveLength(1);
   expect(card.contains(again[0])).toBe(true);
   const details = card.querySelector("details")!;
-  expect(details.open).toBe(false);
+  // Changed in UX round 156-7, as in EMPTY-010 above: open by default when every check passed. It was `false`.
+  expect(details.open).toBe(true);
   expect(again[0].compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   again[0].click();
   await vi.waitFor(() => expect(s.doctor).toHaveBeenCalledTimes(2));
+});
+
+it("[DOC-027] 通過的檢查清單：一切正常時預設展開並可以收起；有問題時預設收合，問題才是主角（UX 稽核 156-7）", async () => {
+  s.doctor.mockResolvedValue({ results: ok(4) });
+  const good = show();
+  const open = (await screen.findByTestId("doctor-all-good")).querySelector("details")!;
+  expect(open.open).toBe(true);
+  expect(open.querySelectorAll("li")).toHaveLength(4);
+  good.unmount();
+  s.doctor.mockResolvedValue({ results: [...ok(2), { check_id: "disk", status: "warn", code: "DISK_LOW", params: {}, fixes: [] }] });
+  const view = show();
+  await screen.findByTestId("problem");
+  expect(view.container.querySelector("details")!.open).toBe(false);
 });
 
 it("[DOC-025] 有問題時「重新檢查」仍在標題旁，沒有摘要卡", async () => {

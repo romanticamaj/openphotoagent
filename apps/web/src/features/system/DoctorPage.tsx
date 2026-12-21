@@ -8,6 +8,7 @@ import { checkKey } from "../../lib/i18n";
 import { PageShell, PageTitle } from "../../components/PageShell";
 import { EmptyState } from "../../components/EmptyState";
 import "./doctor.css";
+import { formatDate } from "../../lib/dates";
 
 export function DoctorPage() {
   const { t, i18n } = useTranslation();
@@ -19,7 +20,8 @@ export function DoctorPage() {
   const title = (id: string) => t(`checks.${checkKey(id)}.title`, { defaultValue: id });
   const allGood = doc.isSuccess && rs.length > 0 && by("ok").length === rs.length;
   const passed = (
-    <details>
+    // nothing to fix: what passed is the page's content, open under the card (DOC-027); with a problem it folds away
+    <details open={allGood || undefined}>
       <summary className="cursor-pointer font-semibold">
         ✓ {t("doctor.ok")} ({by("ok").length})
       </summary>
@@ -78,7 +80,7 @@ export function DoctorPage() {
             <div className="doctor-facts">
               {areas.length > 0 && <p data-testid="doctor-checked">{t("doctor.checked", { areas: areas.map((a) => t(`doctor.area.${a}`)).join(t("doctor.areaJoin")) })}</p>}
               {summary}
-              <p data-testid="doctor-checked-at" className="tnum whitespace-nowrap">{t("doctor.checkedAt", { time: new Date(doc.dataUpdatedAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" }) })}</p>
+              <p data-testid="doctor-checked-at" className="tnum whitespace-nowrap">{t("doctor.checkedAt", { time: formatDate(doc.dataUpdatedAt, "time", i18n.language) })}</p>
             </div>
             {passed}
           </EmptyState>

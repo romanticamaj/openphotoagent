@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
+import { EmptyState } from "../../components/EmptyState";
 import { api, type SearchBody } from "../../lib/api";
 import { Classification } from "../explore/Classification";
 import { HiddenMemories } from "../memories/HiddenMemories";
@@ -118,14 +119,17 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
   };
   if (all.isSuccess && analysed === 0) {
     return (
+      // the shared empty state under the page's own title (EXPLORE-013): it was a second h1, left-aligned
       <PageShell width="wide" as="div" className="space-y-3">
         <PageHeader>
-          <PageTitle>{t("explore.none")}</PageTitle>
-          <PageLede>{t("explore.noneHint")}</PageLede>
+          <PageTitle>{t("explore.title")}</PageTitle>
         </PageHeader>
-        <Link to="/import" className="inline-block rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 font-semibold text-[var(--accent-fg)]">
-          {t("viewer.emptyAction")}
-        </Link>
+        <EmptyState icon="grid" title={t("explore.none")} body={t("explore.noneHint")}>
+          {/* a link, as IMP-020 reads it, drawn as the shared button */}
+          <Link to="/import" className="btn btn-md mt-2 rounded-[var(--radius-md)] bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-fg)] hover:brightness-110">
+            {t("viewer.emptyAction")}
+          </Link>
+        </EmptyState>
       </PageShell>
     );
   }

@@ -146,10 +146,10 @@ export function OrganizeWizard() {
   });
 
   // what 整理 is, on every screen (ADR-0044): three steps, and where the copies go with the originals untouched
-  // …the steps this way of organizing really takes (ORG-UI-090): 依日期 has no 「輸出與預覽」, its 預覽 builds the plan
-  const stepKeys = method === "by-date" ? (["organize.step1", "organize.step2"] as const) : (["organize.step1", "organize.step2", "organize.step3"] as const);
-  const frame = (at: 1 | 2 | 3) => {
-    const step = Math.min(at, stepKeys.length);
+  // …the same three on every screen and for every way of organizing (ORG-UI-095): 依日期 lost its third step the
+  // moment it was chosen, a step the first screen had just shown. Its 預覽 builds the plan, and that is its third step
+  const stepKeys = ["organize.step1", "organize.step2", "organize.step3"] as const;
+  const frame = (step: 1 | 2 | 3) => {
     return (
     <div className="org-head">
       <ol aria-label={t("organize.steps")} className="organize-steps">
@@ -748,7 +748,7 @@ function CategoryEditor({
       ))}
       <button
         type="button"
-        className="rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-1.5"
+        className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-3"
         onClick={() => {
           while (cats.some((c) => c.key === "c" + nextKey.current)) nextKey.current++;
           setCats([...cats, { key: "c" + nextKey.current++, name: "", description: "", examples: [] }]);
@@ -791,11 +791,11 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
       {(job.reviews_pending ?? 0) > 0 && (
         <div data-testid="review-banner" className="org-banner">
           <span>{t("organize.reviewBanner", { n: job.reviews_pending })}</span>
-          <Link to="/review" search={{ job: job.id }} className="rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[var(--accent-fg)]">
+          <Link to="/review" search={{ job: job.id }} className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-3 text-[var(--accent-fg)]">
             {t("organize.startReview")}
           </Link>
           {job.status === "awaiting_approval" && (
-            <button type="button" onClick={() => skip.mutate()} className="rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-1.5">
+            <button type="button" onClick={() => skip.mutate()} className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-3">
               {t("organize.skipAllToOther")}
             </button>
           )}

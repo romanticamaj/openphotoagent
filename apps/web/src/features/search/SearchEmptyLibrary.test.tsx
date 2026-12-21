@@ -46,6 +46,19 @@ describe("nothing found says what is true", () => {
     expect(screen.queryByTestId("empty-next")).toBeNull(); // no other words to try in a library with nothing in it
   });
 
+  it("[EMPTY-014] 圖庫是空的時候不說「以文搜圖暫時無法使用」：那裡沒有東西可搜，只指向匯入；圖庫有照片時照舊說（UX 稽核 156-7）", async () => {
+    s.index.mockResolvedValue({ total: 0, searchable: 0 });
+    s.search.mockResolvedValue({ ...none, degraded: ["semantic"] });
+    const empty = show({ q: "海邊" });
+    const box = await screen.findByTestId("empty-state");
+    await waitFor(() => expect(box.querySelector("h2")?.textContent).toBe("圖庫裡還沒有照片"));
+    expect(screen.queryByText(/以文搜圖暫時無法使用/)).toBeNull();
+    empty.unmount();
+    s.index.mockResolvedValue({ total: 20, searchable: 20 });
+    show({ q: "海邊" });
+    expect(await screen.findByText(/以文搜圖暫時無法使用/)).toBeTruthy();
+  });
+
   it("[EMPTY-012] 回歸：沒有套用篩選條件時，建議裡不提「拿掉篩選條件」；有套用時才提（UX 稽核 156）", async () => {
     const plain = show({ q: "海邊" });
     const box = await screen.findByTestId("empty-state");

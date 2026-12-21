@@ -19,12 +19,15 @@ function Count({ n }: { n: number }) {
   return <span className="org-run-count tnum">{t("organize.doneFolderCount", { n: useCountUp(n) })}</span>;
 }
 
-export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLIGHTS, ghost }: { board: Board; at: number; held: boolean; reason?: string | null; after?: After; /** thumbnails per step */ cap?: number; /** a picture of the board while it fades out under the summary (MOTION-060): not the board itself */ ghost?: boolean }) {
+export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLIGHTS, ghost, truth }: { board: Board; at: number; held: boolean; reason?: string | null; after?: After; /** where the run really stands when the board is replaying it: the cards' numbers say this, at once (MOTION-061) */ truth?: number; /** thumbnails per step */ cap?: number; /** a picture of the board while it fades out under the summary (MOTION-060): not the board itself */ ghost?: boolean }) {
   const { t, i18n } = useTranslation();
   const box = useRef<HTMLDivElement>(null);
   const seen = useRef(at);
   const [flights, setFlights] = useState<Flight[]>([]);
   const frame = useMemo(() => frameOf(board, at, at, true), [board, at]);
+  // a replay moves thumbnails; the numbers are the finished run's from its first frame, never a count-up under
+  // 「整理完成」 as if work were still going on
+  const real = useMemo(() => (truth === undefined ? null : frameOf(board, truth, truth, true).landed), [board, truth]);
   useEffect(() => {
     const from = seen.current;
     seen.current = at;
@@ -62,7 +65,7 @@ export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLI
           const landed = frame.landed[i] ?? 0;
           return (
             <li key={card.dir} data-done={(card.total > 0 && landed >= card.total) || undefined} style={{ "--fill": card.total ? landed / card.total : 0 } as CSSProperties}>
-              <FolderIcon /><bdi>{card.dir || t("organize.moreFolders", { n: board.more })}</bdi><Count n={landed} />
+              <FolderIcon /><bdi>{card.dir || t("organize.moreFolders", { n: board.more })}</bdi>{real ? <span className="org-run-count tnum">{t("organize.doneFolderCount", { n: real[i] ?? 0 })}</span> : <Count n={landed} />}
               {card.ids.length > 0 && (
                 <span className="org-run-thumbs" aria-hidden="true">
                   {card.ids.slice(0, landed).map((id) => <img key={id} src={mediaUrl(id, "t256")} alt="" width={36} height={36} decoding="async" onError={hide} />)}
@@ -151,5 +154,5 @@ export function RunRecap({ plan, kind, from, onOver, after = later }: { plan: Pl
     if (frame.over) over.current();
   }, [frame.over]);
   if (frame.over) return null;
-  return <RunBoard board={board} at={frame.at} held={false} cap={RECAP_FLIGHTS} after={after} />;
+  return <RunBoard board={board} at={frame.at} truth={to} held={false} cap={RECAP_FLIGHTS} after={after} />;
 }

@@ -37,6 +37,9 @@ function PlanContent({ planId }: { planId: string }) {
   const undoButton = useRef<HTMLButtonElement>(null);
   // the completion reveal plays for a run this page watched finish, not for a plan opened later
   const watched = useRef(false);
+  // this page showed the status line above a run: its row, and the box the run's heading stood in, stay for as long
+  // as the page is open, so 「整理完成」 stands where 「套用中…」 stood, through the board and into the summary (ORG-UI-094)
+  const hadStatusLine = useRef(false);
   // the button pressed goes away with the status it belonged to: the keyboard goes to the page title, then to the
   // result's title, never to <body> (ORG-UI-077). A plan opened as it stands leaves the focus alone.
   const pageTitle = useRef<HTMLHeadingElement>(null);
@@ -139,17 +142,22 @@ function PlanContent({ planId }: { planId: string }) {
   const undoBlocker = proposalError(undo.error);
   const busy = approve.isPending || discard.isPending ? { code: "BUSY", message: t("common.working") } : null;
 
+  const statusLine = interrupted || (status !== "applied" && status !== "undone");
+  if (statusLine) hadStatusLine.current = true;
+  const held = !statusLine && hadStatusLine.current;
+
   return (
     <PageShell width="narrow" className="org-plan space-y-6" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
       <PageTitle ref={pageTitle} tabIndex={-1}>{t(video ? "videoDraft.plan" : isTrash ? "organize.planTitleTrash" : "organize.planTitle")}</PageTitle>
       {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
-      {(interrupted || (status !== "applied" && status !== "undone")) && (
+      {statusLine && (
         <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
           {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${status}`, { defaultValue: status })}
         </p>
       )}
-      {/* the row the status had, kept while the recap plays so the heading does not jump up (ORG-UI-093) */}
-      {recap && !interrupted && <p data-testid="plan-status-hold" aria-hidden="true" className="text-sm org-status-hold" />}
+      {/* the row the status had, kept so the heading does not jump up: while the recap plays (ORG-UI-093) and after it
+          (ORG-UI-094: the jump had only moved to the recap's end) */}
+      {held && <p data-testid="plan-status-hold" aria-hidden="true" className="text-sm org-status-hold" />}
       {status === "superseded" && (
         <div className="space-y-2" role="status">
           <p>{t("organize.proposal.replaced")}</p>
@@ -207,7 +215,7 @@ function PlanContent({ planId }: { planId: string }) {
       {(status === "applied" || status === "partially_applied" || status === "cancelled") && (
         <div className={recap?.kind === "apply" ? "space-y-3" : "space-y-4"}>
           {status === "applied" && (
-            <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className={`section-heading org-done-title${recap?.kind === "apply" ? " org-run-head" : ""}`}>
+            <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className={`section-heading org-done-title${held ? " org-run-head" : ""}`}>
               <span aria-hidden="true"><StudioIcon name="check" size={16} /></span>{t(video ? "videoDraft.completed" : "organize.doneTitle")}
             </h2>
           )}
@@ -259,7 +267,7 @@ function PlanContent({ planId }: { planId: string }) {
       )}
       {status === "undone" && !interrupted && (
         <div className={recap?.kind === "undo" ? "space-y-3" : "space-y-4"}>
-          <h2 ref={resultTitle} tabIndex={-1} data-testid="undone-title" className={`section-heading${recap?.kind === "undo" ? " org-run-head" : ""}`}>
+          <h2 ref={resultTitle} tabIndex={-1} data-testid="undone-title" className={`section-heading${held ? " org-run-head" : ""}`}>
             {t("organize.undoneTitle")}
           </h2>
           {recap?.kind === "undo" ? (

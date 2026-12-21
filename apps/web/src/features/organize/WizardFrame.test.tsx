@@ -137,10 +137,35 @@ it("[ORG-UI-090] 步驟列是所選方式真正會走的步驟：依日期沒有
   fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
   expect(stepTexts()).toEqual(["1選照片", "2整理方式*", "3輸出與預覽"]);
   fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
-  expect(stepTexts()).toEqual(["1選照片", "2整理方式*"]);
+  // Changed in UX round 156-7 (the reviewer rejected it): these two lines asserted that 依日期 drops to two steps,
+  // so a step shown on the first screen vanished on the second. The list is the same three on every path
+  // (ORG-UI-095); for 依日期 the third is the plan its 預覽 builds, and is current while it is built.
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式*", "3輸出與預覽"]);
   fireEvent.click(screen.getByRole("button", { name: "預覽" }));
   await screen.findByTestId("source-status");
-  expect(stepTexts()).toEqual(["1選照片", "2整理方式*"]); // building the plan is still this step, not one that does not exist
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式", "3輸出與預覽*"]);
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+it("[ORG-UI-095] 步驟列從第一個畫面到建立計畫都是同樣三步、同樣的編號，不因選了哪種方式而少一步（UX 稽核 156-7：依日期在第 2 步時第 3 步消失）", async () => {
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-date" } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><OrganizeWizard /></QueryClientProvider>);
+  const names = () => stepTexts().map((x) => x.replace("*", ""));
+  const all = ["1選照片", "2整理方式", "3輸出與預覽"];
+  expect(stepTexts()).toEqual(["1選照片*", "2整理方式", "3輸出與預覽"]);
+  await waitFor(() => expect(client.getQueryData(["roots"])).toBeTruthy());
+  fireEvent.click(screen.getByText("trip"));
+  expect(names()).toEqual(all);
+  for (const method of [/依日期/, /依內容/, /依日期/]) {
+    fireEvent.click(screen.getByRole("radio", { name: method }));
+    expect(names()).toEqual(all);
+    expect(stepTexts()[1]).toBe("2整理方式*");
+  }
+  fireEvent.click(screen.getByRole("button", { name: "預覽" }));
+  await screen.findByTestId("source-status");
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式", "3輸出與預覽*"]);
   s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
   await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
 });

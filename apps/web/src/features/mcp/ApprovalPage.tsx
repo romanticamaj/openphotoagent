@@ -10,6 +10,7 @@ import { useServerEvent } from "../../lib/events";
 import { useOutputSpace } from "../organize/OutputSpace";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "./ProposalWarning";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
+import { formatDate } from "../../lib/dates";
 
 export function ApprovalPage() {
   const { approvalId } = useParams({ strict: false }) as { approvalId: string };
@@ -55,7 +56,7 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
     : moves && !moveOk ? { code: "MOVE_NOT_CONFIRMED", message: t("approval.needMoveConfirm") }
     : expected && text !== expected ? { code: "CONFIRM_TEXT_REQUIRED", message: t("organize.proposal.typed") }
     : null);
-  const when = new Date(ap.requested_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" });
+  const when = formatDate(ap.requested_at, "time", i18n.language);
   return (
     <PageShell width="narrow" className="space-y-4" aria-labelledby="ap-title" data-testid="approval"
       onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>

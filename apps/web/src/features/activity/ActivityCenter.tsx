@@ -4,6 +4,7 @@ import { groupOps, needsYou, type Op, opStatusKey, opTypeKey, planStateKey } fro
 import { OperationProgress } from "./OperationProgress";
 import { MOTION, usePresence } from "../../lib/motion";
 import { PanelClose } from "../../components/PanelClose";
+import { formatDate } from "../../lib/dates";
 
 /** 06 §6.1 Activity Center drawer: operations grouped by worker × lane; failed rows show the problem's fixes. */
 export function ActivityCenter({
@@ -69,9 +70,9 @@ export function ActivityCenter({
       // which plan, how many and where to, and a way back to it (ACT-022)
       const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}`;
       const when = (
-        <span className="tnum text-xs text-[var(--text-muted)]">
+        <span className="tnum whitespace-nowrap text-xs text-[var(--text-muted)]">
           {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
-          {op.finished_at ? <>{" · "}<span className="whitespace-nowrap">{new Date(op.finished_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}</span></> : ""}
+          {op.finished_at ? <>{" · "}<span className="whitespace-nowrap">{formatDate(op.finished_at, "time", i18n.language)}</span></> : ""}
         </span>
       );
       return (

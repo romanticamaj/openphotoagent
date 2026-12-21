@@ -150,8 +150,8 @@ function JumpDialog({ onClose, onGo }: { onClose: () => void; onGo: (month: stri
         </label>
         {err && <p id="jump-err" role="alert" className="text-sm text-[var(--danger)]">{t("viewer.jumpInvalid")}</p>}
         <div className="flex gap-2">
-          <button type="submit" className="rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-1.5 text-[var(--accent-fg)]">{t("viewer.jumpGo")}</button>
-          <button type="button" onClick={onClose} className="rounded-[var(--radius-md)] border border-[var(--border)] px-4 py-1.5">{t("lightbox.close")}</button>
+          <button type="submit" className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-4 text-[var(--accent-fg)]">{t("viewer.jumpGo")}</button>
+          <button type="button" onClick={onClose} className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-4">{t("lightbox.close")}</button>
         </div>
       </form>
     </div>

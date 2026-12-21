@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { StudioIcon } from "../../components/StudioIcon";
 import { api } from "../../lib/api";
+import { formatDate } from "../../lib/dates";
 
 export function ProposalInbox() {
   const { t, i18n } = useTranslation();
@@ -25,7 +26,7 @@ export function ProposalInbox() {
               {plan.target && (plan.action !== "trash" || plan.target.endsWith("/.opagent-trash")) ?
                 <> <StudioIcon name="arrow" size={15} /> <bdi>{plan.target}</bdi></> : null}
             </p>
-            {plan.created_at ? <time dateTime={plan.created_at}>{new Date(plan.created_at).toLocaleString(i18n.language)}</time> : null}
+            {plan.created_at ? <time dateTime={plan.created_at}>{formatDate(plan.created_at, "dateTime", i18n.language)}</time> : null}
           </div>
           {plan.state === "pending" && plan.approval_id ?
             <Link to="/approvals/$approvalId" params={{ approvalId: plan.approval_id }}>{t("connect.decide")}</Link> :

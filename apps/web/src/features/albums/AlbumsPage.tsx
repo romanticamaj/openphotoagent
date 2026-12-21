@@ -59,7 +59,7 @@ export function AlbumsPage() {
             }}
             className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1 text-sm"
           />
-          <button type="submit" className="rounded-full bg-[var(--accent)] px-3 py-1 text-sm text-[var(--accent-fg)]">{t("albums.create")}</button>
+          <button type="submit" className="btn btn-sm rounded-full bg-[var(--accent)] px-3 text-sm text-[var(--accent-fg)]">{t("albums.create")}</button>
           {nameNeeded ? <span role="alert" className="self-center text-sm text-[var(--danger,#f87171)]">{t("albums.nameNeeded")}</span> : null}
         </form>
       </div>
@@ -184,7 +184,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
               }}
               className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1"
             />
-            <button type="submit" className="rounded-full bg-[var(--accent)] px-3 py-1 text-sm text-[var(--accent-fg)]">{t("albums.save")}</button>
+            <button type="submit" className="btn btn-sm rounded-full bg-[var(--accent)] px-3 text-sm text-[var(--accent-fg)]">{t("albums.save")}</button>
             {renameNeeded ? <span role="alert" className="self-center text-sm text-[var(--danger,#f87171)]">{t("albums.nameNeeded")}</span> : null}
           </form>
         ) : (
@@ -214,7 +214,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
           }}
         >
           <span>{t("albums.confirmDelete", { name: q.data?.name ?? "" })}</span>
-          <button type="button" className="rounded-full bg-[var(--danger)] px-3 py-1 text-white" onClick={() => drop.mutate()}>{t("albums.confirm")}</button>
+          <button type="button" className="btn btn-sm rounded-full bg-[var(--danger)] px-3 text-white" onClick={() => drop.mutate()}>{t("albums.confirm")}</button>
           {/* the safe choice has the focus as the question opens (COL-026) */}
           <button ref={cancelRef} type="button" className="underline" onClick={() => (setConfirming(false), back(deleteBtn))}>{t("albums.cancel")}</button>
         </div>

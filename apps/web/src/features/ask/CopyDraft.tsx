@@ -40,7 +40,7 @@ export function CopyDraft({ ids, busy, cancel, submit }: {
       <div className="flex flex-wrap items-start gap-3">
         {!demo && <Button type="submit" disabledReason={reason}>{t("askCopy.submit")}</Button>}
         {demo && name && !valid && <p role="status" className="text-sm">{t("askCopy.valid")}</p>}
-        <button type="button" className="min-h-10 text-sm underline" onClick={cancel}>{t("askCopy.cancel")}</button>
+        <button type="button" className="btn btn-md text-sm underline" onClick={cancel}>{t("askCopy.cancel")}</button>
       </div>
     </form>
   );

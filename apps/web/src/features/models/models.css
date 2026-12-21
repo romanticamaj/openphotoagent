@@ -53,13 +53,12 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
-  height: 40px;
+  min-height: var(--control-md);
   padding: 0 10px;
   font-size: 14px;
 }
 .model-studio select:hover, .model-fields input:hover { border-color: var(--text-muted); }
 .model-bar { justify-content: space-between; flex-wrap: wrap; }
-.model-bar select { height: 40px; }
 .model-notes { flex-wrap: wrap; gap: 3px 14px; }
 .model-table { width: 100%; text-align: left; margin-top: 8px; }
 .model-table th { font-size: 12px; color: var(--text-muted); font-weight: 520; padding: 8px 10px; }
@@ -88,12 +87,12 @@
 .model-select-fields { display: flex; align-items: flex-start; gap: 10px 16px; flex-wrap: wrap; }
 .model-select-fields label { display: grid; gap: 4px; color: var(--text-muted); font-size: 13px; }
 .model-select-fields select { min-width: min(155px, 100%); }
-.model-select-fields > span { margin-top: 25px; }
-.model-select-fields button { min-height: 40px; }
+.model-select-fields > span { margin-top: 23px; }
+.model-select-fields button { min-height: var(--control-md); }
 .model-fields { display: grid; grid-template-columns: minmax(12rem, 1fr) auto auto auto; gap: 12px; align-items: start; }
 .model-fields label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; font-weight: 500; }
 .model-fields > span { margin-top: 27px; max-width: 11rem; }
-.model-fields button { min-height: 40px; }
+.model-fields button { min-height: var(--control-md); }
 .model-fields [aria-invalid="true"] { border-color: var(--danger); }
 .model-hub form > p { margin-top: 12px; align-items: baseline; }
 .model-hub form > p + p { margin-top: 3px; margin-inline-start: 23px; }

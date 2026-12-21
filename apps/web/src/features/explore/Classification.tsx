@@ -10,6 +10,7 @@ import { QuickSuggestions } from "./QuickSuggestions";
 import { CopyToFolderButton } from "../../components/CopyToFolder";
 import { api, mediaUrl, type SearchHit } from "../../lib/api";
 import "./classification.css";
+import { formatDate } from "../../lib/dates";
 
 // The parent keys this component by the exact active filters. There is never a hidden selection
 // from a previous category, and selecting loaded photos never silently includes a subsequent page.
@@ -60,7 +61,6 @@ export function Classification({
     else setMarked(next);
   }
   const count = hits.length.toLocaleString(i18n.language);
-  const date = new Intl.DateTimeFormat(i18n.language, { year: "numeric", month: "short", day: "numeric" });
 
   return (
     <>
@@ -121,7 +121,7 @@ export function Classification({
                 <img src={mediaUrl(h.asset_id, "t256", h.ch)} alt="" loading="lazy" />
                 <span className="classify-meta">
                   <strong>{categoryName ?? t("explore.photo")}</strong>
-                  {h.taken_at && Number.isFinite(taken) && <time className="tnum" dateTime={h.taken_at}>{date.format(taken)}</time>}
+                  {h.taken_at && Number.isFinite(taken) && <time className="tnum" dateTime={h.taken_at}>{formatDate(taken, "day", i18n.language)}</time>}
                 </span>
                 {h.caption && <span className="explore-caption" title={h.caption}>{h.caption}</span>}
               </button>

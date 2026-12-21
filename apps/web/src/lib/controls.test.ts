@@ -65,8 +65,8 @@ describe("three button sizes", () => {
     'styles.css: .toolbar :is(button, input, select):not(:is(.trash-popover, [role="menu"], [role="dialog"], [role="listbox"], .toast) *)': "2rem is --control-sm; the literal is pinned by SRCH-UI-057",
     "styles.css: .labels-popover button": "2rem is --control-sm; the literal is pinned by SRCH-UI-057",
     "studio.css: .sidenav a": "a row of the navigation, sized with the rail",
-    "features/models/models.css: .model-select-fields button": "stands in a row of 40 px fields and lines up with them",
-    "features/models/models.css: .model-fields button": "stands in a row of 40 px fields and lines up with them",
+    // Changed in UX round 156-7: two entries for the 模型 page's 40 px rows stood here. 40 is not a size of the scale
+    // (the reviewer still counted eight heights); those rows are --control-md now, fields and buttons alike (SHELL-016)
     "features/models/models.css: .model-rating .model-action": "a link inside a line of text",
     "features/onboarding/first-look.css: .first-steps .first-start": "the one call to action of the first run",
   };
@@ -87,6 +87,72 @@ describe("three button sizes", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("fields stand on the same scale as buttons", () => {
+  const rulesOf = (file: string) => [...read(file).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim().replace(/\s+/g, " "), body: m[2] }));
+  /** A selector that ends at a field: a select, or an input that takes text (not a checkbox, radio or slider). */
+  const field = (selector: string) =>
+    selector.split(",").some((part) => /(^|[\s>+~(,])(select|input)(?![\w-])[^\s>+~]*$/.test(part.trim()) && !/checkbox|radio|range/.test(part));
+  /** Fields that keep a size of their own, each with its reason. */
+  const OWN_FIELD: Record<string, string> = {
+    "studio.css: .search-field input": "30 px inside the 13 px search box, pinned by SRCH-UI-083",
+    'styles.css: .toolbar :is(button, input, select):not(:is(.trash-popover, [role="menu"], [role="dialog"], [role="listbox"], .toast) *)': "2rem is --control-sm; the literal is pinned by SRCH-UI-057",
+    "features/ask/assistant.css: .ask-panel form:not(.ask-draft) input, .ask-panel .ask-draft input": "44 px is --control-lg: the question field is the panel's one large control",
+  };
+
+  it("[SHELL-016] 共用的 Button 不論有沒有邊框都是同一個高度（稽核 156-7：「核准並開始」36 px 旁的「捨棄計畫」38 px）；畫成按鈕的連結也是；功能頁不再用 py-*／min-h-* 自己湊按鈕高度", () => {
+    // the height is the scale's min-height; the block padding is small enough that a 1 px border does not add to it
+    expect(studio).toContain(".btn { box-sizing: border-box; padding-block: 4px; }");
+    expect(studio).toContain("a.btn { display: inline-flex; align-items: center; justify-content: center; }");
+    const files = [...walk("features", ".tsx"), ...walk("components", ".tsx"), "router.tsx"].filter((f) => !/\.(test|stories)\./.test(f) && f !== "components/Button.tsx");
+    const adHoc: string[] = [];
+    for (const f of files) {
+      for (const m of read(f).matchAll(/<(button|select|Link|a)\b[^>]*?className="([^"]*)"/g)) {
+        const cls = m[2].split(/\s+/);
+        if (cls.includes("btn")) continue;
+        // drawn as a button (a fill or a border) and given a height by padding, or any control with a literal height
+        const drawn = cls.some((c) => /^bg-\[var\(--(accent|danger)\)\]$/.test(c) || c === "border");
+        if ((drawn && cls.some((c) => /^py-/.test(c))) || cls.some((c) => /^(min-)?h-(\d|\[)/.test(c))) adHoc.push(`${f}: <${m[1]} className="${m[2]}">`);
+      }
+    }
+    expect(adHoc).toEqual([]);
+  });
+
+  it("[SHELL-017] 下拉選單與文字欄位和旁邊的按鈕同一個高度（--control-md，工具列裡 --control-sm），樣子只畫一次；功能頁的樣式表不再給它們自己的高度或上下留白（稽核 156-7：29／39／41 px）；radio 與核取方塊同一個大小、強調色與焦點外框", () => {
+    const FIELD = ':where(select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"])):not(:where(.search-field *, .ask-photo-field *))';
+    expect(studio).toContain(`${FIELD} { box-sizing: border-box; min-height: var(--control-md); }`);
+    expect(studio).toContain(":where(select) { padding-block: 0; padding-inline: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background-color: var(--surface); color: var(--text); }");
+    expect(studio).toContain(":where(select):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }");
+    expect(studio).toContain(".toolbar :where(select, input), :where(select, input).control-sm { min-height: var(--control-sm); }");
+    expect(studio).toContain(':where(input[type="radio"]) { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }');
+    expect(studio).toContain(':where(input[type="radio"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }');
+    const offenders: string[] = [];
+    for (const file of sheets) {
+      for (const { selector, body } of rulesOf(file)) {
+        if (!field(selector) || `${file}: ${selector}` in OWN_FIELD) continue;
+        for (const d of body.matchAll(/(?<![-\w])(min-height|height)\s*:\s*([^;]+)/g)) {
+          const v = d[2].trim();
+          const px = /^[\d.]+px$/.test(v) ? parseFloat(v) : /^[\d.]+rem$/.test(v) ? parseFloat(v) * 16 : null;
+          if (px !== null && px >= 26 && px <= 48) offenders.push(`${file}: ${selector} { ${d[1]}: ${v} }`);
+        }
+        // a select's height is the scale's: block padding would add to it (39 and 41 px came from here)
+        if (/select/.test(selector)) {
+          for (const d of body.matchAll(/(?<![-\w])padding(-block)?\s*:\s*([^;]+)/g)) {
+            const block = d[2].trim().split(/\s+/)[0];
+            if (!/^0(px|rem)?$/.test(block)) offenders.push(`${file}: ${selector} { ${d[0].trim()} }`);
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    // no page sizes a radio of its own
+    for (const file of sheets.filter((f) => f !== "studio.css")) {
+      for (const { selector, body } of rulesOf(file)) {
+        if (/radio/.test(selector)) expect(body, `${file}: ${selector}`).not.toMatch(/(^|[;\s])(width|height):\s*1[0-7]px/);
+      }
+    }
   });
 });
 
@@ -138,8 +204,37 @@ describe("a phone, or any touch screen", () => {
     const models = read("features/models/ModelsPage.tsx");
     expect(models).toMatch(/<span className="whitespace-nowrap">\{t\("models\.vram", \{ gb: memory\(hw\.vram_gb\) \}\)\}<\/span>/);
     expect(models).toMatch(/<span className="whitespace-nowrap">\{t\("models\.ram", \{ gb: memory\(hw\.ram_gb\) \}\)\}<\/span>/);
-    expect(read("features/activity/ActivityCenter.tsx")).toMatch(/<span className="whitespace-nowrap">\{new Date\(op\.finished_at\)\.toLocaleTimeString\(/);
+    // Changed in UX round 156-7: this read `new Date(op.finished_at).toLocaleTimeString(` in the span. The time is
+    // written by the shared date module now (I18N-013); the span that keeps it on one line is what this test is about.
+    expect(read("features/activity/ActivityCenter.tsx")).toMatch(/<span className="whitespace-nowrap">\{formatDate\(op\.finished_at, "time", /);
     expect(read("features/system/DoctorPage.tsx")).toMatch(/data-testid="doctor-checked-at" className="tnum whitespace-nowrap"/);
+  });
+});
+
+describe("every control on a touch screen", () => {
+  const every = studio.slice(studio.indexOf("@media (max-width: 720px), (pointer: coarse) { /* every control */"));
+  // the selection bar is excluded and its buttons are 44 px themselves: an overlay there inflated scrollHeight, which
+  // ASK-COPY-005 measures for wrapped text
+  const CONTROL = '.shell :where(button, summary, a, label:has(> input:is([type="checkbox"], [type="radio"]))):not(:where(.tile, .share-hold, #search-why, .lightbox *, .timeline-batch *, :is(p, dd, figcaption, .page-lede) > a, a.text-link))';
+
+  it("[SHELL-015] 觸控或窄螢幕時，頁框裡每個按鈕、連結、可展開的列與核取方塊的標籤都有 ≥ 44 px 高的可按範圍（同一組規則、畫出來的大小不變），只有圖示的按鈕寬也 ≥ 44 px；文字裡的連結除外；資料夾列與下拉選單本身 44 px 高（UX 稽核 156-7：34×34、30×32、24×19、65×18、18×18、30 px 高）", () => {
+    expect(every.startsWith("@media (max-width: 720px), (pointer: coarse) { /* every control */ @layer base {")).toBe(true);
+    // in the base layer: a control that says where it stands (absolute, sticky) or draws its own ::after keeps it
+    expect(every).toContain(`${CONTROL} { position: relative; }`);
+    expect(every).toContain(`${CONTROL}::after { content: ""; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }`);
+    // side by side they stay as wide as drawn; an icon alone gets the width too
+    expect(every).toContain('.shell :where(.icon-button, .panel-close, .chip-remove):not(:where(.lightbox *))::after { left: 50%; width: max(100%, 44px); translate: -50% -50%; }');
+    // a control inside another's target (a link in a checkbox's label) is still the one pressed
+    expect(every).toContain(".shell :where(summary, label) :where(a, button, select, input, textarea) { position: relative; z-index: 1; }");
+    // rows of a list would overlap each other's targets: they are 44 px themselves, as is a select
+    expect(every).toContain(".shell :where(.folder-row, select) { min-height: var(--control-lg); }");
+    expect(every).toContain(".shell .timeline-batch :where(button, a) { min-height: var(--control-lg); }");
+    // the one rule set: no second generic block
+    expect(studio.match(/\/\* every control \*\//g)).toHaveLength(1);
+  });
+
+  it("[ACT-UI-033] 活動列右側的「狀態 · 時間」不在中間斷行（UX 稽核 156-7：「等你核准 · 上午05:02」斷成兩行）", () => {
+    expect(read("features/activity/ActivityCenter.tsx")).toMatch(/const when = \(\s*<span className="tnum whitespace-nowrap text-xs text-\[var\(--text-muted\)\]">/);
   });
 });
 

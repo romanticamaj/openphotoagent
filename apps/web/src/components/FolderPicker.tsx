@@ -6,6 +6,7 @@ import { formatBytes } from "../lib/format";
 import { platform } from "../lib/platform";
 import { Button } from "./Button";
 import "./FolderPicker.css";
+import { formatDate } from "../lib/dates";
 
 type Picked = { root: string; path: string };
 const previewKey = (p: Picked) => ["folder-preview", p.root, p.path];
@@ -133,7 +134,7 @@ const RANGE_DASH = " – ";
 
 function Summary({ p, locale }: { p: Preview; locale: string }) {
   const { t } = useTranslation();
-  const day = (s: string) => new Date(s).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+  const day = (s: string) => formatDate(s, "day", locale);
   const stats: Array<[string, string]> = [
     [p.photos.toLocaleString(locale), t("library.photos")],
     ...(p.videos ? ([[p.videos.toLocaleString(locale), t("library.videos")]] as Array<[string, string]>) : []),

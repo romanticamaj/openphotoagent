@@ -89,6 +89,9 @@
 .desk-scroll section[data-flow] .bucket-header [role="columnheader"] {
   font-size: 14px; font-weight: 600; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* …on a phone, one range over a row of months with a photo or two each (VIEW-125): it is the row's, so it runs past
+   its own month's photo, over the months beside it (their names are not drawn) */
+.desk-scroll section[data-flow] .bucket-header [role="columnheader"][data-merged] { overflow: visible; text-overflow: clip; }
 
 /* the banners are one line each (audit round 152: they took 220 px before the first photo; VIEW-084/085) */
 .photo-desk [data-testid="faces-optin-card"][data-compact] {

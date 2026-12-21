@@ -227,7 +227,7 @@ test("[E2E-B-008] 套用中取消：計畫 partially_applied；「復原」可�
   await page.getByRole("radio", { name: /依日期/ }).check();
   await page.getByRole("button", { name: "預覽" }).click();
   await page.getByRole("button", { name: "核准並開始" }).click();
-  const progress = page.getByRole("progressbar");
+  const progress = page.getByRole("progressbar", { name: "整理" }); // the finished scan may still show its own bar
   await expect(progress).toBeVisible();
   await expect.poll(() => Object.values(snapshot(t.sorted)).filter((v) => v !== "dir").length, { timeout: 10_000 }).toBeGreaterThan(0);
   await page.getByRole("button", { name: "取消" }).click();

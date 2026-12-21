@@ -44,7 +44,7 @@ function PreviewButton({ ids }: { ids: string[] }) {
         onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => e.stopPropagation()}>
         <header>
           <h2 id="quick-title" className="section-heading">{t("explore.quick.title")}</h2>
-          <button type="button" className="min-h-10 underline" onClick={close}>{t("explore.quick.close")}</button>
+          <button type="button" className="btn btn-md underline" onClick={close}>{t("explore.quick.close")}</button>
         </header>
         <p className="text-sm text-[var(--text-muted)]">{t("explore.quick.intro")}</p>
         {preview.isPending && <p className="search-progress my-4" role="status">{t("explore.quick.waiting", { n: ids.length })}</p>}

@@ -53,6 +53,19 @@ it("[EMPTY-009] 沒有任何照片帶位置時，地圖頁顯示共用的空狀�
   expect(mapBox().hidden).toBe(true); // the blank world is not shown
   expect(screen.getByTestId("map-no-location").textContent).toBe("沒有位置：20 張"); // the count is still stated
   expect(screen.queryByRole("button", { name: "下載台灣街道圖" })).toBeNull(); // no street map offered for nothing
+  // Changed in UX round 156-7 (the reviewer rejected it): this asserted one 匯入照片 button here. The library has
+  // 20 photos; importing more is not what is missing, and the app has no way to add a place to a photo, so the
+  // state is one sentence and no button. The empty library keeps the button (EMPTY-015).
+  expect(box.querySelectorAll("button, a")).toHaveLength(0);
+  expect(box.querySelector("p")?.textContent).toBe("這 20 張照片的檔案裡都沒有 GPS 位置，所以地圖上沒有東西可以顯示。位置多半來自手機拍的照片。");
+  expect(s.nav).not.toHaveBeenCalled();
+});
+
+it("[EMPTY-015] 圖庫裡一張照片都沒有時，地圖的空狀態才帶到匯入（UX 稽核 156-7）", async () => {
+  points({ points: [], without_location: 0 });
+  show();
+  const box = await screen.findByTestId("empty-state");
+  expect(box.textContent).toContain("匯入後會自動出現在地圖上");
   expect(box.querySelectorAll("button")).toHaveLength(1);
   fireEvent.click(within(box).getByRole("button", { name: "匯入照片" }));
   expect(s.nav).toHaveBeenCalledWith({ to: "/import" });

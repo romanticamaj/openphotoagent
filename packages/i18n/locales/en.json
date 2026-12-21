@@ -1810,6 +1810,7 @@
     "emptyTitle": "No photo has a location yet",
     "emptyBody": "Photos that carry a GPS position (most phone photos do) appear on the map once they are imported.",
     "emptyAction": "Import photos",
+    "noneLocatedBody": "None of these {n} photos has a GPS position in its file, so there is nothing to show on the map. Positions mostly come from photos taken with a phone.",
     "inArea": "{n} photos in this area",
     "photo": "Photo",
     "oneSpot": "All {n} were taken within about {m} m: one place.",

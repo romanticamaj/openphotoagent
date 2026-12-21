@@ -42,7 +42,7 @@ export function VideoResultsGrid({ clips, total, open }: {
         <span className="tnum">{formatBytes(chosen.reduce((sum, c) => sum + c.size_bytes, 0), i18n.language)}</span>
         {chosen.length === MAX && <span role="status">{t("videoDraft.limit")}</span>}
       </> : <span>{t("videoDraft.pick")}</span>}
-      {!!chosen.length && <button type="button" className="min-h-10 underline" onClick={clear}>{t("videoDraft.clear")}</button>}
+      {!!chosen.length && <button type="button" className="btn btn-md underline" onClick={clear}>{t("videoDraft.clear")}</button>}
     </div>}
     <div className="film-grid" data-count={total}>
       {clips.map((clip) => {

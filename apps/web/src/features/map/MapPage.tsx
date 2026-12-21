@@ -166,8 +166,14 @@ export function MapPage() {
         {t("map.noLocation", { n: (q.data?.without_location ?? 0).toLocaleString() })}
       </p>
       {nowhere ? (
-        <EmptyState icon="map" title={t("map.emptyTitle")} body={t("map.emptyBody")}
-          action={{ label: t("map.emptyAction"), onClick: () => void nav({ to: "/import" }) }} />
+        // photos, but none with a place: importing more is not what is missing, and there is no way to add a place
+        // here, so one sentence and no button (EMPTY-009). An empty library is pointed at 匯入 (EMPTY-015)
+        q.data?.without_location ? (
+          <EmptyState icon="map" title={t("map.emptyTitle")} body={t("map.noneLocatedBody", { n: q.data.without_location.toLocaleString() })} />
+        ) : (
+          <EmptyState icon="map" title={t("map.emptyTitle")} body={t("map.emptyBody")}
+            action={{ label: t("map.emptyAction"), onClick: () => void nav({ to: "/import" }) }} />
+        )
       ) : null}
       <div role="region" aria-label={t("map.label")} hidden={nowhere} className="relative min-h-[420px] flex-1 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)]">
         {/* inline: maplibre-gl.css gives .maplibregl-map position: relative, which beat the utility class and left the

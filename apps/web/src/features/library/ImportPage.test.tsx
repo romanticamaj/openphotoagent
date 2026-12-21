@@ -32,7 +32,7 @@ vi.mock("../../lib/api", async (orig) => {
   };
 });
 
-import { ApiError } from "../../lib/api";
+import { ApiError, api } from "../../lib/api";
 import { ImportPage } from "./ImportPage";
 
 const ui = () =>
@@ -102,6 +102,25 @@ describe("匯入 (ADR-0029)", () => {
     const h2 = view.container.querySelector("h2")!;
     expect(h2.className).toBe("text-lg font-semibold"); // the size the picker's own h2 has
     expect(view.container.querySelector("h2 + h2")).toBeNull();
+  });
+
+  it("[IMP-043] 圖庫還沒有任何資料夾時，不顯示底下空無一物的「已在圖庫的資料夾」；有資料夾時照舊（UX 稽核 156-7）", async () => {
+    const sources = vi.fn(async (): Promise<unknown[]> => []);
+    (api as unknown as { sources: unknown }).sources = sources;
+    try {
+      const empty = ui();
+      await waitFor(() => expect(sources).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "已在圖庫的資料夾" })).toBeNull());
+      expect([...empty.container.querySelectorAll("h1, h2")].map((h) => h.textContent)).toEqual(["匯入照片"]);
+      expect(s.title).toBe("或加入新的資料夾"); // the picker is still there
+      empty.unmount();
+      sources.mockResolvedValue([{ id: "s9", root_alias: "t", sub_path: "第19周", photos: 73, analysed: 73 }]);
+      ui();
+      await waitFor(() => expect(sources).toHaveBeenCalledTimes(2));
+      expect(await screen.findByRole("heading", { name: "已在圖庫的資料夾" })).toBeTruthy();
+    } finally {
+      delete (api as unknown as { sources?: unknown }).sources;
+    }
   });
 });
 

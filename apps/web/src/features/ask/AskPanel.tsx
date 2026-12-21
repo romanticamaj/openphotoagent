@@ -365,7 +365,7 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
         <div id="ask-cpu-advice" data-testid="ask-cpu-advice" className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] p-3 text-sm">
           <p>{t("ask.cpuAdvice")}</p>
           <div className="flex flex-wrap gap-2">
-            <Link to="/settings/assistant" className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-2 py-1 text-[var(--accent-fg)]">
+            <Link to="/settings/assistant" className="btn btn-sm rounded-[var(--radius-sm)] bg-[var(--accent)] px-2 text-[var(--accent-fg)]">
               {t("ask.cpuSettings")}
             </Link>
             <button
@@ -450,7 +450,7 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
               {t("ask.stop")}
             </button>
           ) : (
-            <button type="submit" className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-3 py-1 text-[var(--accent-fg)]">
+            <button type="submit" className="btn btn-sm rounded-[var(--radius-sm)] bg-[var(--accent)] px-3 text-[var(--accent-fg)]">
               {t("ask.send")}
             </button>
           )}

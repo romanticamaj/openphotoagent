@@ -1,3 +1,4 @@
+import { applyTileSize, storedTileSize } from "../../lib/tiles";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -15,25 +16,17 @@ import { PageShell, PageTitle } from "../../components/PageShell";
 const FaceOptInCard = lazy(() => import("../people/FaceOptInCard").then((m) => ({ default: m.FaceOptInCard })));
 const TimelineBatch = lazy(() => withLanguage(import("./TimelineBatch")));
 const Lightbox = lazy(() => withLanguage(import("./Lightbox")).then((m) => ({ default: m.Lightbox })));
-const STORAGE = "opa.photoDensity";
 const sizes = ["compact", "standard", "comfortable"] as const;
-function storedDensity(): Density {
-  try {
-    const value = localStorage.getItem(STORAGE);
-    if (value === "compact" || value === "comfortable") return value;
-  } catch { /* use the default when storage is unavailable */ }
-  return "standard";
-}
 
 export function PhotosPage() {
   const { t, i18n } = useTranslation();
-  const [density, setDensity] = useState<Density>(storedDensity);
+  const [density, setDensity] = useState<Density>(storedTileSize);
   const [picking, setPicking] = useState(false);
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
   const total = buckets.data?.buckets.reduce((n, b) => n + b.count, 0);
   const resize = (size: Density) => {
     setDensity(size);
-    try { localStorage.setItem(STORAGE, size); } catch { /* keep it for this session */ }
+    applyTileSize(size); // kept on this device, and the same size in search and 分類 (VIEW-124)
   };
   const [open, setOpen] = useState<{ ord: number; grid: GridApi } | null>(null);
   const [back, setBack] = useState<string | null>(null);

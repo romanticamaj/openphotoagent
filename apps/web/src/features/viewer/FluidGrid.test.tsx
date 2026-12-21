@@ -73,11 +73,13 @@ describe("shared rows fill the container", () => {
   });
 
   it("[VIEW-094] a month's photos are fitted into its place; each shared row has its own height", () => {
-    const row = fitRow([1.5, 1], 502, 200);
+    // Changed in UX round 156-7: the place was 502 wide and the second tile at 302, for the library's own 2 px gap.
+    // With the shared 4 px gap (TILE_GAP, VIEW-123) the same two photos at 200 px fill 504.
+    const row = fitRow([1.5, 1], 504, 200);
     expect(row.rows).toHaveLength(1);
     expect(row.rows[0].height).toBe(200);
-    expect(row.rows[0].tiles.map((t) => [t.x, t.w])).toEqual([[0, 300], [302, 200]]);
-    expect(row.width).toBe(502);
+    expect(row.rows[0].tiles.map((t) => [t.x, t.w])).toEqual([[0, 300], [304, 200]]);
+    expect(row.width).toBe(504);
     expect(fitRow([], 100, 200).rows).toHaveLength(0);
 
     const B = Array.from({ length: 5 }, (_, i) => ({ month: `2024-${String(12 - i).padStart(2, "0")}`, count: 1 }));
@@ -89,6 +91,34 @@ describe("shared rows fill the container", () => {
     expect([m.height(0), m.height(1), m.height(2), m.height(3)]).toEqual([h, 0, h, 0]);
     expect(m.anchor(3)).toBe(h);
     expect(m.setFlow(places, timeline.flowHeight(112))).toBe(false);
+  });
+});
+
+describe("sparse months on a narrow screen", () => {
+  const P = (lead: number, w = 160): timeline.Place => ({ flow: true, x: 0, w, lead, h: 112, fit: true });
+  it("[VIEW-126] 哪些列合併月份標題：寬度小於 540 px、同一列至少兩個月、每個月不超過 2 張；較寬的畫面、有一個月超過 2 張、獨佔一列的月份、沒有日期的照片都照舊", () => {
+    const B = (counts: number[], first = 12) => counts.map((count, i) => ({ month: `2024-${String(first - i).padStart(2, "0")}`, count }));
+    const two = [P(0), P(0), P(2), P(2)];
+    expect(timeline.mergedMonths(two, B([1, 2, 1, 1]), 342)).toEqual([{ from: 0, to: 1 }, "in", { from: 2, to: 3 }, "in"]);
+    // wide: every month under its own name, as VIEW-082
+    expect(timeline.mergedMonths(two, B([1, 2, 1, 1]), 936)).toEqual([null, null, null, null]);
+    // a month of three in the row: that row keeps its names; the other row still merges
+    expect(timeline.mergedMonths(two, B([1, 3, 1, 1]), 342)).toEqual([null, null, { from: 2, to: 3 }, "in"]);
+    // a row of one, and a month with a block of its own
+    expect(timeline.mergedMonths([P(0), { flow: false, x: 0, w: 342, lead: 1 }, P(2), P(2)], B([1, 40, 2, 2]), 342)).toEqual([null, null, { from: 2, to: 3 }, "in"]);
+    // photos with no date have no month to put in a range
+    expect(timeline.mergedMonths([P(0), P(0)], [{ month: "2024-12", count: 1 }, { month: "unknown", count: 1 }], 342)).toEqual([null, null]);
+  });
+
+  it("[VIEW-127] 月份範圍的寫法：同一年寫「2024 年 10–12 月」，跨年寫出兩端；英文同理", async () => {
+    const { formatMonthRange } = await import("../../lib/dates");
+    expect(formatMonthRange("2024-10", "2024-12", "zh-TW")).toBe("2024 年 10–12 月");
+    expect(formatMonthRange("2024-12", "2024-10", "zh-TW")).toBe("2024 年 10–12 月"); // either order
+    expect(formatMonthRange("2023-12", "2024-02", "zh-TW")).toBe("2023 年 12 月 – 2024 年 2 月");
+    expect(formatMonthRange("2024-10", "2024-12", "en")).toBe("October – December 2024");
+    expect(formatMonthRange("2023-12", "2024-02", "en")).toBe("December 2023 – February 2024");
+    expect(formatMonthRange("2024-10", "2024-10", "zh-TW")).toBe("2024 年 10 月");
+    expect(formatMonthRange("nope", "2024-10", "zh-TW")).toBeNull();
   });
 });
 
@@ -132,6 +162,31 @@ describe("the grid fills its width", () => {
     expect(px(sections[4].style.top)).toBeCloseTo(rowH, 3);
     expect(px(sections[4].style.left)).toBe(0);
     expect(px(sections[5].querySelector<HTMLElement>("[data-asset]")!.style.height)).toBeCloseTo(px(tile.style.height), 3);
+  });
+
+  it("[VIEW-125] 窄螢幕上，同一列裡每個月都只有 1～2 張時，整列只寫一個月份範圍（「2024 年 11–12 月」），不在每張照片上各寫一個月份；各月份仍各有一個標題供螢幕閱讀器逐月移動（UX 稽核 156-7：手機上幾乎每張照片上方都有月份標題）", async () => {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 390 });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+        <PhotoGrid onOpen={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(document.querySelectorAll("[data-asset]")).toHaveLength(6));
+    const sections = [...document.querySelectorAll<HTMLElement>("section[data-month]")];
+    // two months to a row at this width
+    expect(sections.map((x) => x.style.top === sections[0].style.top)).toEqual([true, true, false, false, false, false]);
+    const shown = (x: HTMLElement) => x.querySelector<HTMLElement>("[data-month-range]")?.textContent ?? null;
+    expect(sections.map(shown)).toEqual(["2024 年 11–12 月", null, "2024 年 9–10 月", null, "2024 年 7–8 月", null]);
+    // the range is what is drawn; it is not read out a second time
+    for (const x of sections) expect(x.querySelector("[data-month-range]")?.getAttribute("aria-hidden") ?? "true").toBe("true");
+    // every month is still a heading with its own name, in the column header (VIEW-096), read but not drawn
+    const heads = sections.map((x) => x.querySelector("h2")!);
+    expect(heads.map((h) => h.textContent)).toEqual(["2024 年 12 月", "2024 年 11 月", "2024 年 10 月", "2024 年 9 月", "2024 年 8 月", "2024 年 7 月"]);
+    for (const h of heads) {
+      expect(h.className).toContain("sr-only");
+      expect(h.parentElement?.getAttribute("role")).toBe("columnheader");
+    }
+    expect(sections.map((x) => x.getAttribute("aria-label"))).toEqual(heads.map((h) => h.textContent));
   });
 
   it("[VIEW-096] 回歸：every month name is a heading again, inside the grid's column header, so headings step through the months", async () => {

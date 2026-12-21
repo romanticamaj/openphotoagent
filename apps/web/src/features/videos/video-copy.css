@@ -51,7 +51,7 @@
 .video-copy-dialog p, .video-copy-dialog small, .video-copy-dialog li { color: var(--text-muted); }
 .video-copy-target { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 .video-copy-target label { display: grid; gap: 4px; }
-.video-copy-target select, .video-copy-target input { min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+.video-copy-target select, .video-copy-target input { min-width: 0; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
 .video-copy-dialog fieldset label { display: flex; min-height: 38px; align-items: center; gap: 6px; }
 .video-copy-dialog input { accent-color: var(--accent); }
 .video-copy-dialog ul { max-height: 28dvh; overflow-y: auto; overflow-wrap: anywhere; background: var(--surface-2); padding: 12px; border-radius: var(--radius-sm); }

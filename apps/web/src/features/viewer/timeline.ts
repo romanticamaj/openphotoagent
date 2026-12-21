@@ -1,10 +1,12 @@
 // Timeline geometry (10 §2.2–2.3): month buckets stacked newest first; heights are estimated from the photo count
 // until the bucket is laid out, so the scrubber can map any month to a y offset without loading thumbnails.
+import { formatMonth } from "../../lib/dates";
+import { TILE_GAP, TILE_TARGETS } from "../../lib/tiles";
 
 export type Bucket = { month: string; count: number };
 export const HEADER_H = 44;
 const AVG_ASPECT = 1.4;
-const TARGETS = { comfortable: 240, standard: 180, compact: 120 } as const;
+const TARGETS = TILE_TARGETS;
 export type Density = keyof typeof TARGETS;
 
 export function timelineSize(width: number, density: Density) {
@@ -44,7 +46,7 @@ export function flowHeight(target: number): number {
 }
 
 /** A month's photos side by side at the row height, guessed from its count until they are loaded. */
-export function estimateWidth(count: number, target: number, gap = 2): number {
+export function estimateWidth(count: number, target: number, gap = TILE_GAP): number {
   return count * target * AVG_ASPECT + Math.max(0, count - 1) * gap;
 }
 
@@ -278,7 +280,35 @@ function upper(a: number[], x: number): number {
 export function monthLabel(month: string, lang: string): string | null {
   const m = /^(\d{4})-(\d{2})$/.exec(month);
   if (!m) return null;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
-  if (lang.startsWith("zh")) return `${Number(m[1])} 年 ${Number(m[2])} 月`;
-  return new Intl.DateTimeFormat(lang, { month: "long", year: "numeric", timeZone: "UTC" }).format(d);
+  return formatMonth(Number(m[1]), Number(m[2]), lang);
+}
+
+/** below this width a shared row of sparse months is named once, as a range */
+export const MERGE_BELOW = 540;
+const SPARSE = 2;
+
+/**
+ * Which month names a narrow screen draws (VIEW-125): on a phone two months share a row, and with one or two photos
+ * each nearly every photo stood under a month name of its own. A shared row whose months all have at most two photos
+ * is named once, over the row: its first month carries the range `{ from, to }` (indices, newest first), the others
+ * are "in" it. `null` is a month under its own name: wider screens, rows of one, fuller months, photos with no date.
+ */
+export function mergedMonths(places: ArrayLike<Place | undefined>, buckets: ArrayLike<Bucket>, inner: number): Array<null | "in" | { from: number; to: number }> {
+  const n = Math.min(places.length, buckets.length);
+  const out: Array<null | "in" | { from: number; to: number }> = Array.from({ length: places.length }, () => null);
+  if (!(inner > 0) || inner >= MERGE_BELOW) return out;
+  let i = 0;
+  while (i < n) {
+    const lead = places[i]?.flow ? places[i]!.lead : -1;
+    let end = i + 1;
+    while (lead === i && end < n && places[end]?.flow && places[end]!.lead === lead) end++;
+    let sparse = end - i >= 2;
+    for (let k = i; sparse && k < end; k++) sparse = buckets[k].count <= SPARSE && /^\d{4}-\d{2}$/.test(buckets[k].month);
+    if (sparse) {
+      out[i] = { from: i, to: end - 1 };
+      for (let k = i + 1; k < end; k++) out[k] = "in";
+    }
+    i = end;
+  }
+  return out;
 }

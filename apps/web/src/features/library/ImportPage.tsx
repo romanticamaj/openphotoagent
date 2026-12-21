@@ -17,6 +17,8 @@ export function ImportPage() {
   const nav = useNavigate();
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: () => api.capabilities(), enabled: false });
   const [blocked, setBlocked] = useState<{ source: string; problems: Problem[] } | null>(null);
+  // the same answer the list below draws from (LibraryFolders): known empty, its heading goes too (IMP-043)
+  const inLibrary = useQuery({ queryKey: ["sources"], queryFn: () => api.sources(), refetchInterval: 5000 });
   const add = useMutation({
     mutationFn: async ({ root, path }: { root: string; path: string }) => {
       const s = await api.createSource(root, path);
@@ -67,6 +69,8 @@ export function ImportPage() {
           </Button>
         </div>
       ) : null}
+      {/* an empty library: no heading over nothing (IMP-043). Until the answer is in, the section stays as it was */}
+      {inLibrary.isSuccess && inLibrary.data.length === 0 ? null : (
       <section className="space-y-2">
         {/* these two classes are pinned by IMP-041; studio.css draws the heading at the shared size (SHELL-011) */}
         <h2 className="text-lg font-semibold">{t("library.inLibrary")}</h2>
@@ -81,6 +85,7 @@ export function ImportPage() {
           </p>
         ) : null}
       </section>
+      )}
       {/* the picker draws its own h2: it carries this section's name, instead of a second heading stacked on it (IMP-041) */}
       <FolderPicker title={t("library.orAddNew")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
     </PageShell>

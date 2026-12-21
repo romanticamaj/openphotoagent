@@ -285,7 +285,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
           {t("search.indexing", { have: index.data.searchable.toLocaleString(i18n.language), total: index.data.total.toLocaleString(i18n.language) })}
         </p>
       )}
-      {isDegraded(first) && <p role="status">{t("search.degraded")}</p>}
+      {/* not in an empty library: there is nothing to search, by words or by picture (EMPTY-014) */}
+      {isDegraded(first) && !emptyLibrary && <p role="status">{t("search.degraded")}</p>}
       <ul aria-label={t("search.chips")} className="flex flex-wrap gap-2">
         {chips.map((c) => (
           <li key={`${c.kind}:${c.value}`} className="flex items-center gap-1 rounded-full border border-[var(--border)] px-3 py-0.5 text-sm">

@@ -4,6 +4,7 @@ import { takePendingAsk, useAskRequest } from "./lib/askBus";
 import { useAskShortcut } from "./features/ask/shortcut";
 import { useNavDrawer } from "./lib/navDrawer";
 import { usePageArrival } from "./lib/pageTitle";
+import { parseSearch, stringifySearch } from "./lib/searchUrl";
 import { Link, Outlet, createRootRoute, createRoute, createRouter, redirect, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
@@ -406,7 +407,7 @@ const organize = createRoute({
   component: OrganizeWizard, // the page brings its own frame (SHELL-001)
 });
 
-export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, videos, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]) });
+export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, videos, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]), parseSearch, stringifySearch });
 
 declare module "@tanstack/react-router" {
   interface Register {

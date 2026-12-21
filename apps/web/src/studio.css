@@ -3,6 +3,9 @@
   --bar-height: 64px;
   /* a photo tile in the library and in search results (VIEW-117) */
   --tile-radius: var(--radius-sm);
+  /* one gap and one target height for every photo grid (VIEW-123/124); lib/tiles.ts carries the same numbers */
+  --tile-gap: 4px;
+  --tile-h: 180px;
   --rail: 220px;
   --inset: clamp(16px, 2.5vw, 40px);
   --accent-ink: color-mix(in oklch, var(--accent) 68%, var(--text));
@@ -11,6 +14,8 @@
   /* a button is one of three heights (SHELL-012) */
   --control-sm: 32px; --control-md: 36px; --control-lg: 44px;
 }
+:root[data-tile-size="comfortable"] { --tile-h: 240px; }
+:root[data-tile-size="compact"] { --tile-h: 120px; }
 :focus-visible { outline-color: var(--focus-ring); }
 button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="radio"], input[type="checkbox"] { cursor: pointer; }
 :where(input, button, select, textarea) { accent-color: var(--accent-ink); }
@@ -104,13 +109,13 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .import-video .studio-icon { color: var(--accent-ink); }
 .studio-results > div:first-child { flex-wrap: wrap; row-gap: 4px; }
 .studio-results > ul:empty, .studio-results > div:empty:not([role]) { display: none; }
-.studio-results [role="grid"], .studio-results [data-testid="search-skeleton"] { gap: 5px; grid-template-columns: repeat(auto-fill,minmax(min(172px,100%),1fr)); }
+.studio-results [role="grid"], .studio-results [data-testid="search-skeleton"] { gap: var(--tile-gap); grid-template-columns: repeat(auto-fill, minmax(min(var(--tile-h), 100%), 1fr)); }
 .studio-results .tile { border-radius: var(--tile-radius); background-color: var(--surface-2); }
 .studio-results [data-matched] span { font-size: 12px; padding: 3px 7px; line-height: 1.8; background: #090909cc; color: #fff; }
 .studio-results [role="grid"][data-count="1"] { grid-template-columns: minmax(0, min(476px, 60vh)); }
 @media (min-width: 720px) {
   .studio-results [role="grid"]:is([data-count="2"], [data-count="3"]) {
-    grid-template-columns: repeat(auto-fit, minmax(min(234px, 100%), 1fr)); max-width: 1160px; gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(234px, 100%), 1fr)); max-width: 1160px;
   }
   .studio-results [role="grid"][data-count="2"] { max-width: 828px; }
 }
@@ -161,7 +166,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .studio-settings h2 { margin-bottom: 12px; }
 .studio-pref { display: flex; flex-wrap: wrap; gap: 16px; }
 .studio-pref label { flex: 1 1 200px; font-weight: 550; }
-.studio-pref select { width: 100%; padding: 10px 12px; margin-top: 4px; background: var(--surface); }
+.studio-pref select { width: 100%; padding: 0 12px; margin-top: 4px; background: var(--surface); }
 .settings-links, .studio-settings ul:not(:empty) { border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); }
 .settings-links a, .studio-settings li { display: flex; align-items: center; gap: 16px; padding: 14px 18px; color: var(--text); }
 .settings-links a:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
@@ -211,7 +216,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   .topbar { padding: 0 8px; gap: 6px; }
   .topbar .nav-toggle { padding: 7px; border: 0; }
   .topbar .studio-ask, .topbar [data-testid="activity-button"] { padding: 0 8px; }
-  .studio-results [role="grid"], .studio-results [data-testid="search-skeleton"] { grid-template-columns: repeat(auto-fill,minmax(min(115px,100%),1fr)); gap: 3px; }
+  .studio-results [role="grid"], .studio-results [data-testid="search-skeleton"] { grid-template-columns: repeat(auto-fill,minmax(min(115px,100%),1fr)); }
 }
 @media (max-width: 540px) {
   .topbar .studio-ask span, .topbar [data-testid="activity-button"] span:last-child, .search-field > svg { display: none; }
@@ -246,6 +251,16 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .btn-sm { min-height: var(--control-sm); }
 .btn-md { min-height: var(--control-md); }
 .btn-lg { min-height: var(--control-lg); }
+/* …and that height is the whole of it (SHELL-016): with 8 px of block padding a bordered button stood 38 px beside a
+   filled one of 36. A link drawn as a button is a box too */
+.btn { box-sizing: border-box; padding-block: 4px; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; }
+/* fields on the same scale (SHELL-017: selects were 29, 39 and 41 px): md beside a button, sm in a toolbar. A field
+   inside a composite box (the search box, 問這張) is that box's */
+:where(select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"])):not(:where(.search-field *, .ask-photo-field *)) { box-sizing: border-box; min-height: var(--control-md); }
+:where(select) { padding-block: 0; padding-inline: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background-color: var(--surface); color: var(--text); }
+:where(select):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.toolbar :where(select, input), :where(select, input).control-sm { min-height: var(--control-sm); }
 /* the native controls, drawn once for every page (UX audit 156). Zero specificity: a page may add to them.
    A row that opens (SHELL-007): no browser triangle; a chevron that turns as it opens */
 :where(summary) { list-style: none; border-radius: var(--radius-sm); }
@@ -263,6 +278,9 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 /* a checkbox (SHELL-008) */
 :where(input[type="checkbox"]) { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
 :where(input[type="checkbox"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* a radio button, the same (SHELL-017) */
+:where(input[type="radio"]) { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+:where(input[type="radio"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* a group of fields (SHELL-009): its name is the first line inside the box, not a notch in the border */
 :where(fieldset) { min-width: 0; }
 :where(fieldset) > :where(legend) { float: left; width: 100%; padding: 0; margin-bottom: 8px; font-weight: 600; }
@@ -335,4 +353,24 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   /* a checkbox is pressed through its label */
   .connections label:has(> input[type="checkbox"]) { min-height: 44px; }
   .chip-remove::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
+}
+/* a phone, or any touch screen (UX audit 156-7): the rules above named controls one by one, and the next audit found
+   the ones nobody had named (34×34, 30×32, 24×19, 65×18, 18×18). One rule set for everything pressed inside the app:
+   44 px tall to press, drawn no bigger. It is in the base layer, so a control that places itself (absolute, sticky)
+   or draws its own ::after keeps that. Links in running text are left alone (WCAG 2.5.8's inline exception): a link
+   whose parent is a paragraph, a dd, a figcaption or the page's lede, or one marked .text-link. */
+@media (max-width: 720px), (pointer: coarse) { /* every control */
+  @layer base {
+    .shell :where(button, summary, a, label:has(> input:is([type="checkbox"], [type="radio"]))):not(:where(.tile, .share-hold, #search-why, .lightbox *, .timeline-batch *, :is(p, dd, figcaption, .page-lede) > a, a.text-link)) { position: relative; }
+    /* side by side they stay as wide as drawn, so none takes its neighbour's press */
+    .shell :where(button, summary, a, label:has(> input:is([type="checkbox"], [type="radio"]))):not(:where(.tile, .share-hold, #search-why, .lightbox *, .timeline-batch *, :is(p, dd, figcaption, .page-lede) > a, a.text-link))::after { content: ""; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }
+    /* an icon alone gets the width too */
+    .shell :where(.icon-button, .panel-close, .chip-remove):not(:where(.lightbox *))::after { left: 50%; width: max(100%, 44px); translate: -50% -50%; }
+    /* a control inside another's target (a link in a checkbox's label) is still the one pressed */
+    .shell :where(summary, label) :where(a, button, select, input, textarea) { position: relative; z-index: 1; }
+    /* rows of a list would overlap each other's targets: they are 44 px themselves, as is a select */
+    .shell :where(.folder-row, select) { min-height: var(--control-lg); }
+    /* the selection bar's buttons are measured for wrapped text (ASK-COPY-005): they are 44 px themselves, no overlay */
+    .shell .timeline-batch :where(button, a) { min-height: var(--control-lg); }
+  }
 }

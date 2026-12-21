@@ -1132,8 +1132,8 @@
 | EMPTY-006 | 沒有符合的影片時用共用的空狀態；有索引的影片保留全部篩選 | 影片頁，q=xyz 查無結果；之後為有結果的清單 | 空狀態標題「沒有符合的影片」，說明含「試試較短的關鍵字」，有「清除搜尋與篩選」按鈕；有影片時日期欄與 2 個下拉選單都在 | C | #— |
 | EMPTY-007 | 還沒有影片索引時沒有篩選列：有多個資料夾時，在建立索引的卡片裡選「要建立索引的資料夾」；已有索引時資料夾仍是篩選條件（UX 稽核 153） | 影片頁，2 個來源、沒有索引的影片；選第二個來源；之後為已有索引的清單 | 沒有 `.film-filters`；卡片 `.film-setup` 內有看得見標籤的下拉選單，沒有「所有資料夾」選項、預設未選，未選前不估算；選擇後導向 `/videos?source=s2`，卡片寫出「42 部影片」；已有索引時沒有這個選單，篩選列有下拉選單 | C | #— |
 | EMPTY-008 | 相簿頁還沒有任何收藏或相簿：共用的空狀態（圖示、標題、一句說明、一個主要動作），不是虛線框（UX 稽核 155） | 相簿清單只有 0 張的收藏；另一次有 2 張 | `albums-empty` 內是 `empty-state`：h2「還沒有收藏或相簿」、原說明文字、48 px 圖示、一個按鈕「到照片挑選」導向 `/`；清單隱藏；有照片時沒有空狀態 | C | #— |
-| EMPTY-009 | 沒有任何照片帶位置時，地圖頁顯示共用的空狀態並說明照片怎麼會有位置，不是一張空的世界地圖 | `/map/points` 回 0 個點、20 張沒有位置；另一次回 1 個點 | h2「還沒有照片帶有位置」，說明提到 GPS，地圖區塊 hidden，仍寫「沒有位置：20 張」，不提供下載街道圖，一個按鈕「匯入照片」導向 `/import`；有點時是地圖、載入中不閃空狀態 | C | #— |
-| EMPTY-010 | 環境檢查每一項都通過時有一張「一切正常」的摘要卡並寫出通過幾項；有問題時問題排最前；沒有結果時不宣稱正常 | doctor 回 18 項 ok；回 3 項 ok、1 項 fail、1 項 warn；沒有 Worker | `doctor-all-good` 內 h2「一切正常」與「18 項檢查都通過」，逐項清單在卡片內預設收合；有問題時沒有摘要卡，順序為需處理、注意、正常；沒有結果時沒有摘要卡 | C | #— |
+| EMPTY-009 | 沒有任何照片帶位置時，地圖頁顯示共用的空狀態並說明照片怎麼會有位置，不是一張空的世界地圖 | `/map/points` 回 0 個點、20 張沒有位置；另一次回 1 個點 | h2「還沒有照片帶有位置」，說明提到 GPS，地圖區塊 hidden，仍寫「沒有位置：20 張」，不提供下載街道圖；圖庫有照片（20 張都沒有位置）時是一句「這 20 張照片的檔案裡都沒有 GPS 位置…」、沒有按鈕（第 156-7 輪改：原為一個「匯入照片」按鈕，空圖庫才有，見 EMPTY-015）；有點時是地圖、載入中不閃空狀態 | C | #— |
+| EMPTY-010 | 環境檢查每一項都通過時有一張「一切正常」的摘要卡並寫出通過幾項；有問題時問題排最前；沒有結果時不宣稱正常 | doctor 回 18 項 ok；回 3 項 ok、1 項 fail、1 項 warn；沒有 Worker | `doctor-all-good` 內 h2「一切正常」與「18 項檢查都通過」，逐項清單在卡片內預設展開（第 156-7 輪改：原為收合，見 DOC-027）；有問題時沒有摘要卡，順序為需處理、注意、正常；沒有結果時沒有摘要卡 | C | #— |
 | SHELL-001 | 每個路由的頁面都畫在共用的頁框裡，寬度只有兩種，標題用同一個元件（UX 稽核 153：14 個路由的 h1 有 12 種左緣、3 種字級） | 讀 `router.tsx` 的所有 path，對照測試內的路由表；讀各頁元件原始碼 | router 的 path 集合等於路由表加上 `/welcome`（首次使用流程，全螢幕）；每個頁面元件的每個 `<PageShell>` 都帶表上的 `width`（格狀頁 wide、表單與閱讀頁 narrow），且有 `<PageTitle>`；router 不再替頁面包 `max-w-`／`mx-auto` | C | #— |
 | SHELL-002 | 頁面不自訂標題字級，也不自訂頁寬 | 掃描 `src/features`、`src/components` 的 tsx 與所有 css | 除了 PageShell、開機失敗、找不到頁面、登入與首次使用，其他檔案沒有 `<h1>`；`<PageTitle>` 不帶 className，`<PageShell>` 不帶 `max-w-`、`mx-auto`、`p-*`；除共用規則外，沒有 CSS 規則對 h1 或 `.page-title` 設 font-size、font-weight、line-height、letter-spacing | C | #— |
 | SHELL-003 | 頁框只定義一次：同一個左右留白、同一個上緣、一個 narrow 寬度、一個標題字級 | 讀 `styles.css` 與各功能的 css | `:where(.page-shell)` 的 padding 為 `var(--page-top) var(--inset) var(--inset)`；narrow 的 max-width 為 `--page-narrow` 加兩側留白並置中；`.page-title` 為 clamp(22px, 2vw, 30px)／650／1.28、min-height 40px；`--page-narrow` 與 `--page-top` 各只定義一次；只有照片頁（內部自行捲動）把頁框 padding 設為 0，改由工具列用同一組變數 | C | #— |
@@ -1201,10 +1201,10 @@
 | ACT-UI-031 | 「需要你」標題與卡片的間距 | 讀 studio.css 與 class | 標題 `margin-bottom` ≥ 8 px，區塊不用 `space-y-1` | C | #— |
 | SRCH-UI-082 | 回歸：找不到時「用原句找相似畫面」與其他下一步同一列 | 搜尋 0 筆、單人模式 | `empty-next` 緊接在空狀態之後，含該按鈕、問 AI 與瀏覽；置中的 flex 列，不在寬度查詢內；有結果時沒有這一列 | C | #— |
 | SRCH-UI-083 | 搜尋框焦點外框跟著圓角、文字有留白 | 讀 studio.css | 輸入框平常就有 `padding-inline: 8px; border-radius: 8px`；focus 規則只畫 2 px 的 `--focus-ring`，不改圓角與留白 | C | #— |
-| DOC-025 | 環境檢查一切正常時摘要卡是主角 | 7 項檢查全部 ok | 卡片緊接在標題後；寫出檢查了哪些方面、時間與計數；「重新檢查」在卡片裡且整頁只有一個，按下會重新檢查；清單收合。有問題時按鈕仍在標題旁 | C | #— |
+| DOC-025 | 環境檢查一切正常時摘要卡是主角 | 7 項檢查全部 ok | 卡片緊接在標題後；寫出檢查了哪些方面、時間與計數；「重新檢查」在卡片裡且整頁只有一個，按下會重新檢查；清單預設展開（第 156-7 輪改：原為收合）。有問題時按鈕仍在標題旁 | C | #— |
 | ASK-UI-074 | 問 AI 與活動用同一個關閉按鈕 | 算繪兩個側板 | 都是 `panel-close icon-button` 的 × 圖示，名稱分別是「關閉問 AI」「關閉活動」；標題都是 h2；問 AI 仍是 complementary | C | #— |
 | ORG-UI-089 | 回歸：整理各步驟標題下都有同一句說明 | 第 1 步 → 選資料夾 → 依日期預覽（建立中） | 三個畫面的 `page-header` 結構相同（標題列＋說明），步驟列在其後；標題列 `min-height: 2.5rem` | C | #— |
-| ORG-UI-090 | 步驟列是所選方式真正的步驟 | 還沒選、依內容、依日期、依日期建立計畫中 | 依日期只有「選照片」「整理方式」，建立計畫時仍停在第 2 步；其他情況三步 | C | #— |
+| ORG-UI-090 | 步驟列是所選方式真正的步驟 | 還沒選、依內容、依日期、依日期建立計畫中 | 每種情況都是三步（第 156-7 輪改：原為依日期只有兩步，見 ORG-UI-095）；依日期建立計畫時第 3 步為目前步驟 | C | #— |
 | MOTION-056 | 看圖模式開關時根頁面不參與 view transition | 讀 styles.css；開啟與關閉 | `:root[data-photo-flight] { view-transition-name: none; }`；轉場中根元素帶 `data-photo-flight`，結束後移除，頁面在動畫期間仍接得到點擊 | C | #— |
 | MOTION-057 | 關閉路徑的選擇 | reduced、無原生支援、縮圖在不在畫面上 | `closePath` 依序回 cut／fade／shrink：減少動態或不支援時直接切換，縮圖不在畫面上只淡出 | C | #— |
 | MOTION-058 | 開啟看圖時根頁面也不參與 | 開啟轉場進行中與結束後 | root 帶 `data-photo-flight`（燈箱自己淡入），轉場結束後標記移除 | C | #— |
@@ -1223,7 +1223,7 @@
 | EMPTY-013 | 圖庫是空的時整理頁的空狀態 | 沒有來源 | EmptyState 導向 `/import`，不是只有一個標題 | C | #— |
 | ORG-UI-091 | 「圖庫以外的資料夾」不重複標題 | 展開 details | FolderPicker 以 `labelledBy` 指向 summary，沒有第二個「或選其他資料夾」 | C | #— |
 | ORG-UI-092 | 回歸：等待的那一疊空了不畫「0」 | 看板 at 等於總數 | pile 帶 `data-empty`、沒有數字，`visibility:hidden` 保留位置 | C | #— |
-| ORG-UI-093 | 回歸：補播時標題區不跳動 | 執行在看板落後時完成 | 「套用中」與「整理完成」都在 `org-run-head`（同高）、區塊間距相同；狀態列的位置以 aria-hidden 的空行保留到補播結束 | C | #— |
+| ORG-UI-093 | 回歸：補播時標題區不跳動 | 執行在看板落後時完成 | 「套用中」與「整理完成」都在 `org-run-head`（同高）、區塊間距相同；狀態列的位置以 aria-hidden 的空行保留，補播結束後也留著（第 156-7 輪改：原為補播結束即移除，見 ORG-UI-094） | C | #— |
 | EXPLORE-012 | 分類頁說「N 張照片」 | 已載入部分結果 | 文案為 `explore.shown`／`explore.selectShown`，不出現「已載入」 | C | #— |
 | DOC-026 | 通過的檢查是兩欄的名稱與結果 | 全部通過 | `ul.doctor-passed` 兩欄，每列有名稱與「正常」；檢查時間不換行 | C | #— |
 | SHELL-007 | 可展開的列同一個樣子 | 讀 studio.css | `summary` 不畫瀏覽器的三角形，前面是會轉的箭頭；轉動只在 no-preference | C | #— |
@@ -1231,16 +1231,40 @@
 | SHELL-009 | fieldset 的標題不騎在邊框上 | 讀 studio.css | legend 是框內第一行（整列寬、下方留白），框線與內距一致 | C | #— |
 | SHELL-010 | 頁首說明一律是 PageLede | 掃描各頁原始碼 | 沒有頁面在 `</PageTitle>` 後直接接 `<p>` 當說明 | C | #— |
 | SHELL-011 | 區塊標題只有一個尺寸 | 讀 studio.css 與各頁 | `section-heading` 17 px；沒有 class 的 h2 也是它；各功能的 CSS 不再自訂 h2 字級 | C | #— |
-| SHELL-012 | 按鈕只有三種高度 | 讀所有樣式表 | `--control-sm/md/lg` 為 32／36／44 px，定義一次；樣式表不再寫其他按鈕高度 | C | #— |
+| SHELL-012 | 按鈕只有三種高度 | 讀所有樣式表 | `--control-sm/md/lg` 為 32／36／44 px，定義一次；樣式表不再寫其他按鈕高度（第 156-7 輪：模型頁 40 px 的兩個例外移除） | C | #— |
 | SHELL-013 | Button 的三種大小 | `size` sm／md／lg | class 為 `btn btn-<size>`，沒寫就是 md | C | #— |
 | SHELL-014 | 圓角只用 token | 讀所有樣式表 | `border-radius` 只用 `--radius-photo/sm/md/lg`（4、6、10、16 px）或整圓 | C | #— |
 | VIEW-115 | 觸控時的命中區 ≥ 44 px | 讀 studio.css 的 coarse 區塊 | facet chip、「今天先不看」、chip 的 ×、`touch-link` 等命中區至少 44 px，畫出來的大小不變 | C | #— |
-| VIEW-116 | 數字與單位、時間不在中間斷行 | 模型頁 VRAM／RAM、活動的時間 | 各自包在 `whitespace-nowrap` 內 | C | #— |
+| VIEW-116 | 數字與單位、時間不在中間斷行 | 模型頁 VRAM／RAM、活動的時間 | 各自包在 `whitespace-nowrap` 內（活動的時間由 `formatDate(…, "time")` 寫出，第 156-7 輪改） | C | #— |
 | VIEW-117 | 圖庫與搜尋結果的縮圖同一個圓角 | 讀 studio.css 與 photo-desk.css | `--tile-radius` 定義一次（手機上改為 `--radius-photo`），兩邊都用它 | C | #— |
 | IMP-042 | 回歸：日期範圍只在破折號換行 | 資料夾預覽，兩個不同日期 | 每個日期各自 `whitespace-nowrap`；`dd.folder-range` 14 px／500 | C | #— |
 | ACT-UI-032 | 問 AI 與活動的標題列一致 | 兩個面板與 studio.css | 標題都是 `section-heading`；× 距上、右 18 px；標題下同一條分隔線；「活動」標題下 12 px | C | #— |
 | VIEW-118 | 回歸：放大後的拖曳不靠舞台自己收到事件 | 放大後在舞台範圍內按下，事件落在 `<html>`、對話框或舞台；另按在工具列與舞台範圍外 | 前三者照片跟著移動（`translate(40px, 20px) scale(1.5)`）；按在控制項或範圍外不拖曳。開啟轉場中舞台不被 hit-test 時仍可拖曳 | C | #— |
 | MCP-UI-007 | 回歸：連接頁清單的直接子元素都是 listitem | 載入中與載入後 | 「載入中」是 `li` 裡的 `role=status`，`ul` 沒有非 listitem 的直接子元素（axe list） | C | #— |
+| VIEW-119 | 放大後拖曳不被瀏覽器的圖片拖曳搶走 | 燈箱放大到 1.5×，在舞台上按下、移動 200 px、放開；讀 styles.css | 舞台內每張 `img` 為 `draggable="false"`，`dragstart` 被擋下；按下時舞台 `setPointerCapture`、放開時釋放；照片移動整整 200 px；`.stage[data-zoomed]` 為 `touch-action: none`、`cursor: grab`，拖曳中 `grabbing`，未放大時不設游標 | C | #— |
+| VIEW-120 | 拖曳有邊界 | 800×600 的舞台，1.5× 與 2.25×，拖 ±5000／9000 px；再縮回 1.5× | 位移停在 ±(舞台寬高 ×(倍率−1)÷2)：1.5× 為 ±200／±150，2.25× 為 ±500／±375；縮小後位移收回新的邊界內 | C | #— |
+| VIEW-121 | 滾輪從燈箱出現那一刻就能縮放，以游標為中心 | 圖片尚未載入時在 `<html>` 上送出 wheel（游標在舞台中心右方 200 px）；再於舞台、舞台範圍外與按鈕上送出 | 第一個事件就放大到 1.15× 並被 `preventDefault`（非 passive 的 document 監聽）；游標下的點不動（位移 x −30）；舞台上只算一次；範圍外或控制項上不縮放也不攔截 | C | #— |
+| VIEW-122 | 縮回 1× 時照片回到正中央 | 放大並拖離中心後，分別以雙擊、「縮小」按鈕、`-`、`0`、滾輪、雙指捏合縮回 | 每一種都是 `translate(0px, 0px) scale(1)`；捏合時倍率跟著兩指距離 | C | #— |
+| SHELL-015 | 觸控時頁框裡每個控制項的可按範圍 ≥ 44 px | 讀 studio.css 的 `/* every control */` 區塊 | 在 `@layer base`：`.shell` 內的 button、summary、a、核取方塊與 radio 的 label 以 `::after` 取得 ≥ 44 px 高的可按範圍；只有圖示的按鈕寬也 ≥ 44 px；`p`／`dd`／`figcaption`／`.page-lede` 內的文字連結與 `a.text-link` 除外；資料夾列與 select 本身 44 px 高；規則只有一組 | C | #— |
+| ACT-UI-033 | 活動列的「狀態 · 時間」不斷行 | 讀 ActivityCenter.tsx | 右側那一段的 span 帶 `whitespace-nowrap` | C | #— |
+| IMP-043 | 圖庫沒有資料夾時不顯示空的「已在圖庫的資料夾」 | `sources` 回空陣列；回一個資料夾 | 空的時候頁面只有 h1 與選資料夾的區塊；有資料夾時標題照舊；答案回來前不先拿掉 | C | #— |
+| EXPLORE-013 | 還沒有分析結果時是共用的空狀態 | 分類的 facets 為空 | h1 仍是「分類」；`EmptyState`（圖示、h2「還沒有分析結果」、一句說明）與一個畫成共用按鈕的「匯入照片」連結 | C | #— |
+| EMPTY-014 | 圖庫是空的時候搜尋不說「以文搜圖暫時無法使用」 | 索引 total 0 且回應 degraded；另一次 total 20 | 空圖庫只有「圖庫裡還沒有照片」與匯入；有照片時照舊顯示降級說明 | C | #— |
+| EMPTY-015 | 圖庫沒有任何照片時地圖才帶到匯入 | `/map/points` 回 0 個點、0 張沒有位置 | 空狀態有一個「匯入照片」按鈕導向 `/import` | C | #— |
+| DOC-027 | 通過的檢查清單在一切正常時預設展開 | 4 項全 ok；2 項 ok 加 1 項 warn | 全部通過時 `details` 為 open 且列出 4 項；有問題時預設收合 | C | #— |
+| SHELL-016 | 共用 Button 有沒有邊框都同高；功能頁不自己湊按鈕高度 | 讀 studio.css 與各頁原始碼 | `.btn { box-sizing: border-box; padding-block: 4px; }`、`a.btn` 為 inline-flex；features、components 與 router 裡畫成按鈕的 `button`／`a`／`Link`／`select` 沒有 `py-*` 或 `h-*`／`min-h-*`，除非帶 `btn` | C | #— |
+| SHELL-017 | 下拉選單、文字欄位與按鈕同一組高度；radio 與核取方塊一致 | 讀所有樣式表 | select 與文字 input 的 `min-height` 為 `--control-md`（工具列與 `.control-sm` 為 `--control-sm`）；select 的邊框、圓角、底色、焦點外框只定義一次；功能頁的樣式表不再給欄位 26～48 px 的高度，也不給 select 上下留白；radio 18 px、強調色、焦點外框，沒有頁面另給 16 px | C | #— |
+| ORG-UI-094 | 看板換成摘要時「整理完成」的標題不動 | 在計畫頁看著執行完成、補播結束；另直接打開已完成的計畫 | 補播結束後 `plan-status-hold` 仍在標題上方、標題仍是 `org-run-head`、標題所在區塊在頁面中的位置不變；直接打開時沒有那一列 | C | #— |
+| MOTION-061 | 補播時卡片的張數從第一格就是最後的數字 | 看板停在 0／5 時執行完成；復原亦同 | 出現「整理完成」的同一格，卡片已寫「3 張」「2 張」，縮圖還沒到齊；復原補播的第一格即為「0 張」 | C | #— |
+| SRCH-UI-091 | 年份在網址裡是 `year=2024` | `stringifySearch`／`parseSearch`（lib/searchUrl）與 `searchParams` | 四位數字的年份不加 JSON 引號；讀回仍是字串並通過驗證；舊的 `%222024%22` 照樣能讀；不是年份的值照路由器原本的寫法並被驗證丟掉；其他參數不變；router 使用這兩個函式 | U | #— |
+| ORG-UI-095 | 步驟列在每個畫面、每種方式都是同樣三步 | 第一個畫面、選資料夾後、依日期／依內容來回切換、依日期按「預覽」 | 一直是「1 選照片、2 整理方式、3 輸出與預覽」；選方式時第 2 步為目前步驟；依日期建立計畫時第 3 步為目前步驟 | C | #— |
+| I18N-012 | 日期只有幾種具名的寫法 | `formatDate`／`formatMonth`／`isoDay`（lib/dates），zh-TW 與 en，UTC | month「2024 年 12 月」、day「2024年12月19日」、weekday「12月19日週四」、dateTime 為 day 加 time（到分鐘）、time「上午04:30」；不是日期回空字串；`isoDay` 回 `2024-12-19` | U | #— |
+| I18N-013 | 功能頁不再自己格式化日期 | 掃描 features、components、router 的原始碼 | 沒有 `toLocaleDateString`、`toLocaleTimeString`、`Intl.DateTimeFormat`，也沒有 `new Date(…).toLocaleString` | C | #— |
+| VIEW-123 | 三個照片格線同一個間距與圓角 | 讀 studio.css、classification.css；`single`／`fitRow`／`justify` | `--tile-gap` 定義一次且等於 `TILE_GAP`（4 px）；搜尋與分類的格線用它，不再寫數字；分類的縮圖用 `--tile-radius`；圖庫排版的預設間距同為 `TILE_GAP` | C | #— |
+| VIEW-124 | 縮圖大小的設定是全站的 | `TILE_TARGETS`、`timelineSize`、studio.css、`storedTileSize`／`applyTileSize` | 目標高度 240／180／120；`--tile-h` 隨 `:root[data-tile-size]` 改變；搜尋的欄寬為 `--tile-h`、分類為 `--tile-h × 4/3`；設定存在 `opa.photoDensity`、不合法的值視為標準；啟動時與圖庫的切換鈕都經過 `applyTileSize` | C | #— |
+| VIEW-125 | 窄螢幕上稀疏月份的一列只寫一個月份範圍 | 390 px 寬、六個各 1 張的月份 | 每列兩個月；每列第一個月份畫出範圍（「2024 年 11–12 月」，aria-hidden），其餘不畫；每個月份仍有自己的 h2（sr-only，在 columnheader 內）與 `aria-label` | C | #— |
+| VIEW-126 | 哪些列合併月份標題 | `mergedMonths(places, buckets, inner)` | 寬度 < 540 px、同列至少兩個月、每月 ≤ 2 張時合併；較寬、有月份超過 2 張、獨佔一列、沒有日期的照片都不合併 | U | #— |
+| VIEW-127 | 月份範圍的寫法 | `formatMonthRange`，zh-TW 與 en | 同年「2024 年 10–12 月」／「October – December 2024」；跨年寫出兩端；順序不拘；同一個月只寫該月；格式不對回 null | U | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

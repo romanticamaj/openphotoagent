@@ -27,6 +27,7 @@ import { reducedMotion, takeEarlySteps } from "./transition";
 
 // 「問這張」 loads with the ask chunk, not with the photos route (PERF-003)
 import { readOnlyDemo } from "../../lib/demo";
+import { formatDate } from "../../lib/dates";
 const AskPhoto = lazy(() => import("../ask/AskPanel").then((m) => ({ default: m.AskPhoto })));
 
 const FILM = 7;
@@ -81,8 +82,13 @@ export function Lightbox({
   }, [film, ord]);
   const [stage, setStage] = useState<"t512" | "p1024" | "p2048" | null>(null);
   const [sharp, setSharp] = useState(false); // p2048 is there to show (VIEW-035)
-  const [scale, setScale] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  // Zoom and pan are one value with one way in (`zoomTo`, `panTo`): the offset is always within its bounds for the
+  // scale, and at 1× it is 0,0 whichever control got there (VIEW-120, VIEW-122)
+  const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
+  const zoomNow = useRef(zoom);
+  const scale = zoom.scale;
+  const pan = zoom;
+  const [dragging, setDragging] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   // ⌘I / Ctrl+I here is 「問這張」 (10 §3.5): the info panel opens and its question field takes the keyboard, once
   // (VIEW-103). The shell's 問 AI panel would open behind this dialog
@@ -110,8 +116,7 @@ export function Lightbox({
     let live = true;
     setStage(null);
     setSharp(false);
-    setScale(1);
-    setPan({ x: 0, y: 0 });
+    setZoom((zoomNow.current = { scale: 1, x: 0, y: 0 }));
     void grid.at(ord).then((r) => {
       if (!live) return;
       setAsset(r?.asset ?? null);
@@ -245,6 +250,29 @@ export function Lightbox({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  /** the offset kept inside its bounds: the photo's box (the stage's, scaled) always covers the stage, so the photo
+   * cannot be dragged out of sight (VIEW-120). A stage with no size yet has no bounds to keep. */
+  const bounded = useCallback((next: { scale: number; x: number; y: number }) => {
+    if (next.scale <= 1) return { scale: 1, x: 0, y: 0 };
+    const r = stageRef.current?.getBoundingClientRect();
+    if (!r?.width || !r.height) return next;
+    const mx = (r.width * (next.scale - 1)) / 2;
+    const my = (r.height * (next.scale - 1)) / 2;
+    return { scale: next.scale, x: Math.max(-mx, Math.min(mx, next.x)) || 0, y: Math.max(-my, Math.min(my, next.y)) || 0 };
+  }, []);
+  /** to a scale (1–8×), keeping the point `at` (px from the stage's centre) where it is on screen */
+  const zoomTo = useCallback(
+    (to: number | ((s: number) => number), at?: { x: number; y: number }) => {
+      const z = zoomNow.current;
+      const raw = Math.max(1, Math.min(8, typeof to === "function" ? to(z.scale) : to));
+      const next = raw < 1.0001 ? 1 : raw; // 1.15 up and 1.15 down again is 1, not 1.0000000000000002
+      const k = next / z.scale;
+      const q = at ?? { x: 0, y: 0 };
+      setZoom((zoomNow.current = bounded({ scale: next, x: q.x - (q.x - z.x) * k, y: q.y - (q.y - z.y) * k })));
+    },
+    [bounded],
+  );
+  const panTo = useCallback((x: number, y: number) => setZoom((zoomNow.current = bounded({ scale: zoomNow.current.scale, x, y }))), [bounded]);
   const view = `translate(${pan.x}px, ${pan.y}px) scale(${scale})`;
   const quarter = rot === 90 || rot === 270;
   const imgStyle: React.CSSProperties = quarter
@@ -474,13 +502,10 @@ export function Lightbox({
       E: openEdit,
       f: () => setFavWanted(ord), // carried out once this photo and its ★ state are in, not dropped
       F: () => setFavWanted(ord),
-      "+": () => setScale((s) => Math.min(8, s * 1.5)),
-      "=": () => setScale((s) => Math.min(8, s * 1.5)),
-      "-": () => setScale((s) => Math.max(1, s / 1.5)),
-      "0": () => {
-        setScale(1);
-        setPan({ x: 0, y: 0 });
-      },
+      "+": () => zoomTo((s) => s * 1.5),
+      "=": () => zoomTo((s) => s * 1.5),
+      "-": () => zoomTo((s) => s / 1.5),
+      "0": () => zoomTo(1),
     };
     if (demo && ["delete", "?", "i", "r", "e", "f"].includes(e.key.toLowerCase())) return;
     const f = k[e.key];
@@ -511,42 +536,94 @@ export function Lightbox({
     return () => document.removeEventListener("keydown", on);
   }, []);
 
-  const dragFrom = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   // Dragging a zoomed photo is heard on the document, not on the stage (VIEW-118): while the photo flies in, the
   // stage is a view-transition snapshot and is not hit-tested, so a press there lands on the dialog or on <html> and
   // the stage's own handlers never ran. A press inside the stage's box counts when it is on the stage or on one of
-  // those; a press on a control stays that control's.
-  const panNow = useRef(pan);
-  panNow.current = pan;
+  // those; a press on a control stays that control's. The wheel is heard the same way, from the moment the dialog is
+  // there (VIEW-121): it was the stage's own handler, and did nothing for the ~450 ms of the opening.
   useEffect(() => {
-    if (scale <= 1) return;
-    const down = (e: PointerEvent) => {
+    /** where on the stage this event is, from its centre; null when it is not the stage's */
+    const onStage = (e: MouseEvent): { x: number; y: number; w: number; h: number } | null => {
       const el = stageRef.current;
       const on = e.target;
-      if (!el || !(on instanceof Node)) return;
+      if (!el || !(on instanceof Node)) return null;
       const through = on === document.documentElement || on === document.body || on === dialog.current;
-      if (!el.contains(on) && !through) return;
+      if (!el.contains(on) && !through) return null;
+      if (on instanceof Element && on !== el && on.closest("button, a, input, select, textarea")) return null;
       const r = el.getBoundingClientRect();
-      if (through && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) return;
-      dragFrom.current = { x: e.clientX, y: e.clientY, px: panNow.current.x, py: panNow.current.y };
+      if (through && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) return null;
+      return { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2), w: r.width, h: r.height };
+    };
+    const fingers = new Map<number, { x: number; y: number }>();
+    let drag: { id: number; x: number; y: number; px: number; py: number } | null = null;
+    let pinch: { d: number; scale: number } | null = null;
+    const spread = () => {
+      const [a, b] = [...fingers.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    const down = (e: PointerEvent) => {
+      if (zoomNow.current.scale <= 1) return;
+      const at = onStage(e);
+      if (!at) return;
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        // a second finger: the two pinch, neither drags (10 §3.2)
+        drag = null;
+        pinch = { d: spread() || 1, scale: zoomNow.current.scale };
+        return;
+      }
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: zoomNow.current.x, py: zoomNow.current.y };
+      setDragging(true);
+      // the stage keeps the pointer: the moves are its own even over the bar or outside the window (VIEW-119)
+      try {
+        stageRef.current?.setPointerCapture?.(e.pointerId);
+      } catch {
+        /* a pointer that is already gone */
+      }
     };
     const move = (e: PointerEvent) => {
-      const d = dragFrom.current;
-      if (d) setPan({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y });
+      if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && fingers.size === 2) {
+        const [a, b] = [...fingers.values()];
+        const r = stageRef.current?.getBoundingClientRect();
+        const mid = r ? { x: (a.x + b.x) / 2 - (r.left + r.width / 2), y: (a.y + b.y) / 2 - (r.top + r.height / 2) } : undefined;
+        zoomTo((pinch.scale * spread()) / pinch.d, mid);
+        return;
+      }
+      if (drag && drag.id === e.pointerId) panTo(drag.px + e.clientX - drag.x, drag.py + e.clientY - drag.y);
     };
-    const up = () => { dragFrom.current = null; };
+    const up = (e: PointerEvent) => {
+      fingers.delete(e.pointerId);
+      pinch = null;
+      if (!drag || (drag.id !== e.pointerId && fingers.size)) return;
+      const el = stageRef.current;
+      try {
+        if (el?.hasPointerCapture?.(drag.id)) el.releasePointerCapture?.(drag.id);
+      } catch {
+        /* released with the pointer */
+      }
+      drag = null;
+      setDragging(false);
+    };
+    const wheel = (e: WheelEvent) => {
+      const at = onStage(e);
+      if (!at) return;
+      e.preventDefault(); // the page behind does not scroll, the browser does not zoom (a trackpad pinch is ctrl+wheel)
+      zoomTo((s) => s * (e.deltaY < 0 ? 1.15 : 1 / 1.15), at);
+    };
     document.addEventListener("pointerdown", down);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", up);
+    document.addEventListener("wheel", wheel, { passive: false });
     return () => {
-      dragFrom.current = null;
       document.removeEventListener("pointerdown", down);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", up);
+      document.removeEventListener("wheel", wheel);
     };
-  }, [scale > 1]);
+  }, [zoomTo, panTo]);
   // in the photo's own shape (VIEW-098); turned here, the stored shape is no longer the one on screen
   const ph = shapedPlaceholder(placeholder(asset?.thumbhash), rot === (asset?.rot ?? 0) ? asset?.w : asset?.h, rot === (asset?.rot ?? 0) ? asset?.h : asset?.w);
   // inside a photo's copies the place says so (VIEW-055: the view never said it was a group of near-duplicates)
@@ -556,8 +633,8 @@ export function Lightbox({
   // they are in the order they always were
   const barZoom = (
     <>
-        <button type="button" onClick={() => setScale((s) => Math.max(1, s / 1.5))} aria-label={t("lightbox.zoomOut")} className="px-2">−</button>
-        <button type="button" onClick={() => setScale((s) => Math.min(8, s * 1.5))} aria-label={t("lightbox.zoomIn")} className="px-2">+</button>
+        <button type="button" onClick={() => zoomTo((s) => s / 1.5)} aria-label={t("lightbox.zoomOut")} className="px-2">−</button>
+        <button type="button" onClick={() => zoomTo((s) => s * 1.5)} aria-label={t("lightbox.zoomIn")} className="px-2">+</button>
     </>
   );
   const barHotkey = demo ? null : (
@@ -833,8 +910,15 @@ export function Lightbox({
         className="stage"
         // under a turned or cropped photo its box is another: there it goes once the photo is in
         style={{ backgroundImage: ph && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
-        onWheel={(e) => setScale((s) => Math.max(1, Math.min(8, s * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))}
-        onDoubleClick={() => setScale((s) => (s > 1 ? 1 : 2))}
+        onDoubleClick={(e) => {
+          if (e.target instanceof Element && e.target.closest("button")) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          zoomTo((s) => (s > 1 ? 1 : 2), r.width ? { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) } : undefined);
+        }}
+        // the browser's own drag of an <img> took the pointer from the pan: pointerdown → dragstart → pointercancel (VIEW-119)
+        onDragStart={(e) => e.preventDefault()}
+        data-zoomed={scale > 1 || undefined}
+        data-dragging={(scale > 1 && dragging) || undefined}
         data-testid="lightbox-stage"
         // which way the photo came from: it slides in from there (VIEW-091); none on opening, that is the zoom
         data-dir={moved.dir}
@@ -844,6 +928,7 @@ export function Lightbox({
       >
         {prev && playing ? (
           <img
+              draggable={false}
             key={`prev-${prev.id}`}
             // whole while the next loads; then it fades out under it (its edges went in one frame, audit round 118)
             className={stage !== null ? "story-prev out" : "story-prev"}
@@ -861,6 +946,7 @@ export function Lightbox({
             <Edited edit={shown} aspect={cropFrame.fullW / cropFrame.fullH}>
               <>
             <img
+              draggable={false}
               key={`${asset.id}-t512`}
               src={mediaUrl(asset.id, "t512", asset.ch)}
               alt=""
@@ -873,6 +959,7 @@ export function Lightbox({
             />
             {stage !== null && (
               <img
+              draggable={false}
                 key={`${asset.id}-p1024`}
                 src={mediaUrl(asset.id, "p1024", asset.ch)}
                 alt={asset.taken_at ? t("viewer.photoAlt", { date: asset.taken_at.slice(0, 10) }) : ""}
@@ -884,6 +971,7 @@ export function Lightbox({
             {sharp ? (
               // zoomed in: the 2048 px preview, made on first request (10 §3.4); the 1024 one stays under it until then
               <img
+              draggable={false}
                 key={`${asset.id}-p2048`}
                 src={mediaUrl(asset.id, "p2048", asset.ch)}
                 alt=""
@@ -899,6 +987,7 @@ export function Lightbox({
         ) : asset ? (
           <>
             <img
+              draggable={false}
               key={`${asset.id}-t512`}
               src={mediaUrl(asset.id, "t512", asset.ch)}
               alt=""
@@ -911,6 +1000,7 @@ export function Lightbox({
             />
             {stage !== null && (
               <img
+              draggable={false}
                 key={`${asset.id}-p1024`}
                 src={mediaUrl(asset.id, "p1024", asset.ch)}
                 alt={asset.taken_at ? t("viewer.photoAlt", { date: asset.taken_at.slice(0, 10) }) : ""}
@@ -922,6 +1012,7 @@ export function Lightbox({
             {sharp ? (
               // zoomed in: the 2048 px preview, made on first request (10 §3.4); the 1024 one stays under it until then
               <img
+              draggable={false}
                 key={`${asset.id}-p2048`}
                 src={mediaUrl(asset.id, "p2048", asset.ch)}
                 alt=""
@@ -1132,7 +1223,7 @@ export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; 
     .filter(Boolean)
     .join(" · ");
   const rows: Array<[string, string | null]> = [
-    [t("lightbox.exif.date"), a.taken_at ? new Date(a.taken_at).toLocaleString(i18n.language) + (a.date_source === "mtime" ? ` (${t("viewer.dateFromMtime")})` : "") : null],
+    [t("lightbox.exif.date"), a.taken_at ? formatDate(a.taken_at, "dateTime", i18n.language) + (a.date_source === "mtime" ? ` (${t("viewer.dateFromMtime")})` : "") : null],
     [t("lightbox.exif.camera"), camera || null],
     [t("lightbox.exif.lens"), ex.lens ?? null],
     [t("lightbox.exif.exposure"), exposure || null],
@@ -1254,7 +1345,7 @@ export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; 
         >
           <label className="text-sm">
             {/* the name on the control itself: a hidden span was measured as clipped text (I18N-004) */}
-            <select aria-label={t("lightbox.correct")} value={pick} onChange={(e) => setPick(e.target.value)} className="facet-chip cursor-pointer text-xs">
+            <select aria-label={t("lightbox.correct")} value={pick} onChange={(e) => setPick(e.target.value)} className="facet-chip control-sm cursor-pointer text-xs">
               <option value="">{t("lightbox.correctShort")}</option>
               {(preset.data?.categories ?? []).map((c) => (
                 <option key={c.key} value={c.key}>
@@ -1264,7 +1355,7 @@ export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; 
             </select>
           </label>
           {pick ? (
-            <button type="submit" className="rounded-full bg-[var(--accent)] px-3 py-0.5 text-xs text-[var(--accent-fg)]">{t("lightbox.correctSave")}</button>
+            <button type="submit" className="btn btn-sm rounded-full bg-[var(--accent)] px-3 text-xs text-[var(--accent-fg)]">{t("lightbox.correctSave")}</button>
           ) : null}
         </form>
       </section>

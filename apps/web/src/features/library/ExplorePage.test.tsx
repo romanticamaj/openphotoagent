@@ -83,6 +83,21 @@ describe("seeing what the AI found (ADR-0029)", () => {
     await screen.findByText(/還沒有分析結果/);
     expect(screen.getByRole("link", { name: "匯入照片" }).getAttribute("href")).toBe("/import");
   });
+  it("[EXPLORE-013] 還沒有分析結果時是共用的置中空狀態（圖示、標題、一句話、一個動作），頁面標題仍是「分類」；不再是一個靠左的 h1（UX 稽核 156-7）", async () => {
+    s.search.mockReset();
+    s.search.mockResolvedValue(result([], {}));
+    const view = ui();
+    const box = await screen.findByTestId("empty-state");
+    expect(box.querySelector("h2")?.textContent).toBe("還沒有分析結果");
+    expect(box.querySelector("p")?.textContent).toBe("匯入資料夾後，AI 會分析每張照片，結果會顯示在這裡。");
+    expect(box.querySelector("svg")).toBeTruthy();
+    expect(view.container.querySelector("h1")?.textContent).toBe("分類");
+    const acts = box.querySelectorAll("a, button");
+    expect(acts).toHaveLength(1);
+    // drawn as the shared button, at the shared height (the Link is a stand-in here: read from the source)
+    const { readFileSync } = await import("node:fs");
+    expect(readFileSync(`${process.cwd()}/src/features/library/ExplorePage.tsx`, "utf-8")).toMatch(/<Link to="\/import" className="btn btn-md /);
+  });
 });
 
 describe("the words the AI wrote (ADR-0029)", () => {

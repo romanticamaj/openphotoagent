@@ -51,8 +51,10 @@ describe("sparse months flow together", () => {
     // one natural-size row, never stretched
     const row = single([1.5, 1], 180);
     expect(row.rows).toHaveLength(1);
-    expect(row.rows[0].tiles.map((t) => [t.x, t.w])).toEqual([[0, 270], [272, 180]]);
-    expect(row.width).toBe(452);
+    // Changed in UX round 156-7: 272 and 452 carried the library's own 2 px gap. Every photo grid shares one gap now
+    // (TILE_GAP, 4 px: VIEW-123), so the second tile starts at 270 + 4.
+    expect(row.rows[0].tiles.map((t) => [t.x, t.w])).toEqual([[0, 270], [274, 180]]);
+    expect(row.width).toBe(454);
   });
 
   it("[VIEW-081] a shared row takes its height once; the scrubber jumps to the row of the month asked for", () => {

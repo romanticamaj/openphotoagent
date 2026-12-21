@@ -6,6 +6,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/noto-sans-tc";
 import { i18nReady } from "./lib/i18n";
 import { applyTheme } from "./lib/theme";
+import { applyTileSize, storedTileSize } from "./lib/tiles";
 import "./styles.css";
 import "./studio.css";
 
@@ -14,6 +15,9 @@ try {
 } catch {
   /* storage unavailable: follow the system */
 }
+
+// the size of photo tiles chosen on this device, for every grid (VIEW-124)
+applyTileSize(storedTileSize());
 
 await i18nReady;
 

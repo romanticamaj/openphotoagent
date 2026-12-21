@@ -810,6 +810,11 @@ body {
   align-items: center;
   justify-content: center;
 }
+/* zoomed in, the stage is the photo's handle (VIEW-119): the browser neither scrolls nor zooms the page under a
+   finger, and the cursor says the photo can be moved. At 1× the cursor is the page's own. */
+.lightbox .stage[data-zoomed] { touch-action: none; cursor: grab; }
+.lightbox .stage[data-dragging] { cursor: grabbing; }
+.lightbox .stage img { -webkit-user-drag: none; user-select: none; }
 .lightbox .stage img {
   position: absolute;
   max-width: 100%;
