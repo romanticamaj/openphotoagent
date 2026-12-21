@@ -16,6 +16,7 @@ import { PhotosPage } from "./features/viewer/PhotosPage";
 import { ProgressDock } from "./features/activity/ProgressDock";
 import { api } from "./lib/api";
 import { useServerEvent } from "./lib/events";
+import { lazyPage, shownPath, warmWhenIdle } from "./lib/lazyPage";
 import { MOTION, usePresence, useRouteFade } from "./lib/motion";
 import { navSections } from "./lib/nav";
 import { notificationFor, type OpStatusEvent } from "./lib/notify";
@@ -23,7 +24,8 @@ import { currentWorkspace, platform, setCsrf, setWorkspace } from "./lib/platfor
 
 import { withLanguage } from "./lib/i18n";
 
-// Fetch only where the person is headed. A background sweep used to load even the map after 3 s.
+// Fetched where the person is headed (hover, focus), and the rest one at a time once the app has been idle: a first
+// visit then has its code already (MOTION-049). Never the map's: a background sweep used to load even that after 3 s.
 const pages = {
   "/videos": () => import("./features/videos/VideosPage"),
   "/organize": () => import("./features/organize/OrganizeWizard"),
@@ -45,30 +47,32 @@ function warmPage(path: string) {
   if (load) void withLanguage(load()).catch(() => undefined);
 }
 
-const OrganizeWizard = lazy(() => withLanguage(pages["/organize"]()).then((m) => ({ default: m.OrganizeWizard })));
-const ImportPage = lazy(() => withLanguage(pages["/import"]()).then((m) => ({ default: m.ImportPage })));
-const ExplorePage = lazy(() => withLanguage(pages["/explore"]()).then((m) => ({ default: m.ExplorePage })));
-const Welcome = lazy(() => withLanguage(import("./features/onboarding/Welcome")).then((m) => ({ default: m.Welcome })));
-const DoctorPage = lazy(() => withLanguage(pages["/system/doctor"]()).then((m) => ({ default: m.DoctorPage })));
-const SettingsPage = lazy(() => withLanguage(pages["/settings"]()).then((m) => ({ default: m.SettingsPage })));
-const PlanPage = lazy(() => withLanguage(import("./features/organize/PlanPage")).then((m) => ({ default: m.PlanPage })));
-const ReviewPage = lazy(() => withLanguage(pages["/review"]()).then((m) => ({ default: m.ReviewPage })));
+const warmRest = () => warmWhenIdle(Object.entries(pages).filter(([path]) => path !== "/map").map(([, load]) => () => withLanguage((load as () => Promise<unknown>)())));
+
+const OrganizeWizard = lazyPage(() => withLanguage(pages["/organize"]()), (m) => m.OrganizeWizard);
+const ImportPage = lazyPage(() => withLanguage(pages["/import"]()), (m) => m.ImportPage);
+const ExplorePage = lazyPage(() => withLanguage(pages["/explore"]()), (m) => m.ExplorePage);
+const Welcome = lazyPage(() => withLanguage(import("./features/onboarding/Welcome")), (m) => m.Welcome);
+const DoctorPage = lazyPage(() => withLanguage(pages["/system/doctor"]()), (m) => m.DoctorPage);
+const SettingsPage = lazyPage(() => withLanguage(pages["/settings"]()), (m) => m.SettingsPage);
+const PlanPage = lazyPage(() => withLanguage(import("./features/organize/PlanPage")), (m) => m.PlanPage);
+const ReviewPage = lazyPage(() => withLanguage(pages["/review"]()), (m) => m.ReviewPage);
 const SearchPage = lazy(() => withLanguage(import("./features/search/SearchPage")).then((m) => ({ default: m.SearchPage })));
-const DuplicatesPage = lazy(() => withLanguage(pages["/duplicates"]()).then((m) => ({ default: m.DuplicatesPage })));
-const IntegrationsPage = lazy(() => withLanguage(pages["/settings/integrations"]()).then((m) => ({ default: m.IntegrationsPage })));
-const ApprovalPage = lazy(() => withLanguage(import("./features/mcp/ApprovalPage")).then((m) => ({ default: m.ApprovalPage })));
+const DuplicatesPage = lazyPage(() => withLanguage(pages["/duplicates"]()), (m) => m.DuplicatesPage);
+const IntegrationsPage = lazyPage(() => withLanguage(pages["/settings/integrations"]()), (m) => m.IntegrationsPage);
+const ApprovalPage = lazyPage(() => withLanguage(import("./features/mcp/ApprovalPage")), (m) => m.ApprovalPage);
 const ApprovalInbox = lazy(() => import("./features/mcp/ApprovalPage").then((m) => ({ default: m.ApprovalInbox })));
-const PeoplePage = lazy(() => withLanguage(pages["/people"]()).then((m) => ({ default: m.PeoplePage })));
-const FaceReview = lazy(() => withLanguage(pages["/people"]()).then((m) => ({ default: m.FaceReview })));
-const FaceSettingsPage = lazy(() => withLanguage(pages["/people"]()).then((m) => ({ default: m.FaceSettingsPage })));
+const PeoplePage = lazyPage(() => withLanguage(pages["/people"]()), (m) => m.PeoplePage);
+const FaceReview = lazyPage(() => withLanguage(pages["/people"]()), (m) => m.FaceReview);
+const FaceSettingsPage = lazyPage(() => withLanguage(pages["/people"]()), (m) => m.FaceSettingsPage);
 const AskPanel = lazy(() => withLanguage(import("./features/ask/AskPanel")).then((m) => ({ default: m.AskPanel })));
-const AssistantSettingsPage = lazy(() => withLanguage(import("./features/ask/AssistantSettingsPage")).then((m) => ({ default: m.AssistantSettingsPage })));
-const MapPage = lazy(() => withLanguage(pages["/map"]()).then((m) => ({ default: m.MapPage })));
-const AlbumsPage = lazy(() => withLanguage(pages["/albums"]()).then((m) => ({ default: m.AlbumsPage })));
-const AlbumPage = lazy(() => withLanguage(pages["/albums"]()).then((m) => ({ default: m.AlbumPage })));
-const ModelsPage = lazy(() => withLanguage(pages["/models"]()).then((m) => ({ default: m.ModelsPage })));
+const AssistantSettingsPage = lazyPage(() => withLanguage(import("./features/ask/AssistantSettingsPage")), (m) => m.AssistantSettingsPage);
+const MapPage = lazyPage(() => withLanguage(pages["/map"]()), (m) => m.MapPage);
+const AlbumsPage = lazyPage(() => withLanguage(pages["/albums"]()), (m) => m.AlbumsPage);
+const AlbumPage = lazyPage(() => withLanguage(pages["/albums"]()), (m) => m.AlbumPage);
+const ModelsPage = lazyPage(() => withLanguage(pages["/models"]()), (m) => m.ModelsPage);
 const LoginPage = lazy(() => withLanguage(import("./features/auth/LoginPage")).then((m) => ({ default: m.LoginPage })));
-const ModelCard = lazy(() => withLanguage(pages["/models"]()).then((m) => ({ default: m.ModelCard })));
+const ModelCard = lazyPage(() => withLanguage(pages["/models"]()), (m) => m.ModelCard);
 
 /** Control plane only (v0.5): which workspace this window works in; others look like they do not exist. */
 function WorkspaceSwitcher() {
@@ -159,11 +163,14 @@ function Shell() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLDivElement>(null);
   const drawer = useNavDrawer(path, { toggle: menuButton, panel: sidebar }); // a drawer in a narrow window (VIEW-049/050)
-  const href = useRouterState({ select: (st) => st.location.pathname + st.location.searchStr });
   const askShown = usePresence(asking, MOTION.base); // 問 AI leaves as it came (MOTION-032)
   const main = useRef<HTMLElement>(null);
-  useRouteFade(path, main); // another page arrives in a 120 ms fade (MOTION-038)
-  usePageArrival(href, t); // the window title and focus follow the page, its query too (VIEW-054/059)
+  // the page on screen: a page whose code is still arriving leaves the old one in place (MOTION-047)
+  const shown = useRouterState({ select: shownPath });
+  const shownHref = useRouterState({ select: (st) => { const at = st.resolvedLocation ?? st.location; return at.pathname + at.searchStr; } });
+  useRouteFade(shown, main); // another page arrives in a 120 ms fade, once it is drawn (MOTION-038)
+  useEffect(warmRest, []);
+  usePageArrival(shownHref, t); // the window title and focus follow the page, its query too (VIEW-054/059)
   return (
     <div className="shell" data-single-user={caps.data ? String(caps.data.single_user) : undefined} data-nav-open={drawer.open ? "true" : undefined}>
       {/* the first Tab: past the search box and the sidebar, to the page's photos (A11Y-013) */}
@@ -276,6 +283,7 @@ const photos = createRoute({
 const plan = createRoute({
   getParentRoute: () => root,
   path: "/plans/$planId",
+  loader: () => PlanPage.ready(),
   component: function PlanRoute() {
     const { planId } = plan.useParams();
     return <PlanPage planId={planId} />;
@@ -284,28 +292,31 @@ const plan = createRoute({
 const reviewRoute = createRoute({
   getParentRoute: () => root,
   path: "/review",
+  loader: () => ReviewPage.ready(),
   validateSearch: (s: Record<string, unknown>) => ({ job: typeof s.job === "string" ? s.job : "" }),
   component: function ReviewRoute() {
     const { job } = reviewRoute.useSearch();
     return <ReviewPage jobId={job} />;
   },
 });
-const duplicatesRoute = createRoute({ getParentRoute: () => root, path: "/duplicates", component: DuplicatesPage });
-const modelsRoute = createRoute({ getParentRoute: () => root, path: "/models", component: ModelsPage });
+const duplicatesRoute = createRoute({ getParentRoute: () => root, path: "/duplicates", component: DuplicatesPage, loader: () => DuplicatesPage.ready() });
+const modelsRoute = createRoute({ getParentRoute: () => root, path: "/models", component: ModelsPage, loader: () => ModelsPage.ready() });
 const modelRoute = createRoute({
   getParentRoute: () => root,
   path: "/models/$modelId",
+  loader: () => ModelCard.ready(),
   component: function ModelRoute() {
     const { modelId } = modelRoute.useParams();
     return <ModelCard modelId={modelId} />;
   },
 });
-const doctorRoute = createRoute({ getParentRoute: () => root, path: "/system/doctor", component: DoctorPage });
-const settingsRoute = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage });
-const integrationsRoute = createRoute({ getParentRoute: () => root, path: "/settings/integrations", component: IntegrationsPage });
+const doctorRoute = createRoute({ getParentRoute: () => root, path: "/system/doctor", component: DoctorPage, loader: () => DoctorPage.ready() });
+const settingsRoute = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage, loader: () => SettingsPage.ready() });
+const integrationsRoute = createRoute({ getParentRoute: () => root, path: "/settings/integrations", component: IntegrationsPage, loader: () => IntegrationsPage.ready() });
 const peopleRoute = createRoute({
   getParentRoute: () => root,
   path: "/people",
+  loader: () => PeoplePage.ready(),
   // ?person= opens that person (from 「照片中的人物」 in the Lightbox, VIEW-021)
   validateSearch: (s: Record<string, unknown>) => ({ person: typeof s.person === "string" ? s.person : undefined }),
   component: function People() {
@@ -313,34 +324,37 @@ const peopleRoute = createRoute({
     return <PeoplePage initial={person} />;
   },
 });
-const faceReviewRoute = createRoute({ getParentRoute: () => root, path: "/people/review", component: FaceReview });
+const faceReviewRoute = createRoute({ getParentRoute: () => root, path: "/people/review", component: FaceReview, loader: () => FaceReview.ready() });
 // a person's own page (FACE-UI-023): every photo of them, with 「← 人物」 back to the wall
 const personRoute = createRoute({
   getParentRoute: () => root,
   path: "/people/$personId",
+  loader: () => PeoplePage.ready(),
   component: function Person() {
     const { personId } = personRoute.useParams();
     return <PeoplePage initial={personId} />;
   },
 });
-const mapRoute = createRoute({ getParentRoute: () => root, path: "/map", component: MapPage });
-const albumsRoute = createRoute({ getParentRoute: () => root, path: "/albums", component: AlbumsPage });
+const mapRoute = createRoute({ getParentRoute: () => root, path: "/map", component: MapPage, loader: () => MapPage.ready() });
+const albumsRoute = createRoute({ getParentRoute: () => root, path: "/albums", component: AlbumsPage, loader: () => AlbumsPage.ready() });
 const albumRoute = createRoute({
   getParentRoute: () => root,
   path: "/albums/$albumId",
+  loader: () => AlbumPage.ready(),
   component: function AlbumRoute() {
     const { albumId } = albumRoute.useParams();
     return <AlbumPage albumId={albumId} />;
   },
 });
-const assistantRoute = createRoute({ getParentRoute: () => root, path: "/settings/assistant", component: AssistantSettingsPage });
-const faceSettingsRoute = createRoute({ getParentRoute: () => root, path: "/settings/faces", component: FaceSettingsPage });
-const approvalRoute = createRoute({ getParentRoute: () => root, path: "/approvals/$approvalId", component: ApprovalPage });
-const welcome = createRoute({ getParentRoute: () => root, path: "/welcome", component: Welcome });
-const VideosPage = lazy(() => withLanguage(pages["/videos"]()).then((m) => ({ default: m.VideosPage })));
+const assistantRoute = createRoute({ getParentRoute: () => root, path: "/settings/assistant", component: AssistantSettingsPage, loader: () => AssistantSettingsPage.ready() });
+const faceSettingsRoute = createRoute({ getParentRoute: () => root, path: "/settings/faces", component: FaceSettingsPage, loader: () => FaceSettingsPage.ready() });
+const approvalRoute = createRoute({ getParentRoute: () => root, path: "/approvals/$approvalId", component: ApprovalPage, loader: () => ApprovalPage.ready() });
+const welcome = createRoute({ getParentRoute: () => root, path: "/welcome", component: Welcome, loader: () => Welcome.ready() });
+const VideosPage = lazyPage(() => withLanguage(pages["/videos"]()), (m) => m.VideosPage);
 const videos = createRoute({
   getParentRoute: () => root,
   path: "/videos",
+  loader: () => VideosPage.ready(),
   validateSearch: (s: Record<string, unknown>): { q?: string; source?: string; from?: string; to?: string; visual?: boolean; date_basis?: string; prepare?: string } => ({
     prepare: typeof s.prepare === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(s.prepare) ? s.prepare : undefined,
     q: typeof s.q === "string" || typeof s.q === "number" ? String(s.q) : undefined,
@@ -369,10 +383,11 @@ const search = createRoute({
     return <SearchPage q={q} tag={tag} year={year} name={name} title={title} />;
   },
 });
-const importRoute = createRoute({ getParentRoute: () => root, path: "/import", component: ImportPage });
+const importRoute = createRoute({ getParentRoute: () => root, path: "/import", component: ImportPage, loader: () => ImportPage.ready() });
 const exploreRoute = createRoute({
   getParentRoute: () => root,
   path: "/explore",
+  loader: () => ExplorePage.ready(),
   validateSearch: (s: Record<string, unknown>) => ({
     category: typeof s.category === "string" ? s.category : undefined,
     tag: typeof s.tag === "string" ? s.tag : undefined,
@@ -392,6 +407,7 @@ const exploreRoute = createRoute({
 const organize = createRoute({
   getParentRoute: () => root,
   path: "/organize",
+  loader: () => OrganizeWizard.ready(),
   component: OrganizeWizard, // the page brings its own frame (SHELL-001)
 });
 

@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { mediaUrl, type Plan } from "../../lib/api";
 import { allowsMotion, later, useCountUp, type After } from "../../lib/motion";
 import { FolderIcon } from "./Destination";
-import { boardOf, frameOf, type Board, type Flight } from "./flight";
+import { boardOf, catchUp, frameOf, MAX_FLIGHTS, RECAP_FLIGHTS, RECAP_MS, RECAP_TICKS, type Board, type Flight } from "./flight";
 import { useApplyRun } from "./PlanOutcome";
 
 /** A thumbnail's trip (--motion-fly, 520 ms) and the last one's start (5 × 45 ms), with a little room. */
@@ -19,7 +19,7 @@ function Count({ n }: { n: number }) {
   return <span className="org-run-count tnum">{t("organize.doneFolderCount", { n: useCountUp(n) })}</span>;
 }
 
-export function RunBoard({ board, at, held, reason, after = later }: { board: Board; at: number; held: boolean; reason?: string | null; after?: After }) {
+export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLIGHTS }: { board: Board; at: number; held: boolean; reason?: string | null; after?: After; /** thumbnails per step */ cap?: number }) {
   const { t, i18n } = useTranslation();
   const box = useRef<HTMLDivElement>(null);
   const seen = useRef(at);
@@ -29,11 +29,11 @@ export function RunBoard({ board, at, held, reason, after = later }: { board: Bo
     const from = seen.current;
     seen.current = at;
     // only a step the run really took flies, and never while it is held
-    const next = held || from === at || !allowsMotion() ? [] : frameOf(board, from, at, false).flights;
+    const next = held || from === at || !allowsMotion() ? [] : frameOf(board, from, at, false, cap).flights;
     setFlights((now) => (next.length || now.length ? next : now));
     if (!next.length) return;
     return after(FLIGHT_MS, () => setFlights([]));
-  }, [board, at, held, after]);
+  }, [board, at, held, after, cap]);
   // where each thumbnail starts: the pile, measured once per batch (every read before any write)
   useLayoutEffect(() => {
     const root = box.current;
@@ -80,10 +80,13 @@ export function RunBoard({ board, at, held, reason, after = later }: { board: Bo
 }
 
 /** While applying: the run's own count (the operation the sidebar card shows), held unless that run is running. */
-export function ApplyBoard({ plan }: { plan: Plan }) {
+export function ApplyBoard({ plan, shown }: { plan: Plan; /** what the board last drew, for the recap if the run ends ahead of it */ shown?: { current: number | null } }) {
   const { t } = useTranslation();
   const { done, op } = useApplyRun(plan);
   const board = useMemo(() => boardOf(plan.actions ?? []), [plan.actions]);
+  useEffect(() => {
+    if (shown && board.cards.length) shown.current = done;
+  }, [shown, done, board]);
   if (!board.cards.length) return null;
   const held = Boolean(op && op.status !== "running");
   const why = op?.waiting_reason;
@@ -93,11 +96,51 @@ export function ApplyBoard({ plan }: { plan: Plan }) {
   return <RunBoard board={board} at={done} held={held} reason={reason} />;
 }
 
+/** The rows an undo empties: what was written, and what the undo has already taken back. */
+const writtenOf = (plan: Plan) => (plan.actions ?? []).filter((a) => a.status === "done" || (a.status === "undone" && !a.error));
+
 /** While undoing: what was written, emptied by the server's own restored count, last in first out. */
-export function UndoBoard({ plan }: { plan: Plan }) {
-  const written = useMemo(() => (plan.actions ?? []).filter((a) => a.status === "done" || (a.status === "undone" && !a.error)), [plan.actions]);
+export function UndoBoard({ plan, shown }: { plan: Plan; shown?: { current: number | null } }) {
+  const written = useMemo(() => writtenOf(plan), [plan]);
   const board = useMemo(() => boardOf(written), [written]);
   const p = plan.undo_progress;
+  const at = p ? written.length - p.restored : null;
+  const drawn = at !== null && board.cards.length > 0;
+  useEffect(() => {
+    if (shown && drawn) shown.current = at;
+  }, [shown, at, drawn]);
   if (!p || !board.cards.length) return null;
   return <RunBoard board={board} at={written.length - p.restored} held={p.state !== "running"} />;
+}
+
+const recapRows = (plan: Plan, kind: "apply" | "undo") => (kind === "undo" ? writtenOf(plan) : (plan.actions ?? []));
+
+/** Where the board stands once the run is over: every row dealt with, or what an undo left in the folders. */
+export function recapEnd(plan: Plan, kind: "apply" | "undo"): number {
+  const rows = recapRows(plan, kind);
+  return kind === "undo" ? rows.length - (plan.undo_progress?.restored ?? rows.length) : rows.filter((a) => a.status !== "planned").length;
+}
+
+/**
+ * The run ended while the board still showed less (a fast run reports its progress in one tick, round 155-4): the
+ * steps it took are played out as a record, in at most RECAP_MS, then `onOver`. The count beside it already says
+ * the run is finished; nothing here says otherwise (MOTION-051/053).
+ */
+export function RunRecap({ plan, kind, from, onOver, after = later }: { plan: Plan; kind: "apply" | "undo"; from: number; onOver: () => void; after?: After }) {
+  const rows = useMemo(() => recapRows(plan, kind), [plan, kind]);
+  const board = useMemo(() => boardOf(rows), [rows]);
+  const to = recapEnd(plan, kind);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const cancels = [...RECAP_TICKS, RECAP_MS].map((ms) => after(ms, () => setElapsed(ms)));
+    return () => cancels.forEach((cancel) => cancel());
+  }, [after]);
+  const frame = catchUp(from, to, rows.length, elapsed, allowsMotion() && board.cards.length > 0);
+  const over = useRef(onOver);
+  over.current = onOver;
+  useEffect(() => {
+    if (frame.over) over.current();
+  }, [frame.over]);
+  if (frame.over) return null;
+  return <RunBoard board={board} at={frame.at} held={false} cap={RECAP_FLIGHTS} after={after} />;
 }

@@ -43,12 +43,13 @@ export function DuplicatesPage() {
         <EmptyState icon="copies" title={t("duplicates.empty")} body={t("duplicates.emptyBody")} />
       ) : (
         <>
-          <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2">
+          {/* on a phone the button takes the next row; 「全選」 and the count never break in two (VIEW-112) */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="flex shrink-0 items-center gap-2 whitespace-nowrap">
               <input type="checkbox" checked={all} onChange={(e) => setPicked(e.target.checked ? new Set(groups.map((g) => g.group_id)) : new Set())} />
               {t("duplicates.selectAll")}
             </label>
-            <span className="text-sm text-[var(--text-muted)]">{t("duplicates.groups", { count: groups.length })}</span>
+            <span className="shrink-0 whitespace-nowrap text-sm text-[var(--text-muted)]">{t("duplicates.groups", { count: groups.length })}</span>
             <Button
               disabledReason={
                 // said before anything is sent: copies in read-only folders cannot go to the trash (SRCH-DUP-010)

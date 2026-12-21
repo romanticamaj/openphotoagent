@@ -26,7 +26,7 @@ test("[IMP-014] 匯入：先看資料夾內容，加入後自動分析，完成�
   await expect(page).toHaveURL(/\/organize$/);
   const files = await (await page.request.get("/__e2e/tree")).json();
   expect(Object.keys(files).some((f) => f.startsWith("sorted/"))).toBe(false);
-  await page.getByRole("link", { name: "分類" }).click();
+  await page.getByRole("link", { name: "分類", exact: true }).click();
   await expect(page.getByTestId("explore-summary")).toContainText("20");
   const chips = page.getByRole("region", { name: "類別" }).getByRole("button"); // the row is titled 類別 since IMP-038
   await chips.first().click();

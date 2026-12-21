@@ -153,7 +153,9 @@
   .model-tabs button { gap: 5px; text-align: start; }
   .model-hardware { padding: 14px; gap: 6px; align-items: start; }
   .model-hardware > svg { display: none; }
-  .model-summary { margin-inline-start: 0; text-align: start; }
+  /* a row of its own that may shrink: 「下載推薦的 N 個模型」 stood 3 px past the card at 390 px (VIEW-113) */
+  .model-summary { margin-inline-start: 0; text-align: start; flex: 1 1 100%; min-width: 0; }
+  .model-summary :is(.btn, button) { max-width: 100%; }
   .model-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .model-table, .model-table tbody { display: block; }
   .model-table tr { display: grid; border-top: 1px solid var(--border); padding: 10px 0; }

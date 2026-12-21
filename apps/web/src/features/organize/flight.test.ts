@@ -3,7 +3,7 @@
 // 10,000 files cost a handful of elements.
 import { describe, expect, it } from "vitest";
 import type { PlanAction } from "../../lib/api";
-import { boardOf, CARDS_SHOWN, frameOf, MAX_FLIGHTS } from "./flight";
+import { boardOf, CARDS_SHOWN, catchUp, frameOf, MAX_FLIGHTS, RECAP_MS, RECAP_TICKS } from "./flight";
 
 function actions(dirs: string[], extra: (i: number) => Partial<PlanAction> = () => ({})): PlanAction[] {
   return dirs.map((dir, i) => ({
@@ -94,5 +94,38 @@ describe("the run board's model", () => {
     const video = boardOf(actions(["v"], () => ({ asset_id: null })));
     expect(frameOf(video, 0, 1, false).flights).toEqual([{ key: "in:0", card: 0, id: null, way: "in" }]);
     expect(video.cards[0].ids).toEqual([]);
+  });
+});
+
+describe("the recap of a run that finished before the board showed it", () => {
+  it("[MOTION-050] 補播的每一格：文字永遠是真正的完成數，看板從上次顯示的數字單調走到完成數，900 ms 內剛好到並結束", () => {
+    for (const [shown, done, total] of [[0, 20, 20], [3, 5, 5], [0, 10_000, 10_000], [0, 1, 1], [7, 18, 20]] as const) {
+      let last: number = shown;
+      for (let ms = 0; ms <= RECAP_MS + 100; ms += 10) {
+        const f = catchUp(shown, done, total, ms, true);
+        expect(f.said).toBe(done); // never a lower number, as if work were still running
+        expect(f.at).toBeGreaterThanOrEqual(last);
+        expect(f.at).toBeLessThanOrEqual(done);
+        expect(Number.isInteger(f.at)).toBe(true);
+        expect(f.over).toBe(ms >= RECAP_MS);
+        last = f.at;
+      }
+      expect(catchUp(shown, done, total, 0, true).at).toBe(shown); // it starts from what was on screen
+      expect(catchUp(shown, done, total, RECAP_TICKS[RECAP_TICKS.length - 1], true).at).toBe(done);
+      expect(catchUp(shown, done, total, RECAP_MS, true)).toEqual({ at: done, said: done, over: true });
+    }
+    // 10,000 files take the same three steps as 20
+    expect(new Set(Array.from({ length: 91 }, (_, i) => catchUp(0, 10_000, 10_000, i * 10, true).at)).size).toBe(4);
+  });
+
+  it("[MOTION-050] 沒有落後就不補播；減少動態時直接結束；復原是同一件事倒著走；超出範圍的數字被夾住", () => {
+    expect(catchUp(5, 5, 5, 0, true)).toEqual({ at: 5, said: 5, over: true });
+    expect(catchUp(0, 20, 20, 0, false)).toEqual({ at: 20, said: 20, over: true });
+    expect(catchUp(20, 0, 20, 0, true)).toEqual({ at: 20, said: 0, over: false });
+    const down = RECAP_TICKS.map((ms) => catchUp(20, 0, 20, ms, true).at);
+    expect(down[down.length - 1]).toBe(0);
+    expect([...down].sort((a, b) => b - a)).toEqual(down);
+    expect(catchUp(-3, 99, 20, RECAP_MS, true)).toEqual({ at: 20, said: 20, over: true });
+    expect(catchUp(Number.NaN, 20, 20, 0, true).at).toBe(0);
   });
 });

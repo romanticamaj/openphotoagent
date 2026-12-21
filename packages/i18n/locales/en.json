@@ -1519,7 +1519,20 @@
     "allGood": "Everything is in order",
     "allGoodBody": "All {n} checks passed. This computer can analyse and organize photos.",
     "skip": "Skipped",
-    "recheck": "Check again"
+    "recheck": "Check again",
+    "checked": "Checked: {areas}.",
+    "checkedAt": "Checked at {time}",
+    "areaJoin": ", ",
+    "area": {
+      "gpu": "graphics card and drivers",
+      "runtime": "model runtimes",
+      "storage": "disk space and folders",
+      "data": "database and search index",
+      "tools": "photo and video decoders",
+      "net": "network",
+      "system": "operating system and memory",
+      "engine": "local engine"
+    }
   },
   "settings": {
     "title": "Settings",
@@ -1707,6 +1720,7 @@
     "open": "✦ Ask AI",
     "title": "Ask your photos",
     "close": "Close",
+    "closePanel": "Close Ask AI",
     "input": "Ask something",
     "placeholder": "e.g. beach photos from last summer",
     "send": "Send",

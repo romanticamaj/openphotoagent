@@ -1,7 +1,7 @@
 // Motion's shared pieces (04 §4.4, ADR-0081 補充): one answer to "may this move?", the durations the CSS tokens name,
 // an exit that keeps its element until the exit is over, and a counter that rolls to the real number.
 // Nothing here waits for animationend: a timer ends every exit, so it works under fake timers and in jsdom.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** The same numbers as --motion-fast / --motion-base / --motion-slow in styles.css. */
 export const MOTION = { fast: 120, base: 200, slow: 280 } as const;
@@ -87,7 +87,8 @@ export function useCountUp(value: number, ms: number = MOTION.base): number {
  */
 export function useRouteFade(path: string, target: { current: HTMLElement | null }): void {
   const seen = useRef(path);
-  useEffect(() => {
+  // in the commit that draws the page, before it is painted: an effect let the new page show for a frame first
+  useLayoutEffect(() => {
     if (seen.current === path) return;
     seen.current = path;
     const el = target.current;

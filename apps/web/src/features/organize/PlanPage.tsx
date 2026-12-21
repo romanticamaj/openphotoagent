@@ -2,12 +2,12 @@
 // > 10,000 moves a typed string) → applying with cancel → outcome (renamed / identical skipped) → undo.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { api, type Plan, type PlanAction } from "../../lib/api";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "../mcp/ProposalWarning";
-import { MOTION, usePresence } from "../../lib/motion";
+import { allowsMotion, MOTION, usePresence } from "../../lib/motion";
 import { platform } from "../../lib/platform";
 import { Blockers } from "./OrganizeWizard";
 import { FolderIcon } from "./Destination";
@@ -16,7 +16,7 @@ import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } f
 import { UndoReport } from "./UndoReport";
 import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
-import { ApplyBoard, UndoBoard } from "./RunBoard";
+import { ApplyBoard, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
 import { StudioIcon } from "../../components/StudioIcon";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -79,6 +79,20 @@ function PlanContent({ planId }: { planId: string }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["plan", planId] }),
   });
   const statusNow = plan.data?.status;
+  // a run that ends while its board still shows less is played out before the summary (MOTION-051/053): decided in
+  // the render that sees the status change, so the summary is never drawn first
+  const boardAt = useRef<number | null>(null);
+  const [statusWas, setStatusWas] = useState(statusNow);
+  const [recap, setRecap] = useState<{ kind: "apply" | "undo"; from: number } | null>(null);
+  if (statusWas !== statusNow) {
+    setStatusWas(statusNow);
+    const from = boardAt.current;
+    boardAt.current = null;
+    const kind = statusWas === "applying" && (statusNow === "applied" || statusNow === "partially_applied") ? "apply" : statusWas === "undoing" && statusNow === "undone" ? "undo" : null;
+    // only when the board was behind: a run it kept up with goes straight to its summary
+    setRecap(kind && from !== null && plan.data && from !== recapEnd(plan.data, kind) && allowsMotion() ? { kind, from } : null);
+  }
+  const endRecap = useCallback(() => setRecap(null), []);
   // the question leaves in a short fade; it is out of reach while it does (MOTION-039)
   const undoShown = usePresence(askUndo && (statusNow === "applied" || statusNow === "partially_applied"), MOTION.fast);
   useEffect(() => {
@@ -177,7 +191,7 @@ function PlanContent({ planId }: { planId: string }) {
         <div className="space-y-3">
           <p className="org-busy" role="status">{t(video ? "videoDraft.progress" : "organize.applying")}</p>
           <ApplyProgress plan={p} />
-          {!video && <ApplyBoard plan={p} />}
+          {!video && <ApplyBoard plan={p} shown={boardAt} />}
           <Button variant="ghost" disabledReason={cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => cancel.mutate()}>
             {t("organize.cancel")}
           </Button>
@@ -190,6 +204,13 @@ function PlanContent({ planId }: { planId: string }) {
               <span aria-hidden="true"><StudioIcon name="check" size={16} /></span>{t(video ? "videoDraft.completed" : "organize.doneTitle")}
             </h2>
           )}
+          {recap?.kind === "apply" && (
+            <>
+              <ApplyProgress plan={p} />
+              <RunRecap plan={p} kind="apply" from={recap.from} onOver={endRecap} />
+            </>
+          )}
+          {recap?.kind !== "apply" && <>
           {p.outcome && <DoneSummary plan={p} video={video} celebrate={watched.current} />}
           {/* the summary names the folders; every file is one disclosure away, not a second list (ORG-UI-085) */}
           <details data-testid="plan-files" className="org-files">
@@ -215,6 +236,7 @@ function PlanContent({ planId }: { planId: string }) {
               </Button>
             )}
           </div>
+          </>}
         </div>
       )}
       {interrupted && <UndoReport plan={p} checking={plan.isFetching} />}
@@ -222,7 +244,7 @@ function PlanContent({ planId }: { planId: string }) {
         <div className="space-y-3">
           <p className="org-busy" role="status">{t("organize.planStatus.undoing")}</p>
           <UndoProgress plan={p} />
-          {!video && <UndoBoard plan={p} />}
+          {!video && <UndoBoard plan={p} shown={boardAt} />}
         </div>
       )}
       {status === "undone" && !interrupted && (
@@ -230,7 +252,12 @@ function PlanContent({ planId }: { planId: string }) {
           <h2 ref={resultTitle} tabIndex={-1} data-testid="undone-title" className="text-xl font-semibold">
             {t("organize.undoneTitle")}
           </h2>
-          <UndoneSummary plan={p} video={video} />
+          {recap?.kind === "undo" ? (
+            <>
+              <UndoProgress plan={p} />
+              <RunRecap plan={p} kind="undo" from={recap.from} onOver={endRecap} />
+            </>
+          ) : <UndoneSummary plan={p} video={video} />}
         </div>
       )}
       {undoShown.mounted && (

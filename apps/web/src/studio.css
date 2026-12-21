@@ -45,9 +45,10 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 }
 .scope-toggle button:hover { color: var(--text); }
 .search-field { flex: 1; min-width: 0; gap: 8px; padding: 0 6px; color: var(--text-muted); }
-.search-field input { flex: 1; min-width: 0; width: 100%; outline: none; height: 30px; font-size: 14px; color: var(--text); background: none; }
+/* its corners follow the box around it (13 − 1 − 4 = 8) and the words stand 8 px inside, focused or not (SRCH-UI-083) */
+.search-field input { flex: 1; min-width: 0; width: 100%; outline: none; height: 30px; padding-inline: 8px; border-radius: 8px; font-size: 14px; color: var(--text); background: none; }
 /* the one ring is the input's own (A11Y-011 reads it from the focused element) */
-.search-field input:focus-visible { outline: none; border-radius: 6px; box-shadow: 0 0 0 2px var(--focus-ring); }
+.search-field input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .search-field input::-webkit-search-cancel-button { display: none; }
 .search-field kbd { flex: none; border: 1px solid var(--border); padding: 1px 6px; line-height: 1.6; font-family: inherit; font-size: 11px; border-radius: 5px; }
 .search-field button { flex: none; color: var(--accent-ink); font-size: 12px; font-weight: 500; min-width: 24px; }
@@ -138,6 +139,11 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .empty-state-link { min-height: 36px; color: var(--accent-ink); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .studio-results .empty-state { padding-bottom: 8px; }
 .studio-results .empty-state ~ [data-testid="suggest"] { justify-content: center; }
+/* nothing found: every next step in one centred row under the hint, 「用原句找相似畫面」 among them; what it opens
+   takes the full width below (SRCH-UI-082). The same at every width */
+.empty-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.empty-next > :is(.visual-references, [data-testid="suggest"]) { display: contents; }
+.empty-next .visual-references > div:not([hidden]) { flex: 1 0 100%; order: 1; text-align: left; }
 .film-setup .empty-state { padding-block: 8px 0; }
 .film-setup .empty-state > :last-child:not(h2, p) { margin-top: 10px; }
 .films:has(.visual-references > div:not([hidden])) .empty-state { padding-block: 24px; }
@@ -163,10 +169,11 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 @keyframes result-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: no-preference) {
   .search-progress::before { width: 26%; animation: search-pass 1.25s cubic-bezier(.35,.08,.5,.95) infinite; }
-  .settings-links, .activity-center, .ask-panel { animation: result-in 190ms var(--ease) both; }
+  .settings-links { animation: result-in 190ms var(--ease) both; }
   .search-recent { animation: result-in 140ms var(--ease) both; }
-  /* the page makes room for a panel, and takes it back, in a short move (ACT-UI-029) */
-  .shell > .page { transition: margin-right 160ms var(--ease); }
+  /* the page makes room for a panel, and takes it back, with the panel's move (ACT-UI-029): in one step, when the
+     panel has left. An eased margin took the grid through three column counts on the way (MOTION-055) */
+  .shell > .page { transition: margin-right 190ms step-end; }
   /* the first 24 results rise in, 20 ms apart (SRCH-UI-069) */
   .studio-results .tile[data-enter] { animation: tile-in 220ms var(--ease) both; animation-delay: calc(var(--enter, 0) * 20ms); }
   .sidenav a, .scope-toggle button, .settings-links a, .studio-ask { transition: background-color 140ms ease, color 140ms ease; }
@@ -213,7 +220,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 /* plans waiting for the person (ACT-UI-027/028): a count on 「活動」, and their own group at the top of the drawer */
 .activity-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 650; line-height: 18px; text-align: center; }
 .activity-center .needs-you { margin-bottom: 12px; padding: 10px 12px 4px; border: 1px solid color-mix(in oklch, var(--accent-ink) 46%, var(--border)); border-radius: 12px; background: var(--accent-wash); }
-.activity-center .needs-you h3 { color: var(--accent-ink); }
+.activity-center .needs-you h3 { margin-bottom: 8px; color: var(--accent-ink); }
 .activity-center .needs-you li:last-child { border-bottom: 0; }
 /* a phone, or any touch screen (UX audit 155): 16 px in the search box, or iOS zooms the page on focus (SRCH-UI-080);
    44 × 44 to press on every button of the top bar, drawn no bigger (SRCH-UI-081) */
@@ -238,6 +245,11 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   /* panels leave as they came, and the page takes its room back as they start to (MOTION-030, 032) */
   .activity-center[data-exiting], .ask-panel[data-exiting] { animation: panel-out var(--motion-base) var(--ease-in) both; }
   .shell:has(> [data-exiting]):not(:has(> :is(.ask-panel, .activity-center):not([data-exiting]))) > .page { margin-right: 0; }
+  /* …and they slide in from the side over room the page gave in one step as they started to (MOTION-055) */
+  .activity-center, .ask-panel { animation: panel-in var(--motion-base) var(--ease-out) both; }
+  .shell:has(> :is(.ask-panel, .activity-center):not([data-exiting])) > .page { transition-timing-function: step-start; }
+  /* a view transition's overlay takes no clicks: for ~250 ms after the Lightbox closed they were swallowed (MOTION-054) */
+  ::view-transition, ::view-transition-group(*), ::view-transition-image-pair(*), ::view-transition-old(*), ::view-transition-new(*) { pointer-events: none; }
   /* a question over the page: the veil fades, the box settles from 97%; leaving is the same, shorter (MOTION-039) */
   [role="dialog"][aria-modal="true"].fixed { animation: fade-in var(--motion-base) var(--ease-out); }
   [role="dialog"][aria-modal="true"].fixed > * { animation: dialog-in var(--motion-base) var(--ease-out); }
@@ -262,6 +274,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   /* a press is felt (MOTION-045): zero specificity, so a control's own transition always wins */
   :where(button, [role="button"], .chip, .facet-chip):where(:not([aria-disabled="true"])) { transition: scale var(--motion-fast) var(--ease-out); }
   :where(button, [role="button"], .chip, .facet-chip):where(:not([aria-disabled="true"])):active { scale: .98; }
+  @keyframes panel-in { from { opacity: 0; transform: translateX(24px); } }
   @keyframes panel-out { to { opacity: 0; transform: translateX(12px); } }
   @keyframes dialog-in { from { opacity: 0; scale: .97; } }
   @keyframes dialog-out { to { opacity: 0; scale: .97; } }

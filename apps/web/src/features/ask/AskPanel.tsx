@@ -2,6 +2,7 @@
 // while running and the elapsed time after (invariant 9); the parsed conditions are chips the user can remove and
 // re-run without re-parsing (ASK-SSE-004); cloud mode is always visible (ASK-PRV-001); a machine without a GPU
 // gets two ways forward instead of an error (ASK-PRV-005). Plan cards come from the plan's own data (ASK-ACT-002).
+import { PanelClose } from "../../components/PanelClose";
 import { takePendingAsk, useAskRequest, type AskRequest } from "../../lib/askBus";
 import { CopyDraft, targetName } from "./CopyDraft";
 import "./assistant.css";
@@ -353,9 +354,7 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
           </span>
         ) : null}
         <span className="flex-1" />
-        <button type="button" onClick={onClose} className="px-2">
-          {t("ask.close")}
-        </button>
+        <PanelClose label={t("ask.closePanel")} onClose={onClose} />
       </header>
       {cloud ? (
         <p data-testid="ask-cloud-warning" role="note" className="rounded-[var(--radius-sm)] border border-[var(--border)] p-2 text-xs">

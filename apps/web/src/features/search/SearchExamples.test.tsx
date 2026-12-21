@@ -37,6 +37,16 @@ describe("the search box, focused", () => {
     expect(css).not.toMatch(/\.studio-search:focus-within\s*\{/); // a focused 照片／影片 button has its own ring
   });
 
+  it("[SRCH-UI-083] 焦點外框跟著搜尋框的圓角（與外層同心：13 − 5 = 8 px），文字離外框 8 px；圓角與留白平常就在，取得焦點時文字不移動（UX 稽核 155 第 4 輪：方框、文字貼邊）", () => {
+    const base = css.match(/\.search-field input\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(base).toMatch(/padding-inline:\s*8px/);
+    expect(base).toMatch(/border-radius:\s*8px/);
+    const focus = css.match(/\.search-field input:focus-visible\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(focus).toMatch(/box-shadow:\s*0 0 0 2px var\(--focus-ring\)/); // still the one ring, on the input itself
+    expect(focus).not.toMatch(/border-radius|padding/);
+    expect(css).toMatch(/\.studio-search\s*\{[^}]*padding:\s*4px;[^}]*border-radius:\s*13px/);
+  });
+
   it("[SRCH-UI-075] 佔位格等 150 ms 才出現，很快回來的搜尋不閃；給螢幕閱讀器的「正在搜尋」不等", () => {
     expect(css).toMatch(/@keyframes search-late\s*\{\s*from\s*\{\s*visibility:\s*hidden/);
     expect(css).toMatch(/\.studio-results \.search-progress\s*\{[^}]*animation:\s*search-late 0s [a-z-]+ 150ms backwards/);

@@ -96,3 +96,51 @@ it("[ORG-UI-088] 自訂類別用自己取的類別名稱示範；還沒有可用
   expect(names(sketch)[0]).toBe("輸出資料夾");
   expect(names(sketch)).toContain("畢業典禮");
 });
+
+const stepTexts = () => [...screen.getByRole("list", { name: "整理步驟" }).querySelectorAll("li")].map((li) => `${li.textContent}${li.getAttribute("aria-current") ? "*" : ""}`);
+const INTRO = "整理會把照片「複製」到輸出資料夾，依類別或日期分好。原來的檔案不會動，整理完也能一鍵復原。";
+
+it("[ORG-UI-089] 回歸：第 1 步、第 2 步與建立計畫中，標題下方都是同一句說明，步驟列的位置不變（UX 稽核 155 第 4 輪：第 2 步少了說明，步驟列上移 26 px）", async () => {
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-date" } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><OrganizeWizard /></QueryClientProvider>);
+  await waitFor(() => expect(client.getQueryData(["roots"])).toBeTruthy());
+  const head = () => {
+    const header = view.container.querySelector("header.page-header") as HTMLElement;
+    expect(header).toBeTruthy();
+    expect(header.querySelector("h1")!.textContent).toBe("整理照片");
+    expect(header.querySelector(".page-lede")!.textContent).toBe(INTRO);
+    // the header comes first in the frame, the steps right after it
+    expect(header.parentElement!.firstElementChild).toBe(header);
+    expect(header.compareDocumentPosition(screen.getByRole("list", { name: "整理步驟" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    return [...header.children].map((el) => el.tagName === "H1" || el.classList.contains("org-toolbar") ? "title-row" : el.className);
+  };
+  const first = head();
+  fireEvent.click(screen.getByText("trip"));
+  expect(head()).toEqual(first);
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  fireEvent.click(screen.getByRole("button", { name: "預覽" }));
+  await screen.findByTestId("source-status");
+  expect(head()).toEqual(first);
+  // the title row is one height with or without 「更換來源」 beside the title
+  const css = (await import("node:fs")).readFileSync(`${process.cwd()}/src/features/organize/organize.css`, "utf-8").replace(/\s+/g, " ");
+  expect(css).toMatch(/\.org-workspace \.page-header > :is\(\.page-title, \.org-toolbar\) \{[^}]*min-height: 2\.5rem;/);
+  expect(css).toMatch(/\.org-workspace \.page-lede \{[^}]*max-width: 45rem;/);
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+it("[ORG-UI-090] 步驟列是所選方式真正會走的步驟：依日期沒有「輸出與預覽」這一步（預覽就是建立計畫）；依內容與還沒選時是三步", async () => {
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-date" } });
+  await pickFolder();
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式*", "3輸出與預覽"]);
+  fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式*", "3輸出與預覽"]);
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式*"]);
+  fireEvent.click(screen.getByRole("button", { name: "預覽" }));
+  await screen.findByTestId("source-status");
+  expect(stepTexts()).toEqual(["1選照片", "2整理方式*"]); // building the plan is still this step, not one that does not exist
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});

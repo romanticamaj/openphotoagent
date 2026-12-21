@@ -1,6 +1,8 @@
 .ask-panel { background: var(--surface); box-shadow: -12px 12px 42px #100c081f; padding: 18px; }
 .ask-panel header { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .ask-panel header button { padding: 6px 10px; min-height: 38px; border-radius: 10px; font-size: 14px; }
+/* the same × as 活動 (ASK-UI-074) */
+.ask-panel header .panel-close { width: 36px; height: 36px; min-height: 0; padding: 0; }
 .ask-panel header button:hover { background: var(--surface-2); }
 .ask-panel header [data-testid="ask-mode"] { padding: 5px 10px; font-weight: 560; }
 .ask-panel form:not(.ask-draft) input, .ask-panel .ask-draft input { min-width: 0; min-height: 44px; border-radius: 12px; padding: 8px 12px; border: 1px solid var(--border); background: var(--bg); }

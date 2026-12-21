@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { groupOps, needsYou, type Op, opStatusKey, opTypeKey, planStateKey } from "./model";
 import { OperationProgress } from "./OperationProgress";
 import { MOTION, usePresence } from "../../lib/motion";
+import { PanelClose } from "../../components/PanelClose";
 
 /** 06 §6.1 Activity Center drawer: operations grouped by worker × lane; failed rows show the problem's fixes. */
 export function ActivityCenter({
@@ -95,11 +96,15 @@ export function ActivityCenter({
   };
   // a plan waiting for the person is the most important thing here (ACT-UI-027): its own group, above the rest
   const waiting = needsYou(recent);
+  // …and only there: a plan the server says is still a draft is not finished (ACT-UI-030). A row from a server that
+  // does not say where its plan stands stays in the list below as before
+  const stillDraft = new Set(waiting.filter((op) => (op.subject as { plan_status?: string } | undefined)?.plan_status === "draft"));
+  const finished = oneRowPerPlan(recent).filter((op) => !stillDraft.has(op));
   return (
     <aside ref={box} tabIndex={-1} role="dialog" aria-modal="false" aria-label={t("activity.title")} className="activity-center" data-exiting={shown.exiting || undefined} inert={shown.exiting || undefined}>
       <h2 className="text-base font-semibold">{t("activity.title")}</h2>
       {waiting.length > 0 ? (
-        <section role="region" aria-labelledby="needs-you-h" className="needs-you space-y-1">
+        <section role="region" aria-labelledby="needs-you-h" className="needs-you">
           <h3 id="needs-you-h" className="text-xs font-semibold">{t("activity.needsYou")}</h3>
           <ul aria-labelledby="needs-you-h" className="space-y-1 text-sm">
             {waiting.map((op) => row({ op, times: 1 }))}
@@ -134,21 +139,17 @@ export function ActivityCenter({
           </ul>
         </section>
       ))}
-      {recent.length > 0 ? (
+      {finished.length > 0 ? (
         // what just finished stays visible: the drawer went blank the moment a job ended (ACT-008)
         <section aria-labelledby="recent-h" className="space-y-1">
           <h3 id="recent-h" className="text-xs text-[var(--text-muted)]">{t("activity.recent")}</h3>
           <ul aria-labelledby="recent-h" className="space-y-1 text-sm">
-            {repeatsAsOne(oneRowPerPlan(recent)).map(row)}
+            {repeatsAsOne(finished).map(row)}
           </ul>
         </section>
       ) : null}
       {/* after the rows, so the first Tab still lands on the first row (ACT-024); drawn in the top corner (ACT-UI-025) */}
-      <button type="button" className="activity-close icon-button" aria-label={t("activity.close")} title={t("activity.close")} onClick={onClose}>
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-          <path d="M6 6l12 12M18 6L6 18" />
-        </svg>
-      </button>
+      <PanelClose className="activity-close" label={t("activity.close")} onClose={onClose} />
     </aside>
   );
 }

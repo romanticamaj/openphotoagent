@@ -48,3 +48,32 @@ it("[EMPTY-010] 還沒有檢查結果時（載入中、沒有 Worker）不宣稱
   await screen.findByTestId("doctor-summary");
   expect(screen.queryByTestId("doctor-all-good")).toBeNull();
 });
+
+it("[DOC-025] 一切正常時摘要卡是主角：用白話寫出檢查了哪些方面與檢查時間，「重新檢查」在卡片裡（整頁只有一個），逐項清單收在下面（UX 稽核 155 第 4 輪）", async () => {
+  const ids = ["gpu.driver", "gpu.vram", "runtime.llamacpp", "disk.db", "fs.roots", "db.health", "worker.link"];
+  s.doctor.mockResolvedValue({ results: ids.map((check_id) => ({ check_id, status: "ok", code: null, params: {}, fixes: [] })) });
+  const view = show();
+  const card = await screen.findByTestId("doctor-all-good");
+  // right under the page's title: nothing between them
+  expect(view.container.querySelector("h1")!.parentElement!.nextElementSibling).toBe(card);
+  expect(within(card).getByTestId("doctor-checked").textContent).toBe("檢查了顯示卡與驅動程式、模型的執行環境、磁碟空間與資料夾、資料庫與搜尋索引、本機引擎。");
+  expect(within(card).getByTestId("doctor-checked-at").textContent).toMatch(/^\S*\d{1,2}:\d{2}\S* 檢查$/);
+  expect(within(card).getByTestId("doctor-summary").textContent).toBe("7 正常 · 0 注意 · 0 需處理");
+  const again = screen.getAllByRole("button", { name: "重新檢查" });
+  expect(again).toHaveLength(1);
+  expect(card.contains(again[0])).toBe(true);
+  const details = card.querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect(again[0].compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  again[0].click();
+  await vi.waitFor(() => expect(s.doctor).toHaveBeenCalledTimes(2));
+});
+
+it("[DOC-025] 有問題時「重新檢查」仍在標題旁，沒有摘要卡", async () => {
+  s.doctor.mockResolvedValue({ results: [...ok(2), { check_id: "disk", status: "warn", code: "DISK_LOW", params: {}, fixes: [] }] });
+  const view = show();
+  await screen.findByTestId("problem");
+  const again = screen.getAllByRole("button", { name: "重新檢查" });
+  expect(again).toHaveLength(1);
+  expect(view.container.querySelector("h1")!.parentElement!.contains(again[0])).toBe(true);
+});

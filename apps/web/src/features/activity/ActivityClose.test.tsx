@@ -34,7 +34,8 @@ describe("a plan row after its plan moved on", () => {
 
   it("[ACT-UI-024] 還是草稿的計畫仍然寫「等你核准」", () => {
     render(<ActivityCenter open ops={[]} recent={[row("j1", "draft")]} onClose={() => {}} onOpenPlan={() => {}} />);
-    expect(rows()[0]!.textContent).toMatch(/整理計畫待核准.*等你核准/);
+    // under 「需要你」, where a waiting plan belongs, and no longer under 「最近完成」 as well (ACT-UI-030, round 155-4)
+    expect(screen.getByRole("region", { name: "需要你" }).querySelector("li")!.textContent).toMatch(/整理計畫待核准.*等你核准/);
   });
 });
 

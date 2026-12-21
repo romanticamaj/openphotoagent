@@ -393,7 +393,7 @@ export function Lightbox({
     return () => window.clearTimeout(id);
   }, [playing, ord, grid.total, title]);
 
-  const onKey = (e: React.KeyboardEvent) => {
+  const onKey = (e: KeyPress) => {
     // Esc closes a panel first, then the view (10 §3.5, VIEW-105); from a field of the panel too, where no other key
     // is a shortcut
     const closeInfo = () => {
@@ -490,6 +490,26 @@ export function Lightbox({
     }
     if (e.key === "Tab") trapFocus(e, dialog.current);
   };
+  // A panel (資訊, 編輯, 更多動作) that goes away with focus inside it leaves focus on <body>, where no key reached this
+  // dialog (round 155-4, VIEW-109): after every commit, focus that fell out comes back to the dialog…
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if ((!at || at === document.body) && !otherModal(dialog.current)) dialog.current?.focus({ preventScroll: true });
+  });
+  // …and a key pressed while it is on <body> anyway (a click on the page's edge, a control another component
+  // removed) is this dialog's key (VIEW-110). Keys from inside arrive through onKeyDown, once.
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const el = dialog.current;
+      if (!el || (e.target !== document.body && e.target !== document.documentElement && e.target !== document) || otherModal(el)) return;
+      el.focus({ preventScroll: true });
+      keyRef.current({ key: e.key, target: el, currentTarget: el, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, defaultPrevented: e.defaultPrevented, preventDefault: () => e.preventDefault() });
+    };
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, []);
 
   const dragFrom = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   // in the photo's own shape (VIEW-098); turned here, the stored shape is no longer the one on screen
@@ -1026,7 +1046,15 @@ export function Lightbox({
   );
 }
 
-function trapFocus(e: React.KeyboardEvent, root: HTMLElement | null) {
+/** What a key handler reads: React's event from inside the dialog, or the document's own when focus is on <body>. */
+type KeyPress = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "defaultPrevented"> & { target: EventTarget | null; currentTarget: EventTarget | null; preventDefault: () => void };
+
+/** A modal dialog that is not this Lightbox, nor inside it, is open: the keyboard is that dialog's. */
+function otherModal(self: HTMLElement | null): boolean {
+  return [...document.querySelectorAll('[aria-modal="true"], dialog[open]')].some((d) => d !== self && !self?.contains(d));
+}
+
+function trapFocus(e: Pick<KeyPress, "shiftKey" | "preventDefault">, root: HTMLElement | null) {
   if (!root) return;
   // hidden controls are not in the round: behind the end card, Tab from 關閉 went to the page (audit round 116, VIEW-071)
   const f = [...root.querySelectorAll<HTMLElement>("button, select, input, textarea, a[href], [tabindex='0']")].filter(

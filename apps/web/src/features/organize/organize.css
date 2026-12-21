@@ -1,5 +1,8 @@
 .org-workspace { display: grid; gap: 1.25rem; min-width: 0; container-type: inline-size; }
-.org-start header { max-width: 45rem; }
+/* one header on every step: the title row as tall with 「更換來源」 beside the title as without, the sentence as wide
+   (ORG-UI-089) */
+.org-workspace .page-header > :is(.page-title, .org-toolbar) { display: flex; align-items: center; min-height: 2.5rem; }
+.org-workspace .page-lede { max-width: 45rem; }
 .org-head { display: grid; gap: .85rem; }
 .org-workspace .organize-steps { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; padding: 0; }
 .org-workspace .organize-strip, .org-toolbar, .org-actions, .org-banner, .org-paused { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; }

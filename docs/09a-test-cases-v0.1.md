@@ -1169,6 +1169,30 @@
 | MOTION-043 | 這一輪的 keyframes、animation、transition 都在 no-preference 區塊內 | 讀 studio.css、organize.css，去掉 no-preference 區塊後檢查 | 九個 keyframes 名稱都不在剩下的樣式裡；`[data-exiting]`、`.collapse`、`.lb-more` 在區塊外沒有動態 | C | #— |
 | MOTION-044 | 離場中的東西不擋操作 | 讀 studio.css | `[data-exiting] { pointer-events: none; }` 在區塊外；舊照片平常 `display: none`；顯影層與掃光不接滑鼠 | C | #— |
 | MOTION-045 | 按鈕按下縮到 .98，零權重；面板、對話框、顯影各有節奏 | 讀 studio.css 的 motion pass 區塊 | `:where(…)` 的 press 規則；panel-out、dialog-in、tile-develop、佔位格延遲與頁面收回邊距的規則 | C | #— |
+| MOTION-046 | 延後載入的頁面：程式到了就直接畫 | `lazyPage` 載入後算繪；載入失敗一次 | 第一次 commit 就有內容，不經過 Suspense fallback；程式只抓一次；失敗後下次再試，loader 不拒絕 | C | #— |
+| MOTION-047 | 回歸：換到還沒載入的頁面時舊頁面留著，新頁面畫出時才淡入一次 | 真的 TanStack Router，第二頁的 loader 等程式 | 等待中舊頁面完整、沒有空白 fallback、沒有淡入；程式到後只淡入一次，那時新標題已在 | C | #— |
+| MOTION-048 | 每個延後載入的路由都由 loader 等程式 | 讀 `router.routesById` | 除了首頁與搜尋頁（有自己的佔位畫面），每個路由都有 loader | C | #— |
+| MOTION-049 | 閒置後才預取其他頁面的程式 | `warmWhenIdle` 與假的計時器、閒置回呼 | 4 秒內不抓；之後每次閒置抓一頁；失敗不影響下一頁 | C | #— |
+| MOTION-050 | 補播的每一格（`catchUp`） | (shown, done, total, elapsed, moving) | 文字永遠是完成數；看板單調走到完成數，三步，900 ms 結束；沒落後或減少動態時直接結束；復原倒著走；數字夾在範圍內 | C | #— |
+| MOTION-051 | 回歸：看板停在 0／N 時執行已完成 → 先補播再換摘要 | 計畫頁 applying（0／5）→ applied | 立刻有「整理完成」與「已完成 5／5 個檔案」，看板補到滿且有縮圖在飛，900 ms 內換成摘要；標題同一個元素 | C | #— |
+| MOTION-052 | 減少動態或打開時已完成：不補播 | reduce；或直接開啟已完成的計畫 | 直接是摘要，沒有看板 | C | #— |
+| MOTION-053 | 復原結束時也補播 | undoing（0／5）→ undone | 立刻寫「已復原 5／5 個檔案」，資料夾清空後才換成復原結果 | C | #— |
+| MOTION-054 | 回歸：view transition 的覆蓋層不接滑鼠 | 讀 studio.css 的 motion pass 區塊 | `::view-transition` 與其 group／image-pair／old／new 都是 `pointer-events: none` | C | #— |
+| MOTION-055 | 側板以 transform 滑入，頁面讓出的空間一步到位 | 讀 studio.css | `panel-in` 只動 transform 與 opacity；`.page` 的 margin-right 用 step-end，側板開著時 step-start；沒有以緩動改變寬度或邊距的規則 | C | #— |
+| VIEW-109 | 回歸：焦點在資訊面板裡按 i 關面板，焦點回到燈箱 | Ctrl+I → 聚焦面板內的按鈕 → i | 面板關閉，`document.activeElement` 是燈箱；→ 換到下一張 | C | #— |
+| VIEW-110 | 焦點落在 body 時燈箱仍處理按鍵 | 焦點移到 body 後按 →、Esc | 換張、關閉都有效，焦點被帶回燈箱；燈箱內的按鍵只處理一次；另一個 modal 開著時不搶 | C | #— |
+| VIEW-111 | 手機上「那年今日」一行提示對齊 | 讀 photo-desk.css | compact 的標題、年份與照片 `grid-area: auto; align-self: center`，寫在單張卡片規則之後 | C | #— |
+| VIEW-112 | 重複照片工具列不折成兩行 | 一組重複照片 | 工具列可換列；「全選」與「N 組」各自 `whitespace-nowrap shrink-0` | C | #— |
+| VIEW-113 | 模型頁下載按鈕不超出卡片 | 讀 models.css 的 550 px 容器規則 | `.model-summary` 佔滿一列且可縮；按鈕 `max-width: 100%` | C | #— |
+| VIEW-114 | 觸控時縮圖大小、「稍後」、「了解並設定」可按範圍 ≥ 44 px | 讀 photo-desk.css 的 coarse 區塊 | 三者 `position: relative`，`::after` 高 `max(100%, 44px)`；畫出的尺寸不變 | C | #— |
+| ACT-UI-030 | 回歸：等你核准的計畫只列在「需要你」 | recent 含 `plan_status: "draft"` 的列 | 「最近完成」沒有它；整個抽屜只有一個可聚焦的列；只有它時沒有「最近完成」；伺服器沒給 `plan_status` 的舊列仍留在「最近完成」（ACT-026） | C | #— |
+| ACT-UI-031 | 「需要你」標題與卡片的間距 | 讀 studio.css 與 class | 標題 `margin-bottom` ≥ 8 px，區塊不用 `space-y-1` | C | #— |
+| SRCH-UI-082 | 回歸：找不到時「用原句找相似畫面」與其他下一步同一列 | 搜尋 0 筆、單人模式 | `empty-next` 緊接在空狀態之後，含該按鈕、問 AI 與瀏覽；置中的 flex 列，不在寬度查詢內；有結果時沒有這一列 | C | #— |
+| SRCH-UI-083 | 搜尋框焦點外框跟著圓角、文字有留白 | 讀 studio.css | 輸入框平常就有 `padding-inline: 8px; border-radius: 8px`；focus 規則只畫 2 px 的 `--focus-ring`，不改圓角與留白 | C | #— |
+| DOC-025 | 環境檢查一切正常時摘要卡是主角 | 7 項檢查全部 ok | 卡片緊接在標題後；寫出檢查了哪些方面、時間與計數；「重新檢查」在卡片裡且整頁只有一個，按下會重新檢查；清單收合。有問題時按鈕仍在標題旁 | C | #— |
+| ASK-UI-074 | 問 AI 與活動用同一個關閉按鈕 | 算繪兩個側板 | 都是 `panel-close icon-button` 的 × 圖示，名稱分別是「關閉問 AI」「關閉活動」；標題都是 h2；問 AI 仍是 complementary | C | #— |
+| ORG-UI-089 | 回歸：整理各步驟標題下都有同一句說明 | 第 1 步 → 選資料夾 → 依日期預覽（建立中） | 三個畫面的 `page-header` 結構相同（標題列＋說明），步驟列在其後；標題列 `min-height: 2.5rem` | C | #— |
+| ORG-UI-090 | 步驟列是所選方式真正的步驟 | 還沒選、依內容、依日期、依日期建立計畫中 | 依日期只有「選照片」「整理方式」，建立計畫時仍停在第 2 步；其他情況三步 | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

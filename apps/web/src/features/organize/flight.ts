@@ -95,3 +95,34 @@ export function frameOf(board: Board, from: number, to: number, held: boolean, c
   }
   return { landed, pile: n - now, pileIds, flights };
 }
+
+/** The recap of a finished run is over within this long, however many files it had. */
+export const RECAP_MS = 900;
+/** When the recap's three steps are taken: the last step's thumbnails have landed before RECAP_MS. */
+export const RECAP_TICKS = [40, 160, 280] as const;
+/** Thumbnails per recap step (fewer than a live step: 2 × 45 ms of stagger, then the 520 ms trip). */
+export const RECAP_FLIGHTS = 3;
+
+export type CatchUp = {
+  /** Rows the board draws as dealt with: on its way from what it last showed to where the run ended. */
+  at: number;
+  /** The count the status text states: always where the run really ended. */
+  said: number;
+  /** Nothing left to play: show the summary. */
+  over: boolean;
+};
+
+/**
+ * A run that ended ahead of the board (its progress arrived in one tick): what the board shows `elapsed` ms into the
+ * recap. The text is the real count from the first frame; only the cards and thumbnails catch up, in three sampled
+ * steps whatever the number of files. `done` below `shown` is an undo ending. Without motion there is no recap.
+ */
+export function catchUp(shown: number, done: number, total: number, elapsed: number, moving: boolean): CatchUp {
+  const clamp = (x: number) => (Number.isFinite(x) ? Math.min(Math.max(0, Math.trunc(total)), Math.max(0, Math.trunc(x))) : 0);
+  const from = clamp(shown);
+  const to = clamp(done);
+  if (!moving || from === to || !(elapsed < RECAP_MS)) return { at: to, said: to, over: true };
+  const steps = RECAP_TICKS.length;
+  const k = RECAP_TICKS.filter((ms) => elapsed >= ms).length;
+  return { at: k >= steps ? to : from + Math.trunc(((to - from) * k) / steps), said: to, over: false };
+}

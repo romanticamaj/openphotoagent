@@ -366,13 +366,18 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
           } : undefined}
         />
       ) : null}
-      {caps.data?.single_user && first && !first.no_words && !res.isError && q ? (
-        <PhotoReferences q={q} chips={chips} body={body} planned={planned} planner={plannerOut}
-          loaded={[...hits, ...(first.possible ?? [])]} />
-      ) : null}
-      {res.isSuccess && hits.length === 0 ? (
-        // nothing found: the words inside the query that do find photos (SRCH-UI-030), and the same words for 問 AI
-        // (SRCH-UI-031): a page that finds nothing still has a next step, with or without 「可能相關」 (SRCH-UI-034)
+      {(() => {
+        const references = caps.data?.single_user && first && !first.no_words && !res.isError && q ? (
+          <PhotoReferences q={q} chips={chips} body={body} planned={planned} planner={plannerOut}
+            loaded={[...hits, ...(first.possible ?? [])]} />
+        ) : null;
+        if (!(res.isSuccess && hits.length === 0)) return references;
+        // nothing found: 「用原句找相似畫面」 is one of the next steps, in their row under the hint (SRCH-UI-082)
+        return (
+          <div data-testid="empty-next" className="empty-next">
+            {references}
+            {/* the words inside the query that do find photos (SRCH-UI-030), and the same words for 問 AI
+                (SRCH-UI-031): a page that finds nothing still has a next step, with or without 「可能相關」 (SRCH-UI-034) */}
         <p data-testid="suggest" className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-muted)]">
           {first?.suggest?.length ? <span>{t("search.tryInstead")}</span> : null}
           {(first?.suggest ?? []).map((x) => (
@@ -395,7 +400,9 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
             {t("search.browseInstead")}
           </button>
         </p>
-      ) : null}
+          </div>
+        );
+      })()}
       {allByMeaning ? (
         <p data-testid="matched-all" className="text-sm text-[var(--text-muted)]">{t("search.matchedAll")}</p>
       ) : null}

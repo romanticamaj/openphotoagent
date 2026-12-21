@@ -1,0 +1,98 @@
+// Round 155-4: a fast run sat at 「0／20」 for most of a second and cut to the summary: its progress arrived in one
+// tick, so the board never moved. A run that finishes ahead of the board is played out, briefly, as a record.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PlanAction } from "../../lib/api";
+import i18n from "../../lib/i18n";
+import { RECAP_MS } from "./flight";
+import { PlanPage } from "./PlanPage";
+
+const api = vi.hoisted(() => ({ plan: vi.fn(), approve: vi.fn(), discardPlan: vi.fn(), undo: vi.fn(), retryUndo: vi.fn(), cancelJob: vi.fn(), operations: vi.fn() }));
+vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  api.operations.mockResolvedValue([]);
+  await i18n.changeLanguage("zh-TW");
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const motion = (reduce: boolean) => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") === reduce, media: q, addEventListener() {}, removeEventListener() {} }));
+const FIVE = ["風景", "藝術", "藝術", "藝術", "風景"];
+function actions(status: string): PlanAction[] {
+  return FIVE.map((dir, i) => ({
+    id: String(i), asset_id: `a${i}`, action: "copy", src_alias: "photos", src_rel: `in/${i}.jpg`,
+    dst_alias: "sorted", dst_rel: `${dir}/${i}.jpg`, status, conflict: "none",
+  }));
+}
+const plan = (status: string, rows: string, extra: Record<string, unknown> = {}) => ({
+  id: "p", job_id: "j", status, summary: { copy: 5, folders: 2, total: 5 }, outcome: null, actions: actions(rows), ...extra,
+});
+const applied = () => plan("applied", "done", { outcome: { done: 5, renamed: 0, same_skipped: 0, skipped: 0, failed: 0 } });
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PlanPage planId="p" /></QueryClientProvider>);
+const cardTexts = () => within(screen.getByRole("list", { name: "目的資料夾" })).getAllByRole("listitem").map((li) => li.textContent);
+
+describe("a run that finished before the board showed it", () => {
+  it("[MOTION-051] 回歸：看板停在 0／5 時執行已完成 → 立刻寫「整理完成」與「已完成 5／5 個檔案」，看板在 900 ms 內補播到滿，然後才換成摘要（UX 稽核 155 第 4 輪）", async () => {
+    motion(false);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    show();
+    await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已完成 0／5 個檔案"));
+    api.plan.mockResolvedValue(applied());
+    const title = await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    const started = performance.now();
+    // finished, and said so at once: never a lower number as if work were still going on
+    expect(screen.getByTestId("apply-count").textContent).toBe("已完成 5／5 個檔案");
+    expect(screen.queryByText("套用中…")).toBeNull();
+    expect(screen.getByTestId("run-board")).toBeTruthy();
+    expect(screen.queryByTestId("plan-actions")).toBeNull();
+    expect(document.activeElement).toBe(title);
+    // the cards catch up to the whole run, thumbnails travelling
+    await waitFor(() => expect(document.querySelectorAll(".org-fly").length).toBeGreaterThan(0));
+    await waitFor(() => expect(cardTexts()).toEqual(["sorted/藝術3 張", "sorted/風景2 張"]));
+    // then the summary, within the bound
+    await waitFor(() => expect(screen.getByTestId("plan-actions")).toBeTruthy(), { timeout: 2000 });
+    expect(performance.now() - started).toBeLessThan(RECAP_MS + 400);
+    expect(screen.queryByTestId("run-board")).toBeNull();
+    expect(screen.queryByTestId("apply-count")).toBeNull();
+    expect(screen.getByTestId("done-title")).toBe(title); // the same heading: focus was not thrown away
+  });
+
+  it("[MOTION-052] 減少動態、或打開時就已完成的計畫：直接是摘要，不補播", async () => {
+    motion(true);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    const view = show();
+    await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已完成 0／5 個檔案"));
+    api.plan.mockResolvedValue(applied());
+    await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    expect(screen.getByTestId("plan-actions")).toBeTruthy();
+    expect(screen.queryByTestId("run-board")).toBeNull();
+    view.unmount();
+    motion(false);
+    show();
+    await screen.findByTestId("done-title");
+    expect(screen.getByTestId("plan-actions")).toBeTruthy();
+    expect(screen.queryByTestId("run-board")).toBeNull();
+  });
+
+  it("[MOTION-053] 復原也一樣：看板還有檔案時已復原完 → 立刻寫「已復原 5／5 個檔案」，資料夾在 900 ms 內清空，再換成復原結果", async () => {
+    motion(false);
+    const undo = (restored: number, state: string) => ({ undo_progress: { state, restored, total: 5, conflicts: 0, can_retry: false, blocker: null } });
+    api.plan.mockResolvedValue(plan("undoing", "done", undo(0, "running")));
+    show();
+    await waitFor(() => expect(screen.getByTestId("undo-count").textContent).toBe("已復原 0／5 個檔案"));
+    expect(cardTexts()).toEqual(["sorted/藝術3 張", "sorted/風景2 張"]);
+    api.plan.mockResolvedValue(plan("undone", "undone", undo(5, "done")));
+    await screen.findByTestId("undone-title", undefined, { timeout: 2000 });
+    expect(screen.getByTestId("undo-count").textContent).toBe("已復原 5／5 個檔案");
+    expect(screen.queryByText("復原中…")).toBeNull();
+    expect(screen.getByTestId("run-board")).toBeTruthy();
+    await waitFor(() => expect(cardTexts()).toEqual(["sorted/藝術0 張", "sorted/風景0 張"]));
+    await waitFor(() => expect(screen.queryByTestId("run-board")).toBeNull(), { timeout: 2000 });
+  });
+});

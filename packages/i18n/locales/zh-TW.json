@@ -1519,7 +1519,20 @@
     "allGood": "一切正常",
     "allGoodBody": "{n} 項檢查都通過，這台電腦可以分析與整理照片。",
     "skip": "略過",
-    "recheck": "重新檢查"
+    "recheck": "重新檢查",
+    "checked": "檢查了{areas}。",
+    "checkedAt": "{time} 檢查",
+    "areaJoin": "、",
+    "area": {
+      "gpu": "顯示卡與驅動程式",
+      "runtime": "模型的執行環境",
+      "storage": "磁碟空間與資料夾",
+      "data": "資料庫與搜尋索引",
+      "tools": "照片與影片的解碼工具",
+      "net": "網路連線",
+      "system": "作業系統與記憶體",
+      "engine": "本機引擎"
+    }
   },
   "settings": {
     "title": "設定",
@@ -1707,6 +1720,7 @@
     "open": "✦ 問 AI",
     "title": "問你的照片",
     "close": "關閉",
+    "closePanel": "關閉問 AI",
     "input": "問點什麼",
     "placeholder": "例如：去年夏天在海邊的照片",
     "send": "送出",

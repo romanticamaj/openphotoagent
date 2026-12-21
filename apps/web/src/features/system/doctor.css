@@ -4,3 +4,5 @@
 .doctor-all-good .empty-state > .studio-icon { color:var(--accent); }
 .doctor-all-good details { margin-block-start:.75rem; color:var(--text); }
 .doctor-all-good details ul { text-align:start; }
+/* what was looked at, the counts and the time: quiet lines under the action (DOC-025) */
+.doctor-facts { display:grid; justify-items:center; gap:2px; max-width:52ch; margin-block-start:.5rem; font-size:13px; color:var(--text-muted); }

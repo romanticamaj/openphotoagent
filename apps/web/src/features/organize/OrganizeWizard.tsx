@@ -142,10 +142,14 @@ export function OrganizeWizard() {
   });
 
   // what 整理 is, on every screen (ADR-0044): three steps, and where the copies go with the originals untouched
-  const frame = (step: 1 | 2 | 3) => (
+  // …the steps this way of organizing really takes (ORG-UI-090): 依日期 has no 「輸出與預覽」, its 預覽 builds the plan
+  const stepKeys = method === "by-date" ? (["organize.step1", "organize.step2"] as const) : (["organize.step1", "organize.step2", "organize.step3"] as const);
+  const frame = (at: 1 | 2 | 3) => {
+    const step = Math.min(at, stepKeys.length);
+    return (
     <div className="org-head">
       <ol aria-label={t("organize.steps")} className="organize-steps">
-        {(["organize.step1", "organize.step2", "organize.step3"] as const).map((k, i) => (
+        {stepKeys.map((k, i) => (
           <li key={k} aria-current={i + 1 === step ? "step" : undefined}>
             <span className="organize-step-n tnum">{i + 1}</span>
             {t(k)}
@@ -158,7 +162,8 @@ export function OrganizeWizard() {
         <span className="org-mode" data-move={allowMove}>{t(allowMove ? (readOnlySource ? "organize.readOnlyMove" : "organize.stripMove") : "organize.stripCopy")}</span>
       </p>
     </div>
-  );
+    );
+  };
 
   useEffect(() => {
     if (!examplesChanged || method !== "custom" || !target || gate || startPreview.isPending || create.isPending) return;
@@ -223,7 +228,10 @@ export function OrganizeWizard() {
         {live}
         <PageShell width="narrow" as="div" className="org-workspace">
           {/* the same title row as the step before: the steps below it do not jump up while the plan is built (ORG-UI-087) */}
-          <div className="org-toolbar"><PageTitle>{t("organize.title")}</PageTitle></div>
+          <PageHeader>
+            <div className="org-toolbar"><PageTitle>{t("organize.title")}</PageTitle></div>
+            <PageLede>{t("organize.intro")}</PageLede>
+          </PageHeader>
           {frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} />
         </PageShell>
       </>
@@ -286,6 +294,8 @@ export function OrganizeWizard() {
 
   return (
     <PageShell width="narrow" className="org-workspace">
+      {/* the sentence under the title stays on every step: without it the steps below moved up 26 px (ORG-UI-089) */}
+      <PageHeader>
       <div className="org-toolbar">
         <PageTitle ref={stepTitle} tabIndex={-1}>{t("organize.title")}</PageTitle>
         {/* busy for the reason written under 「預覽」: it points there, and the title row keeps its height (ORG-UI-082) */}
@@ -293,6 +303,8 @@ export function OrganizeWizard() {
           ? <ActionButton primary={false} reason={busy} noteId="why-org-preview" onClick={changeSource}>{t("organize.changeSource")}</ActionButton>
           : <Button variant="ghost" disabledReason={busy} onClick={changeSource}>{t("organize.changeSource")}</Button>}
       </div>
+      <PageLede>{t("organize.intro")}</PageLede>
+      </PageHeader>
       {live}
       {frame(previewId ? 3 : 2)}
       {draft && (
