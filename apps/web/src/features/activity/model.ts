@@ -43,6 +43,17 @@ export function planStateKey(op: { subject?: unknown }): string | null {
   return status && status !== "draft" && /^[a-z_]+$/.test(status) ? `organize.planStatus.${status}` : null;
 }
 
+/** Plans that wait for the person's approval (ACT-UI-027): the most important rows of the drawer, one per plan. */
+export function needsYou<T extends Pick<Op, "type"> & { subject?: unknown }>(ops: T[]): T[] {
+  const seen = new Set<string>();
+  return ops.filter((op) => {
+    const plan = (op.subject as { plan_id?: string } | undefined)?.plan_id;
+    if (!plan || seen.has(plan) || opTypeKey(op) !== "job.planWaiting") return false;
+    seen.add(plan);
+    return true;
+  });
+}
+
 export type Indicator = { state: "idle" | "running" | "paused" | "failed" | "interrupted"; icon: string; token: string; labelKey: string };
 
 const IND: Record<Indicator["state"], Omit<Indicator, "state" | "labelKey">> = {

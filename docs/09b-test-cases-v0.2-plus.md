@@ -176,10 +176,14 @@
 | SRCH-UI-071 | 送出的搜尋記在這台裝置上（最新在前、不重複、最多 8 筆）；空的搜尋框取得焦點時列出，點一筆就搜尋 | localStorage 已有 8 筆；送出「  海邊 」，再送出已存在的「c」；清空後聚焦；點「海邊」 | 紀錄為去頭尾空白的「海邊」在最前、仍是 8 筆；重複的移到最前、不重複；搜尋框未使用前不顯示清單，空白且取得焦點時列出「最近的搜尋」，順序同紀錄；點一筆只導向一次 /search?q=海邊，清單收起 | C | #98 |
 | SRCH-UI-072 | 沒有紀錄就不開；打了字就收起；↓ 打開並進入清單，Esc 只收起清單、不清掉打的字，焦點回到搜尋框 | 沒有紀錄時聚焦；有「貓」「狗」兩筆時聚焦、輸入「夕陽」、按 ↓ ↓ Esc | 沒有紀錄：不顯示清單；輸入後清單收起；↓ 依序把焦點移到「貓」「狗」；Esc 被攔下（瀏覽器不清空欄位），清單收起、文字仍是「夕陽」、焦點回到搜尋框，沒有導向；Ctrl+K 仍把焦點移到搜尋框 | C | #98 |
 | SRCH-UI-073 | 「清除搜尋紀錄」清掉這台裝置上的紀錄並收起清單，不搜尋也不送出任何東西 | 有 2 筆紀錄，聚焦後按「清除搜尋紀錄」，再聚焦 | localStorage 的紀錄被移除，清單收起且再聚焦也不出現；沒有導向 | C | #98 |
-| SRCH-UI-074 | 搜尋框取得焦點時只畫一個外框：由輸入框自己畫，外層只變邊框顏色，不再畫第二圈 | 搜尋框的樣式表 | `.search-field input:focus-visible` 設 `outline: none` 與 `box-shadow`；`.studio-search:has(…input:focus-visible)` 只設 `border-color`、沒有 `box-shadow`；沒有 `.studio-search:focus-within` 規則 | C | #98 |
+| SRCH-UI-074 | 搜尋框取得焦點時只有一個指示：由輸入框自己畫外框，外層的邊框顏色不變，也不畫第二圈（UX 稽核 155：外框與琥珀色邊框同時出現） | 搜尋框的樣式表 | `.search-field input:focus-visible` 設 `outline: none` 與 `box-shadow`；`.studio-search:has(…input:focus-visible)` 不設 `border-color` 也沒有 `box-shadow`；沒有 `.studio-search:focus-within` 規則 | C | #98 |
 | SRCH-UI-075 | 搜尋的佔位格等 150 ms 才出現，很快回來的搜尋不閃；給螢幕閱讀器的「正在搜尋」不等 | 搜尋框的樣式表 | `@keyframes search-late` 從 `visibility: hidden` 開始；`.studio-results .search-progress` 的動畫延遲 150 ms（backwards）；其中的 `[role="status"]` 設 `visibility: visible` | C | #98 |
 | SRCH-UI-076 | 沒有搜尋紀錄時，空的搜尋框取得焦點會列出 3～4 個標明是範例的搜尋；按一個就搜尋 | 沒有紀錄，聚焦搜尋框，按第一個範例 | 聚焦前沒有「搜尋範例」群組；聚焦後群組含「範例」字樣與 3～4 個按鈕，沒有「清除搜尋紀錄」；按下後只導向一次 `/search?q=<該範例>`，群組收起 | C | #98 |
 | SRCH-UI-077 | 範例在打字後收起；↓ 進入範例，Esc 收起並回到搜尋框；有搜尋紀錄時只列紀錄；影片搜尋不列照片的範例 | 沒有紀錄：聚焦後按 ↓、Esc，再點搜尋框並輸入「夕」；另有 1 筆紀錄「貓」；另在 `/videos` 聚焦 | ↓ 後焦點在範例內；Esc 被處理，群組收起且焦點回到輸入框；再點又出現，打字後收起；有紀錄時只有「最近的搜尋」；影片搜尋沒有「搜尋範例」 | C | #98 |
+| SRCH-UI-078 | 搜尋中標題（含查詢）已經在；佔位格上方先留出篩選列、「用原句找相似畫面」與說明列的位置，結果出現時格線不往下跳（回歸，UX 稽核 155：跳 118 px） | 搜尋「beach」尚未回應；studio.css | h1 為「「beach」的搜尋結果」；`search-reserve`（`aria-hidden`）在 `search-skeleton` 之前、同在 `.search-progress` 內，含 `.search-reserve-facets` 與 `.search-reserve-reason`；樣式為 `display: grid; gap: 16px; margin: -10px 0 16px`，三列高 24、36、20 px | C | #98 |
+| SRCH-UI-079 | 搜尋頁的程式還在載入時，頁面已有相同位置的標題文字與佔位格，不是空白；它不是標題元素，焦點等真正的 h1（回歸，UX 稽核 155：90 ms 時整頁空白） | `SearchLoading`：q=beach；再加 title；再以空的 q | 文字「「beach」的搜尋結果」在 `.page-title` 內、位於 `.page-shell.studio-results`；沒有 heading；有 `search-skeleton`（`aria-busy`）與 status「搜尋中」；有 title 時顯示 title；沒有 q 時顯示「搜尋結果」且不留「用原句找相似畫面」的位置 | C | #98 |
+| SRCH-UI-080 | 窄螢幕或觸控時搜尋框的字是 16 px，iOS 聚焦時不放大頁面（回歸，UX 稽核 155：14 px） | studio.css | `@media (max-width: 720px), (pointer: coarse)` 內 `.search-field input` 設 `font-size: 16px` | C | #98 |
+| SRCH-UI-081 | 窄螢幕或觸控時頂列的按鈕至少有 44×44 的可按範圍，看起來的大小不變（回歸，UX 稽核 155：30～36 px） | studio.css | 同一個 media 內，選單、問 AI、活動、照片／影片與清除按鈕設 `position: relative`，其 `::after` 為 `width: max(100%, 44px); height: max(100%, 44px)`；照片／影片的 `::after` 只加高（`width: 100%`） | C | #98 |
 | SHARE-001 | 有系統分享時分享一個 JPEG：由衍生預覽轉成並套用旋轉，不讀原檔（ADR-0050，驗證第 109 輪：沒有分享） | canShare 為真、旋轉 90° | 分享 1 個 `photo-2025-11-11-a1.jpg`，預覽來自 p2048，未存檔 | C | #— |
 | SHARE-002 | 沒有系統分享、或不能分享檔案時存成 JPEG 檔 | 無 share；canShare 為假 | 存成 `photo-<id 前 8 碼>.jpg` | C | #— |
 | SHARE-003 | 取消分享不算失敗也不改存檔；其他錯誤往外拋 | share 拋 AbortError；預覽缺少 | 回傳 cancelled、未存檔；THUMB_MISSING 往外拋 | C | #— |
@@ -270,6 +274,12 @@
 | VIEW-100 | 不認得的網址顯示找不到頁面：圖示、標題、一句話、回到「照片」的連結；標題是頁面自己的 h1，中英文都有 | 算繪 NotFound（zh-TW 與 en）；router.tsx | h1「找不到這個頁面」、一個 `aria-hidden` 的 svg、唯一一段說明、連到 `/` 的「回到照片」，沒有「Not Found」字樣；`pageTitleKey("/no-such-page")` 為 null；根路由設 `notFoundComponent: NotFound`；英文為「Page not found」「Back to Photos」 | C | #— |
 | VIEW-101 | 頁面預留捲軸的位置（內容不因出現捲軸而橫移）；各頁標題同一個大小，頁面自己有設定時以它為準 | styles.css | `.page` 設 `scrollbar-gutter: stable`，含 `.photo-desk` 的頁面為 `auto`；`:where(.page h1:not(.sr-only))` 為 `clamp(22px, 2vw, 30px)`、字重 650、行高 1.28；`.not-found` 置中 | C | #— |
 | VIEW-102 | Lightbox 的「更多動作」是一列一個、圖示加文字的清單；開啟後焦點在第一項，↑↓ Home End 在項目間移動（頭尾相接），不換照片 | 窄版 Lightbox（3 張），開啟「更多動作」後依序按 ↓、↑、↑、↓、End、Home；styles.css | 焦點依序在「縮小」「放大」「縮小」「快捷鍵」「縮小」「快捷鍵」「縮小」，始終在選單內；位置仍是「第 1 張，共 3 張」；`.lb-more` 為 `flex-direction: column`，按鈕以 `::after { content: attr(aria-label) }` 顯示名稱 | C | #— |
+| VIEW-103 | Lightbox 裡按 Ctrl+I／⌘I 是「問這張」：打開資訊面板，焦點到它的提問欄；不換照片、不關 Lightbox（回歸，UX 稽核 155：問 AI 開在 Lightbox 後面，Esc 沒反應） | Lightbox（3 張）按 Ctrl+I；焦點移回 Lightbox 後再按 ⌘I | 事件 `defaultPrevented`；出現 textbox「問這張照片」且取得焦點；位置仍是第 1 張，`onClose` 沒有被呼叫；第二次焦點再回到提問欄 | C | #48 |
+| VIEW-104 | 唯讀圖庫時，手機「更多動作」裡垃圾桶那一列下面直接寫出原因；寬螢幕的圖示按鈕以 `aria-describedby` 帶同一句（不變量 8；回歸，UX 稽核 155：灰色、沒有說明） | roots 全為唯讀；窄版開啟「更多動作」；另測寬版；styles.css | 「移到垃圾桶」為 `aria-disabled`，`aria-describedby` 指向 `#lb-more` 內 class 為 `trash-why`（不是 `sr-only`）的元素，文字為「圖庫的資料夾都是唯讀的，照片不能移到垃圾桶。」；`.trash-why` 預設以 `clip-path` 隱藏，`.lb-more .trash-why` 為 `position: static; clip-path: none; white-space: normal`；寬版同樣有說明 | C | #— |
+| VIEW-105 | 資訊面板開著時，Esc 先關面板（焦點留在 Lightbox），再按一次才關 Lightbox；在面板的輸入框裡按 Esc 也一樣（10 §3.5；回歸，UX 稽核 155：一次就全關） | Lightbox 按 I 再按兩次 Esc；另測焦點在「問這張照片」時按 Esc | 第一次 Esc 後沒有 `.info`、「資訊」為 `aria-pressed=false`、`onClose` 沒有被呼叫、焦點仍在 Lightbox 內；第二次 `onClose` 1 次；從輸入框按 Esc 後焦點在 Lightbox 本身 | C | #— |
+| VIEW-106 | 開啟 Lightbox 後、它還沒出現前按的 ← → 不交給格線，由 Lightbox 出現時接手；出現後的按鍵不攔（回歸，UX 稽核 155：開啟後 60 ms 內的 → 被丟掉） | `withTransition` 後（更新尚未執行）在縮圖上按 →、→、←、Enter；`takeEarlySteps()` 兩次；Lightbox 已在時再按 →；另測按 → 後掛上 Lightbox（start=0） | 方向鍵被 `preventDefault` 且縮圖的處理器沒收到，Enter 收得到；第一次取得 1、第二次 0；Lightbox 已在時不攔；掛上後位置為「第 2 張」 | U/C | #— |
+| VIEW-107 | 資訊面板開啟時工具列仍橫跨整個寬度，「資訊」按鈕不移動；工具列與底片列晚背景一步淡入，只在沒有要求減少動態時（回歸，UX 稽核 155） | styles.css | `.lightbox > .lb-bar { grid-column: 1 / -1; }`；`lb-chrome-in`（from opacity 0，延遲 100～199 ms，`backwards`）套在 `.lightbox .lb-bar, .lightbox .filmstrip`，只出現在 lightbox motion 的 `no-preference` 區塊內 | U | #— |
+| VIEW-108 | 窄螢幕或觸控時，上一張／下一張與工具列按鈕至少有 44×44 的可按範圍，看起來的大小不變（回歸，UX 稽核 155：29×38） | styles.css | `@media (max-width: 720px), (pointer: coarse)` 內，`.lightbox .stage > button`、工具列按鈕的 `::after` 為 `width: max(100%, 44px); height: max(100%, 44px)`；「更多動作」裡的列不套用 | U | #— |
 | COL-030 | 焦點在 ★ 時換照片，焦點留在 ★：下一張的狀態載入前保留按鈕（aria-busy），載入前按下無效（回歸，驗證第 113 輪：焦點掉到頁面） | ★ 有焦點時按 → | 換照片前後 activeElement 都是同一個 ★ | C | #— |
 | COL-031 | 相簿頁（含 ★ 收藏）可一次「分享 N 張…」；空相簿不顯示（ADR-0054 補充 1，驗證第 124 輪） | 2 張的相簿；1 張的收藏；空相簿 | 分享 2 張…；分享 1 張…；無按鈕 | C | #— |
 | COL-032 | 複製對話框的 Esc 只關對話框，不清掉選取（回歸，驗證第 130 輪：時間軸上 Esc 同時取消選取） | 時間軸選 2 張 → 複製到資料夾… → Esc | 對話框關閉；window 的 Esc 處理器沒收到 | C | #— |
@@ -778,7 +788,7 @@
 | ASK-UI-023 | 「試試：」在回答那句話之後（回歸，驗證第 138 輪：chip 列在回答上面） | 找不到＋suggest | chip 在回答之後 | C | #98 |
 | ASK-UI-024 | 回答那句話在照片與「看全部」之前（回歸，驗證第 139 輪） | 找到 14 張 | 回答在照片列與「看全部 14 張」之前 | C | #98 |
 | ASK-UI-025 | 找不到時不在最後再寫「找到 0 張」（回歸，驗證第 140 輪） | total 0＋suggest | 沒有「找到 0 張」那一行；建議照常 | C | #98 |
-| ASK-UI-060 | 標籤找不到、關鍵字卻有相關照片時，分開說「沒有照片確定符合」與「關鍵字搜尋可能相關」，不說找到（回歸，UX 稽核 152：0 張又 20 張以上） | 回答「找不到符合條件的照片。」＋篩選條件 標籤 貓＋suggest 貓 20；另一次沒有標籤條件、suggest 遊樂場 14 | 「下一步」區塊在回答之後，寫「沒有照片確定符合「標籤 貓」。」與「可能相關」，沒有「找到」；「貓（20 張以上）」是帶 q=貓 的連結；沒有標籤條件時寫「沒有照片完全符合這些條件。」，不提標籤 | C | #98 |
+| ASK-UI-060 | 標籤找不到、關鍵字卻有相關照片時，回答說找不到，「下一步」只說「關鍵字搜尋可能相關」，不再說一次找不到，也不說找到（回歸，UX 稽核 152：0 張又 20 張以上；稽核 155：找不到說了兩次） | 回答「找不到符合條件的照片。」＋篩選條件 標籤 貓＋suggest 貓 20；另一次沒有標籤條件、suggest 遊樂場 14 | 「下一步」區塊在回答之後，以「改用關鍵字搜尋」開頭並寫「可能相關」，沒有「沒有照片」「找不到」「找到」；「貓（20 張以上）」是帶 q=貓 的連結；沒有標籤條件時相同，不提標籤 | C | #98 |
 | ASK-UI-061 | 建議的關鍵字附上最多 6 張縮圖，連到搜尋頁；標示為可能相關的照片 | 搜尋回 9 張；另一次搜尋拿不到結果 | 以 q 貓、limit 6 查詢，顯示 6 張縮圖，整列是連到 /search（q=貓）的連結，aria-label「「貓」的關鍵字搜尋，前 6 張可能相關的照片」；拿不到縮圖時不顯示空白列，「貓（20 張以上）」仍在 | C | #98 |
 | ASK-UI-062 | 沒有建立計畫時是一張說明卡，主要按鈕到整理頁；沒有任何核准或執行的按鈕（回歸，UX 稽核 152：只有一個文字連結） | 回答「沒有建立計畫。」，notice `organize_clarify` | 說明卡寫「問 AI 不會自己搬動或複製檔案」；「開啟整理精靈」是連到 /organize 的主要連結；卡片內沒有任何按鈕 | C | #98 |
 | ASK-UI-063 | 問題與回答是兩個不同的泡泡；「你：」「AI：」只留給螢幕閱讀器 | 一個完成的回合，問題「找貓的照片」 | 使用者與助手各是一個 `ask-bubble`；「你：」與「AI：」是 sr-only；回答在助手的泡泡內 | C | #98 |
@@ -789,6 +799,9 @@
 | ASK-UI-068 | 使用者往上捲去看舊訊息時，回答變長不會把畫面拉走；再送出問題才回到最新 | 送出後把對話捲到 100，內容長到 1400 並收到 token；回合結束、內容長到 1800 後再送出一題 | 回答出現時 `scrollTop` 仍為 100；再送出後為 1800 | C | #98 |
 | ASK-UI-069 | 圖庫只給一個建議時，補上起手問題，共 3～4 個，不重複 | 建議只回「2024 年的照片」 | 「建議問題」清單有 3～4 個按鈕，第一個是「2024 年的照片」，文字各不相同 | C | #98 |
 | ASK-UI-070 | 沒有任何建議時仍有起手問題；按下只是送出那句問題，不做別的 | 沒有建議；按第一個起手問題 | 至少 3 個按鈕；串流只被呼叫 1 次，參數為 `{ message: <該句> }`，使用者訊息顯示同一句 | C | #98 |
+| ASK-UI-071 | 有強制回應的對話框開著時，Ctrl+I 不會在它後面打開問 AI；關掉後照常開關；非強制回應的面板（活動）不影響（回歸，UX 稽核 155：Lightbox 開著時焦點跑到看不見的輸入框） | 文件裡有 `aria-modal="true"` 的 dialog 時按 Ctrl+I、⌘I；移除後按 Ctrl+I、Ctrl+Alt+I、I；另測 `aria-modal="false"` | 有強制回應的對話框時不呼叫；移除後只有 Ctrl+I 呼叫 1 次且 `defaultPrevented`；`aria-modal="false"` 時照常呼叫 | C | #98 |
+| ASK-UI-072 | 按起手問題後按鈕消失，焦點到提問欄（回歸，UX 稽核 155：焦點掉到 body） | 空白面板，聚焦並按第一個起手問題 | 串流被呼叫 1 次；按鈕已不在文件中；焦點在 textbox「問點什麼」 | C | #98 |
+| ASK-UI-073 | 窄螢幕或觸控時問 AI 與「問這張」的輸入框是 16 px（回歸，UX 稽核 155：14 px） | assistant.css | `@media (max-width: 720px), (pointer: coarse)` 內 `.ask-panel input, .ask-photo-field input` 設 `font-size: 16px` | C | #98 |
 | ASK-VID-001 | 問 AI 搜尋影片 | 找去年海邊的影片、英文指定年、近似時間 | 只用本機影片查詢。明示檔案修改日期（含首尾日），相對年依本機時區，送 API 截止排除次日 | C/E | #99 |
 | ASK-VID-002 | 命中與封面 | 片名和畫面皆命中、僅片名命中 | 標示命中時間和原因，不將封面當作搜尋時間；打開影片仍保留條件 | C | #99 |
 | ASK-VID-003 | 本機邊界 | 雲端模式、多人環境、影片修改指令 | 影片問句不送文字模型。不建立寫入或索引，不在多人環境查影片 | C | #99 |
@@ -1325,6 +1338,7 @@
 | STUDIO-GRID-009 | 延遲載入檢視器 | 無原生轉場或有原生轉場，照片檢視區稍晚掛載 | 在檢視區實際出現時執行一次轉場；無框架、慢速或使用者減少動態時安全降級 | U/E | #11 |
 | STUDIO-LOAD-001 | 首頁按功能載入 | 首頁與其他語系分片、英文與繁體中文 | 首頁載入必要鍵，兩分片無重複、合併內容等價，含片段檢查與多語切換。PERF-003 仍需在真瀏覽器通過 | U/F | #11 |
 | STUDIO-LOAD-002 | 操作邊界 | 一開始無圖庫、活動、批次選取、問 AI、照片檢視器和第二頁 | 使用功能時必備字串先就緒。語系載入失敗可重試，切換後保留最後一次選擇 | C/E | #11 |
+| STUDIO-LOAD-003 | 常駐外殼（頂列、搜尋框與其下拉、活動按鈕、進度卡、找不到頁面、搜尋頁的載入畫面）用到的每個翻譯鍵都在首次載入的語系分片（回歸，UX 稽核 155：首頁聚焦搜尋框顯示 `search.examples` 等原始鍵） | 掃描外殼元件原始碼裡的完整鍵與以樣板組成的鍵族；繁體中文與英文 | 讀到的鍵超過 40 個，沒有任何一個不在首次分片；`search.examples`、`search.example.a`、`search.recent`、`notFound.title` 等有值；首次分片 gzip 仍小於 8 KB | U | #11 |
 | STUDIO-QUERY-001 | 送出空字串 | 搜尋後刪光文字再 Enter 或使用清除按鈕 | 撤下舊搜尋，保留影片原有日期與來源 | C | #11 |
 | STUDIO-QUERY-002 | 多個來源搜尋中 | 先掃描的資料夾晚完成 | 最新的一列未變也要重新讀取相符結果 | C | #99 |
 | STUDIO-QUERY-003 | 來源分開顯示 | 一個資料夾暫停，另一個最近成功且更早失敗 | 列清楚待處理的資料夾，不被其他來源遮蔽，不再顯示已解決的舊失敗 | C | #99 |

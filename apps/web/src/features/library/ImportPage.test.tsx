@@ -7,7 +7,7 @@ beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
 });
 
-const s = vi.hoisted(() => ({ nav: vi.fn(), analyze: vi.fn(), scan: vi.fn() }));
+const s = vi.hoisted(() => ({ nav: vi.fn(), analyze: vi.fn(), scan: vi.fn(), title: "" }));
 vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()),
   useNavigate: () => s.nav,
@@ -19,7 +19,10 @@ vi.mock("../../components/LibraryFolders", () => ({
   },
 }));
 vi.mock("../../components/FolderPicker", () => ({
-  FolderPicker: ({ onPick, action }: { onPick: (r: string, p: string) => void; action: string }) => <button onClick={() => onPick("photos", "trip")}>{action}</button>,
+  FolderPicker: ({ onPick, action, title }: { onPick: (r: string, p: string) => void; action: string; title?: string }) => {
+    s.title = title ?? "";
+    return <button onClick={() => onPick("photos", "trip")}>{action}</button>;
+  },
 }));
 vi.mock("../../lib/api", async (orig) => {
   const real = await orig<typeof import("../../lib/api")>();
@@ -88,6 +91,17 @@ describe("匯入 (ADR-0029)", () => {
     expect((await screen.findByRole("status")).textContent).toContain("第19周");
     expect(screen.getByRole("status").textContent).toContain("都已分析過");
     expect(s.nav).not.toHaveBeenCalled();
+  });
+
+  it("[IMP-041] 匯入頁的標題階層：h1 之下兩個同級的區塊標題，不再有小標題直接疊在大標題上；選資料夾的區塊就叫「或加入新的資料夾」", () => {
+    s.title = "";
+    const view = ui();
+    const heads = [...view.container.querySelectorAll("h1, h2, h3")].map((h) => `${h.tagName} ${h.textContent}`);
+    expect(heads).toEqual(["H1 匯入照片", "H2 已在圖庫的資料夾"]); // the picker (mocked here) draws the other h2 itself
+    expect(s.title).toBe("或加入新的資料夾");
+    const h2 = view.container.querySelector("h2")!;
+    expect(h2.className).toBe("text-lg font-semibold"); // the size the picker's own h2 has
+    expect(view.container.querySelector("h2 + h2")).toBeNull();
   });
 });
 

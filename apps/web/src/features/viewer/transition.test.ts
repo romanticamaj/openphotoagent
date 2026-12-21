@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { withTransition } from "./transition";
+import { takeEarlySteps, withTransition } from "./transition";
 
 const doc = document as unknown as { startViewTransition?: (cb: () => void | Promise<void>) => void };
 function stage() {
@@ -113,4 +113,35 @@ it("[VIEW-097] only the tile's image is the shared element: its select circle an
   // the grid behind does not linger as a ghost under the growing photo
   expect(css.slice(at)).toContain("::view-transition-old(root) { animation-duration: 90ms; }");
   expect(css.slice(0, at)).not.toContain("::view-transition-old(root)");
+});
+
+it("[VIEW-106] 回歸：開啟燈箱後、燈箱還沒出現前按的 ← →，不交給格線，留給燈箱；燈箱出現後的按鍵不攔（UX 稽核 155：開啟後 60 ms 內的 → 被丟掉）", () => {
+  doc.startViewTransition = vi.fn(); // the update has not run yet: the Lightbox is not there
+  const tile = document.createElement("button");
+  const heard = vi.fn();
+  tile.addEventListener("keydown", heard);
+  document.body.append(tile);
+  withTransition(() => {}, tile);
+  const press = (key: string) => {
+    const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    tile.dispatchEvent(e);
+    return e;
+  };
+  expect(press("ArrowRight").defaultPrevented).toBe(true);
+  press("ArrowRight");
+  press("ArrowLeft");
+  expect(heard).not.toHaveBeenCalled();
+  press("Enter"); // any other key is the page's own
+  expect(heard).toHaveBeenCalledTimes(1);
+  expect(takeEarlySteps()).toBe(1);
+  expect(takeEarlySteps()).toBe(0); // taken once
+  press("ArrowRight"); // taken: nothing is held any more
+  expect(heard).toHaveBeenCalledTimes(2);
+  // with the Lightbox there, its own handler has the key
+  withTransition(() => {}, tile);
+  const lightbox = document.createElement("div");
+  lightbox.dataset.testid = "lightbox";
+  document.body.append(lightbox);
+  expect(press("ArrowRight").defaultPrevented).toBe(false);
+  expect(takeEarlySteps()).toBe(0);
 });

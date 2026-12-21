@@ -55,3 +55,7 @@
 @media (min-width: 1100px) {
   .shell:has(> .ask-panel) > .page { margin-right: min(420px, 100vw); }
 }
+/* a phone, or any touch screen: 16 px in the question fields, or iOS zooms the page on focus (ASK-UI-073) */
+@media (max-width: 720px), (pointer: coarse) {
+  .ask-panel input, .ask-photo-field input { font-size: 16px; }
+}

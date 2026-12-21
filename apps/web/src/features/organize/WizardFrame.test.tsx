@@ -1,0 +1,98 @@
+// The wizard after the third audit (UX 155): the page keeps its title while a plan is being built, and the empty
+// right column shows what the chosen method will produce.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import i18n from "../../lib/i18n";
+import { OrganizeWizard } from "./OrganizeWizard";
+
+const s = vi.hoisted(() => ({
+  roots: vi.fn(), create: vi.fn(), nav: vi.fn(), preflight: vi.fn(), preview: vi.fn(), sample: vi.fn(), job: vi.fn(), preset: vi.fn(),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useNavigate: () => s.nav,
+}));
+vi.mock("../../components/LibraryFolders", () => ({
+  LibraryFolders: ({ onAct }: { onAct: (x: unknown) => void }) =>
+    <button onClick={() => onAct({ id: "s1", root_alias: "photos", sub_path: "trip" })}>trip</button>,
+}));
+vi.mock("../../components/FolderPicker", () => ({ FolderPicker: () => null }));
+vi.mock("../../lib/events", () => ({ useServerEvents: () => undefined }));
+vi.mock("../../lib/api", async (orig) => ({
+  ...(await orig<typeof import("../../lib/api")>()),
+  api: { roots: s.roots, createJob: s.create, preflightFull: s.preflight, createPreview: s.preview, preview: s.sample, job: s.job, preset: s.preset },
+}));
+
+beforeEach(async () => {
+  await i18n.changeLanguage("zh-TW");
+  vi.clearAllMocks();
+  s.roots.mockResolvedValue([{ alias: "photos", mode: "ro" }, { alias: "sorted", mode: "rw" }]);
+  s.create.mockResolvedValue({ id: "j" });
+  s.preflight.mockResolvedValue({ ready: true, blockers: [] });
+  s.preset.mockResolvedValue({ categories: [{ key: "pets", name: "寵物" }, { key: "landscape", name: "風景" }, { key: "food", name: "美食" }, { key: "art", name: "藝術" }] });
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+});
+
+async function pickFolder() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><OrganizeWizard /></QueryClientProvider>);
+  await waitFor(() => expect(client.getQueryData(["roots"])).toBeTruthy());
+  fireEvent.click(screen.getByText("trip"));
+  return view;
+}
+const names = (box: HTMLElement) => [...box.querySelectorAll("bdi")].map((x) => x.textContent);
+
+it("[ORG-UI-087] 依日期按「預覽」後、計畫還在建立時，頁面仍有 h1「整理照片」，步驟列在標題下方，不往上跳", async () => {
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-date" } });
+  const view = await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  fireEvent.click(screen.getByRole("button", { name: "預覽" }));
+  await screen.findByTestId("source-status"); // the running view
+  const frame = view.container.querySelector(".page-shell") as HTMLElement;
+  const title = within(frame).getByRole("heading", { level: 1 });
+  expect(title.textContent).toBe("整理照片");
+  const steps = within(frame).getByRole("list", { name: "整理步驟" });
+  expect(title.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(frame.querySelectorAll("h1")).toHaveLength(1);
+  // let the polling end
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+it("[ORG-UI-088] 第 2 步右欄示範整理後的資料夾：標明是範例，依方式與輸出位置更新；不發任何請求", async () => {
+  await pickFolder();
+  // no method yet: one line says what will appear here
+  expect(screen.queryByTestId("outcome-sketch")).toBeNull();
+  expect(screen.getByTestId("outcome-sketch-hint").textContent).toContain("選一種整理方式");
+
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  let sketch = screen.getByTestId("outcome-sketch");
+  expect(screen.queryByTestId("outcome-sketch-hint")).toBeNull();
+  expect(within(sketch).getByText("範例")).toBeTruthy();
+  expect(names(sketch).slice(0, 3)).toEqual(["sorted", "2024", "2024-06"]);
+  expect(sketch.textContent).not.toContain("寵物");
+
+  fireEvent.change(screen.getByRole("textbox", { name: /子資料夾/ }), { target: { value: "trips" } });
+  expect(names(screen.getByTestId("outcome-sketch"))[0]).toBe("sorted/trips");
+
+  fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
+  await waitFor(() => expect(screen.getByTestId("outcome-sketch").textContent).toContain("寵物"));
+  sketch = screen.getByTestId("outcome-sketch");
+  expect(names(sketch).slice(0, 3)).toEqual(["sorted/trips", "寵物", "2024"]);
+  expect(names(sketch)).toContain("風景");
+  expect(names(sketch)).not.toContain("2024-06");
+  // an illustration only: nothing was created or previewed for it
+  expect(s.create).not.toHaveBeenCalled();
+  expect(s.preview).not.toHaveBeenCalled();
+});
+
+it("[ORG-UI-088] 自訂類別用自己取的類別名稱示範；還沒有可用的輸出位置時，以「輸出資料夾」代表", async () => {
+  s.roots.mockResolvedValue([{ alias: "photos", mode: "ro" }]);
+  await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /自訂類別/ }));
+  fireEvent.click(screen.getByRole("button", { name: /新增類別/ }));
+  fireEvent.change(within(screen.getByTestId("category-card")).getAllByRole("textbox")[0], { target: { value: "畢業典禮" } });
+  const sketch = screen.getByTestId("outcome-sketch");
+  expect(names(sketch)[0]).toBe("輸出資料夾");
+  expect(names(sketch)).toContain("畢業典禮");
+});

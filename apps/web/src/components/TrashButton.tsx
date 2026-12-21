@@ -75,8 +75,7 @@ export function TrashButton({ select, compact = false }: { select: () => Promise
         title={why ?? t("trash.move")}
         aria-busy={go.isPending}
         aria-disabled={readOnly || undefined}
-        aria-describedby={why && !compact ? `why-${uid}` : undefined}
-        aria-description={why && compact ? why : undefined}
+        aria-describedby={why ? `why-${uid}` : undefined}
         onClick={press}
         className={`${compact ? "icon-button" : "rounded-[var(--radius-sm)] border border-[var(--border)] px-3 py-1 text-sm hover:bg-[var(--surface-2)]"} aria-disabled:opacity-50`}
       >
@@ -97,9 +96,11 @@ export function TrashButton({ select, compact = false }: { select: () => Promise
           t("trash.move")
         )}
       </button>
-      {why && !compact ? (
-        // the whole sentence for screen readers; the button says 唯讀, its tooltip and card the rest (ADR-0055, invariant 8)
-        <span id={`why-${uid}`} className="sr-only">
+      {why ? (
+        // the whole sentence for screen readers; the button says 唯讀, its tooltip and card the rest (ADR-0055, invariant 8).
+        // The icon alone says nothing on a touch screen: in the Lightbox's 更多動作 list the sentence is drawn under
+        // its row (VIEW-104)
+        <span id={`why-${uid}`} className={compact ? "trash-why" : "sr-only"}>
           {why}
         </span>
       ) : null}

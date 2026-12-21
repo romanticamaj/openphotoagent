@@ -19,8 +19,9 @@ import { modelName } from "./modelName";
 import { Destination, SampleTree } from "./Destination";
 import { folderProblem, useDestination } from "./destinationRules";
 import { exampleDraftKey } from "./exampleDraft";
+import { OutcomeSketch } from "./OutcomeSketch";
 import "./organize.css";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 type Method = "by-date" | "by-content-12" | "custom";
 
@@ -173,10 +174,10 @@ export function OrganizeWizard() {
     // stays one click away, folded, so the page no longer looks like 匯入 (ADR-0044)
     return (
       <PageShell width="narrow" as="div" className="org-workspace org-start">
-        <header className="space-y-1">
+        <PageHeader>
           <PageTitle>{t("organize.title")}</PageTitle>
-          <p className="text-[var(--text-muted)]">{t("organize.intro")}</p>
-        </header>
+          <PageLede>{t("organize.intro")}</PageLede>
+        </PageHeader>
         {frame(1)}
         {draft && (
           <div className="org-example-scope">
@@ -220,7 +221,11 @@ export function OrganizeWizard() {
     return (
       <>
         {live}
-        <PageShell width="narrow" as="div" className="org-workspace">{frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} /></PageShell>
+        <PageShell width="narrow" as="div" className="org-workspace">
+          {/* the same title row as the step before: the steps below it do not jump up while the plan is built (ORG-UI-087) */}
+          <div className="org-toolbar"><PageTitle>{t("organize.title")}</PageTitle></div>
+          {frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} />
+        </PageShell>
       </>
     );
   }
@@ -358,6 +363,11 @@ export function OrganizeWizard() {
       </div>
       <div className="org-output">
       {method && <div className="org-template"><bdi>{destination}</bdi> / {t(method === "by-date" ? "organize.dateLayout" : "organize.contentLayout")}</div>}
+      {/* until a preview fills this column, it shows what the method will produce (ORG-UI-088) */}
+      {!previewId && (
+        <OutcomeSketch method={method} destination={target ? destination : ""}
+          categories={method === "custom" ? cats.map((c) => c.name.trim()) : (preset.data?.categories ?? []).map((c) => c.name)} />
+      )}
 
       {method && method !== "by-date" && folder && target && (
         <Readiness

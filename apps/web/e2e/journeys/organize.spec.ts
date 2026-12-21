@@ -186,6 +186,8 @@ test("[E2E-B-006] 衝突自動處理：2 個重名已加後綴、1 個相同已�
   await page.getByRole("button", { name: "核准並開始" }).click();
   await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
   await expect(page.getByTestId("outcome")).toContainText("2 個重名已加後綴、1 個相同已略過");
+  // after completion the per-file tree sits under 「檔案明細」
+  await page.getByTestId("plan-files").locator("> summary").click();
   const details = page.getByTestId("plan-tree");
   // folders are grouped under their parent when there are many: open the tree down to the files (ADR-0081)
   for (let i = 0; i < 40 && !(await details.getByText(/IMG_0001 \(1\)\.jpg/).isVisible()); i++) {

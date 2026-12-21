@@ -46,10 +46,11 @@ beforeEach(async () => {
 });
 
 describe("nothing found, and what to do next", () => {
-  it("[ASK-UI-060] 回歸：標籤找不到、關鍵字卻有 20 張以上時，分開說「沒有照片確定符合標籤」與「關鍵字搜尋可能相關」，不說找到（UX 稽核 152：0 張又 20 張以上）", () => {
+  it("[ASK-UI-060] 回歸：標籤找不到、關鍵字卻有 20 張以上時，回答說找不到，「下一步」只說「關鍵字搜尋可能相關」，不再說一次找不到，也不說找到（UX 稽核 152：0 張又 20 張以上；稽核 155：找不到說了兩次）", () => {
     render(<TurnView turn={turn({})} onRerun={() => {}} />);
     const next = screen.getByRole("group", { name: "下一步" });
-    expect(next.textContent).toContain("沒有照片確定符合「標籤 貓」。");
+    expect(next.textContent).not.toMatch(/沒有照片|找不到/); // the answer above said it once
+    expect(next.querySelectorAll("p")[1]!.textContent).toMatch(/^改用關鍵字搜尋/);
     expect(next.textContent).toContain("可能相關");
     expect(next.textContent).not.toContain("找到");
     expect(within(next).getByText("貓（20 張以上）").closest("a")?.getAttribute("data-q")).toBe("貓");
@@ -57,10 +58,11 @@ describe("nothing found, and what to do next", () => {
     expect(screen.getByText("找不到符合條件的照片。").compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("[ASK-UI-060] 沒有標籤條件時，說的是「沒有完全符合」，不提標籤", () => {
+  it("[ASK-UI-060] 沒有標籤條件時也一樣：卡片直接說可以改用關鍵字搜尋，不提標籤", () => {
     render(<TurnView turn={turn({ filters: { applied: {}, text: "沙坑", explain: [] }, suggest: [{ q: "遊樂場", n: 14 }] })} onRerun={() => {}} />);
     const next = screen.getByRole("group", { name: "下一步" });
-    expect(next.textContent).toContain("沒有照片完全符合這些條件。");
+    expect(next.textContent).not.toMatch(/沒有照片|找不到/);
+    expect(next.textContent).toContain("可能相關");
     expect(next.textContent).not.toContain("標籤");
   });
 
@@ -148,5 +150,14 @@ describe("the panel beside the page", () => {
   it("[ASK-UI-066] 回歸：寬螢幕時頁面讓出面板的寬度，面板不蓋住縮圖大小與選取照片（UX 稽核 152）；窄螢幕仍是整頁", () => {
     const css = readFileSync(`${process.cwd()}/src/features/ask/assistant.css`, "utf-8");
     expect(css).toMatch(/@media \(min-width: 1100px\)\s*\{\s*\.shell:has\(> \.ask-panel\) > \.page\s*\{\s*margin-right:\s*min\(420px, 100vw\);/);
+  });
+});
+
+describe("the question field on a phone", () => {
+  it("[ASK-UI-073] 回歸：窄螢幕或觸控時問 AI 與「問這張」的輸入框是 16 px，iOS 聚焦時不會放大頁面（UX 稽核 155：14 px）", () => {
+    const css = readFileSync(`${process.cwd()}/src/features/ask/assistant.css`, "utf-8");
+    const touch = css.slice(css.indexOf("@media (max-width: 720px), (pointer: coarse) {"));
+    expect(css).toContain("@media (max-width: 720px), (pointer: coarse) {");
+    expect(touch).toMatch(/\.ask-panel input, \.ask-photo-field input\s*\{[^}]*font-size:\s*16px/);
   });
 });

@@ -32,6 +32,41 @@ describe("initial library catalog", () => {
       expect(gzipSync(JSON.stringify(first)).byteLength).toBeLessThan(8 * 1024);
     });
   }
+  // UX audit 155: on a fresh load of `/`, the focused search box read `search.examples · search.examplesNote` until
+  // the second language chunk arrived. Everything the always-mounted shell can say is in the first chunk.
+  const SHELL = [
+    "src/router.tsx", "src/features/search/SearchBar.tsx", "src/features/search/recentSearches.ts",
+    "src/features/search/SearchLoading.tsx", "src/features/ask/shortcut.ts", "src/components/PageShell.tsx",
+    "src/features/activity/ActivityHost.tsx", "src/features/activity/ProgressDock.tsx",
+    "src/features/activity/OperationProgress.tsx", "src/components/NotFound.tsx", "src/components/StudioIcon.tsx",
+    "src/lib/nav.ts", "src/lib/navDrawer.ts", "src/lib/notify.ts", "src/lib/pageTitle.ts",
+  ];
+  for (const [name, all, first] of [["zh", zh, zhFirst], ["en", en, enFirst]] as const) {
+    it(`[STUDIO-LOAD-003] ${name}: every key the shell's own components name is in the first chunk`, async () => {
+      const fs = await import("node:fs");
+      const every = flatten(all);
+      const eager = flatten(first);
+      const missing: string[] = [];
+      let seen = 0;
+      for (const file of SHELL) {
+        const source = fs.readFileSync(`${process.cwd()}/${file}`, "utf-8");
+        // whole keys, as string literals…
+        for (const m of source.matchAll(/["'`]([A-Za-z]\w*(?:\.[\w-]+)+)["'`]/g)) {
+          if (!(m[1] in every)) continue;
+          seen++;
+          if (!(m[1] in eager)) missing.push(`${file}: ${m[1]}`);
+        }
+        // …and families built at run time: `activity.status.${…}`
+        for (const m of source.matchAll(/["'`]([A-Za-z]\w*(?:\.\w+)*)\.\$\{/g)) {
+          for (const key of Object.keys(every)) if (key.startsWith(`${m[1]}.`) && !(key in eager)) missing.push(`${file}: ${key}`);
+        }
+      }
+      expect(seen).toBeGreaterThan(40); // the scan really read keys
+      expect(missing).toEqual([]);
+      for (const key of ["search.examples", "search.examplesNote", "search.example.a", "search.recent", "search.recentNote",
+        "search.recentClear", "notFound.title", "nav.ask", "activity.open"]) expect(eager[key], key).toBeTruthy();
+    });
+  }
   it("[STUDIO-LOAD-002] overlapping requests share one load and can retry after failure", async () => {
     expect(intl).toHaveProperty("loadOnce");
     let tries = 0;

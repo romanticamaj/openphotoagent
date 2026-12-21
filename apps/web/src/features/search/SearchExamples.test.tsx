@@ -30,9 +30,9 @@ beforeEach(() => {
 });
 
 describe("the search box, focused", () => {
-  it("[SRCH-UI-074] 搜尋框取得焦點時只畫一個外框：由輸入框自己畫，外層只變邊框顏色、不再畫第二圈", () => {
+  it("[SRCH-UI-074] 搜尋框取得焦點時只有一個指示：由輸入框自己畫外框，外層的邊框顏色不變、也不畫第二圈（UX 稽核 155：外框與琥珀色邊框同時出現）", () => {
     expect(css).toMatch(/\.search-field input:focus-visible\s*\{[^}]*outline:\s*(none|0)[^}]*box-shadow:/);
-    expect(css).toMatch(/\.studio-search:has\(\.search-field input:focus-visible\)\s*\{[^}]*border-color:/);
+    expect(css).not.toMatch(/\.studio-search:has\(\.search-field input:focus-visible\)\s*\{[^}]*border-color:/);
     expect(css).not.toMatch(/\.studio-search:has\(\.search-field input:focus-visible\)\s*\{[^}]*box-shadow:/);
     expect(css).not.toMatch(/\.studio-search:focus-within\s*\{/); // a focused 照片／影片 button has its own ring
   });
@@ -41,6 +41,23 @@ describe("the search box, focused", () => {
     expect(css).toMatch(/@keyframes search-late\s*\{\s*from\s*\{\s*visibility:\s*hidden/);
     expect(css).toMatch(/\.studio-results \.search-progress\s*\{[^}]*animation:\s*search-late 0s [a-z-]+ 150ms backwards/);
     expect(css).toMatch(/\.studio-results \.search-progress\s*>\s*\[role="status"\]\s*\{[^}]*visibility:\s*visible/);
+  });
+});
+
+describe("the top bar on a phone", () => {
+  const touch = css.slice(css.indexOf("@media (max-width: 720px), (pointer: coarse) {"));
+
+  it("[SRCH-UI-080] 回歸：窄螢幕或觸控時搜尋框的字是 16 px，iOS 聚焦時不會放大頁面（UX 稽核 155：14 px）", () => {
+    expect(css).toContain("@media (max-width: 720px), (pointer: coarse) {");
+    expect(touch).toMatch(/\.search-field input\s*\{[^}]*font-size:\s*16px/);
+  });
+
+  it("[SRCH-UI-081] 回歸：窄螢幕或觸控時頂列的按鈕至少有 44×44 的可按範圍，看起來的大小不變（UX 稽核 155：30～36 px）", () => {
+    const targets = /\.topbar :is\(\.nav-toggle, \.studio-ask, \[data-testid="activity-button"\], \.scope-toggle button, \.search-field button:not\(#search-why\)\)/;
+    expect(touch).toMatch(new RegExp(`${targets.source}\\s*\\{[^}]*position:\\s*relative`));
+    expect(touch).toMatch(new RegExp(`${targets.source}::after\\s*\\{[^}]*width:\\s*max\\(100%, 44px\\);[^}]*height:\\s*max\\(100%, 44px\\)`));
+    // 照片／影片 sit 2 px apart: taller only, or each would take the other's presses
+    expect(touch).toMatch(/\.topbar \.scope-toggle button::after\s*\{[^}]*width:\s*100%/);
   });
 });
 

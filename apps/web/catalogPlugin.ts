@@ -4,14 +4,16 @@ import type { Plugin } from "vite";
 // Split at the second level so nested groups such as search.unavailable stay together.
 const library = new Set([
   "boot", "auth", "app", "nav", "studio", "activity", "common", "viewer", "photoDesk",
-  "memories", "dock", "notify", "waiting", "eta",
+  "memories", "dock", "notify", "waiting", "eta", "notFound",
 ]);
 const shared: Record<string, string[]> = {
   approval: ["card", "open"],
   ask: ["open"],
   faces: ["card", "learnMore", "later"],
   lightbox: ["close"],
-  search: ["label", "placeholder", "unavailable"],
+  // the search box is in the top bar of every page: its list of recent searches and examples too (STUDIO-LOAD-003)
+  search: ["label", "placeholder", "unavailable", "recent", "recentNote", "recentClear", "examples", "examplesNote", "example",
+    "results", "resultsFor", "busy", "busyLabel"], // …and the search page's title and placeholder (SRCH-UI-079)
 };
 
 /** Compile disjoint chunks from the checked translation sources, without runtime filtering. */

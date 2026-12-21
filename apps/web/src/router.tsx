@@ -1,6 +1,7 @@
 import { PageIcon, StudioIcon, StudioMark } from "./components/StudioIcon";
 import { NotFound } from "./components/NotFound";
 import { takePendingAsk, useAskRequest } from "./lib/askBus";
+import { useAskShortcut } from "./features/ask/shortcut";
 import { useNavDrawer } from "./lib/navDrawer";
 import { usePageArrival } from "./lib/pageTitle";
 import { Link, Outlet, createRootRoute, createRoute, createRouter, redirect, useRouterState } from "@tanstack/react-router";
@@ -9,6 +10,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { ActivityButton, ActivityDrawer, RecoveryCard } from "./features/activity/ActivityHost";
 import { useTranslation } from "react-i18next";
 import { SearchBar } from "./features/search/SearchBar";
+import { SearchLoading } from "./features/search/SearchLoading";
 import { demoPage, readOnlyDemo } from "./lib/demo";
 import { PhotosPage } from "./features/viewer/PhotosPage";
 import { ProgressDock } from "./features/activity/ProgressDock";
@@ -132,18 +134,7 @@ function Shell() {
   };
   // ⌘I / Ctrl+I toggles 問 AI; ⌘J stays with the Activity Center (06 §6.1, ACT-005; ADR-0013)
   useAskRequest(() => setAsking(true), false); // a page hands over a question; the panel takes it (ASK-UI-020/021)
-  const askingRef = useRef(asking);
-  askingRef.current = asking;
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "i") {
-        e.preventDefault();
-        setAsking(!askingRef.current);
-      }
-    };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, []);
+  useAskShortcut(() => setAsking(!asking)); // never behind a modal dialog (ASK-UI-071)
   // single-user desktop/all-in-one: no organisation, workspace or worker management in the UI (08 §8, DESK-032)
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: api.capabilities, staleTime: Infinity });
   const multi = caps.data ? !caps.data.single_user : false;
@@ -161,6 +152,9 @@ function Shell() {
   const pending = useQuery({ queryKey: ["reviews", "count"], queryFn: () => api.reviewCount(), refetchInterval: 10_000 });
   const path = useRouterState({ select: (st) => st.location.pathname });
   const demo = readOnlyDemo();
+  // a string each: the selector's result is compared by identity
+  const searchQ = useRouterState({ select: (st) => { const q = (st.location.search as { q?: unknown }).q; return typeof q === "string" ? q : ""; } });
+  const searchTitle = useRouterState({ select: (st) => { const x = (st.location.search as { title?: unknown }).title; return typeof x === "string" ? x.slice(0, 80) : undefined; } });
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLDivElement>(null);
   const drawer = useNavDrawer(path, { toggle: menuButton, panel: sidebar }); // a drawer in a narrow window (VIEW-049/050)
@@ -246,7 +240,8 @@ function Shell() {
         <Suspense fallback={null}>
           {!demo && <ApprovalInbox />}
         </Suspense>
-        <Suspense fallback={<div aria-busy="true" />}>
+        {/* the search page's code may still be on its way: its title and placeholder are already here (SRCH-UI-079) */}
+        <Suspense fallback={path === "/search" ? <SearchLoading q={searchQ} title={searchTitle} /> : <div aria-busy="true" />}>
           {demo && !demoPage(path) ? (
             <p className="p-6">{t("studio.demo")} · <Link className="underline" to="/">{t("nav.photos")}</Link></p>
           ) : <Outlet />}

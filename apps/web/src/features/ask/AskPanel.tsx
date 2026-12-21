@@ -224,12 +224,8 @@ export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filt
         // them (round 137, ASK-UI-022); after the answer (round 138, ASK-UI-023)
         <div role="group" aria-label={t("ask.next.title")} data-testid="ask-next" className="ask-card space-y-2 text-sm">
           <p aria-hidden="true" className="ask-card-title">{t("ask.next.title")}</p>
-          <p>
-            {Object.keys(filters).length
-              ? t("ask.next.noMatch", { label: Object.entries(filters).map(([k, v]) => chipLabel(t, k, v, turn.filters?.names)).join("、") })
-              : t("ask.next.noExact")}
-            {t("ask.next.looser")}
-          </p>
+          {/* the answer above already said nothing matched: this only offers the looser search (UX audit 155) */}
+          <p>{t("ask.next.looser")}</p>
           <p className="flex flex-wrap items-center gap-2">
             <span className="text-[var(--text-muted)]">{t("search.tryInstead")}</span>
             {turn.suggest.map((x) => (
@@ -340,6 +336,7 @@ export function AskPanel({ open, onClose, local = false }: { open: boolean; onCl
     if (!text.trim() || busy) return;
     setQ("");
     follow.current = true; // whoever just asked wants to see the answer
+    input.current?.focus(); // a starter chip goes as it is pressed: the keyboard stays here, on the field (ASK-UI-072)
     const video = videoIntent(text, local);
     if (demo) setDemoQuery(video ? "" : text.trim());
     if (video) return showVideo(text, video);
@@ -465,8 +462,13 @@ export function AskPanel({ open, onClose, local = false }: { open: boolean; onCl
 }
 
 /** Lightbox: ask about this one photo (10 §9.1). Metadata answers first; nothing is guessed. */
-export function AskPhoto({ assetId }: { assetId: string }) {
+export function AskPhoto({ assetId, focusTick, takeFocus }: { assetId: string; focusTick?: number; takeFocus?: () => boolean }) {
   const { t, i18n } = useTranslation();
+  // ⌘I in the Lightbox asks for the field once (VIEW-103); arriving by ← → or by 資訊 never takes the keyboard
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (takeFocus?.()) field.current?.focus();
+  }, [focusTick, takeFocus]);
   const sugg = useQuery({ queryKey: ["ask-suggestions", assetId], queryFn: () => api.askSuggestions(assetId) });
   const { turns, busy, run } = useAsk();
   const [q, setQ] = useState("");
@@ -497,6 +499,7 @@ export function AskPhoto({ assetId }: { assetId: string }) {
         }}
       >
         <input
+          ref={field}
           aria-label={t("ask.photo.input")}
           placeholder={`${t("ask.photo.input")}…`}
           value={q}

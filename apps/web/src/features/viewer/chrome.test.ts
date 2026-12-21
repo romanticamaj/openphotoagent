@@ -34,3 +34,24 @@ describe("page chrome", () => {
     expect(css).toMatch(/\.not-found \{[^}]*text-align: center;/);
   });
 });
+
+describe("the Lightbox's bar (UX audit 155)", () => {
+  it("[VIEW-107] 資訊面板開啟時工具列仍橫跨整個寬度，「資訊」按鈕不會跟著移動 380 px；工具列與底片列晚背景一步淡入，只在沒有要求減少動態時", async () => {
+    const css = (await read("src/styles.css")).replace(/\s+/g, " ");
+    expect(css).toContain(".lightbox > .lb-bar { grid-column: 1 / -1; }");
+    const at = css.indexOf("@media (prefers-reduced-motion: no-preference) { /* lightbox motion */");
+    const motion = css.slice(at);
+    expect(motion).toMatch(/\.lightbox \.lb-bar, \.lightbox \.filmstrip \{ animation: lb-chrome-in 1[0-9]{2}ms [^;]* 1[0-9]{2}ms backwards; \}/);
+    expect(motion).toContain("@keyframes lb-chrome-in { from { opacity: 0; } }");
+    expect(css.slice(0, at)).not.toContain("lb-chrome-in");
+  });
+
+  it("[VIEW-108] 窄螢幕或觸控時，上一張／下一張與工具列按鈕至少有 44×44 的可按範圍，看起來的大小不變", async () => {
+    const css = (await read("src/styles.css")).replace(/\s+/g, " ");
+    const touch = css.slice(css.indexOf("@media (max-width: 720px), (pointer: coarse) { /* lightbox targets */"));
+    expect(css).toContain("@media (max-width: 720px), (pointer: coarse) { /* lightbox targets */");
+    // not the rows of 更多動作: their ::after is the row's name (VIEW-102)
+    expect(touch).toMatch(/\.lightbox \.stage > button::after, \.lb-bar \.icon-button:not\(\.lb-more \*\)::after, \.lb-bar > button::after \{[^}]*width: max\(100%, 44px\); height: max\(100%, 44px\);/);
+    expect(touch).toMatch(/\.lb-bar \.icon-button:not\(\.lb-more \*\), \.lb-bar > button \{ position: relative; \}/);
+  });
+});

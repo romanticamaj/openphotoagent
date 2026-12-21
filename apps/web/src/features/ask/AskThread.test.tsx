@@ -103,4 +103,15 @@ describe("an empty panel", () => {
     expect(fake.stream.mock.calls[0]![0]).toEqual({ message: text });
     expect(screen.getByTestId("ask-user").textContent).toContain(text);
   });
+
+  it("[ASK-UI-072] 回歸：按起手問題後，按鈕消失，焦點到提問欄，可以直接接著問（UX 稽核 155：焦點掉到 body）", async () => {
+    mount();
+    await waitFor(() => expect(chips().length).toBeGreaterThanOrEqual(3));
+    const first = chips()[0]!;
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => expect(fake.stream).toHaveBeenCalledTimes(1));
+    expect(document.contains(first)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "問點什麼" }));
+  });
 });

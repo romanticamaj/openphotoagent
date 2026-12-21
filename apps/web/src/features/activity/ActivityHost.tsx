@@ -10,7 +10,7 @@ import { ApiError, api } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
 import { loadLanguage } from "../../lib/i18n";
 import { ActivityCenter } from "./ActivityCenter";
-import { fromApi, indicatorState, type Op, opTypeKey } from "./model";
+import { fromApi, indicatorState, needsYou, type Op, opTypeKey } from "./model";
 
 export function useActivity() {
   return useQuery({
@@ -20,15 +20,29 @@ export function useActivity() {
   });
 }
 
+/** Plans waiting for approval are finished operations, so the active list never has them (ACT-UI-028). */
+export function useNeedsYou() {
+  return useQuery({
+    queryKey: ["operations", "needs-you"],
+    queryFn: async () => needsYou((await api.operations("status=all&limit=40")) as unknown as Op[]),
+    refetchInterval: 5000,
+  });
+}
+
 export function ActivityButton({ onToggle, expanded = false }: { onToggle: () => void; expanded?: boolean }) {
   const { t } = useTranslation();
   const ops = useActivity().data ?? [];
   const ind = indicatorState(ops);
+  const waiting = useNeedsYou().data?.length ?? 0;
+  // what waits for the person comes first in the name; 「沒有活動」 beside it would contradict it
+  const says = [waiting ? t("activity.needsYouCount", { n: waiting }) : "", waiting && ind.state === "idle" ? "" : t(ind.labelKey)].filter(Boolean).join("、");
   return (
-    <button data-testid="activity-button" type="button" aria-expanded={expanded} onClick={onToggle} aria-label={`${t("activity.open")}：${t(ind.labelKey)}`} className="ml-auto flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]">
+    <button data-testid="activity-button" type="button" aria-expanded={expanded} onClick={onToggle} aria-label={`${t("activity.open")}：${says}`} className="ml-auto flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]">
       <span style={{ color: `var(${ind.token})` }} data-activity={ind.state}>
         <StudioIcon name={ind.state === "paused" ? "pause" : ind.state === "interrupted" || ind.state === "failed" ? "alert" : "heart"} title={t(ind.labelKey)} size={19} />
       </span>
+      {/* the button's aria-label already says the count. Before the word: on a phone the word (the last span) is hidden and the count stays */}
+      {waiting ? <span className="activity-badge tnum">{waiting}</span> : null}
       <span>{t("activity.open")}</span>
     </button>
   );
@@ -55,14 +69,17 @@ export function ActivityDrawer({ open, setOpen }: { open: boolean; setOpen: (v: 
   const DAY_MS = 24 * 3600 * 1000;
   const recent = useQuery({
     queryKey: ["operations", "recent"],
-    queryFn: async () =>
-      (await api.operations("status=all&limit=40"))
-        .filter((o) => ["succeeded", "failed", "cancelled"].includes(String(o.status)))
+    queryFn: async () => {
+      const done = (await api.operations("status=all&limit=40")).filter((o) => ["succeeded", "failed", "cancelled"].includes(String(o.status)));
+      const today = done
         .filter((o) => {
           const f = (o as { finished_at?: string | null }).finished_at;
           return f && Date.now() - new Date(f).getTime() < DAY_MS;
         })
-        .slice(0, 10),
+        .slice(0, 10);
+      // a plan still waiting for approval stays, however long ago it was made (ACT-UI-027)
+      return [...needsYou(done as unknown as Op[]).filter((o) => !today.includes(o as never)), ...today];
+    },
     enabled: open,
   });
   return (

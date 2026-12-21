@@ -16,6 +16,8 @@ import { endpoint } from "../../lib/platform";
 import { clusterPoints, type Cluster, type GeoPoint } from "./cluster";
 import { boundsOf, unwrapRings, spanMeters } from "./geo";
 import { PageShell, PageTitle } from "../../components/PageShell";
+import { EmptyState } from "../../components/EmptyState";
+import { useNavigate } from "@tanstack/react-router";
 
 const DARK = { sea: "#0d0f12", land: "#2c3138", border: "#5c6570" };
 const LIGHT = { sea: "#dfe7ee", land: "#f7f5f0", border: "#9aa4ad" };
@@ -38,7 +40,11 @@ const borders = feature(countries110 as any, (countries110 as any).objects.count
 
 export function MapPage() {
   const { t } = useTranslation();
+  const nav = useNavigate();
   const q = useQuery({ queryKey: ["map-points"], queryFn: fetchPoints });
+  // no photo has a place: a world map with nothing on it explains nothing (EMPTY-009). Known only once the points
+  // are here; the map's box stays mounted (hidden) because the map is created once, on mount
+  const nowhere = q.isSuccess && !(q.data?.points ?? []).length;
   const qc = useQueryClient();
   const bm = useQuery({
     queryKey: ["basemap"],
@@ -145,7 +151,7 @@ export function MapPage() {
       <PageTitle id="map-h">
         {t("map.title")}
       </PageTitle>
-      {bm.data ? (
+      {bm.data && !nowhere ? (
         <BasemapBanner
           status={bm.data}
           dismissed={offerOff}
@@ -159,7 +165,11 @@ export function MapPage() {
       <p data-testid="map-no-location" className="text-sm text-[var(--text-muted)]">
         {t("map.noLocation", { n: (q.data?.without_location ?? 0).toLocaleString() })}
       </p>
-      <div role="region" aria-label={t("map.label")} className="relative min-h-[420px] flex-1 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)]">
+      {nowhere ? (
+        <EmptyState icon="map" title={t("map.emptyTitle")} body={t("map.emptyBody")}
+          action={{ label: t("map.emptyAction"), onClick: () => void nav({ to: "/import" }) }} />
+      ) : null}
+      <div role="region" aria-label={t("map.label")} hidden={nowhere} className="relative min-h-[420px] flex-1 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)]">
         {/* inline: maplibre-gl.css gives .maplibregl-map position: relative, which beat the utility class and left the
             map 0 px tall and clipped (MAP-011) */}
         <div ref={box} style={{ position: "absolute", inset: 0 }} />

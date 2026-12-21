@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { groupOps, type Op, opStatusKey, opTypeKey, planStateKey } from "./model";
+import { groupOps, needsYou, type Op, opStatusKey, opTypeKey, planStateKey } from "./model";
 import { OperationProgress } from "./OperationProgress";
 
 /** 06 §6.1 Activity Center drawer: operations grouped by worker × lane; failed rows show the problem's fixes. */
@@ -30,7 +30,8 @@ export function ActivityCenter({
     const h = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
-        onToggle?.();
+        // not behind a modal dialog (the Lightbox): it opened where no key reached it (ACT-UI-026)
+        if (open || !document.querySelector('[aria-modal="true"], dialog[open]')) onToggle?.();
       }
       if (e.key === "Escape" && open) onClose();
     };
@@ -50,9 +51,58 @@ export function ActivityCenter({
     was.current = open;
   }, [open]);
   if (!open) return null;
+  type Row = (typeof recent)[number];
+  /** one finished or waiting row: what it was, which plan, how many and where to, and a way back to it */
+  const row = ({ op, times }: { op: Row; times: number }) => {
+      const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string };
+      // what kind of plan (ACT-026): a copy and a 依日期 plan read alike
+      const kind = sub.plan_kind ? t(`activity.planKind.${sub.plan_kind}`, { defaultValue: "" }) : "";
+      // in the user's words (ACT-UI-023): 「掃描／套用／復原」 alone named the machinery, not what happened
+      const plain = PLAIN[opTypeKey(op)];
+      const typeName = plain ? t(`activity.recentType.${plain}`) : t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type });
+      const name = times > 1 ? t("activity.repeated", { name: typeName, n: times }) : typeName;
+      const planState = planStateKey(op);
+      // which plan, how many and where to, and a way back to it (ACT-022)
+      const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}`;
+      const when = (
+        <span className="tnum text-xs text-[var(--text-muted)]">
+          {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
+          {op.finished_at ? ` · ${new Date(op.finished_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}` : ""}
+        </span>
+      );
+      return (
+        <li key={op.id}>
+          {op.type === "video.copy.prepare" && onOpenVideoDraft ? (
+            <button type="button" className="recent-row" onClick={() => onOpenVideoDraft(op.id)}>
+              <span>{name}</span>{when}
+            </button>
+          ) : sub.plan_id && onOpenPlan ? (
+            <button type="button" className="recent-row" onClick={() => onOpenPlan(sub.plan_id!)}>
+              <span>{name}{detail}</span>
+              {when}
+            </button>
+          ) : (
+            <span className="flex justify-between gap-2">
+              <span>{name}{detail}</span>
+              {when}
+            </span>
+          )}
+        </li>
+      );
+  };
+  // a plan waiting for the person is the most important thing here (ACT-UI-027): its own group, above the rest
+  const waiting = needsYou(recent);
   return (
     <aside ref={box} tabIndex={-1} role="dialog" aria-modal="false" aria-label={t("activity.title")} className="activity-center">
       <h2 className="text-base font-semibold">{t("activity.title")}</h2>
+      {waiting.length > 0 ? (
+        <section role="region" aria-labelledby="needs-you-h" className="needs-you space-y-1">
+          <h3 id="needs-you-h" className="text-xs font-semibold">{t("activity.needsYou")}</h3>
+          <ul aria-labelledby="needs-you-h" className="space-y-1 text-sm">
+            {waiting.map((op) => row({ op, times: 1 }))}
+          </ul>
+        </section>
+      ) : null}
       {ops.length === 0 ? <p className="text-[var(--text-muted)]">{t("activity.empty")}</p> : null}
       {groupOps(ops).map((g) => (
         <section key={g.key} aria-label={g.key}>
@@ -86,43 +136,7 @@ export function ActivityCenter({
         <section aria-labelledby="recent-h" className="space-y-1">
           <h3 id="recent-h" className="text-xs text-[var(--text-muted)]">{t("activity.recent")}</h3>
           <ul aria-labelledby="recent-h" className="space-y-1 text-sm">
-            {repeatsAsOne(oneRowPerPlan(recent)).map(({ op, times }) => {
-              const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string };
-              // what kind of plan (ACT-026): a copy and a 依日期 plan read alike
-              const kind = sub.plan_kind ? t(`activity.planKind.${sub.plan_kind}`, { defaultValue: "" }) : "";
-              // in the user's words (ACT-UI-023): 「掃描／套用／復原」 alone named the machinery, not what happened
-              const plain = PLAIN[opTypeKey(op)];
-              const typeName = plain ? t(`activity.recentType.${plain}`) : t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type });
-              const name = times > 1 ? t("activity.repeated", { name: typeName, n: times }) : typeName;
-              const planState = planStateKey(op);
-              // which plan, how many and where to, and a way back to it (ACT-022)
-              const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}`;
-              const when = (
-                <span className="tnum text-xs text-[var(--text-muted)]">
-                  {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
-                  {op.finished_at ? ` · ${new Date(op.finished_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}` : ""}
-                </span>
-              );
-              return (
-                <li key={op.id}>
-                  {op.type === "video.copy.prepare" && onOpenVideoDraft ? (
-                    <button type="button" className="recent-row" onClick={() => onOpenVideoDraft(op.id)}>
-                      <span>{name}</span>{when}
-                    </button>
-                  ) : sub.plan_id && onOpenPlan ? (
-                    <button type="button" className="recent-row" onClick={() => onOpenPlan(sub.plan_id!)}>
-                      <span>{name}{detail}</span>
-                      {when}
-                    </button>
-                  ) : (
-                    <span className="flex justify-between gap-2">
-                      <span>{name}{detail}</span>
-                      {when}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
+            {repeatsAsOne(oneRowPerPlan(recent)).map(row)}
           </ul>
         </section>
       ) : null}

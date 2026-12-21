@@ -10,7 +10,7 @@ import { FolderPicker } from "../../components/FolderPicker";
 import { LibraryFolders } from "../../components/LibraryFolders";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
 import { ApiError, api, type LibrarySource } from "../../lib/api";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 export function ImportPage() {
   const { t } = useTranslation();
@@ -49,10 +49,10 @@ export function ImportPage() {
   });
   return (
     <PageShell width="narrow" as="div" className="studio-import space-y-6">
-      <header className="space-y-1">
+      <PageHeader>
         <PageTitle>{t("library.importTitle")}</PageTitle>
-        <p className="text-[var(--text-muted)]">{t("library.importLede")}</p>
-      </header>
+        <PageLede>{t("library.importLede")}</PageLede>
+      </PageHeader>
       {caps.data?.single_user !== false ? <div className="import-video">
         <StudioIcon name="video" size={22} /><p>{t("film.notice")}</p>
         <Button variant="ghost" onClick={() => void nav({ to: "/videos" })}>{t("film.go")}</Button>
@@ -68,7 +68,7 @@ export function ImportPage() {
         </div>
       ) : null}
       <section className="space-y-2">
-        <h2 className="font-semibold">{t("library.inLibrary")}</h2>
+        <h2 className="text-lg font-semibold">{t("library.inLibrary")}</h2>
         <LibraryFolders
           action={(s) => t(s.analysed === 0 ? "library.analyse" : s.analysed < s.photos ? "library.analyseRest" : "library.reanalyse")}
           busy={again.isPending ? again.variables?.id : null}
@@ -80,8 +80,8 @@ export function ImportPage() {
           </p>
         ) : null}
       </section>
-      <h2 className="font-semibold">{t("library.orAddNew")}</h2>
-      <FolderPicker title={t("library.pickTitle")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
+      {/* the picker draws its own h2: it carries this section's name, instead of a second heading stacked on it (IMP-041) */}
+      <FolderPicker title={t("library.orAddNew")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
     </PageShell>
   );
 }

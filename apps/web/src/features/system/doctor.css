@@ -1,0 +1,6 @@
+/* 環境檢查 with nothing to fix (EMPTY-010): one card that says so; the checks themselves fold under it */
+.doctor-all-good { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); }
+.doctor-all-good .empty-state { padding-block:2rem; }
+.doctor-all-good .empty-state > .studio-icon { color:var(--accent); }
+.doctor-all-good details { margin-block-start:.75rem; color:var(--text); }
+.doctor-all-good details ul { text-align:start; }

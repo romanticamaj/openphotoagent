@@ -11,9 +11,9 @@ import { turnStyle } from "../../lib/turn";
 import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
 import { PageShell, PageTitle } from "../../components/PageShell";
+import { EmptyState } from "../../components/EmptyState";
 
 const UNDO_MS = 8000;
-const STAR = "★"; // a symbol, not words to translate
 
 export function AlbumsPage() {
   const { t } = useTranslation();
@@ -65,9 +65,9 @@ export function AlbumsPage() {
       </div>
       {list.isSuccess && albums.length <= 1 && !albums[0]?.count ? (
         // nothing yet: one explanation, not a bare 收藏 card beside a note (audit round 34)
-        <div data-testid="albums-empty" className="album-empty">
-          <span aria-hidden="true" className="text-3xl">{STAR}</span>
-          <p>{t("albums.empty")}</p>
+        <div data-testid="albums-empty">
+          <EmptyState icon="albums" title={t("albums.emptyTitle")} body={t("albums.empty")}
+            action={{ label: t("albums.emptyAction"), onClick: () => void nav({ to: "/" }) }} />
         </div>
       ) : null}
       <ul className="album-grid" data-testid="album-list" hidden={list.isSuccess && albums.length <= 1 && !albums[0]?.count}>

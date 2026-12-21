@@ -8,6 +8,7 @@ import { Button } from "../../components/Button";
 import type { Plan, PlanAction } from "../../lib/api";
 import { useActivity } from "../activity/ActivityHost";
 import { FolderIcon } from "./Destination";
+import { PlanThumbs, sampleIds } from "./PlanThumbs";
 
 const FOLDERS_SHOWN = 8;
 type T = (key: string, options?: Record<string, unknown>) => string;
@@ -23,14 +24,15 @@ function tally(actions: PlanAction[], status: string) {
 
 /** The files written, by the first folder under the output root: `sorted/藝術 (20)`. */
 function topFolders(actions: PlanAction[]) {
-  const groups = new Map<string, number>();
+  const groups = new Map<string, PlanAction[]>();
   for (const a of actions) {
     if (a.status !== "done" || a.action === "trash") continue;
     const cut = a.dst_rel.indexOf("/");
     const top = cut < 0 ? a.dst_alias : `${a.dst_alias}/${a.dst_rel.slice(0, cut)}`;
-    groups.set(top, (groups.get(top) ?? 0) + 1);
+    if (!groups.has(top)) groups.set(top, []);
+    groups.get(top)!.push(a);
   }
-  return [...groups].sort((a, b) => b[1] - a[1]);
+  return [...groups].sort((a, b) => b[1].length - a[1].length);
 }
 
 function Meter({ done, total, label, text, testId }: { done: number; total: number; label: string; text: string; testId: string }) {
@@ -110,14 +112,16 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
       )}
       {!video && folders.length > 1 && (
         <ul data-testid="done-folders" aria-label={t("organize.doneFolders")} className="org-done-folders">
-          {folders.slice(0, FOLDERS_SHOWN).map(([dir, n]) => (
+          {folders.slice(0, FOLDERS_SHOWN).map(([dir, list]) => (
             <li key={dir}>
-              <FolderIcon /><bdi>{dir}</bdi><span className="tnum">{t("organize.doneFolderCount", { n })}</span>
+              <FolderIcon /><bdi>{dir}</bdi><PlanThumbs ids={sampleIds([list])} /><span className="tnum">{t("organize.doneFolderCount", { n: list.length })}</span>
             </li>
           ))}
           {folders.length > FOLDERS_SHOWN && <li className="org-more">{t("organize.moreFolders", { n: folders.length - FOLDERS_SHOWN })}</li>}
         </ul>
       )}
+      {/* one destination: it is named in the sentence above, its photos follow (ORG-UI-084) */}
+      {!video && folders.length === 1 && <PlanThumbs ids={sampleIds([folders[0][1]])} />}
       {exceptions.length > 0 && <p className="org-exceptions tnum">{exceptions.join(t("organize.outJoin"))}</p>}
       {left > 0 && <p className="org-exceptions tnum">{t("organize.notDone", { n: left })}</p>}
     </div>

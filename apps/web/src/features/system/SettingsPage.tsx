@@ -10,6 +10,7 @@ import { api } from "../../lib/api";
 
 import { applyTheme } from "../../lib/theme";
 import { PageShell, PageTitle } from "../../components/PageShell";
+import "./settings.css";
 
 function stored(): string {
   try {

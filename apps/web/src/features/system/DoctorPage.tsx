@@ -6,6 +6,8 @@ import { ProblemCard } from "../../components/ProblemCard";
 import { api } from "../../lib/api";
 import { checkKey } from "../../lib/i18n";
 import { PageShell, PageTitle } from "../../components/PageShell";
+import { EmptyState } from "../../components/EmptyState";
+import "./doctor.css";
 
 export function DoctorPage() {
   const { t } = useTranslation();
@@ -15,6 +17,19 @@ export function DoctorPage() {
   const rs = doc.data?.results ?? [];
   const by = (s: string) => rs.filter((r) => r.status === s);
   const title = (id: string) => t(`checks.${checkKey(id)}.title`, { defaultValue: id });
+  const allGood = doc.isSuccess && rs.length > 0 && by("ok").length === rs.length;
+  const passed = (
+    <details>
+      <summary className="cursor-pointer font-semibold">
+        ✓ {t("doctor.ok")} ({by("ok").length})
+      </summary>
+      <ul className="mt-2 space-y-1 text-sm">
+        {by("ok").map((r) => (
+          <li key={r.check_id}>{title(r.check_id)}</li>
+        ))}
+      </ul>
+    </details>
+  );
   return (
     <PageShell width="narrow" className="space-y-6" aria-labelledby="doctor-h">
       <div className="flex items-center gap-4">
@@ -43,16 +58,12 @@ export function DoctorPage() {
           </section>
         ) : null,
       )}
-      <details>
-        <summary className="cursor-pointer font-semibold">
-          ✓ {t("doctor.ok")} ({by("ok").length})
-        </summary>
-        <ul className="mt-2 space-y-1 text-sm">
-          {by("ok").map((r) => (
-            <li key={r.check_id}>{title(r.check_id)}</li>
-          ))}
-        </ul>
-      </details>
+      {/* every check passed: say so once, with the count, instead of a line above an empty page (EMPTY-010) */}
+      {allGood ? (
+        <div data-testid="doctor-all-good" className="doctor-all-good">
+          <EmptyState icon="check" title={t("doctor.allGood")} body={t("doctor.allGoodBody", { n: by("ok").length })}>{passed}</EmptyState>
+        </div>
+      ) : passed}
     </PageShell>
   );
 }

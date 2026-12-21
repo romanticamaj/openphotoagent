@@ -1,5 +1,6 @@
 // Search (05 §2, 10 §6): keyword + text-to-image results with tag/year facets as removable chips, an indexing
 // banner while vectors are being built, and selection → batch actions. "Select all" is a query handle (⌘A).
+import { SearchSkeleton } from "./SearchLoading";
 import { skipToken, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -328,17 +329,8 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
         </div>
       ) : null}
       {res.isPending ? (
-        <div className="search-progress">
-          {/* the placeholder tiles say it to the eye; the words are for a screen reader (SRCH-UI-069) */}
-          <p role="status" aria-label={t("search.busyLabel")} className="sr-only">
-            {t("search.busy")}
-          </p>
-          <div data-testid="search-skeleton" aria-busy="true" className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5">
-            {Array.from({ length: 18 }, (_, i) => (
-              <div key={i} className="search-skeleton aspect-square" />
-            ))}
-          </div>
-        </div>
+        // room is kept for the rows the answer brings, so the grid does not drop when it comes (SRCH-UI-078)
+        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} />
       ) : null}
       {res.isSuccess && hits.length > 0 && first?.suggest?.length ? (
         // one or two found: the related words too, 跳房子 had 1 doubtful photo and no next step (round 148, SRCH-UI-066)

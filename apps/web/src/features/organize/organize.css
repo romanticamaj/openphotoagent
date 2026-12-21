@@ -150,3 +150,27 @@
 /* the wizard's one status line keeps its place whether or not something runs (ORG-UI-082) */
 .org-status { min-height:2.6rem; }
 .org-status > .org-busy { padding-block:.5rem; }
+
+/* the photos a row is about (UX audit 155, ORG-UI-083): a fixed box, so a late or missing thumbnail moves nothing */
+.org-thumbs { display:inline-flex; gap:.25rem; vertical-align:middle; }
+.org-thumbs img { width:2.25rem; height:2.25rem; flex:none; border-radius:var(--radius-photo, 4px); object-fit:cover; background:var(--surface-2); }
+.org-tree summary > .org-thumbs { margin-inline-start:.75rem; }
+.org-done-folders li { flex-wrap:wrap; }
+.org-done-folders .org-thumbs { order:1; flex-basis:100%; margin-inline-start:1.75rem; margin-block-end:.35rem; }
+/* completion (ORG-UI-085): one filled action, the rest outlined; the file-by-file list folds under one line */
+.org-primary-link, .org-quiet-link { display:inline-flex; align-items:center; padding:.5rem 1rem; border-radius:var(--radius-md); font-size:.875rem; font-weight:500; }
+.org-primary-link { background:var(--accent); color:var(--accent-fg); }
+.org-primary-link:hover { filter:brightness(1.1); }
+.org-quiet-link { border:1px solid var(--border); }
+.org-quiet-link:hover { background:var(--surface-2); }
+.org-files > summary { cursor:pointer; width:fit-content; padding-block:.35rem; color:var(--text-muted); font-size:.875rem; }
+.org-files[open] > summary { color:var(--text); margin-block-end:.5rem; }
+/* step 2's right column (ORG-UI-088): an example of the folders the method will make */
+.org-sketch { display:grid; gap:.6rem; padding:1rem 1.15rem; border:1px dashed var(--border); border-radius:var(--radius-md); font-size:.875rem; }
+.org-sketch figcaption { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; color:var(--text-muted); }
+.org-sketch-tag { padding:.1rem .5rem; border:1px solid var(--border); border-radius:2rem; font-size:.75rem; color:var(--text); }
+.org-sketch ul { display:grid; gap:.3rem; margin:0; padding:0; list-style:none; }
+.org-sketch ul ul { margin-block-start:.3rem; margin-inline-start:.55rem; padding-inline-start:.95rem; border-inline-start:1px solid var(--border); }
+.org-sketch .org-folder-icon { display:inline-flex; vertical-align:middle; margin-inline-end:.45rem; color:var(--accent); }
+.org-sketch li[data-file], .org-sketch-more, .org-sketch-hint { color:var(--text-muted); }
+.org-sketch-hint { font-size:.875rem; line-height:1.55; }

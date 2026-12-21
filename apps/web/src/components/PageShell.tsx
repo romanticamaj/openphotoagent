@@ -3,6 +3,7 @@
 // width of the page; "narrow" for forms and reading pages, one centred column. Drawn by .page-shell and .page-title in
 // styles.css; a page adds its own class for what is inside the frame, never for the frame.
 import type { ComponentPropsWithoutRef, Ref } from "react";
+import "./page-header.css";
 
 type ShellProps = Omit<ComponentPropsWithoutRef<"div">, "ref"> & {
   width: "wide" | "narrow";
@@ -19,4 +20,15 @@ export function PageShell({ width, as: Tag = "section", className, ...rest }: Sh
 /** The page's name: the h1 the window title and arriving focus follow (lib/pageTitle). It takes no classes. */
 export function PageTitle(props: Omit<ComponentPropsWithoutRef<"h1">, "className"> & { ref?: Ref<HTMLHeadingElement> }) {
   return <h1 className="page-title" {...props} />;
+}
+
+/** The title with the one sentence under it (SHELL-005): the distance between them is the same on every page that
+ * uses this, instead of whatever each page's own spacing gave (4 to 16 px, audit round 155). */
+export function PageHeader(props: Omit<ComponentPropsWithoutRef<"header">, "className">) {
+  return <header className="page-header" {...props} />;
+}
+
+/** The sentence under the title: what the page is for. */
+export function PageLede(props: Omit<ComponentPropsWithoutRef<"p">, "className">) {
+  return <p className="page-lede" {...props} />;
 }

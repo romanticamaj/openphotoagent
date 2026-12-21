@@ -800,6 +800,10 @@
 | ACT-UI-023 | 最近完成不寫內部名稱：連續的掃描合成一列並寫次數，套用與復原寫出是整理的哪一步 | 最近完成依序為 output.undo、output.apply、scan×3、待核准的計畫、scan | 共 5 列：「復原整理」「寫入整理的檔案」「掃描資料夾 · 3 次」、計畫、「掃描資料夾」（單獨一次不寫次數） | U | #98 |
 | ACT-UI-024 | 計畫已經往下走之後，「最近完成」裡那一列不再請人核准，寫的是計畫現在的狀態；仍是草稿時才寫「等你核准」 | 最近完成有一列 awaiting_approval 的工作，plan_status 分別為 undone、applied、superseded、discarded（outcome discarded）、draft | 前四種不含「待核准」「等你核准」，分別寫「已復原」「已完成」「已被取代」「已捨棄」，按下仍以該 plan_id 開啟計畫；draft 寫「整理計畫待核准…等你核准」 | U | #98 |
 | ACT-UI-025 | 活動抽屜有「關閉活動」按鈕；它排在各列之後，Tab 第一站仍是第一列 | 開啟抽屜，最近完成 1 列（20 張），按「關閉活動」 | 按鈕在 dialog「活動」之內，是抽屜裡最後一個按鈕，第一個按鈕是含「20 張」的那一列；`onClose` 被呼叫 1 次 | U | #98 |
+| ACT-UI-026 | 有強制回應的對話框（例如 Lightbox）開著時，Ctrl+J 不會在它後面打開活動；關掉後照常（回歸，UX 稽核 155） | 抽屜關著，文件裡有 `role="dialog" aria-modal="true"` 的元素；按 Ctrl+J；移除該元素後再按 | 第一次 `onToggle` 沒有被呼叫；第二次被呼叫 1 次 | C | #98 |
+| ACT-UI-027 | 等你核准的計畫列在抽屜最上面的「需要你」，寫出哪一種、幾張、到哪裡，按下開啟那份計畫；已核准或已復原的不算；同一份計畫只列一次 | 最近的工作：掃描 1、計畫 draft 1、applied 1、undone 1（`job_status=awaiting_approval`）；另測沒有 draft、兩筆同一 `plan_id`、沒有 `plan_status` | region「需要你」有 1 個按鈕，文字含「整理計畫待核准」「依日期」「20 張 → sorted」「等你核准」，是抽屜的第一個按鈕，按下以 `plan_id` 呼叫 `onOpenPlan`；沒有 draft 時沒有這個區塊；同一份計畫 1 列；沒有 `plan_status` 時仍算等待中 | C | #98 |
+| ACT-UI-028 | 有計畫等你核准時，頂列的「活動」按鈕有數字，名稱也說出來，不再是「沒有活動」（回歸，UX 稽核 155） | `GET /operations?status=all` 有 2 份 draft 計畫與 1 份 applied；另測沒有 draft | `aria-label` 為「活動：2 個計畫等你核准」，`.activity-badge` 文字為 2 且 `aria-hidden`；沒有 draft 時名稱為「活動：沒有活動」、沒有數字 | C | #98 |
+| ACT-UI-029 | 寬螢幕時活動與問 AI 一樣由頁面讓出 420 px；兩個面板同寬；讓出的過場只在沒有要求減少動態時才有（回歸，UX 稽核 155：一個推開、一個蓋住） | studio.css | `@media (min-width: 1100px)` 內 `.shell:has(> .activity-center) > .page` 設 `margin-right: min(420px, 100vw)`；`.activity-center, .ask-panel` 設 `width: min(420px, 100vw)`；`.shell > .page` 的 `transition: margin-right` 只出現在 `prefers-reduced-motion: no-preference` 之內 | C | #98 |
 
 ## 10. ORG、REV — 整理流程與待確認（killer ①；03 §10、04 §3.7、08 §8.1）
 
@@ -859,6 +863,7 @@
 | IMP-038 | 分類頁的兩列有標題，選了之後寫出它與張數（回歸，驗證第 55 輪：分不出類別與標籤） | 有類別與標籤；點「美食」 | 標題「類別」「標籤」；照片上方「美食 3 張」 | C | #— |
 | IMP-039 | 分類頁的已分析張數與匯入頁一致（回歸，驗證第 56 輪：845/845 對 665 + 180） | 20 組、每組 10 張的重複照片 | 統計查詢不收起重複照片（`collapse_duplicates: false`），已分析 845 | C | #— |
 | IMP-040 | 側欄的「匯入」「整理」各有一行說明（驗證第 55～56 輪：新使用者分不出兩者） | 側欄 | 「把資料夾加進圖庫」「複製成整理好的資料夾」；連結名稱仍是「匯入」「整理」 | U | #— |
+| IMP-041 | 匯入頁的標題階層：h1 之下兩個同級的區塊標題，不再有小標題直接疊在大標題上（UX 稽核 155） | 匯入頁（FolderPicker 以替身記錄 title） | 頁面自己的標題只有 h1「匯入照片」與 h2「已在圖庫的資料夾」（text-lg）；選資料夾區塊的標題是「或加入新的資料夾」；沒有相鄰的兩個 h2 | C | #— |
 | REV-001 | 低信心建立 review | needs_review 結果 | `review(status=pending, reason=low_confidence)`；SSE `review.created`；計數「待確認 N 張」 | I | #49 |
 | REV-002 | 一次一張與數字鍵 | 待確認頁 | `1–9` 選候選類別、`0` 其他、`Enter` 接受建議、`S` 略過；處理後自動下一張 | E | #49、DoD 5.3 |
 | REV-003 | 逃生門 | 剩 40 張時「略過剩下的，全部放進『其他』」 | 40 張 `final_label=other`（`source=review_skip`）；Job 可進 planning | I/E | #49、DoD 5.3 |
@@ -894,6 +899,12 @@
 | ORG-UI-080 | 樣本預覽成功後，主要動作是「建立整理計畫」，「重新預覽」退為次要；建立的計畫仍是待核准的草稿 | 依內容預覽回 ready（1 個樣本）；按「重新預覽」，再按「建立整理計畫」 | 「建立整理計畫」`data-primary=true` 且排在「重新預覽」（false）之前，沒有「預覽」按鈕；提示含「核准之前不會複製或移動任何檔案」；重新預覽使預覽被呼叫第 2 次；建立時以 by-content-12 與目的地 sorted 呼叫 | C | #46 |
 | ORG-UI-081 | 資料夾選擇器的「選擇此資料夾」在目前路徑旁邊、統計與樣本縮圖之前，捲動時留在上方 | 選擇器進入 photos／trip（478 張）；FolderPicker.css | 預覽區的標頭含「photos / trip」與唯一的「選擇此資料夾」按鈕，按鈕在統計「478」之前；`.folder-preview-head` 為 `position: sticky; top: 0`；按下以 (`photos`, `trip`) 回呼 | C | #46 |
 | ORG-UI-082 | 預覽載入中「處理中…」只寫一次，進度只有一行，標題列不因多一行原因而跳動；第一份進度回來前同一個位置寫「正在準備預覽…」 | 預覽回 running（進度 0／0）；另一次預覽請求尚未回應；organize.css | 「處理中…」只有 1 處，整頁只有 1 個 `role=status`，在 `org-status` 內；「重選來源」`aria-disabled`，`aria-describedby` 指向動作列的那一則說明，工具列沒有自己的 note；`.org-status` 設 `min-height`；尚未回應時 `org-status` 先是空的，送出後寫「正在準備預覽…」 | C | #46 |
+| ORG-UI-083 | 計畫的每一列目的地有最多 6 張要放進去的照片縮圖：走縮圖 API、延後載入、固定大小、不被朗讀；張數仍寫在文字裡（UX 稽核 155） | 20 個月份資料夾的草稿；3 張 2 個資料夾的草稿；沒有 asset_id 的影片動作；organize.css | 群組列與資料夾列各有 `plan-thumbs`，src 為 `/api/v1/assets/{id}/media?variant=t256`，alt 為空、`loading="lazy"`、寬高相同、`aria-hidden`；列的文字不變；沒有 asset_id 時不畫；CSS 以 rem 固定寬高 | C | #46 |
+| ORG-UI-084 | 完成摘要的每個上層資料夾旁有已寫入照片的縮圖；只有一個資料夾時縮圖在摘要句下方；沒寫入的不算 | 已套用：3 張寫入 2 個上層資料夾、1 張略過；已套用：2 張同一資料夾 | `done-folders` 每列文字不變並各有縮圖（只含 done 的動作）；單一資料夾時沒有 `done-folders`，摘要內有 2 張縮圖 | C | #46 |
+| ORG-UI-085 | 完成畫面只有一個主要動作：web 是「試試搜尋」，桌面版是「在檔案總管開啟」；「復原」是次要；資料夾只在摘要列一次，逐檔清單收在「檔案明細」 | 已套用的 20 個月份計畫；web 與 `__OPA_PLATFORM__` 為 desktop；草稿計畫 | 按鈕列只有一個 `data-primary=true`；桌面版主要動作排第一並以 (輸出 root, "") 呼叫 revealInFileManager；`plan-files` 是預設收合的 details，內含 `plan-tree`；`done-folders` 只有一份；草稿沒有 `plan-files` | C | #46 |
+| ORG-UI-086 | 計畫載入中與載入失敗都留在同一個頁框裡，有同一個 h1，內容到了標題不會跳 | 計畫請求尚未回應；之後回草稿；另一次請求失敗 | 載入中即有 narrow 頁框、h1「整理計畫」與「處理中…」；資料到達後是同一個頁框元素；失敗時 alert 在頁框內並有「重新檢查」 | C | #46 |
+| ORG-UI-087 | 依日期按「預覽」後、計畫還在建立時，頁面仍有 h1「整理照片」，步驟列在標題下方，不往上跳 | 選資料夾、依日期、按預覽；job 回 running | 執行中的畫面頁框內有唯一的 h1「整理照片」，步驟列排在它之後 | C | #46 |
+| ORG-UI-088 | 第 2 步右欄示範整理後的資料夾：標明是範例，依方式、輸出位置與類別名稱更新；不發任何請求 | 選資料夾；未選方式；依日期；子資料夾填 trips；依內容（preset 類別）；自訂類別「畢業典禮」且沒有可寫入的 root | 未選方式時只有一句提示；依日期為「sorted → 2024 → 2024-06」並有「範例」；輸出位置隨輸入變為 sorted/trips；依內容列出類別名稱而沒有月份；沒有輸出位置時根為「輸出資料夾」；createJob、createPreview 都沒被呼叫 | C | #46 |
 
 ---
 
@@ -1108,10 +1119,15 @@
 | EMPTY-005 | 還沒有影片索引時不顯示日期與畫面篩選，除非網址已帶篩選條件 | 影片頁，索引為空：只有一個資料夾；有兩個資料夾；網址帶 from=2025-01-01 | 空狀態「準備你的第一個影片索引」（48 px 圖示）；一個資料夾時沒有日期欄、「搜尋相似畫面」與下拉選單；兩個資料夾時只有選擇要建立索引的資料夾那一個下拉選單；網址帶篩選時日期欄與「搜尋相似畫面」都顯示 | C | #— |
 | EMPTY-006 | 沒有符合的影片時用共用的空狀態；有索引的影片保留全部篩選 | 影片頁，q=xyz 查無結果；之後為有結果的清單 | 空狀態標題「沒有符合的影片」，說明含「試試較短的關鍵字」，有「清除搜尋與篩選」按鈕；有影片時日期欄與 2 個下拉選單都在 | C | #— |
 | EMPTY-007 | 還沒有影片索引時沒有篩選列：有多個資料夾時，在建立索引的卡片裡選「要建立索引的資料夾」；已有索引時資料夾仍是篩選條件（UX 稽核 153） | 影片頁，2 個來源、沒有索引的影片；選第二個來源；之後為已有索引的清單 | 沒有 `.film-filters`；卡片 `.film-setup` 內有看得見標籤的下拉選單，沒有「所有資料夾」選項、預設未選，未選前不估算；選擇後導向 `/videos?source=s2`，卡片寫出「42 部影片」；已有索引時沒有這個選單，篩選列有下拉選單 | C | #— |
+| EMPTY-008 | 相簿頁還沒有任何收藏或相簿：共用的空狀態（圖示、標題、一句說明、一個主要動作），不是虛線框（UX 稽核 155） | 相簿清單只有 0 張的收藏；另一次有 2 張 | `albums-empty` 內是 `empty-state`：h2「還沒有收藏或相簿」、原說明文字、48 px 圖示、一個按鈕「到照片挑選」導向 `/`；清單隱藏；有照片時沒有空狀態 | C | #— |
+| EMPTY-009 | 沒有任何照片帶位置時，地圖頁顯示共用的空狀態並說明照片怎麼會有位置，不是一張空的世界地圖 | `/map/points` 回 0 個點、20 張沒有位置；另一次回 1 個點 | h2「還沒有照片帶有位置」，說明提到 GPS，地圖區塊 hidden，仍寫「沒有位置：20 張」，不提供下載街道圖，一個按鈕「匯入照片」導向 `/import`；有點時是地圖、載入中不閃空狀態 | C | #— |
+| EMPTY-010 | 環境檢查每一項都通過時有一張「一切正常」的摘要卡並寫出通過幾項；有問題時問題排最前；沒有結果時不宣稱正常 | doctor 回 18 項 ok；回 3 項 ok、1 項 fail、1 項 warn；沒有 Worker | `doctor-all-good` 內 h2「一切正常」與「18 項檢查都通過」，逐項清單在卡片內預設收合；有問題時沒有摘要卡，順序為需處理、注意、正常；沒有結果時沒有摘要卡 | C | #— |
 | SHELL-001 | 每個路由的頁面都畫在共用的頁框裡，寬度只有兩種，標題用同一個元件（UX 稽核 153：14 個路由的 h1 有 12 種左緣、3 種字級） | 讀 `router.tsx` 的所有 path，對照測試內的路由表；讀各頁元件原始碼 | router 的 path 集合等於路由表加上 `/welcome`（首次使用流程，全螢幕）；每個頁面元件的每個 `<PageShell>` 都帶表上的 `width`（格狀頁 wide、表單與閱讀頁 narrow），且有 `<PageTitle>`；router 不再替頁面包 `max-w-`／`mx-auto` | C | #— |
 | SHELL-002 | 頁面不自訂標題字級，也不自訂頁寬 | 掃描 `src/features`、`src/components` 的 tsx 與所有 css | 除了 PageShell、開機失敗、找不到頁面、登入與首次使用，其他檔案沒有 `<h1>`；`<PageTitle>` 不帶 className，`<PageShell>` 不帶 `max-w-`、`mx-auto`、`p-*`；除共用規則外，沒有 CSS 規則對 h1 或 `.page-title` 設 font-size、font-weight、line-height、letter-spacing | C | #— |
 | SHELL-003 | 頁框只定義一次：同一個左右留白、同一個上緣、一個 narrow 寬度、一個標題字級 | 讀 `styles.css` 與各功能的 css | `:where(.page-shell)` 的 padding 為 `var(--page-top) var(--inset) var(--inset)`；narrow 的 max-width 為 `--page-narrow` 加兩側留白並置中；`.page-title` 為 clamp(22px, 2vw, 30px)／650／1.28、min-height 40px；`--page-narrow` 與 `--page-top` 各只定義一次；只有照片頁（內部自行捲動）把頁框 padding 設為 0，改由工具列用同一組變數 | C | #— |
 | SHELL-004 | PageShell 保留頁面自己的元素、地標與事件；PageTitle 是可接收焦點的 h1 | 以 `as="article"`、aria-labelledby、className 繪製 narrow 頁框與帶 ref、tabIndex 的標題；再繪製預設的 wide 頁框 | 元素是 ARTICLE，`data-page="narrow"`，class 為 `page-shell org-plan`；h1 class 為 `page-title`，ref 指向它且可 focus；預設元素是 SECTION，`data-page="wide"` | C | #— |
+| SHELL-005 | 標題與它下面那一句說明的距離只定義一次：PageHeader 包住 PageTitle 與 PageLede，頁面不自己排（UX 稽核 155：4～16 px 不等） | 繪製 PageHeader；掃描所有 CSS；讀 OrganizeWizard.tsx、ImportPage.tsx | header class 為 `page-header`、說明為 `p.page-lede`；`.page-header { display: grid; gap: 4px; min-width: 0; }` 只出現一次；兩個頁面都使用 PageHeader，不再有 `header.space-y-1` | C | #— |
+| SHELL-006 | 設定頁在 1440×900 不再多出 11 px 的捲動：區塊間距收緊，頁框的留白不動 | SettingsPage.tsx、features/system/settings.css | 頁面匯入 settings.css；`.studio-settings.page-shell { gap: 22px; }` | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

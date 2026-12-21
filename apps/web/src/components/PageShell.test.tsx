@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createRef } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import * as Shell from "./PageShell";
 import { PageShell, PageTitle } from "./PageShell";
 
 const SRC = join(process.cwd(), "src");
@@ -178,5 +179,37 @@ describe("the page frame", () => {
     expect(screen.getByTestId("wide").tagName).toBe("SECTION");
     expect(screen.getByTestId("wide").getAttribute("data-page")).toBe("wide");
     expect(screen.getByTestId("wide").className).toBe("page-shell");
+  });
+
+  it("[SHELL-005] 標題與它下面那一句說明的距離只定義一次：PageHeader 包住 PageTitle 與 PageLede，頁面不自己排", () => {
+    const { PageHeader, PageLede } = Shell as unknown as {
+      PageHeader?: (p: { children: React.ReactNode }) => React.ReactNode; PageLede?: (p: { children: React.ReactNode }) => React.ReactNode;
+    };
+    expect(PageHeader, "PageShell exports PageHeader").toBeTypeOf("function");
+    expect(PageLede, "PageShell exports PageLede").toBeTypeOf("function");
+    const Header = PageHeader!;
+    const Lede = PageLede!;
+    render(<Header><PageTitle>整理照片</PageTitle><Lede>一句說明。</Lede></Header>);
+    const header = screen.getByRole("heading", { level: 1, name: "整理照片" }).parentElement!;
+    expect(header.tagName).toBe("HEADER");
+    expect(header.className).toBe("page-header");
+    expect(header.lastElementChild!.tagName).toBe("P");
+    expect(header.lastElementChild!.className).toBe("page-lede");
+    // one gap, in one place
+    const all = ["styles.css", "studio.css", ...sources(".css")].map((f) => read(f)).join("\n").replace(/\s+/g, " ");
+    expect(all.match(/\.page-header \{/g)).toHaveLength(1);
+    expect(all).toContain(".page-header { display: grid; gap: 4px; min-width: 0; }");
+    // the pages that have such a sentence use it, and no longer space the pair themselves
+    for (const file of ["features/organize/OrganizeWizard.tsx", "features/library/ImportPage.tsx"]) {
+      const src = read(file);
+      expect(src, file).toMatch(/<PageHeader>\s*<PageTitle\b[^]*?<PageLede>/);
+      expect(src, file).not.toMatch(/<header className="space-y-1">/);
+    }
+  });
+
+  it("[SHELL-006] 設定頁在 1440×900 不再多出 11 px 的捲動：區塊間距收緊，頁框的留白不動", () => {
+    expect(read("features/system/SettingsPage.tsx")).toContain('import "./settings.css";');
+    const css = read("features/system/settings.css").replace(/\s+/g, " ");
+    expect(css).toContain(".studio-settings.page-shell { gap: 22px; }");
   });
 });

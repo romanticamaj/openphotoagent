@@ -26,10 +26,46 @@ function stage(selector: string): Promise<HTMLElement | null> {
   });
 }
 
+// ← → pressed after the photo was opened and before the Lightbox is there (its code may still be loading, the
+// transition's snapshot still being taken) belong to the Lightbox: the grid moved its own focus and the press was
+// lost (VIEW-106). Held here, taken once by the Lightbox as it mounts; given up after 600 ms.
+let early = 0;
+let release: (() => void) | null = null;
+function holdArrows() {
+  release?.();
+  early = 0;
+  const on = (e: KeyboardEvent) => {
+    if ((e.key !== "ArrowRight" && e.key !== "ArrowLeft") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.querySelector("[data-testid=lightbox]")) return; // it is there: the key is its own
+    e.preventDefault();
+    e.stopPropagation();
+    early += e.key === "ArrowRight" ? 1 : -1;
+  };
+  const done = () => {
+    clearTimeout(timer);
+    window.removeEventListener("keydown", on, true);
+    if (release === done) release = null;
+  };
+  const timer = setTimeout(() => {
+    early = 0;
+    done();
+  }, 600);
+  window.addEventListener("keydown", on, true);
+  release = done;
+}
+/** How many photos forward (or back, negative) were asked for while the Lightbox was opening. */
+export function takeEarlySteps(): number {
+  const steps = early;
+  early = 0;
+  release?.();
+  return steps;
+}
+
 const SHARED = "opa-photo";
 let latest = 0;
 export function withTransition(update: () => void, from?: Element | null, toSelector = "[data-testid=lightbox-stage]") {
   const current = ++latest;
+  holdArrows();
   if (reducedMotion()) return update();
   const doc = document as unknown as VT;
   if (typeof doc.startViewTransition === "function") {

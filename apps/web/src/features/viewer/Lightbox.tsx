@@ -22,7 +22,7 @@ import { memoryGrid } from "../memories/OnThisDay";
 import { Edited, editFilter } from "../../lib/editView";
 import { autoEdit, turnCrop, type Edit } from "../../lib/editMath";
 import { EditPanel } from "./EditPanel";
-import { reducedMotion } from "./transition";
+import { reducedMotion, takeEarlySteps } from "./transition";
 
 // 「問這張」 loads with the ask chunk, not with the photos route (PERF-003)
 import { readOnlyDemo } from "../../lib/demo";
@@ -83,6 +83,15 @@ export function Lightbox({
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [showInfo, setShowInfo] = useState(false);
+  // ⌘I / Ctrl+I here is 「問這張」 (10 §3.5): the info panel opens and its question field takes the keyboard, once
+  // (VIEW-103). The shell's 問 AI panel would open behind this dialog
+  const askWanted = useRef(false);
+  const [askTick, setAskTick] = useState(0);
+  const takeAskFocus = useCallback(() => {
+    const wanted = askWanted.current;
+    askWanted.current = false;
+    return wanted;
+  }, []);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -308,6 +317,12 @@ export function Lightbox({
     setEnded(false);
     go(d);
   };
+  // ← → pressed while this was opening (VIEW-106): carried out now, not lost to the grid behind
+  useEffect(() => {
+    const steps = takeEarlySteps();
+    if (steps) go(steps);
+    // once, as it opens
+  }, []);
   // playing, the photo before stays under the next one and fades out: one photo into the next, not each out of black
   // (audit round 116, VIEW-073)
   const [prev, setPrev] = useState<TimelineAsset | null>(null);
@@ -378,11 +393,31 @@ export function Lightbox({
   }, [playing, ord, grid.total, title]);
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (typingIn(e.target)) return; // text in a field, not a shortcut (COL-008)
+    // Esc closes a panel first, then the view (10 §3.5, VIEW-105); from a field of the panel too, where no other key
+    // is a shortcut
+    const closeInfo = () => {
+      e.preventDefault();
+      const inside = e.target instanceof Element && Boolean(e.target.closest(".info"));
+      askWanted.current = false;
+      setShowInfo(false);
+      if (inside) dialog.current?.focus();
+    };
+    if (typingIn(e.target)) {
+      if (e.key === "Escape" && showInfo && !e.defaultPrevented && e.target instanceof Element && e.target.closest(".info")) closeInfo();
+      return; // text in a field, not a shortcut (COL-008)
+    }
     // Space on a button presses that button: on 關閉 it replayed the story (audit round 115, VIEW-068)
     if (e.key === " " && e.target instanceof Element && e.target !== e.currentTarget && e.target.closest("button, a, summary, select, [role='button']")) return;
     if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) {
       e.preventDefault(); // not the page's text behind the photo (audit round 54)
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "i") {
+      e.preventDefault(); // not the browser's own, and not the shell's panel behind this dialog
+      if (demo || editing || faceAsk) return;
+      askWanted.current = true;
+      setShowInfo(true);
+      setAskTick((n) => n + 1);
       return;
     }
     if (editing) {
@@ -423,7 +458,7 @@ export function Lightbox({
       }
     }
     const k: Record<string, () => void> = {
-      Escape: close,
+      Escape: showInfo && !editing ? closeInfo : close,
       ArrowLeft: () => step(-1),
       ArrowRight: () => step(1),
       " ": () => (ended ? replay() : setPlaying((x) => !x)),
@@ -873,7 +908,7 @@ export function Lightbox({
           />
         ))}
       </nav>
-      {showInfo && asset && !editing && <InfoPanel id={asset.id} onSaved={() => setToast(t("lightbox.correctionSaved"))} />}
+      {showInfo && asset && !editing && <InfoPanel id={asset.id} onSaved={() => setToast(t("lightbox.correctionSaved"))} askTick={askTick} takeAskFocus={takeAskFocus} />}
       {editing && asset ? (
         <EditPanel
           initial={saved}
@@ -1030,7 +1065,7 @@ function fmtExposure(s?: number): string | null {
   return s >= 1 ? `${s}s` : `1/${Math.round(1 / s)}s`;
 }
 
-export function InfoPanel({ id, onSaved }: { id: string; onSaved: () => void }) {
+export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; onSaved: () => void; askTick?: number; takeAskFocus?: () => boolean }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const info = useQuery({ queryKey: ["asset", id, i18n.language], queryFn: () => api.asset(id, i18n.language) });
@@ -1208,7 +1243,7 @@ export function InfoPanel({ id, onSaved }: { id: string; onSaved: () => void }) 
         </dl>
       </section>
       <Suspense fallback={null}>
-        <AskPhoto assetId={id} />
+        <AskPhoto assetId={id} focusTick={askTick} takeFocus={takeAskFocus} />
       </Suspense>
       {(a.locations ?? []).length > 0 && (
         <section aria-labelledby="loc-h">

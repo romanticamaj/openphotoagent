@@ -14,6 +14,7 @@ import { useOutputSpace } from "./OutputSpace";
 import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } from "./PlanOutcome";
 import { UndoReport } from "./UndoReport";
 import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
+import { PlanThumbs, sampleIds } from "./PlanThumbs";
 import { StudioIcon } from "../../components/StudioIcon";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -85,9 +86,19 @@ function PlanContent({ planId }: { planId: string }) {
     if (at && at !== document.body && at !== pageTitle.current && at !== resultTitle.current) return;
     (resultTitle.current ?? pageTitle.current)?.focus();
   }, [statusNow]);
-  if (plan.isError) return <div role="alert">{t("organize.planFailed")} <Button onClick={() => void plan.refetch()}>{t("organize.checkAgain")}</Button></div>;
-  if (!p) return <p className="org-busy" role="status">{t("common.working")}</p>;
+  // waiting and failing happen inside the page's frame, under its title: the content arrives without a jump (ORG-UI-086)
+  if (plan.isError || !p) {
+    return (
+      <PageShell width="narrow" className="org-plan space-y-6">
+        <PageTitle ref={pageTitle} tabIndex={-1}>{t("organize.planTitle")}</PageTitle>
+        {plan.isError
+          ? <div role="alert">{t("organize.planFailed")} <Button onClick={() => void plan.refetch()}>{t("organize.checkAgain")}</Button></div>
+          : <p className="org-busy" role="status">{t("common.working")}</p>}
+      </PageShell>
+    );
+  }
   const plat = platform();
+  const reveal = plat.kind === "desktop" ? plat.revealInFileManager : undefined;
   const target = p.actions?.[0]?.dst_alias ?? "";
   const status = p.status;
   if (status === "draft" || status === "applying") watched.current = true;
@@ -175,19 +186,26 @@ function PlanContent({ planId }: { planId: string }) {
             </h2>
           )}
           {p.outcome && <DoneSummary plan={p} video={video} celebrate={watched.current} />}
-          <PlanTree plan={p} />
+          {/* the summary names the folders; every file is one disclosure away, not a second list (ORG-UI-085) */}
+          <details data-testid="plan-files" className="org-files">
+            <summary>{t("organize.fileDetails")}</summary>
+            <PlanTree plan={p} />
+          </details>
           <div data-testid="plan-actions" className="org-actionbar">
-            {plat.kind === "desktop" && plat.revealInFileManager && (
-              <Button variant="ghost" onClick={() => void plat.revealInFileManager!(target, "")}>
+            {/* one main action: the folder itself where the app can open it, the library's search otherwise */}
+            {reveal && (
+              <Button data-primary="true" onClick={() => void reveal(target, "")}>
                 {t("organize.openInFileManager")}
               </Button>
             )}
-            {video ? <Link to="/videos" className="underline">{t("videoDraft.back")}</Link> : <Link to="/search" search={{ q: "" }} className="rounded-[var(--radius-md)] border border-[var(--border)] px-4 py-2 text-sm">
-              {t("organize.trySearch")}
-            </Link>}
+            {video ? <Link to="/videos" className="underline">{t("videoDraft.back")}</Link> : (
+              <Link to="/search" search={{ q: "" }} data-primary={!reveal} className={reveal ? "org-quiet-link" : "org-primary-link"}>
+                {t("organize.trySearch")}
+              </Link>
+            )}
             {status !== "cancelled" && !undoBlocker && (
               // a video copy keeps its one-step undo (VID-DRAFT-UI-010); an organize run asks first
-              <Button ref={undoButton} variant="ghost" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => (video ? undo.mutate() : setAskUndo(true))}>
+              <Button ref={undoButton} variant="ghost" data-primary="false" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => (video ? undo.mutate() : setAskUndo(true))}>
                 {t(video ? "videoDraft.undo" : "organize.undo")}
               </Button>
             )}
@@ -309,6 +327,7 @@ function PlanGroup({ dir, folders }: { dir: string; folders: Array<[string, Plan
     <details data-testid="plan-group" className="org-group" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <FolderIcon />{dir} <span>{t("organize.groupCount", { folders: folders.length, files })}</span>
+        <PlanThumbs ids={sampleIds(folders.map(([, list]) => list))} />
       </summary>
       {open && (
         <div className="org-group-body">
@@ -333,6 +352,7 @@ function PlanFolder({ dir, label, list }: { dir: string; label?: string; list: P
     <details>
       <summary>
         <FolderIcon />{label ?? dir} <span>({list.length})</span>
+        <PlanThumbs ids={sampleIds([list])} />
       </summary>
       <ul>
         {list.slice(0, limit).map((a) => {
