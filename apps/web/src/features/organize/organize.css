@@ -161,7 +161,7 @@
 .org-done-folders li { flex-wrap:wrap; }
 .org-done-folders .org-thumbs { order:1; flex-basis:100%; margin-inline-start:1.75rem; margin-block-end:.35rem; }
 /* completion (ORG-UI-085): one filled action, the rest outlined; the file-by-file list folds under one line */
-.org-primary-link, .org-quiet-link { display:inline-flex; align-items:center; padding:.5rem 1rem; border-radius:var(--radius-md); font-size:.875rem; font-weight:500; }
+.org-primary-link, .org-quiet-link { box-sizing:border-box; display:inline-flex; align-items:center; min-height:var(--control-md); padding:4px 1rem; border-radius:var(--radius-md); font-size:.875rem; font-weight:500; }
 .org-primary-link { background:var(--accent); color:var(--accent-fg); }
 .org-primary-link:hover { filter:brightness(1.1); }
 .org-quiet-link { border:1px solid var(--border); }

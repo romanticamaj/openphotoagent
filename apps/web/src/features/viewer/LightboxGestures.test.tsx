@@ -4,7 +4,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 
 beforeAll(async () => {
@@ -401,5 +401,155 @@ describe("Lightbox swipes, as one moving layer", () => {
     fireEvent.click(screen.getByRole("button", { name: "放大" }));
     drag(b.stage, 5000, 5000);
     expect(placed(img)).toEqual({ x: 48, y: 150, s: 1.5 });
+  });
+});
+
+// UX round 156-10, on a phone: the photo beside came in as a 64×48 stamp, a swipe let go past its mark cut to the next
+// photo in one frame, a swipe that began on ‹ › did nothing, and the bar and the filmstrip stayed opaque over the
+// page that showed through a pull down.
+describe("Lightbox swipes, carried through", () => {
+  const lightbox = () => screen.getByTestId("lightbox");
+  const neighbour = (stage: HTMLElement) => stage.querySelector<HTMLElement>('[data-testid="lightbox-neighbour"]');
+  /** a browser that can say whether less motion was asked for */
+  const motion = (reduce: boolean) =>
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: reduce && q.includes("prefers-reduced-motion: reduce"), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    }));
+  const shift = (stage: HTMLElement) => neighbour(stage)?.style.getPropertyValue("--lb-shift");
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("[VIEW-142] 滑動時旁邊那一張和主照片一樣填滿舞台（寬高 100%、object-fit: contain），不是原始大小的 64×48 小圖；轉過 90° 的照片也照舞台的寬高對調", async () => {
+    const turned: GridApi = {
+      total: 3,
+      ordinal: (p) => p.index,
+      at: async (i) => ({ asset: { id: `p${i}`, ch: null, w: 4000, h: 3000, rot: i === 2 ? 90 : 0, thumbhash: null, taken_at: null, flags: [] } as never, pos: { bucket: 0, index: i } }),
+    };
+    const { stage } = open(turned, 1);
+    await photo(stage);
+    swipe(stage, 60, 0); // the one before: upright
+    const before = await waitFor(() => {
+      expect(neighbour(stage)).toBeTruthy();
+      return neighbour(stage)!.querySelector("img")!;
+    });
+    expect(before.getAttribute("src")).toBe("/m/p0/t512"); // the thumbnail the Lightbox already preloads, nothing new
+    expect(before.style.transform).toBe("");
+    fireEvent.pointerMove(stage, { ...finger, clientX: 440, clientY: 350 }); // the one after: a quarter turn
+    const after = neighbour(stage)!.querySelector("img")!;
+    expect(after.getAttribute("src")).toBe("/m/p2/t512");
+    expect(after.style.transform).toBe("translate(-50%, -50%) rotate(90deg)");
+    expect(after.style.maxWidth).toBe("none");
+    lift(stage);
+    // the stage's own rule gives it object-fit: contain and its place; here it takes the whole pane
+    expect(css()).toMatch(/\.lightbox \.stage img \{[^}]*object-fit: contain;/);
+    expect(css()).toContain(".lightbox .stage .lb-neighbour img { width: 100%; height: 100%; }");
+  });
+
+  it("[VIEW-143] 放開超過門檻時兩張一起滑到底（這一張到 ∓(寬+16)、旁邊那張到 0，180 ms ease-out）之後才換張，換張後不再有另一次滑入；不到門檻兩張一起回去；減少動態時立即換", async () => {
+    motion(false);
+    const { stage } = open(grid(4000, 3000, "abc"), 1);
+    const img = await photo(stage);
+    swipe(stage, -60, 0);
+    lift(stage);
+    // one frame after the finger is gone: still this photo, on its way out, the next on its way to the middle
+    expect(position()).toBe("第 2 張，共 3 張");
+    expect(stage.hasAttribute("data-settle")).toBe(true);
+    expect(placed(img)).toEqual({ x: -816, y: 0, s: 1 });
+    expect(neighbour(stage)!.dataset.side).toBe("next");
+    expect(shift(stage)).toBe("-816px"); // 100% + 16 px − 816 px = 0
+    await waitFor(() => expect(position()).toBe("第 3 張，共 3 張"));
+    await waitFor(() => expect(neighbour(stage)).toBeNull());
+    expect(stage.hasAttribute("data-settle")).toBe(false);
+    expect(placed(await photo(stage))).toEqual({ x: 0, y: 0, s: 1 });
+    expect(stage.hasAttribute("data-dir")).toBe(false); // it slid in under the finger: not a second time
+
+    // to the right, the same the other way
+    swipe(stage, 70, 0);
+    lift(stage);
+    expect(placed(await photo(stage)).x).toBe(816);
+    expect(shift(stage)).toBe("816px");
+    await waitFor(() => expect(position()).toBe("第 2 張，共 3 張"));
+    await waitFor(() => expect(neighbour(stage)).toBeNull());
+
+    // short of the mark: both go back, the neighbour to its side of the stage, and it is there until it has
+    swipe(stage, -40, 0);
+    lift(stage);
+    expect(placed(await photo(stage))).toEqual({ x: 0, y: 0, s: 1 });
+    expect(stage.hasAttribute("data-settle")).toBe(true);
+    expect(neighbour(stage)!.dataset.side).toBe("next");
+    expect(shift(stage)).toBe("0px");
+    await waitFor(() => expect(neighbour(stage)).toBeNull());
+    expect(stage.hasAttribute("data-settle")).toBe(false);
+    expect(position()).toBe("第 2 張，共 3 張");
+
+    const rules = moving();
+    expect(rules).toContain(".lightbox .stage[data-settle] img:not(.story-prev), .lightbox .stage[data-settle] .lb-crop, .lightbox .stage[data-settle] .lb-neighbour { transition: transform 180ms var(--ease-out); }");
+    expect(css().replace(rules, "")).not.toContain("[data-settle]");
+  });
+
+  it("[VIEW-143] 減少動態時放開就換張，沒有滑動的過程", async () => {
+    motion(true);
+    const { stage } = open(grid(), 1);
+    await photo(stage);
+    swipe(stage, -60, 0);
+    lift(stage);
+    expect(position()).toBe("第 3 張，共 3 張");
+    expect(stage.hasAttribute("data-settle")).toBe(false);
+    swipe(stage, 40, 0);
+    lift(stage);
+    expect(stage.hasAttribute("data-settle")).toBe(false);
+    expect(neighbour(stage)).toBeNull();
+  });
+
+  it("[VIEW-144] 滑動還沒結束時再滑一次不會被吃掉：前一次立刻完成，第二次從換好的那一張開始", async () => {
+    motion(false);
+    const { stage } = open();
+    await photo(stage);
+    swipe(stage, -60, 0);
+    lift(stage);
+    expect(position()).toBe("第 1 張，共 3 張");
+    fireEvent.pointerDown(stage, { ...finger, clientX: 500, clientY: 350 });
+    expect(position()).toBe("第 2 張，共 3 張"); // the first one is done at once
+    expect(stage.hasAttribute("data-settle")).toBe(false); // and the finger is followed without easing
+    fireEvent.pointerMove(stage, { ...finger, clientX: 470, clientY: 350 });
+    fireEvent.pointerMove(stage, { ...finger, clientX: 440, clientY: 350 });
+    lift(stage);
+    await waitFor(() => expect(position()).toBe("第 3 張，共 3 張"));
+    // …and exactly one photo each: the first swipe's timer does not fire a second time
+    await new Promise((r) => setTimeout(r, 250));
+    expect(position()).toBe("第 3 張，共 3 張");
+  });
+
+  it("[VIEW-145] 觸控螢幕上不畫照片兩側的 ‹ ›（從它們開始的滑動原本沒有反應；滑動、鍵盤與縮圖列仍可換張），滑鼠時照舊", async () => {
+    const { stage } = open();
+    await photo(stage);
+    const prev = screen.getByRole("button", { name: "上一張" });
+    const next = screen.getByRole("button", { name: "下一張" });
+    expect(prev.classList.contains("lb-step")).toBe(true);
+    expect(next.classList.contains("lb-step")).toBe(true);
+    expect(stage.querySelectorAll(".lb-step")).toHaveLength(2);
+    const sheet = css();
+    expect(sheet).toContain("@media (pointer: coarse) { /* lightbox swipe */ .lightbox .stage > .lb-step { display: none; } }");
+    expect(sheet.match(/\.lb-step[^{}]*\{[^}]*display: none/g)).toHaveLength(1); // hidden nowhere else
+    fireEvent.click(next);
+    await waitFor(() => expect(position()).toBe("第 2 張，共 3 張"));
+  });
+
+  it("[VIEW-146] 下滑時燈箱自己的工具列、縮圖列與 ‹ › 跟著背景一起淡出（同一個進度：到關閉門檻時為 0），放開沒過門檻就恢復（只在不減少動態時有過渡）", async () => {
+    const { stage } = open();
+    await photo(stage);
+    const pull = () => lightbox().style.getPropertyValue("--lb-pull");
+    expect(pull()).toBe("");
+    swipe(stage, 0, 75); // half way to the mark: the backdrop is at 0.7 (VIEW-139)
+    expect(Number(pull())).toBeCloseTo(0.5);
+    fireEvent.pointerMove(stage, { ...finger, clientX: 500, clientY: 350 + 400 });
+    expect(Number(pull())).toBe(1);
+    fireEvent.pointerMove(stage, { ...finger, clientX: 500, clientY: 350 + 100 });
+    lift(stage);
+    expect(pull()).toBe("");
+    swipe(stage, -40, 0); // sideways the bar stays
+    expect(pull()).toBe("");
+    lift(stage);
+    expect(css()).toContain(".lightbox[data-pull] :is(.lb-bar, .filmstrip, .lb-step, .lb-zoom-level) { opacity: calc(1 - var(--lb-pull, 0)); }");
+    expect(moving()).toContain(".lightbox:not([data-pull]) :is(.lb-bar, .filmstrip, .lb-step) { transition: opacity 140ms var(--ease); }");
   });
 });

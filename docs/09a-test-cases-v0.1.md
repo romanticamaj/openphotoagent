@@ -1291,6 +1291,13 @@
 | SHELL-022 | 下拉選單的箭頭不被頁面樣式蓋掉 | 讀所有樣式表 | 選擇器指到 select 的規則都不用 `background`／`padding` 簡寫；`:dir(rtl)` 時箭頭在左邊 | C | #— |
 | SHELL-023 | 觸控時五個控制項本身 44 px | 讀 studio.css 的 real sizes 區塊、FaceOptInCard、SettingsPage | 選單按鈕、清除搜尋、篩選條件的晶片與 ×、`.touch-row`（「了解並設定」「管理資料夾」）都以 `--control-lg` 為實際大小；區塊不在 layer 裡 | C | #— |
 | SHELL-024 | 歡迎頁的按鈕在同一組高度上 | 讀 first-look.css | 主要動作與範例搜尋列 `--control-lg`、切換範例 `--control-md`、分類 `--control-sm`；沒有 px 的 min-height | C | #— |
+| VIEW-142 | 滑動時旁邊那一張填滿舞台 | 3 張（第 3 張轉 90°），開在第 2 張；右滑 60 px，再左滑 60 px | 鄰張的 `<img>` 是 t512（不另外請求）；直立時沒有 transform，轉 90° 時為 `translate(-50%, -50%) rotate(90deg)` 且寬高對調；樣式 `.lightbox .stage .lb-neighbour img` 寬高 100%，沿用舞台的 `object-fit: contain` | C | #— |
+| VIEW-143 | 放開後滑動帶到底才換張 | 可回報動態偏好的瀏覽器；800 px 寬的舞台，開在第 2 張；左滑 60 px 放開、右滑 70 px 放開、左滑 40 px 放開；另以減少動態重做 | 放開當下仍是原來那張，舞台帶 `data-settle`，照片位移 ∓816 px、鄰張 `--lb-shift` 同值；約 180 ms 後換張，鄰張消失、沒有 `data-dir`；不到門檻時兩張一起回去，鄰張留到結束；過渡 180 ms `--ease-out` 只在不減少動態的區塊；減少動態時放開就換、沒有 `data-settle` | C | #— |
+| VIEW-144 | 滑動途中再滑一次不被吃掉 | 3 張，開在第 1 張；左滑 60 px 放開後立刻再按下、左滑 60 px 放開 | 第二次按下時前一次立即完成（第 2 張，沒有 `data-settle`）；之後到第 3 張，250 ms 後仍是第 3 張 | C | #— |
+| VIEW-145 | 觸控螢幕不畫照片兩側的 ‹ › | 開啟燈箱；讀 styles.css | 「上一張」「下一張」帶 `lb-step`，按下仍換張；`@media (pointer: coarse)` 內 `.lightbox .stage > .lb-step { display: none; }`，別處不隱藏 | C | #— |
+| VIEW-146 | 下滑時燈箱的工具列跟著淡出 | 舞台高 600；下滑 75、400 px，回到 100 px 後放開；左滑 | `--lb-pull` 為 0.5、1，放開後移除；左右滑動不設；`.lb-bar`、`.filmstrip`、`.lb-step`、`.lb-zoom-level` 的不透明度為 `1 − --lb-pull`；回復的過渡只在不減少動態的區塊 | C | #— |
+| SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
+| SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

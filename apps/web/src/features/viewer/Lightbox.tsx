@@ -14,6 +14,7 @@ import { FaceBoxes } from "./faceBoxes";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { turnStyle } from "../../lib/turn";
+import { allowsMotion } from "../../lib/motion";
 import { api, mediaUrl, preparePreview, previewBlob, type AssetInfo, type TimelineAsset } from "../../lib/api";
 import { platform } from "../../lib/platform";
 import { placeholder } from "../../lib/thumbhash";
@@ -92,6 +93,11 @@ export function Lightbox({
   // one finger at 1× (10 §3.6, VIEW-129/130): the photo follows it sideways to the next or the one before, or down
   // to close; `k` is how far down it is, as a share of the stage's height
   const [swipe, setSwipe] = useState(NO_SWIPE);
+  // let go, the swipe is carried to its end (VIEW-143): this photo and the one beside it ease to where they belong,
+  // out and in past the mark, back short of it. `side` keeps the one beside in place while both go back
+  const [settle, setSettle] = useState<{ side: "next" | "prev" } | null>(null);
+  /** a finger is swiping, or its swipe is still on its way: the offset is the hand's, not to be reset under it */
+  const inHand = useRef(false);
   // a step by button, key or double click eases to its place; the wheel, a pinch and a drag are the hand itself and
   // do not (VIEW-135)
   const [ease, setEase] = useState(false);
@@ -128,7 +134,9 @@ export function Lightbox({
     setEase(false);
     void grid.at(ord).then((r) => {
       if (!live) return;
-      setSwipe(NO_SWIPE); // swiped here: the photo before stayed where the finger left it until this one came
+      // swiped here: the photo before stayed where the finger left it until this one came. A finger already on
+      // the next swipe keeps its offset (VIEW-144)
+      if (!inHand.current) setSwipe(NO_SWIPE);
       setAsset(r?.asset ?? null);
       setAssetOrd(ord);
     });
@@ -392,9 +400,11 @@ export function Lightbox({
   // the way the last change of photo went, kept while rendering: the new photo's image mounts with it
   const [moved, setMoved] = useState<{ ord: number; dir?: "next" | "prev" }>({ ord });
   if (moved.ord !== ord) setMoved({ ord, dir: ord > moved.ord ? "next" : "prev" });
-  const step = (d: number) => {
+  /** `slid`: the photo came in under a finger (VIEW-143), it does not slide in a second time */
+  const step = (d: number, slid = false) => {
     setPlaying(false);
     setEnded(false);
+    if (slid) setMoved({ ord: Math.max(0, Math.min(grid.total - 1, ord + d)) });
     go(d);
   };
   // what a finger's gesture does when it ends, as of this render
@@ -617,7 +627,24 @@ export function Lightbox({
     let drag: { id: number; x: number; y: number; px: number; py: number } | null = null;
     let pinch: { d: number; scale: number } | null = null;
     // one finger on a photo at 1×: which way it went once it had moved 8 px, and where it is now
-    let swiping: { id: number; x: number; y: number; h: number; axis: "x" | "y" | null; dx: number; dy: number } | null = null;
+    let swiping: { id: number; x: number; y: number; w: number; h: number; axis: "x" | "y" | null; dx: number; dy: number } | null = null;
+    // a swipe let go and still on its way (VIEW-143); `to` is the photo it ends on, 0 when it goes back
+    let settling: { timer: number; to: number } | null = null;
+    /** the swipe on its way is over now: a finger is down again, and it starts from where that one ended (VIEW-144) */
+    const settled = () => {
+      if (!settling) return;
+      const { timer, to } = settling;
+      settling = null;
+      window.clearTimeout(timer);
+      inHand.current = false;
+      setSettle(null);
+      if (to) gesture.current.step(to, true);
+    };
+    const carry = (side: "next" | "prev", to: number) => {
+      inHand.current = true;
+      setSettle({ side });
+      settling = { to, timer: window.setTimeout(settled, CARRY_MS) };
+    };
     const spread = () => {
       const [a, b] = [...fingers.values()];
       return Math.hypot(a.x - b.x, a.y - b.y);
@@ -628,19 +655,22 @@ export function Lightbox({
       if (!zoomed && (e.pointerType !== "touch" || gesture.current.off)) return;
       const at = onStage(e);
       if (!at) return;
+      settled();
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       setEase(false);
       if (fingers.size === 2) {
         // a second finger: the two pinch, neither drags nor swipes (10 §3.2)
         drag = null;
         swiping = null;
+        inHand.current = false;
         setSwipe(NO_SWIPE);
         setDragging(false);
         pinch = { d: spread() || 1, scale: zoomNow.current.scale };
         return;
       }
       if (!zoomed) {
-        swiping = { id: e.pointerId, x: e.clientX, y: e.clientY, h: at.h, axis: null, dx: 0, dy: 0 };
+        swiping = { id: e.pointerId, x: e.clientX, y: e.clientY, w: at.w, h: at.h, axis: null, dx: 0, dy: 0 };
+        inHand.current = true;
         return;
       }
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: zoomNow.current.x, py: zoomNow.current.y };
@@ -680,9 +710,19 @@ export function Lightbox({
       if (swiping && swiping.id === e.pointerId) {
         const s = swiping;
         swiping = null;
+        inHand.current = false;
         const g = gesture.current;
         const to = s.dx < 0 ? 1 : -1;
+        const side = to > 0 ? "next" : "prev";
         if (e.type === "pointerup" && s.axis === "x" && Math.abs(s.dx) >= SWIPE_PX && g.ord + to >= 0 && g.ord + to < total.current) {
+          if (allowsMotion() && s.w > 0) {
+            // from where the finger left them, both go the rest of the way: this one a stage and its gap out, the
+            // one beside to the middle; then the photo changes under it (VIEW-143). A flick has further to go in
+            // the same time
+            setSwipe({ x: -to * (s.w + NEIGHBOUR_GAP), y: 0, k: 0 });
+            carry(side, to);
+            return;
+          }
           g.step(to); // the photo stays where the finger left it until the next one is in
           return;
         }
@@ -690,9 +730,10 @@ export function Lightbox({
           g.close();
           return;
         }
-        // not far enough, or nothing that way: back to the middle
+        // not far enough, or nothing that way: back to the middle, and the one beside back to its side
         setEase(true);
         setSwipe(NO_SWIPE);
+        if (e.type === "pointerup" && s.axis === "x" && s.dx !== 0 && allowsMotion()) carry(side, 0);
         return;
       }
       if (!drag || (drag.id !== e.pointerId && fingers.size)) return;
@@ -717,6 +758,7 @@ export function Lightbox({
     document.addEventListener("pointercancel", up);
     document.addEventListener("wheel", wheel, { passive: false });
     return () => {
+      if (settling) window.clearTimeout(settling.timer);
       document.removeEventListener("pointerdown", down);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
@@ -732,11 +774,15 @@ export function Lightbox({
   const swiped = swipe.x !== 0 || swipe.y !== 0;
   const carried = swiped && (stage !== null || assetOrd !== ord);
   // …and the photo beside this one comes in with a sideways swipe (VIEW-138): its 512 px thumbnail over its own blur
-  const besideOrd = swipe.x !== 0 && assetOrd !== null ? assetOrd + (swipe.x < 0 ? 1 : -1) : null;
+  const besideSide = swipe.x !== 0 ? (swipe.x < 0 ? "next" : "prev") : (settle?.side ?? null);
+  const besideOrd = besideSide !== null && assetOrd !== null ? assetOrd + (besideSide === "next" ? 1 : -1) : null;
   const beside = besideOrd === null ? undefined : film.find((f) => f.ord === besideOrd)?.a;
   // pulled down, the page shows through: 1 → 0.4 at the quarter of the stage that closes it (VIEW-139)
   const besidePh = beside ? shapedPlaceholder(placeholder(beside.thumbhash), beside.w, beside.h) : undefined;
-  const backdrop = swipe.y > 0 ? 1 - 0.6 * Math.min(1, swipe.k / CLOSE_AT) : null;
+  // …and the viewer's own bar, arrows and filmstrip go with it, gone at that quarter (VIEW-146): at 0.4 of a
+  // backdrop they stood, opaque, over the page's header
+  const pull = swipe.y > 0 ? Math.min(1, swipe.k / CLOSE_AT) : null;
+  const backdrop = pull !== null ? 1 - 0.6 * pull : null;
   // inside a photo's copies the place says so (VIEW-055: the view never said it was a group of near-duplicates)
   const position = t(copies ? "lightbox.copiesPosition" : "lightbox.position", { n: (ord + 1).toLocaleString(i18n.language), total: grid.total.toLocaleString(i18n.language) });
 
@@ -924,7 +970,7 @@ export function Lightbox({
       data-testid="lightbox"
       data-editing={editing || undefined}
       data-pull={backdrop !== null || undefined}
-      style={backdrop !== null ? ({ "--lb-backdrop": String(backdrop) } as React.CSSProperties) : undefined}
+      style={backdrop !== null ? ({ "--lb-backdrop": String(backdrop), "--lb-pull": String(pull) } as React.CSSProperties) : undefined}
     >
       {playing && title && ord === start ? (
         <div className="story-title" data-testid="story-title" aria-hidden="true">
@@ -1052,6 +1098,7 @@ export function Lightbox({
         data-zoomed={scale > 1 || undefined}
         data-dragging={(scale > 1 && dragging) || undefined}
         data-ease={ease || undefined}
+        data-settle={settle !== null || undefined}
         data-testid="lightbox-stage"
         // which way the photo came from: it slides in from there (VIEW-091); none on opening, that is the zoom
         data-dir={moved.dir}
@@ -1161,11 +1208,12 @@ export function Lightbox({
           <div
             className="lb-neighbour"
             data-testid="lightbox-neighbour"
-            data-side={swipe.x < 0 ? "next" : "prev"}
+            data-side={besideSide ?? undefined}
             aria-hidden="true"
             style={{ "--lb-shift": `${swipe.x}px`, backgroundImage: besidePh ? `url("${besidePh}")` : undefined } as React.CSSProperties}
           >
-            <img draggable={false} src={mediaUrl(beside.id, "t512", beside.ch)} alt="" style={beside.rot ? { transform: `rotate(${beside.rot}deg)` } : undefined} />
+            {/* the whole pane, as the photo on show (VIEW-142): turned a quarter, the stage's sides swapped */}
+            <img draggable={false} src={mediaUrl(beside.id, "t512", beside.ch)} alt="" style={turnStyle(beside.rot, stageBox.w, stageBox.h)} />
           </div>
         ) : null}
         {asset && showInfo && natural && scale === 1 && !rot ? <PhotoFaces id={asset.id} photo={natural} /> : null}
@@ -1175,8 +1223,8 @@ export function Lightbox({
         </span>
         {grid.total > 1 && !ended ? (
           <>
-            <button type="button" onClick={() => step(-1)} aria-label={t("lightbox.prev")} className="absolute left-2 rounded-full bg-black/40 px-3 py-2">‹</button>
-            <button type="button" onClick={() => step(1)} aria-label={t("lightbox.next")} className="absolute right-2 rounded-full bg-black/40 px-3 py-2">›</button>
+            <button type="button" onClick={() => step(-1)} aria-label={t("lightbox.prev")} className="lb-step absolute left-2 rounded-full bg-black/40 px-3 py-2">‹</button>
+            <button type="button" onClick={() => step(1)} aria-label={t("lightbox.next")} className="lb-step absolute right-2 rounded-full bg-black/40 px-3 py-2">›</button>
           </>
         ) : null}
       </div>
@@ -1319,6 +1367,10 @@ const MAX_ZOOM = 8;
 const PAN_GIVE = 48;
 /** how far sideways a finger goes before letting go changes the photo */
 const SWIPE_PX = 48;
+/** how long a swipe that was let go takes to finish, whatever is left of its way (VIEW-143) */
+const CARRY_MS = 180;
+/** between this photo and the one beside it while they slide (VIEW-138; the same 16 px as .lb-neighbour) */
+const NEIGHBOUR_GAP = 16;
 const NO_SWIPE = { x: 0, y: 0, k: 0 };
 /** how far down, as a share of the stage's height, a finger goes before letting go closes the viewer */
 const CLOSE_AT = 0.25;

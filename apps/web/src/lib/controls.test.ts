@@ -350,4 +350,29 @@ describe("the last controls off the scale", () => {
     expect(rule(first, ".sample-filters button")).toContain("padding: 0 clamp(9px, 1.3cqi, 15px); min-height: var(--control-sm);");
     expect(first).not.toMatch(/min-height: ?\d+px/);
   });
+
+  it("[SHELL-025] 整理完成頁的「試試搜尋」和旁邊的「復原」同一個高度（實測 38 與 36 px）：畫成按鈕的連結也是 --control-md，上下留白不再把它撐高（UX 稽核 156-10）", () => {
+    const organize = flat(read("features/organize/organize.css"));
+    expect(organize).toContain(".org-primary-link, .org-quiet-link { box-sizing:border-box; display:inline-flex; align-items:center; min-height:var(--control-md); padding:4px 1rem;");
+    expect(organize).not.toMatch(/\.org-(primary|quiet)-link[^{]*\{[^}]*padding:\s*\.5rem/);
+  });
+
+  it("[SHELL-026] 觸控或窄螢幕時這五種控制項本身就有 44 px（疊上去的可按範圍被裁掉或擋到旁邊）：「今天先不看」60×40、下拉選單 36 高、照片／影片切換與縮圖大小 32 寬、側邊導覽的連結 38 高（UX 稽核 156-10）", () => {
+    const at = studio.indexOf("@media (max-width: 720px), (pointer: coarse) { /* real sizes */");
+    const real = studio.slice(at, studio.indexOf("} }", at) + 3);
+    // the rule in the base layer (SHELL-015) lost to the unlayered 36 px of SHELL-017
+    expect(real).toContain(".shell select { min-height: var(--control-lg); }");
+    expect(real).toContain(".topbar .scope-toggle button { min-width: var(--control-lg); }");
+    // rows 2 px apart: an overlay would take the neighbour's press, so the row itself is 44 px
+    expect(real).toContain(".sidenav a { min-height: var(--control-lg); }");
+    expect(real).toContain(".on-this-day > div:first-child button { min-height: var(--control-lg); }");
+    const desk = flat(read("features/viewer/photo-desk.css"));
+    const from = desk.indexOf("@media (max-width: 720px), (pointer: coarse) { /* real sizes */");
+    expect(from).toBeGreaterThan(-1);
+    const sizes = desk.slice(from, desk.indexOf("} }", from) + 3);
+    expect(sizes).toContain(".photo-desk .desk-sizes button { width: var(--control-lg); }");
+    // the one-line note was 44 px at most and cut its own button to 40: it has room for 44 and its own 2 px above and below
+    expect(sizes).toContain(".photo-desk .on-this-day[data-compact] { max-height: 48px; }");
+    expect(sizes).toContain(".photo-desk .on-this-day[data-compact] > div:first-child button { min-height: var(--control-lg); }");
+  });
 });

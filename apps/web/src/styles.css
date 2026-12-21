@@ -1609,10 +1609,14 @@ body {
   background: center / contain no-repeat;
   pointer-events: none;
 }
+/* its thumbnail takes the whole pane, as the photo on show does (VIEW-142): at its own size it was a 64 × 48 stamp */
+.lightbox .stage .lb-neighbour img { width: 100%; height: 100%; }
 .lb-neighbour[data-side="next"] { transform: translateX(calc(100% + 16px + var(--lb-shift, 0px))); }
 .lb-neighbour[data-side="prev"] { transform: translateX(calc(-100% - 16px + var(--lb-shift, 0px))); }
 /* pulled down to close, the page behind shows through (VIEW-139) */
 .lightbox[data-pull] { background: color-mix(in srgb, var(--canvas) calc(var(--lb-backdrop, 1) * 100%), transparent); }
+/* …and the viewer's own bar, arrows and filmstrip go with the backdrop, gone where letting go closes (VIEW-146) */
+.lightbox[data-pull] :is(.lb-bar, .filmstrip, .lb-step, .lb-zoom-level) { opacity: calc(1 - var(--lb-pull, 0)); }
 /* how far in, at the foot of the photo (VIEW-134); nothing at 1× */
 .lb-zoom-level {
   position: absolute;
@@ -1633,6 +1637,9 @@ body {
   .lightbox .stage[data-ease] img:not(.story-prev), .lightbox .stage[data-ease] .lb-crop { transition: transform 140ms var(--ease); }
   /* let go short of closing, the backdrop comes back; under the finger it follows at once (VIEW-139) */
   .lightbox:not([data-pull]) { transition: background-color 140ms var(--ease); }
+  .lightbox:not([data-pull]) :is(.lb-bar, .filmstrip, .lb-step) { transition: opacity 140ms var(--ease); }
+  /* a swipe let go: this photo and the one beside it finish the way together, or go back together (VIEW-143) */
+  .lightbox .stage[data-settle] img:not(.story-prev), .lightbox .stage[data-settle] .lb-crop, .lightbox .stage[data-settle] .lb-neighbour { transition: transform 180ms var(--ease-out); }
   /* the readout stays 1.2 s after the last change, then fades; two names so each change restarts it */
   .lb-zoom-level[data-flip="0"] { animation: lb-zoom-level-a 1400ms linear forwards; }
   .lb-zoom-level[data-flip="1"] { animation: lb-zoom-level-b 1400ms linear forwards; }
@@ -1646,4 +1653,9 @@ body {
   .lightbox .stage > button::after, .lb-bar .icon-button:not(.lb-more *)::after, .lb-bar > button::after {
     content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%;
   }
+}
+/* a touch screen swipes (VIEW-129): the arrows on the photo are not drawn, a swipe that began on one did nothing
+   (VIEW-145). The keys and the filmstrip still change the photo; a mouse keeps the arrows */
+@media (pointer: coarse) { /* lightbox swipe */
+  .lightbox .stage > .lb-step { display: none; }
 }

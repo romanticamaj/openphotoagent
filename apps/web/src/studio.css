@@ -408,4 +408,12 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
   .active-chips .chip-remove { width: var(--control-lg); height: var(--control-lg); margin-right: -12px; }
   /* a link that stands alone, not in a sentence */
   .touch-row { display: inline-flex; align-items: center; min-height: var(--control-lg); }
+  /* round 156-10 (SHELL-026). A select: the 44 px of the base layer above lost to the unlayered 36 px of the scale */
+  .shell select { min-height: var(--control-lg); }
+  /* 照片／影片 were 32 px wide with the label hidden */
+  .topbar .scope-toggle button { min-width: var(--control-lg); }
+  /* rows of the navigation 2 px apart: an overlay would take the neighbour's press */
+  .sidenav a { min-height: var(--control-lg); }
+  /* 今天先不看: its overlay was cut by the card that scrolls */
+  .on-this-day > div:first-child button { min-height: var(--control-lg); }
 }
