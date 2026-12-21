@@ -1,7 +1,7 @@
 // Organize (04 §3.2 + §8.2 single-user simplification): folder → how (by date / by content / custom categories) and
 // where → for content methods a live 10-photo preview with threshold sliders, the library-wide forecast and custom
 // category cards that accept dragged example photos → create the plan → the plan page (approve, apply, undo).
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,7 @@ import { CompatBadge } from "../../components/CompatBadge";
 import { useServerEvents } from "../../lib/events";
 import { FolderPicker } from "../../components/FolderPicker";
 import { LibraryFolders } from "../../components/LibraryFolders";
+import { EmptyState } from "../../components/EmptyState";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
 import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
@@ -69,6 +70,9 @@ export function OrganizeWizard() {
     </p>
   );
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
+  // the same query as the folder list below it: known empty only once it has answered (EMPTY-013)
+  const sources = useQuery({ queryKey: ["sources"], queryFn: api.sources ?? skipToken, refetchInterval: 5000 });
+  const emptyLibrary = sources.isSuccess && sources.data.length === 0;
   const { writable, alias, setChosen } = useDestination(roots.data);
   const readOnlySource = roots.data?.some((r) => r.alias === folder?.root && r.mode === "ro");
   const [subfolder, setSubfolder] = useState("");
@@ -195,11 +199,17 @@ export function OrganizeWizard() {
         )}
         <div className="org-sources">
           <section className="space-y-4">
-            <h2><StudioIcon name="folder" />{t("organize.fromLibrary")}</h2>
+            {emptyLibrary ? (
+              // nothing to pick from yet: the step before this one (EMPTY-013)
+              <EmptyState icon="folder" title={t("organize.emptyLibraryTitle")} body={t("organize.emptyLibraryBody")}
+                action={{ label: t("organize.emptyLibraryAction"), onClick: () => void nav({ to: "/import" }) }} />
+            ) : (
+              <h2><StudioIcon name="folder" />{t("organize.fromLibrary")}</h2>
+            )}
             <LibraryFolders action={() => t("organize.organizeThis")} onAct={(s) => setFolder({ root: s.root_alias, path: s.sub_path, source: s.id, photos: s.tree_photos ?? s.photos })} />
             <details className="organize-outside">
-              <summary>{t("organize.outside")}</summary>
-              <FolderPicker title={t("organize.otherFolder")} onPick={(root, path) => pick.mutate({ root, path })} />
+              <summary id="org-outside">{t("organize.outside")}</summary>
+              <FolderPicker labelledBy="org-outside" onPick={(root, path) => pick.mutate({ root, path })} />
             </details>
           </section>
           <nav aria-labelledby="org-pick-h" className="org-pick">
@@ -592,7 +602,7 @@ function PreviewPanel({
       {changed && projected.isError && (
         <p role="alert">{t("organize.previewFailed")} <Button onClick={() => void projected.refetch()}>{t("organize.checkAgain")}</Button></p>
       )}
-      <h2 id="samples-h" className="text-lg font-semibold">{t("organize.sampleCount", { n: shown.length })}</h2>
+      <h2 id="samples-h" className="section-heading">{t("organize.sampleCount", { n: shown.length })}</h2>
       <p data-testid="sample-summary" className="org-counts" aria-live="polite">
         {["accepted", "needs_review", "other"].map((decision) => (
           <span key={decision} data-decision={decision}>{t("organize.decision." + decision)} {shown.filter((it) => it.decision === decision).length}</span>

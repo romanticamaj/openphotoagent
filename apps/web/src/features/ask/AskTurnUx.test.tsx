@@ -161,3 +161,13 @@ describe("the question field on a phone", () => {
     expect(touch).toMatch(/\.ask-panel input, \.ask-photo-field input\s*\{[^}]*font-size:\s*16px/);
   });
 });
+
+describe("the 問這張 field, focused", () => {
+  it("[ASK-UI-075] 回歸：「問這張」的輸入框取得焦點時只有一圈：輸入框自己不畫外框，由外層的膠囊畫；送出鈕取得焦點時膠囊不畫（UX 稽核 156：膠囊裡還有一個方框）", () => {
+    const css = readFileSync(`${process.cwd()}/src/styles.css`, "utf-8");
+    expect(css).toMatch(/\.ask-photo-field input:focus-visible\s*\{\s*outline:\s*none;\s*\}/);
+    const ring = css.match(/\.ask-photo-field:has\(input:focus-visible\)\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(ring).toMatch(/outline:\s*2px solid var\(--focus-ring\)/);
+    expect(css).not.toMatch(/\.ask-photo-field:focus-within/); // the send button has its own ring
+  });
+});

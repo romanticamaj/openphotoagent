@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { takeEarlySteps, withTransition } from "./transition";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { closePath, takeEarlySteps, withCloseTransition, withTransition } from "./transition";
 
 const doc = document as unknown as { startViewTransition?: (cb: () => void | Promise<void>) => void };
 function stage() {
@@ -10,6 +10,7 @@ function stage() {
 }
 
 afterEach(() => {
+  document.documentElement.removeAttribute("data-photo-flight");
   delete doc.startViewTransition;
   document.body.replaceChildren();
   vi.unstubAllGlobals();
@@ -144,4 +145,105 @@ it("[VIEW-106] 回歸：開啟燈箱後、燈箱還沒出現前按的 ← →，
   document.body.append(lightbox);
   expect(press("ArrowRight").defaultPrevented).toBe(false);
   expect(takeEarlySteps()).toBe(0);
+});
+
+// Round 156: for ~270 ms after the Lightbox closed, document.elementFromPoint gave <html>. A captured element is not
+// hit-tested while its snapshot animates, and the page's root was captured: pointer-events on the overlay (MOTION-054)
+// could not give the page back. The root is no longer part of a photo's transition.
+describe("the page stays live while a photo flies", () => {
+  const FLIGHT = "data-photo-flight";
+  function closing(tileOnScreen: boolean) {
+    const photo = stage();
+    const tile = document.createElement("button");
+    tile.dataset.asset = "a1";
+    const img = document.createElement("img");
+    img.getBoundingClientRect = () => ({ top: tileOnScreen ? 100 : 5000, left: 100, bottom: tileOnScreen ? 240 : 5140, right: 240, width: 140, height: 140 }) as DOMRect;
+    tile.append(img);
+    document.body.append(tile, photo);
+    return { photo, img };
+  }
+  const motionOk = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: !q.includes("reduce") }));
+
+  it("[MOTION-056] 回歸：關閉燈箱的轉場不擷取整頁（root 不參與），頁面在照片縮回時就能點；結束後標記移除（UX 稽核 156：關閉後約 270 ms 點擊落在 <html>）", async () => {
+    motionOk();
+    let finish = () => {};
+    const finished = new Promise<void>((r) => (finish = r));
+    const seen: (string | null)[] = [];
+    const root = document.documentElement;
+    (doc as { startViewTransition?: unknown }).startViewTransition = (cb: () => void) => {
+      seen.push(root.getAttribute(FLIGHT)); // the old snapshot is taken with the root already left out
+      cb();
+      seen.push(root.getAttribute(FLIGHT));
+      return { finished };
+    };
+    const { photo } = closing(true);
+    withCloseTransition(() => photo.remove(), '[data-asset="a1"]');
+    expect(seen).toEqual(["", ""]);
+    finish();
+    await finished;
+    await Promise.resolve();
+    expect(root.hasAttribute(FLIGHT)).toBe(false);
+
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/styles.css`, "utf-8").replace(/\s+/g, " ");
+    const at = css.indexOf("@media (prefers-reduced-motion: no-preference) { /* lightbox motion */");
+    expect(css.slice(at)).toContain(":root[data-photo-flight] { view-transition-name: none; }");
+    expect(css.slice(0, at)).not.toContain("data-photo-flight");
+  });
+
+  it("[MOTION-057] 關閉走哪一條路：減少動態或沒有 View Transitions → 直接關閉；縮圖在畫面上 → 縮回縮圖；否則只有照片淡出（舞台有名字、沒有接手的元素）", async () => {
+    expect(closePath({ reduced: true, native: true, tileOnScreen: true })).toBe("cut");
+    expect(closePath({ reduced: false, native: false, tileOnScreen: true })).toBe("cut");
+    expect(closePath({ reduced: false, native: true, tileOnScreen: true })).toBe("shrink");
+    expect(closePath({ reduced: false, native: true, tileOnScreen: false })).toBe("fade");
+
+    motionOk();
+    const names: string[] = [];
+    const { photo, img } = closing(false);
+    (doc as { startViewTransition?: unknown }).startViewTransition = (cb: () => void) => {
+      names.push(photo.style.getPropertyValue("view-transition-name"));
+      cb();
+      names.push(photo.style.getPropertyValue("view-transition-name"), img.style.getPropertyValue("view-transition-name"));
+      return { finished: Promise.resolve() };
+    };
+    withCloseTransition(() => {}, '[data-asset="a1"]');
+    expect(names).toEqual(["opa-photo", "", ""]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // reduced motion: no transition at all, nothing marked
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const start = vi.fn();
+    (doc as { startViewTransition?: unknown }).startViewTransition = start;
+    const update = vi.fn();
+    withCloseTransition(update, '[data-asset="a1"]');
+    expect(start).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.hasAttribute(FLIGHT)).toBe(false);
+  });
+
+  it("[MOTION-058] 開啟也一樣：root 不參與（燈箱本來就自己淡入）；轉場結束後標記移除", async () => {
+    motionOk();
+    let done: Promise<void> | void = undefined;
+    let finish = () => {};
+    const finished = new Promise<void>((r) => (finish = r));
+    const root = document.documentElement;
+    let during: string | null = null;
+    (doc as { startViewTransition?: unknown }).startViewTransition = (fn: () => Promise<void>) => {
+      during = root.getAttribute(FLIGHT);
+      done = fn();
+      return { finished };
+    };
+    const tile = document.createElement("button");
+    document.body.append(tile);
+    const target = stage();
+    withTransition(() => document.body.append(target), tile);
+    await done;
+    expect(during).toBe("");
+    expect(root.hasAttribute(FLIGHT)).toBe(true);
+    finish();
+    await finished;
+    await Promise.resolve();
+    expect(root.hasAttribute(FLIGHT)).toBe(false);
+  });
 });

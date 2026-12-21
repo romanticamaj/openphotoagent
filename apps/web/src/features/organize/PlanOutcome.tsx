@@ -164,7 +164,7 @@ export function UndoDialog({ plan, onCancel, onConfirm, closing = false }: { pla
   return (
     <div ref={box} role="dialog" aria-modal="true" aria-labelledby="undo-title" aria-describedby="undo-body" className="org-dialog fixed inset-0 z-40 grid place-items-center bg-black/50 p-4" onKeyDown={keys} data-exiting={closing || undefined} inert={closing || undefined}>
       <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-        <h2 id="undo-title" className="text-lg font-semibold">{t("organize.undoAskTitle")}</h2>
+        <h2 id="undo-title" className="section-heading">{t("organize.undoAskTitle")}</h2>
         <div id="undo-body" className="space-y-1">
           {lines.map((line) => <p key={line}>{line}</p>)}
         </div>

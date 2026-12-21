@@ -347,7 +347,7 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
   return (
     <aside aria-label={t("ask.title")} className="ask-panel flex flex-col gap-3 border-l border-[var(--border)] bg-[var(--surface-1,var(--bg))] p-4" data-testid="ask-panel" data-exiting={closing || undefined} inert={closing || undefined}>
       <header className="flex items-center gap-2">
-        <h2 className="font-semibold">{t("ask.title")}</h2>
+        <h2 className="section-heading">{t("ask.title")}</h2>
         {s ? (
           <span data-testid="ask-mode" className="rounded-full border border-[var(--border)] px-2 text-xs">
             {t(cloud ? "ask.mode.cloud" : "ask.mode.local")}

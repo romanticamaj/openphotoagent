@@ -11,7 +11,7 @@ import { StudioIcon } from "../../components/StudioIcon";
 import { ConnectWizard } from "./ConnectWizard";
 import { ProposalInbox } from "./ProposalInbox";
 import "./connections.css";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 const settingsKey = ["mcp-settings"] as const;
 
@@ -57,12 +57,14 @@ export function IntegrationsPage() {
   const live = (tokens.data ?? []).filter((x) => !x.revoked);
   return (
     <PageShell width="narrow" className="connections" aria-labelledby="mcp-title">
-      <header className="flex items-center justify-between">
+      <PageHeader>
+      <div className="connections-head flex items-center justify-between">
         <PageTitle id="mcp-title">{t("mcp.title")}</PageTitle>
         {!wizard ? <Button disabledReason={local ? null : { code: "LOCAL_ONLY", message: t("connect.localOnly") }}
           onClick={() => setWizard(true)}><StudioIcon name="connect" /> {t("mcp.connect")}</Button> : null}
-      </header>
-      <p className="text-sm text-[var(--text-muted)]">{t("mcp.intro")}</p>
+      </div>
+      <PageLede>{t("mcp.intro")}</PageLede>
+      </PageHeader>
       {wizard && local && <ConnectWizard onDone={() => { setWizard(false); void qc.invalidateQueries({ queryKey: ["mcp-tokens"] }); }} />}
       {local ? <ProposalInbox /> : null}
       {tokens.isError || settings.isError ? <div role="alert">
@@ -72,7 +74,8 @@ export function IntegrationsPage() {
       {revoke.isError ? <p role="alert">{t("connect.revocation")}</p> : null}
       <h2>{t("connect.connected")}</h2>
       <ul className="space-y-3" aria-label={t("mcp.apps")}>
-        {tokens.isPending ? <li role="status">{t("common.loading")}</li> : null}
+        {/* the status is inside the item: a list holds only list items (MCP-UI-007) */}
+        {tokens.isPending ? <li><span role="status">{t("common.loading")}</span></li> : null}
         {tokens.isSuccess && live.length === 0 ? <li className="connect-empty"><StudioIcon name="connect" /> {t("mcp.none")}</li> : null}
         {live.map((x) => (
           <AppRow
@@ -88,7 +91,7 @@ export function IntegrationsPage() {
       {values && (
         <fieldset aria-busy={saving} aria-disabled={saving} aria-describedby={saving ? "mcp-saving" : undefined}
           className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] p-4">
-          <legend className="px-1 text-sm font-semibold">{t("mcp.workspace")}</legend>
+          <legend className="text-sm">{t("mcp.workspace")}</legend>
           {saving && <p id="mcp-saving" className="text-sm" role="status">{t("connect.saving")}</p>}
           <div className="space-y-2" inert={saving || undefined}>
             <label className="flex items-center gap-2 text-sm font-medium">

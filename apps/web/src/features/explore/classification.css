@@ -18,7 +18,7 @@
 .classify-line strong { font-size:1rem; }
 .classify-loading { padding:1rem; background:var(--surface); border-inline-start:2px solid var(--accent); }
 @media (max-width: 767px), (max-height: 520px) { .classify-tools:has(.classify-actions) { position:static; } }
-@media (pointer:coarse) { .classify-check { width:2.75rem; height:2.75rem; } }
+@media (max-width:720px), (pointer:coarse) { .classify-check { width:2.75rem; height:2.75rem; } }
 @media (prefers-reduced-motion:no-preference) {
   .classify-photo { transition:outline-color .12s; }
   .classify-photo img { animation:classify-in .2s cubic-bezier(.2,0,0,1); }

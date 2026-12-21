@@ -19,7 +19,7 @@ function Count({ n }: { n: number }) {
   return <span className="org-run-count tnum">{t("organize.doneFolderCount", { n: useCountUp(n) })}</span>;
 }
 
-export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLIGHTS }: { board: Board; at: number; held: boolean; reason?: string | null; after?: After; /** thumbnails per step */ cap?: number }) {
+export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLIGHTS, ghost }: { board: Board; at: number; held: boolean; reason?: string | null; after?: After; /** thumbnails per step */ cap?: number; /** a picture of the board while it fades out under the summary (MOTION-060): not the board itself */ ghost?: boolean }) {
   const { t, i18n } = useTranslation();
   const box = useRef<HTMLDivElement>(null);
   const seen = useRef(at);
@@ -49,12 +49,13 @@ export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLI
   }, [flights]);
   const cards = [...board.cards, ...(board.more ? [{ dir: "", total: board.steps.reduce((n, s) => n + (s === board.cards.length ? 1 : 0), 0), ids: [] as string[] }] : [])];
   return (
-    <div ref={box} data-testid="run-board" data-held={held || undefined} className="org-run">
-      <div className="org-run-pile" aria-hidden="true">
+    <div ref={box} data-testid={ghost ? undefined : "run-board"} data-held={held || undefined} className="org-run">
+      {/* empty: its place is kept (the thumbnails still fly from it on an undo), a lone 「0」 is not drawn (ORG-UI-092) */}
+      <div className="org-run-pile" aria-hidden="true" data-empty={frame.pile === 0 || undefined}>
         <span>
           {frame.pileIds.map((id) => <img key={id} src={mediaUrl(id, "t256")} alt="" width={36} height={36} decoding="async" onError={hide} />)}
         </span>
-        <span className="tnum">{frame.pile.toLocaleString(i18n.language)}</span>
+        {frame.pile > 0 && <span className="tnum">{frame.pile.toLocaleString(i18n.language)}</span>}
       </div>
       <ul aria-label={t("organize.doneFolders")} className="org-run-cards">
         {cards.map((card, i) => {
@@ -114,6 +115,14 @@ export function UndoBoard({ plan, shown }: { plan: Plan; shown?: { current: numb
 }
 
 const recapRows = (plan: Plan, kind: "apply" | "undo") => (kind === "undo" ? writtenOf(plan) : (plan.actions ?? []));
+
+/** The board as the run left it, for the 200 ms it fades out under the summary that replaces it (MOTION-060). */
+export function BoardGhost({ plan, kind }: { plan: Plan; kind: "apply" | "undo" }) {
+  const rows = useMemo(() => recapRows(plan, kind), [plan, kind]);
+  const board = useMemo(() => boardOf(rows), [rows]);
+  if (!board.cards.length) return null;
+  return <RunBoard board={board} at={recapEnd(plan, kind)} held={false} ghost />;
+}
 
 /** Where the board stands once the run is over: every row dealt with, or what an undo left in the folders. */
 export function recapEnd(plan: Plan, kind: "apply" | "undo"): number {

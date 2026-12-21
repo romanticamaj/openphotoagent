@@ -20,7 +20,7 @@ function Preview({ video, name, report }: {
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [video, report]);
   return <figure className="min-w-0">
-    {src && <img className="aspect-video w-full rounded-lg bg-black object-contain" src={src}
+    {src && <img className="aspect-video w-full rounded-[var(--radius-md)] bg-black object-contain" src={src}
       alt={t("videoDraft.frame", { name })} onLoad={() => report(true)} onError={() => report(false)} />}
     <figcaption className="mt-1 break-all text-sm">
       <bdi>{name}</bdi>

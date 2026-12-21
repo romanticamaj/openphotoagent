@@ -115,7 +115,7 @@ export function Welcome() {
         ))}
         {pack && <p role="status">{t("problem.chosen", { what: t(`onboarding.plan.${runtimeOf(r, pack)}`) })}</p>}
         <article data-testid="plan-card" className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="text-lg font-semibold">{t(available ? `onboarding.plan.${r.mode}` : "firstLook.emptyPlan")}</h2>
+          <h2 className="section-heading">{t(available ? `onboarding.plan.${r.mode}` : "firstLook.emptyPlan")}</h2>
           {available && r.combo.variants.filter((v) => v.startsWith("siglip")).map((key) => (
             <p key={key} className="text-sm">{key}</p>
           ))}

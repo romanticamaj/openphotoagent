@@ -201,3 +201,10 @@ it("[EXPLORE-011] 一般複製對話框確認所選張數和即時輸出，不�
   expect(dialog.textContent).toContain("原檔不動");
   expect(s.plan).not.toHaveBeenCalled();
 });
+it("[EXPLORE-012] 回歸：分類頁的張數寫「2 張照片」「選取這 2 張」，不寫「已載入」（UX 稽核 156：開發者用語）", async () => {
+  await open();
+  const line = document.querySelector(".classify-tools .classify-line")!;
+  expect(line.querySelector("strong")!.textContent).toBe("2 張照片");
+  expect(screen.getByRole("button", { name: "選取這 2 張" })).toBeTruthy();
+  expect(line.textContent).not.toContain("已載入");
+});

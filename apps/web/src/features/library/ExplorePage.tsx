@@ -14,7 +14,7 @@ import { Events, type StoryAll } from "../memories/Events";
 import { Themes } from "../memories/Themes";
 import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 type Pick = { kind: "category" | "tag"; value: string; tag?: string } | null;
 const TOP_TAGS = 16;
@@ -119,8 +119,10 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
   if (all.isSuccess && analysed === 0) {
     return (
       <PageShell width="wide" as="div" className="space-y-3">
-        <PageTitle>{t("explore.none")}</PageTitle>
-        <p className="max-w-md text-[var(--text-muted)]">{t("explore.noneHint")}</p>
+        <PageHeader>
+          <PageTitle>{t("explore.none")}</PageTitle>
+          <PageLede>{t("explore.noneHint")}</PageLede>
+        </PageHeader>
         <Link to="/import" className="inline-block rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-2 font-semibold text-[var(--accent-fg)]">
           {t("viewer.emptyAction")}
         </Link>
@@ -129,18 +131,18 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
   }
   return (
     <PageShell width="wide" as="div" className="classification space-y-4">
-      <header className="space-y-1">
+      <PageHeader>
         <PageTitle>{t("explore.title")}</PageTitle>
-        <p data-testid="explore-summary" className="text-[var(--text-muted)]">
+        <PageLede data-testid="explore-summary">
           {t(readOnlyDemo() ? "studio.demoCategories" : "explore.analysed", { n: num(analysed) })}
           {left ? ` ${t("explore.left", { n: num(left) })}` : ""}
-        </p>
+        </PageLede>
         {left && !readOnlyDemo() ? (
           <Button variant="ghost" disabledReason={rest.isPending || rest.isSuccess ? { code: "BUSY", message: t("explore.started") } : null} onClick={() => rest.mutate()}>
             {t("explore.analyseRest", { n: num(left) })}
           </Button>
         ) : null}
-      </header>
+      </PageHeader>
       {/* a year's frequent subjects, before the counts (MEM-011) */}
       {!pick && !readOnlyDemo() && <>
         <Events onOpen={(photos, start, play, title, all) => setMemory({ start, grid: memoryGrid(photos), play, title, all })} />
@@ -169,7 +171,7 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
       ) : null}
       {pick && (
         <div className="classify-line">
-          <h2 className="text-lg font-semibold">
+          <h2 className="section-heading">
             {pickedName} {pickedCount !== undefined && <span className="tnum text-sm font-normal text-[var(--text-muted)]">{t("albums.count", { n: num(pickedCount) })}</span>}
           </h2>
           <button type="button" className="underline text-sm" onClick={() => setPick(null)}>{t("explore.clearFilters")}</button>

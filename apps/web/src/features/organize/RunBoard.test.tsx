@@ -191,6 +191,21 @@ describe("the run board's styles", () => {
   });
 });
 
+describe("the waiting pile, empty", () => {
+  it("[ORG-UI-092] 回歸：等待的那一疊空了就不畫，不留一個孤零零的「0」；位置仍保留，卡片不跳動（UX 稽核 156）", () => {
+    const board = boardOf(actions(FIVE));
+    const view = render(<RunBoard board={board} at={3} held={false} />);
+    const pile = () => view.container.querySelector<HTMLElement>(".org-run-pile")!;
+    expect(pile().dataset.empty).toBeUndefined();
+    expect(pile().textContent).toBe("2");
+    view.rerender(<RunBoard board={board} at={5} held={false} />);
+    expect(pile().dataset.empty).toBe("true");
+    expect(pile().textContent).toBe(""); // no lone 0
+    const css = readFileSync(`${process.cwd()}/src/features/organize/organize.css`, "utf-8").replace(/\s+/g, " ");
+    expect(css).toContain(".org-run-pile[data-empty] { visibility:hidden; }");
+  });
+});
+
 describe("the undo question leaves", () => {
   it("[MOTION-039] 「先不要」後對話框淡出的 120 ms 內還在但不接操作（inert、標記離場），焦點立刻回到「復原」；之後卸載，沒有送出復原", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: !q.includes("reduce"), media: q, addEventListener() {}, removeEventListener() {} }));

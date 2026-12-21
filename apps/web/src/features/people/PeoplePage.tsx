@@ -11,7 +11,7 @@ import type { GridApi } from "../viewer/PhotoGrid";
 import { api, mediaUrl, type FaceCandidate, type PersonRow, type PurgeReport } from "../../lib/api";
 
 import { useFaceSettings } from "./FaceOptInCard";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 export { FaceOptInCard, useFaceSettings } from "./FaceOptInCard";
 
 type Mark = "none" | "yes" | "no";
@@ -227,7 +227,7 @@ function PersonPanel({ person, onClose }: { person: PersonRow; onClose: () => vo
       {person.name && !renaming ? (
         // a named person: their name is the heading; renaming is a deliberate step (FACE-UI-022)
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-lg font-semibold" translate="no">
+          <h2 className="section-heading" translate="no">
             {person.name}
           </h2>
           <button type="button" className="text-sm underline" onClick={() => setRenaming(true)}>
@@ -488,12 +488,14 @@ export function FaceReview() {
     );
   return (
     <PageShell width="narrow" className="space-y-3" aria-live="polite">
-      <PageTitle data-testid="face-question">
-        {t("faces.isThis", { name: cur.person ?? t("faces.unnamed") })}
-      </PageTitle>
-      <p className="text-sm text-[var(--text-muted)]">
-        {t("faces.score")} <span data-testid="face-score" className="tnum">{(cur.score ?? 0).toFixed(2)}</span>
-      </p>
+      <PageHeader>
+        <PageTitle data-testid="face-question">
+          {t("faces.isThis", { name: cur.person ?? t("faces.unnamed") })}
+        </PageTitle>
+        <PageLede>
+          {t("faces.score")} <span data-testid="face-score" className="tnum">{(cur.score ?? 0).toFixed(2)}</span>
+        </PageLede>
+      </PageHeader>
       <p className="text-sm">{t("faces.keys")}</p>
       <div className="flex gap-2">
         <Button onClick={() => yes.mutate()}>{t("faces.yes")}</Button>
@@ -534,8 +536,10 @@ export function FaceSettingsPage() {
   });
   return (
     <PageShell width="narrow" className="space-y-4" aria-labelledby="faces-h">
-      <PageTitle id="faces-h">{t("faces.settings")}</PageTitle>
-      <p className="text-sm text-[var(--text-muted)]">{t("faces.explain")}</p>
+      <PageHeader>
+        <PageTitle id="faces-h">{t("faces.settings")}</PageTitle>
+        <PageLede>{t("faces.explain")}</PageLede>
+      </PageHeader>
       {s.data?.enabled ? (
         <Button variant="ghost" onClick={() => setOff(true)}>{t("faces.disable")}</Button>
       ) : (

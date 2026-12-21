@@ -53,14 +53,14 @@
 .org-banner { background:var(--surface); border-radius:var(--radius-md); padding:1.25rem; border-inline-start:3px solid var(--accent); }
 .org-busy { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; padding-block:.65rem; font-variant-numeric:tabular-nums; }
 .org-busy::before { content:""; width:1rem; height:1rem; border-radius:50%; border:2px solid var(--border); border-right-color:var(--accent); }
-.org-meter { display:block; width:100%; order:1; height:5px; border-radius:6px; overflow:hidden; background:var(--surface-2); }
+.org-meter { display:block; width:100%; order:1; height:5px; border-radius:var(--radius-sm); overflow:hidden; background:var(--surface-2); }
 .org-meter > span { display:block; height:100%; background:var(--accent); }
 @container (min-width: 49rem) {
   .org-columns { grid-template-columns:minmax(18rem, .82fr) minmax(0,1.5fr); gap:clamp(1.5rem,3vw,3.5rem); }
   .org-output { border-inline-start:1px solid var(--border); padding-inline-start:clamp(1.5rem,3vw,3.5rem); }
 }
 .org-apply { display:grid; gap:.4rem; }
-.org-bar { height:6px; border-radius:6px; overflow:hidden; background:var(--surface-2); }
+.org-bar { height:6px; border-radius:var(--radius-sm); overflow:hidden; background:var(--surface-2); }
 .org-bar > div { height:100%; border-radius:inherit; background:var(--accent); }
 .org-summary { display:grid; gap:.45rem; padding:1rem 1.15rem; background:var(--surface); border-radius:var(--radius-md); border-inline-start:3px solid var(--accent); }
 .org-summary > p:first-child { font-size:1.05rem; font-weight:500; }
@@ -103,7 +103,6 @@
 
 .org-sources { display:grid; grid-template-columns:minmax(0,1fr); gap:1.5rem; padding-block:.6rem; }
 .org-sources h2, .org-assurance { display:flex; align-items:center; gap:.6rem; }
-.org-sources h2 { font-weight:600; font-size:1.06rem; }
 .org-sources h2 svg, .org-assurance svg { color:var(--accent); flex:none; }
 .org-sources .library-folders { grid-template-columns:minmax(0,1fr); }
 .org-sources .library-folders li { padding:1.1rem; flex-wrap:wrap; }
@@ -182,6 +181,16 @@
    thumbnail, so nothing moves when one arrives; the card does not clip, a thumbnail on its way crosses its edge */
 .org-run { display:grid; gap:.85rem; }
 .org-run-pile { display:flex; align-items:center; gap:.6rem; width:fit-content; color:var(--text-muted); font-size:.875rem; }
+.org-run-pile[data-empty] { visibility:hidden; }
+/* the line that says a run is going and the heading that says it is over stand in the same box, so the page does
+   not jump when one replaces the other mid-recap; the row the status had is kept until the recap ends (ORG-UI-093) */
+.org-run-head { box-sizing:border-box; min-height:2.75rem; margin:0; }
+.org-busy.org-run-head { padding-block:0; }
+.org-status-hold { min-height:1.25rem; }
+/* the board leaves under the summary that replaces it (MOTION-060): both in one cell for that moment */
+.org-swap { display:grid; }
+.org-swap > * { grid-area:1 / 1; min-width:0; }
+.org-swap > [data-exiting] { align-self:start; }
 .org-run-pile > span:first-child { display:inline-flex; min-width:2.25rem; height:2.25rem; }
 .org-run-pile img, .org-run-thumbs img { width:2.25rem; height:2.25rem; flex:none; border-radius:var(--radius-photo, 4px); object-fit:cover; background:var(--surface-2); }
 .org-run-pile img { box-shadow:0 0 0 2px var(--bg); }
@@ -208,6 +217,10 @@
   .org-run-cards li::before { transition:transform var(--motion-slow) var(--ease-out); }
   .org-run-cards li::after { transition:transform var(--motion-base) var(--ease-out),opacity var(--motion-base) var(--ease-out); }
   .org-run-cards, .org-run-pile { transition:opacity var(--motion-base) var(--ease-out); }
+  .org-swap > [data-exiting] { animation:org-swap-out var(--motion-base) var(--ease-in) both; }
+  .org-swap:has(> [data-exiting]) > :not([data-exiting]) { animation:org-swap-in var(--motion-base) var(--ease-out) both; }
+  @keyframes org-swap-out { to { opacity:0; } }
+  @keyframes org-swap-in { from { opacity:0; } }
   @keyframes org-fly-in { from { opacity:0; transform:translate(var(--fx, 0px), var(--fy, 0px)) scale(1.1); } 18% { opacity:1; } 82% { opacity:1; } to { opacity:0; transform:translate(0, 0) scale(.82); } }
   @keyframes org-land { from { opacity:0; transform:scale(.8); } }
 } /* run board end */

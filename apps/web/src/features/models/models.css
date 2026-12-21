@@ -8,7 +8,6 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.model-studio h2 { font-size: 16px; font-weight: 620; }
 .model-muted, .model-notes, .model-stats, .model-rating {
   color: var(--text-muted);
   font-size: 13px;
@@ -20,14 +19,14 @@
   gap: 8px;
 }
 .model-inline, .model-action { display: inline-flex; }
-.model-action { justify-self: start; min-height: 32px; font-weight: 560; }
+.model-action { justify-self: start; min-height: var(--control-sm); font-weight: 560; }
 .model-action, .model-picked, .model-hardware > svg { color: var(--accent-ink); }
 .model-action:hover, .model-repo a:hover, .model-table a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .model-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border); }
 .model-tabs button {
   color: var(--text-muted);
   font-weight: 560;
-  min-height: 44px;
+  min-height: var(--control-lg);
   margin-bottom: -1px;
   padding: 0 2px 9px;
   border-bottom: 2px solid transparent;
@@ -69,7 +68,7 @@
 .model-table th:nth-child(2) { width: 34%; }
 .model-table tr:hover td, .model-table tr:focus-within td { background: var(--surface); }
 .model-table a, .model-repo a { font-size: 15px; font-weight: 610; }
-.model-table a { display: inline-flex; gap: 4px; min-height: 30px; align-items: center; }
+.model-table a { display: inline-flex; gap: 4px; min-height: var(--control-sm); align-items: center; }
 .model-table .model-recommended a { font-size: 16px; }
 .model-table a svg, .model-repo a svg { color: var(--text-muted); margin: 0 0 2px 4px; }
 .model-table .model-muted, .model-repo .model-notes { margin-top: 3px; }

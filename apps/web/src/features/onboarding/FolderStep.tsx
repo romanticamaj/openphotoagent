@@ -120,7 +120,7 @@ export function FolderStep({ operationIds, activeModels }: Downloads) {
         </div>
       ) : (
         <section aria-labelledby="collage-h" className="space-y-3">
-          <h2 id="collage-h" className="text-lg font-semibold">{t(photos ? "onboarding.collage" : "scanPreview.result")}</h2>
+          <h2 id="collage-h" className="section-heading">{t(photos ? "onboarding.collage" : "scanPreview.result")}</h2>
           <p dir="auto" className="flex items-center gap-2 break-all text-sm"><StudioIcon name="folder" />
             <bdi translate="no">{[scan.variables?.root, scan.variables?.path].filter(Boolean).join(" / ")}</bdi>
           </p>

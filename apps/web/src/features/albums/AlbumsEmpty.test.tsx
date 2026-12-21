@@ -26,7 +26,9 @@ it("[EMPTY-008] 相簿頁還沒有任何收藏或相簿：共用的空狀態（�
   const wrap = await screen.findByTestId("albums-empty");
   const box = within(wrap).getByTestId("empty-state");
   expect(within(box).getByRole("heading", { level: 2 }).textContent).toBe("還沒有收藏或相簿");
-  expect(box.textContent).toContain("還沒有照片。在照片上按 ★ 或「加入相簿」。");
+  // the library may be full of photos: the sentence says how an album starts, not that there are no photos (UX 稽核 156)
+  expect(box.textContent).toContain("在任何照片上按 ★ 或「加入相簿」，它們就會出現在這裡。");
+  expect(box.textContent).not.toContain("還沒有照片");
   expect(box.querySelector("svg")!.getAttribute("width")).toBe("48");
   expect(wrap.className).not.toContain("album-empty"); // the dashed box is gone
   expect(box.querySelectorAll("button")).toHaveLength(1);

@@ -212,4 +212,49 @@ describe("the page frame", () => {
     const css = read("features/system/settings.css").replace(/\s+/g, " ");
     expect(css).toContain(".studio-settings.page-shell { gap: 22px; }");
   });
+
+  it("[SHELL-010] 標題下面的那一句說明一律是 PageHeader 裡的 PageLede：沒有頁面在 </PageTitle> 後面直接接 <p>，也沒有樣式表自己調標題與說明的距離（UX 稽核 156：4～24 px 七種）", () => {
+    /** a paragraph right under a title that is not the page's description, each with its reason */
+    const NOT_A_LEDE: Record<string, string> = {
+      "features/review/ReviewPage.tsx": "no paragraph follows; listed so a future one is looked at",
+    };
+    const offenders: string[] = [];
+    for (const file of sources(".tsx")) {
+      if (file in NOT_A_LEDE || file === "components/PageShell.tsx") continue;
+      const src = read(file).replace(/\{\/\*[^]*?\*\/\}/g, "");
+      // the title, then (after an action or two that share its row) a paragraph
+      for (const m of src.matchAll(/<\/PageTitle>\s*(?:<\/(?:div|header)>\s*)?<p\b/g)) offenders.push(`${file}:${src.slice(0, m.index).split("\n").length}`);
+      if (/<header className="space-y-\d">\s*<PageTitle/.test(src)) offenders.push(`${file}: <header className="space-y-…">`);
+    }
+    expect(offenders).toEqual([]);
+    const spaced = ["styles.css", "studio.css", ...sources(".css")].flatMap((file) =>
+      rules(read(file))
+        .filter(({ selector }) => /(header|h1|\.page-title|\.page-header)\s*\+\s*p\b/.test(selector) || /\.page-lede/.test(selector))
+        .filter(({ selector }) => !(file === "components/page-header.css" && selector === ".page-lede"))
+        .filter(({ declarations }) => /(^|[;\s])(margin|margin-top|margin-block|margin-block-start|padding-top)\s*:/.test(declarations))
+        .map(({ selector }) => `${file}: ${selector}`),
+    );
+    expect(spaced).toEqual([]);
+  });
+
+  it("[SHELL-011] 區塊標題（h2）只有一個尺寸：section-heading（頁面裡沒有 class 的 h2 也是它）；頁面不用 text-lg／text-base，樣式表不另外給 16～18 px（UX 稽核 156：16、17、18 px 三種）", () => {
+    const css = read("studio.css").replace(/\s+/g, " ");
+    expect(css).toContain(".section-heading, .page-shell :where(h2:not([class]), h2.text-lg) { font-size: 17px; font-weight: 620; line-height: 1.4; }");
+    // 匯入's 「已在圖庫的資料夾」 keeps the two classes IMP-041 pins; the shared rule covers h2.text-lg, so it is 17 px too
+    const inTsx = sources(".tsx").filter((file) => file !== "features/library/ImportPage.tsx").flatMap((file) =>
+      [...read(file).matchAll(/<h2\b[^>]*className="[^"]*\btext-(lg|base|xl)\b/g)].map(() => file));
+    expect(inTsx).toEqual([]);
+    /** an h2 that is not a section heading, each with its reason */
+    const OWN_SIZE: Record<string, string> = {
+      "features/onboarding/first-look.css: .sample h2": "the first-run sample scales with its container",
+      "features/videos/video-copy.css: .video-copy-dialog h2": "a dialog's title, 20 px",
+    };
+    const inCss = ["styles.css", "studio.css", ...sources(".css")].flatMap((file) =>
+      rules(read(file))
+        .filter(({ selector }) => selector.split(",").some((part) => /(^|[\s>+~(])h2(?![\w-])[^\s>+~]*$/.test(part.trim())))
+        .filter(({ declarations }) => /(^|[;\s])font-size\s*:\s*(1[5-9]px|20px|1(\.\d+)?rem|clamp)/.test(declarations))
+        .map(({ selector }) => `${file}: ${selector}`)
+        .filter((at) => !(at in OWN_SIZE) && at !== "studio.css: .section-heading, .page-shell :where(h2:not([class]), h2.text-lg)" && at !== "studio.css: .empty-state h2"));
+    expect(inCss).toEqual([]);
+  });
 });

@@ -709,7 +709,10 @@
     "createPlanHint": "If the samples look right, create the plan. It is a draft: nothing is copied or moved until you approve it.",
     "previewAgain": "Preview again",
     "previewStarting": "Preparing the preview…",
-    "samplesLoading": "Preparing samples"
+    "samplesLoading": "Preparing samples",
+    "emptyLibraryTitle": "No photos in the library yet",
+    "emptyLibraryBody": "Import a folder first, then organize it from here.",
+    "emptyLibraryAction": "Import photos"
   },
   "eta": {
     "slow": {
@@ -1266,7 +1269,11 @@
     "loadingMore": "Loading…",
     "retrying": "Retrying…",
     "loadedNote": "{n} of {total} loaded",
-    "browseInstead": "Browse categories"
+    "browseInstead": "Browse categories",
+    "emptyLibrary": "No photos in the library yet",
+    "emptyLibraryBody": "Import photos, then search them here.",
+    "emptyLibraryAction": "Import photos",
+    "noneBodyPlain": "Try other words, or fewer words."
   },
   "problem": {
     "chosen": "Switched to {what}"
@@ -1992,7 +1999,9 @@
     "loaded": "{n} loaded",
     "batchHelp": "Check photos to correct categories, add tags, or plan a copy.",
     "tagAndCategory": "{category} tagged “{tag}”",
-    "categoryRow": "Category"
+    "categoryRow": "Category",
+    "shown": "{n} photos",
+    "selectShown": "Select these {n}"
   },
   "albums": {
     "title": "Albums",
@@ -2004,6 +2013,7 @@
     "added": "Added to “{name}”",
     "favorites": "Favourites",
     "empty": "No photos yet. Press ★ or “Add to album” on a photo.",
+    "emptyBody": "Press ★ or “Add to album” on any photo and it will show up here.",
     "emptyTitle": "No favourites or albums yet",
     "emptyAction": "Choose from Photos",
     "count": "{n} photos",

@@ -16,3 +16,5 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* two dates do not fit the size of a count: a step smaller, and never broken inside a date (IMP-042) */
+.folder-stats dd.folder-range { font-size: 14px; font-weight: 500; line-height: 30px; }

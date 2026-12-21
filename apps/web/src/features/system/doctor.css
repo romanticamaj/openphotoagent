@@ -6,3 +6,9 @@
 .doctor-all-good details ul { text-align:start; }
 /* what was looked at, the counts and the time: quiet lines under the action (DOC-025) */
 .doctor-facts { display:grid; justify-items:center; gap:2px; max-width:52ch; margin-block-start:.5rem; font-size:13px; color:var(--text-muted); }
+/* the passed checks: two columns of name and result (DOC-026) */
+.doctor-passed { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:2px 24px; margin-block-start:.5rem; font-size:14px; text-align:start; }
+.doctor-passed li { display:flex; align-items:baseline; justify-content:space-between; gap:12px; min-width:0; padding-block:5px; border-bottom:1px solid var(--border); }
+.doctor-check-name { min-width:0; overflow-wrap:anywhere; }
+.doctor-check-result { flex:none; font-size:12px; color:var(--text-muted); white-space:nowrap; }
+@media (max-width: 560px) { .doctor-passed { grid-template-columns:minmax(0, 1fr); } }

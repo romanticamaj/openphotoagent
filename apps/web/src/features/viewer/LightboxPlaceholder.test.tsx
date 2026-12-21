@@ -1,7 +1,7 @@
 // The Lightbox's blurred placeholder (audit round 153): a ThumbHash is ~32 px on its long side, so its shape is only
 // near the photo's, and painted "contain" it stood ~20 px wider than the photo, as colour bands at both sides.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 
@@ -72,5 +72,41 @@ describe("the Lightbox placeholder", () => {
     expect(phone).not.toContain("62dvh");
     expect(phone).toContain(".lightbox:has(> .info) .stage { margin-bottom: 55dvh; }");
     expect(css).toMatch(/\.lightbox \.info \{[^}]*overflow: auto;/); // its own scroll
+  });
+
+  it("[VIEW-118] 回歸：放大後的拖曳不靠舞台自己收到事件：開啟的轉場還在跑時舞台不被 hit-test，按下的事件落在對話框或 <html> 上，照片仍然跟著移動；按在工具列上不算（E2E-L-001 在第 6 輪後 3 次失敗 2 次）", async () => {
+    show(grid(null));
+    const stage = screen.getByTestId("lightbox-stage");
+    stage.getBoundingClientRect = () => ({ left: 100, top: 50, right: 900, bottom: 650, width: 800, height: 600, x: 100, y: 50, toJSON() {} });
+    const img = await waitFor(() => {
+      const el = stage.querySelector<HTMLElement>("img[data-variant]");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const zoomIn = screen.getByRole("button", { name: "放大" });
+    fireEvent.click(zoomIn);
+    expect(stage.dataset.scale).toBe("1.5");
+    const drag = (on: Element, dx: number, dy: number) => {
+      fireEvent.pointerDown(on, { clientX: 500, clientY: 350 });
+      fireEvent.pointerMove(document.documentElement, { clientX: 500 + dx, clientY: 350 + dy });
+      fireEvent.pointerUp(document.documentElement, { clientX: 500 + dx, clientY: 350 + dy });
+    };
+    // the press lands on <html>: the stage is a snapshot for the moment
+    drag(document.documentElement, 40, 20);
+    expect(img.style.transform).toContain("translate(40px, 20px) scale(1.5)");
+    // …or on the dialog behind it
+    drag(screen.getByTestId("lightbox"), 10, 5);
+    expect(img.style.transform).toContain("translate(50px, 25px) scale(1.5)");
+    // on the stage itself, as before
+    drag(stage, -50, -25);
+    expect(img.style.transform).toContain("translate(0px, 0px) scale(1.5)");
+    // a press on a control is that control's, wherever it is
+    drag(zoomIn, 30, 30);
+    expect(img.style.transform).toContain("translate(0px, 0px)");
+    // outside the stage's box nothing is dragged
+    fireEvent.pointerDown(document.documentElement, { clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(document.documentElement, { clientX: 60, clientY: 60 });
+    fireEvent.pointerUp(document.documentElement);
+    expect(img.style.transform).toContain("translate(0px, 0px)");
   });
 });

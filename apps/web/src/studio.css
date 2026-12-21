@@ -1,11 +1,15 @@
 /* The workspace shell. The film and photo canvases keep their own scroll areas. */
 :root {
   --bar-height: 64px;
+  /* a photo tile in the library and in search results (VIEW-117) */
+  --tile-radius: var(--radius-sm);
   --rail: 220px;
   --inset: clamp(16px, 2.5vw, 40px);
   --accent-ink: color-mix(in oklch, var(--accent) 68%, var(--text));
   --accent-wash: color-mix(in oklch, var(--accent) 11%, var(--surface));
   --focus-ring: color-mix(in oklch, var(--accent) 80%, var(--text));
+  /* a button is one of three heights (SHELL-012) */
+  --control-sm: 32px; --control-md: 36px; --control-lg: 44px;
 }
 :focus-visible { outline-color: var(--focus-ring); }
 button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="radio"], input[type="checkbox"] { cursor: pointer; }
@@ -24,9 +28,9 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 }
 .studio-search { position: relative; }
 /* recent searches under the empty box (SRCH-UI-071) */
-.search-recent { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; right: 0; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 28px #0003; }
+.search-recent { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; right: 0; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 12px 28px #0003; }
 .search-recent > p { padding: 4px 10px 6px; color: var(--text-muted); font-size: 11px; }
-.search-recent button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 10px; border-radius: 8px; text-align: left; font-size: 13px; }
+.search-recent button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--control-md); padding: 0 10px; border-radius: var(--radius-md); text-align: left; font-size: 13px; }
 .search-recent button:is(:hover, :focus-visible) { background: var(--surface-2); }
 .search-recent button:focus-visible { outline-offset: -2px; }
 .search-recent li .studio-icon { color: var(--text-muted); }
@@ -36,7 +40,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .scope-toggle { position: relative; gap: 2px; padding-right: 5px; }
 .scope-toggle::after { content: ""; height: 16px; border-right: 1px solid var(--border); margin-left: 4px; }
 .scope-toggle button {
-  justify-content: center; gap: 6px; border-radius: 9px; height: 32px; padding: 0 10px; color: var(--text-muted);
+  justify-content: center; gap: 6px; border-radius: var(--radius-md); height: var(--control-sm); padding: 0 10px; color: var(--text-muted);
   white-space: nowrap; font-size: 13px; font-weight: 550;
 }
 .scope-toggle button[aria-pressed="true"] {
@@ -50,12 +54,12 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 /* the one ring is the input's own (A11Y-011 reads it from the focused element) */
 .search-field input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .search-field input::-webkit-search-cancel-button { display: none; }
-.search-field kbd { flex: none; border: 1px solid var(--border); padding: 1px 6px; line-height: 1.6; font-family: inherit; font-size: 11px; border-radius: 5px; }
+.search-field kbd { flex: none; border: 1px solid var(--border); padding: 1px 6px; line-height: 1.6; font-family: inherit; font-size: 11px; border-radius: var(--radius-sm); }
 .search-field button { flex: none; color: var(--accent-ink); font-size: 12px; font-weight: 500; min-width: 24px; }
 .search-field button:hover { text-decoration: underline; }
 .local-badge, .studio-ask, .topbar [data-testid="activity-button"] { flex: none; gap: 6px; white-space: nowrap; }
 .local-badge { margin-left: auto; color: var(--text-muted); font-size: 12px; }
-.studio-ask, .topbar [data-testid="activity-button"] { min-height: 36px; border-radius: 10px; padding: 0 11px; font-weight: 550; }
+.studio-ask, .topbar [data-testid="activity-button"] { min-height: 36px; border-radius: var(--radius-md); padding: 0 11px; font-weight: 550; }
 .topbar [data-testid="activity-button"] { margin-left: 0; color: var(--text); }
 .topbar .studio-ask { background: var(--accent-wash); color: var(--accent-ink); }
 .topbar .studio-ask:is(:hover, [aria-expanded="true"]) { background: var(--accent); color: var(--accent-fg); }
@@ -65,7 +69,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .sidenav { padding: 14px 12px; }
 .sidenav-group + .sidenav-group { margin-top: 19px; }
 .sidenav-group p { margin-bottom: 6px; font-size: 11px; font-weight: 580; letter-spacing: .09em; text-transform: uppercase; }
-.sidenav a { justify-content: flex-start; gap: 11px; min-height: 37px; padding: 8px 12px; border-radius: 9px; margin: 2px 0; font-weight: 460; }
+.sidenav a { justify-content: flex-start; gap: 11px; min-height: 37px; padding: 8px 12px; border-radius: var(--radius-md); margin: 2px 0; font-weight: 460; }
 .sidenav a .studio-icon { color: var(--text-muted); }
 .sidenav a[aria-current="page"] { color: var(--accent-ink); background: var(--accent-wash); }
 .sidenav a[aria-current="page"] .studio-icon, .sidenav a:hover .studio-icon { color: inherit; }
@@ -79,9 +83,14 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 @media (min-width: 1100px) {
   .shell:has(> .activity-center) > .page { margin-right: min(420px, 100vw); }
 }
-.ask-panel form { border-radius: 12px; }
+.ask-panel form { border-radius: var(--radius-lg); }
 /* last in the drawer's markup so the first Tab is the first row, drawn beside the title (ACT-UI-025) */
-.activity-center .activity-close { position: absolute; top: 10px; right: 12px; width: 36px; height: 36px; }
+.activity-center .activity-close { position: absolute; top: 18px; right: 18px; width: 36px; height: 36px; }
+/* …and one head (ACT-UI-032): the title at the section size in a 36 px row, the × 18 px from the top and the right,
+   one divider under it, 12 px before what follows */
+.activity-center, .ask-panel { padding: 18px; }
+.activity-center > h2, .ask-panel > header { box-sizing: content-box; min-height: 36px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.activity-center > h2 { display: flex; align-items: center; margin-bottom: 12px; padding-right: 44px; }
 .page :where(h1:not(.sr-only)) { letter-spacing: -.025em; text-wrap: balance; }
 .page :where(h1, h2, h3):focus-visible { outline-offset: 4px; }
 .page :where(h1, h2, h3, small) { overflow-wrap: anywhere; }
@@ -90,13 +99,13 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .studio-results { position: relative; }
 /* focus arrives on the heading by program, for a screen reader: no ring on it (SRCH-UI-068) */
 .studio-results h1:focus-visible { outline: none; }
-.import-video { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 13px 16px; background: var(--surface); border-radius: 12px; border: 1px solid var(--border); }
+.import-video { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 13px 16px; background: var(--surface); border-radius: var(--radius-lg); border: 1px solid var(--border); }
 .import-video p { flex: 1 1 180px; color: var(--text-muted); }
 .import-video .studio-icon { color: var(--accent-ink); }
 .studio-results > div:first-child { flex-wrap: wrap; row-gap: 4px; }
 .studio-results > ul:empty, .studio-results > div:empty:not([role]) { display: none; }
 .studio-results [role="grid"], .studio-results [data-testid="search-skeleton"] { gap: 5px; grid-template-columns: repeat(auto-fill,minmax(min(172px,100%),1fr)); }
-.studio-results .tile { border-radius: 8px; background-color: var(--surface-2); }
+.studio-results .tile { border-radius: var(--tile-radius); background-color: var(--surface-2); }
 .studio-results [data-matched] span { font-size: 12px; padding: 3px 7px; line-height: 1.8; background: #090909cc; color: #fff; }
 .studio-results [role="grid"][data-count="1"] { grid-template-columns: minmax(0, min(476px, 60vh)); }
 @media (min-width: 720px) {
@@ -109,7 +118,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .toolbar > strong, .toolbar button:not(:is([role="dialog"], .trash-popover, [role="menu"], .toast) *) { white-space: nowrap; }
 @media (max-width: 600px) {
   .timeline-batch, [data-testid="batch-bar"] { row-gap: 8px; padding: 9px; }
-  .toolbar button:not(.icon-button):not(:is([role="dialog"], .trash-popover, [role="menu"], .toast) *) { padding-inline: 8px; min-height: 36px; }
+  .toolbar button:not(.icon-button):not(:is([role="dialog"], .trash-popover, [role="menu"], .toast) *) { padding-inline: 8px; min-height: var(--control-md); }
   .toolbar > strong { font-size: 13px; }
 }
 .studio-results .tile:focus-visible, .timeline .tile:focus-visible { outline-offset: -3px; outline: 3px solid var(--accent); }
@@ -127,7 +136,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
    says how the photos were found (20 px), 16 px apart as the page's rows are; -10 px takes back the bar's padding */
 .search-reserve { display: grid; gap: 16px; margin: -10px 0 16px; }
 .search-reserve-facets { height: 24px; display: flex; gap: 8px; }
-.search-reserve-facets span { width: 72px; border-radius: 12px; background: var(--surface-2); }
+.search-reserve-facets span { width: 72px; border-radius: var(--radius-lg); background: var(--surface-2); }
 .search-reserve-ref { height: 36px; }
 .search-reserve-reason { height: 20px; }
 /* the shared empty state (EMPTY-001): nothing here moves */
@@ -147,17 +156,16 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .film-setup .empty-state { padding-block: 8px 0; }
 .film-setup .empty-state > :last-child:not(h2, p) { margin-top: 10px; }
 .films:has(.visual-references > div:not([hidden])) .empty-state { padding-block: 24px; }
-.search-failure { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; padding: 20px; background: var(--surface); border-radius: 12px; }
+.search-failure { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; padding: 20px; background: var(--surface); border-radius: var(--radius-lg); }
 .studio-settings { display: grid; gap: 28px; }
-.studio-settings h2 { font-size: 16px; font-weight: 620; margin-bottom: 12px; }
-.studio-settings header p { margin-top: 6px; color: var(--text-muted); }
+.studio-settings h2 { margin-bottom: 12px; }
 .studio-pref { display: flex; flex-wrap: wrap; gap: 16px; }
 .studio-pref label { flex: 1 1 200px; font-weight: 550; }
 .studio-pref select { width: 100%; padding: 10px 12px; margin-top: 4px; background: var(--surface); }
-.settings-links, .studio-settings ul:not(:empty) { border-radius: 14px; border: 1px solid var(--border); background: var(--surface); }
+.settings-links, .studio-settings ul:not(:empty) { border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); }
 .settings-links a, .studio-settings li { display: flex; align-items: center; gap: 16px; padding: 14px 18px; color: var(--text); }
-.settings-links a:first-child { border-radius: 14px 14px 0 0; }
-.settings-links a:last-child { border-radius: 0 0 14px 14px; }
+.settings-links a:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.settings-links a:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .settings-links a + a, .studio-settings li + li { border-top: 1px solid var(--border); }
 .settings-links a:hover { background: var(--surface-2); }
 .settings-links a .studio-icon:first-child { color: var(--accent-ink); }
@@ -197,7 +205,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   .scope-toggle .studio-icon { width: 18px; height: 18px; }
 }
 @media (max-width: 720px) {
-  :root { --bar-height: 56px; }
+  :root { --bar-height: 56px; --tile-radius: var(--radius-photo); }
   .shell { grid-template-columns: minmax(0,1fr); }
   .shell > .sidebar, .nav-scrim { top: var(--bar-height); }
   .topbar { padding: 0 8px; gap: 6px; }
@@ -218,8 +226,8 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   .search-field input:focus-visible { outline: 1px solid Highlight; }
 }
 /* plans waiting for the person (ACT-UI-027/028): a count on 「活動」, and their own group at the top of the drawer */
-.activity-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 650; line-height: 18px; text-align: center; }
-.activity-center .needs-you { margin-bottom: 12px; padding: 10px 12px 4px; border: 1px solid color-mix(in oklch, var(--accent-ink) 46%, var(--border)); border-radius: 12px; background: var(--accent-wash); }
+.activity-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-md); background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 650; line-height: 18px; text-align: center; }
+.activity-center .needs-you { margin-bottom: 12px; padding: 10px 12px 4px; border: 1px solid color-mix(in oklch, var(--accent-ink) 46%, var(--border)); border-radius: var(--radius-lg); background: var(--accent-wash); }
 .activity-center .needs-you h3 { margin-bottom: 8px; color: var(--accent-ink); }
 .activity-center .needs-you li:last-child { border-bottom: 0; }
 /* a phone, or any touch screen (UX audit 155): 16 px in the search box, or iOS zooms the page on focus (SRCH-UI-080);
@@ -233,6 +241,35 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   /* 照片／影片 sit 2 px apart: taller only, or each would take the other's presses */
   .topbar .scope-toggle button::after { width: 100%; }
 }
+/* a section's heading, one size on every page (SHELL-011: 16, 17 and 18 px before). An h2 a page gave no class is one */
+.section-heading, .page-shell :where(h2:not([class]), h2.text-lg) { font-size: 17px; font-weight: 620; line-height: 1.4; }
+.btn-sm { min-height: var(--control-sm); }
+.btn-md { min-height: var(--control-md); }
+.btn-lg { min-height: var(--control-lg); }
+/* the native controls, drawn once for every page (UX audit 156). Zero specificity: a page may add to them.
+   A row that opens (SHELL-007): no browser triangle; a chevron that turns as it opens */
+:where(summary) { list-style: none; border-radius: var(--radius-sm); }
+:where(summary)::-webkit-details-marker { display: none; }
+:where(summary)::before {
+  content: ""; display: inline-block; flex: none; width: 6px; height: 6px; margin: 0 10px 0 3px; translate: 0 -2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: -45deg;
+}
+:where(details[open]) > :where(summary)::before { rotate: 45deg; }
+:where(summary):hover { color: var(--text); }
+:where(summary):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) { /* controls */
+  :where(summary)::before { transition: rotate 150ms var(--ease-out); }
+}
+/* a checkbox (SHELL-008) */
+:where(input[type="checkbox"]) { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+:where(input[type="checkbox"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* a group of fields (SHELL-009): its name is the first line inside the box, not a notch in the border */
+:where(fieldset) { min-width: 0; }
+:where(fieldset) > :where(legend) { float: left; width: 100%; padding: 0; margin-bottom: 8px; font-weight: 600; }
+:where(fieldset) > :where(legend) + * { clear: both; }
+/* a filter's × (SRCH-UI-089): a 24 px circle, not a 9 px letter */
+.chip-remove { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -8px; border-radius: 50%; color: var(--text-muted); }
+.chip-remove:hover { background: var(--surface-2); color: var(--text); }
 
 /* motion pass (ADR-0081 補充, MOTION-030…045). What is leaving is out of the way while it leaves, with or without
    motion; a banner that can give its height back; the pieces that exist only to move are not drawn otherwise */
@@ -284,4 +321,18 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
   @keyframes field-sweep { from { background-position: -67% 0; } to { background-position: 167% 0; } }
   @keyframes ghost-out { from { opacity: .55; transform: scale(1); } to { opacity: 0; transform: scale(.985); } }
   @keyframes tile-develop { from { opacity: 1; } to { opacity: 0; } }
+}
+/* a phone, or any touch screen (UX audit 156): 44 px to press, drawn no bigger — the same ::after as the top bar */
+@media (max-width: 720px), (pointer: coarse) { /* touch targets */
+  .chip-remove { position: relative; }
+  :is(.facet-chip, .on-this-day > div:first-child button, #search-why, .touch-link) { position: relative; }
+  /* side by side: taller only, so no chip takes its neighbour's press */
+  :is(.facet-chip, .on-this-day > div:first-child button, .touch-link)::after { content: ""; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }
+  /* 查看模型 already draws its narrow-screen arrow in ::after */
+  #search-why::before { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
+  /* the chips' row scrolls sideways and clips: it gives the taller target room inside its own box */
+  .facet-row { padding-block: 10px; margin-block: -10px; }
+  /* a checkbox is pressed through its label */
+  .connections label:has(> input[type="checkbox"]) { min-height: 44px; }
+  .chip-remove::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
 }

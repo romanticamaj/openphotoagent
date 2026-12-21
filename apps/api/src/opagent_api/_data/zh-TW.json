@@ -709,7 +709,10 @@
     "createPlanHint": "樣本沒問題就建立整理計畫。計畫是草稿，核准之前不會複製或移動任何檔案。",
     "previewAgain": "重新預覽",
     "previewStarting": "正在準備預覽…",
-    "samplesLoading": "正在準備樣本"
+    "samplesLoading": "正在準備樣本",
+    "emptyLibraryTitle": "圖庫裡還沒有照片",
+    "emptyLibraryBody": "先匯入一個資料夾，之後就能從這裡整理。",
+    "emptyLibraryAction": "匯入照片"
   },
   "eta": {
     "slow": {
@@ -1266,7 +1269,11 @@
     "loadingMore": "載入中…",
     "retrying": "重試中…",
     "loadedNote": "已載入 {n} 張，共 {total} 張",
-    "browseInstead": "瀏覽分類"
+    "browseInstead": "瀏覽分類",
+    "emptyLibrary": "圖庫裡還沒有照片",
+    "emptyLibraryBody": "匯入照片之後就能在這裡搜尋。",
+    "emptyLibraryAction": "匯入照片",
+    "noneBodyPlain": "換個說法，或少打幾個字再試一次。"
   },
   "problem": {
     "chosen": "已改用 {what}"
@@ -1992,7 +1999,9 @@
     "loaded": "已載入 {n} 張",
     "batchHelp": "勾選照片後，可以更正分類、加標籤或建立複製計畫。",
     "tagAndCategory": "{category} · {tag}",
-    "categoryRow": "類別"
+    "categoryRow": "類別",
+    "shown": "{n} 張照片",
+    "selectShown": "選取這 {n} 張"
   },
   "albums": {
     "title": "相簿",
@@ -2004,6 +2013,7 @@
     "added": "已加入「{name}」",
     "favorites": "收藏",
     "empty": "還沒有照片。在照片上按 ★ 或「加入相簿」。",
+    "emptyBody": "在任何照片上按 ★ 或「加入相簿」，它們就會出現在這裡。",
     "emptyTitle": "還沒有收藏或相簿",
     "emptyAction": "到照片挑選",
     "count": "{n} 張",

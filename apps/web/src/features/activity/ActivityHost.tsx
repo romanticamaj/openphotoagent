@@ -139,7 +139,7 @@ function CancelDialog({ op, onDone }: { op: Op; onDone: () => void }) {
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="cancel-h" className="fixed inset-0 z-50 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && onDone()}>
       <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-        <h2 id="cancel-h" className="text-lg font-semibold">{t("activity.cancelTitle")}</h2>
+        <h2 id="cancel-h" className="section-heading">{t("activity.cancelTitle")}</h2>
         {discard ? (
           <>
             <p>{t("activity.discard", { n: discard.n, time: formatDuration(discard.discard_s * 1000, i18n.language) })}</p>

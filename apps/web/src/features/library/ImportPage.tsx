@@ -68,6 +68,7 @@ export function ImportPage() {
         </div>
       ) : null}
       <section className="space-y-2">
+        {/* these two classes are pinned by IMP-041; studio.css draws the heading at the shared size (SHELL-011) */}
         <h2 className="text-lg font-semibold">{t("library.inLibrary")}</h2>
         <LibraryFolders
           action={(s) => t(s.analysed === 0 ? "library.analyse" : s.analysed < s.photos ? "library.analyseRest" : "library.reanalyse")}

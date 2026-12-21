@@ -13,7 +13,7 @@ const previewOf = (p: Picked) => () => api.folderPreview(p.root, p.path);
 
 /** Browse inside the roots the user registered in the app (invariant 2: no free-form paths), and see what a folder
  *  holds before committing to it (ADR-0029). */
-export function FolderPicker({ onPick, title, action }: { onPick: (root: string, path: string) => void; title?: string; action?: string }) {
+export function FolderPicker({ onPick, title, action, labelledBy }: { onPick: (root: string, path: string) => void; title?: string; action?: string; /** something on the page already names the tree: no heading of its own (ORG-UI-091) */ labelledBy?: string }) {
   const { t } = useTranslation();
   const [picked, setPicked] = useState<Picked | null>(null);
   const [awaited, setAwaited] = useState<string | null>(null);
@@ -34,8 +34,8 @@ export function FolderPicker({ onPick, title, action }: { onPick: (root: string,
     },
   });
   return (
-    <section aria-labelledby="pick-title" className="space-y-4">
-      <h2 id="pick-title" className="text-lg font-semibold">{title ?? t("organize.pickFolder")}</h2>
+    <section aria-labelledby={labelledBy ?? "pick-title"} className="space-y-4">
+      {labelledBy ? null : <h2 id="pick-title" className="section-heading">{title ?? t("organize.pickFolder")}</h2>}
       <div className="folder-browser">
         <div className="folder-tree">
           <ul>
@@ -129,6 +129,8 @@ function PreviewPane({ picked, action, onUse }: { picked: Picked; action: string
   );
 }
 
+const RANGE_DASH = " – ";
+
 function Summary({ p, locale }: { p: Preview; locale: string }) {
   const { t } = useTranslation();
   const day = (s: string) => new Date(s).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
@@ -149,7 +151,11 @@ function Summary({ p, locale }: { p: Preview; locale: string }) {
         {p.taken_from && p.taken_to ? (
           <div>
             <dt>{t("library.dates")}</dt>
-            <dd className="tnum">{p.taken_from.slice(0, 10) === p.taken_to.slice(0, 10) ? day(p.taken_from) : `${day(p.taken_from)} – ${day(p.taken_to)}`}</dd>
+            {/* each date in one piece: the range may break at the dash only (IMP-042) */}
+            <dd className="tnum folder-range">
+              <span className="whitespace-nowrap">{day(p.taken_from)}</span>
+              {p.taken_from.slice(0, 10) === p.taken_to.slice(0, 10) ? null : <>{RANGE_DASH}<span className="whitespace-nowrap">{day(p.taken_to)}</span></>}
+            </dd>
           </div>
         ) : null}
       </dl>

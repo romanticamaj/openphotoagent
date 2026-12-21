@@ -204,7 +204,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
       {askSkip && (
         <div role="dialog" aria-modal="true" aria-labelledby="skip-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && !submitting.current && setAskSkip(false)}>
           <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-            <h2 id="skip-h" className="text-lg font-semibold">{t("review.skipRestTitle")}</h2>
+            <h2 id="skip-h" className="section-heading">{t("review.skipRestTitle")}</h2>
             <p>{t("review.skipRestBody", { n: remaining })}</p>
             {skipRest.isError && <p role="alert">{t("review.saveError")}</p>}
             <div className="flex gap-2">

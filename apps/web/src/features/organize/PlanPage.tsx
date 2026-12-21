@@ -16,7 +16,7 @@ import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } f
 import { UndoReport } from "./UndoReport";
 import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
-import { ApplyBoard, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
+import { ApplyBoard, BoardGhost, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
 import { StudioIcon } from "../../components/StudioIcon";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -93,6 +93,11 @@ function PlanContent({ planId }: { planId: string }) {
     setRecap(kind && from !== null && plan.data && from !== recapEnd(plan.data, kind) && allowsMotion() ? { kind, from } : null);
   }
   const endRecap = useCallback(() => setRecap(null), []);
+  // …and when it is over the board fades out under the summary that takes its place (MOTION-060)
+  const recapKind = useRef<"apply" | "undo" | null>(null);
+  if (recap) recapKind.current = recap.kind;
+  const boardOut = usePresence(recap !== null, MOTION.base);
+  const ghost = boardOut.exiting ? recapKind.current : null;
   // the question leaves in a short fade; it is out of reach while it does (MOTION-039)
   const undoShown = usePresence(askUndo && (statusNow === "applied" || statusNow === "partially_applied"), MOTION.fast);
   useEffect(() => {
@@ -143,6 +148,8 @@ function PlanContent({ planId }: { planId: string }) {
           {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${status}`, { defaultValue: status })}
         </p>
       )}
+      {/* the row the status had, kept while the recap plays so the heading does not jump up (ORG-UI-093) */}
+      {recap && !interrupted && <p data-testid="plan-status-hold" aria-hidden="true" className="text-sm org-status-hold" />}
       {status === "superseded" && (
         <div className="space-y-2" role="status">
           <p>{t("organize.proposal.replaced")}</p>
@@ -189,7 +196,7 @@ function PlanContent({ planId }: { planId: string }) {
       )}
       {status === "applying" && (
         <div className="space-y-3">
-          <p className="org-busy" role="status">{t(video ? "videoDraft.progress" : "organize.applying")}</p>
+          <p className="org-busy org-run-head" role="status">{t(video ? "videoDraft.progress" : "organize.applying")}</p>
           <ApplyProgress plan={p} />
           {!video && <ApplyBoard plan={p} shown={boardAt} />}
           <Button variant="ghost" disabledReason={cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => cancel.mutate()}>
@@ -198,9 +205,9 @@ function PlanContent({ planId }: { planId: string }) {
         </div>
       )}
       {(status === "applied" || status === "partially_applied" || status === "cancelled") && (
-        <div className="space-y-4">
+        <div className={recap?.kind === "apply" ? "space-y-3" : "space-y-4"}>
           {status === "applied" && (
-            <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className="org-done-title text-xl font-semibold">
+            <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className={`section-heading org-done-title${recap?.kind === "apply" ? " org-run-head" : ""}`}>
               <span aria-hidden="true"><StudioIcon name="check" size={16} /></span>{t(video ? "videoDraft.completed" : "organize.doneTitle")}
             </h2>
           )}
@@ -210,7 +217,9 @@ function PlanContent({ planId }: { planId: string }) {
               <RunRecap plan={p} kind="apply" from={recap.from} onOver={endRecap} />
             </>
           )}
-          {recap?.kind !== "apply" && <>
+          {recap?.kind !== "apply" && <div className="org-swap">
+          {ghost === "apply" && <div data-exiting="" aria-hidden="true" inert><BoardGhost plan={p} kind="apply" /></div>}
+          <div className="space-y-4">
           {p.outcome && <DoneSummary plan={p} video={video} celebrate={watched.current} />}
           {/* the summary names the folders; every file is one disclosure away, not a second list (ORG-UI-085) */}
           <details data-testid="plan-files" className="org-files">
@@ -236,20 +245,21 @@ function PlanContent({ planId }: { planId: string }) {
               </Button>
             )}
           </div>
-          </>}
+          </div>
+          </div>}
         </div>
       )}
       {interrupted && <UndoReport plan={p} checking={plan.isFetching} />}
       {status === "undoing" && !interrupted && (
         <div className="space-y-3">
-          <p className="org-busy" role="status">{t("organize.planStatus.undoing")}</p>
+          <p className="org-busy org-run-head" role="status">{t("organize.planStatus.undoing")}</p>
           <UndoProgress plan={p} />
           {!video && <UndoBoard plan={p} shown={boardAt} />}
         </div>
       )}
       {status === "undone" && !interrupted && (
-        <div className="space-y-4">
-          <h2 ref={resultTitle} tabIndex={-1} data-testid="undone-title" className="text-xl font-semibold">
+        <div className={recap?.kind === "undo" ? "space-y-3" : "space-y-4"}>
+          <h2 ref={resultTitle} tabIndex={-1} data-testid="undone-title" className={`section-heading${recap?.kind === "undo" ? " org-run-head" : ""}`}>
             {t("organize.undoneTitle")}
           </h2>
           {recap?.kind === "undo" ? (
@@ -257,7 +267,12 @@ function PlanContent({ planId }: { planId: string }) {
               <UndoProgress plan={p} />
               <RunRecap plan={p} kind="undo" from={recap.from} onOver={endRecap} />
             </>
-          ) : <UndoneSummary plan={p} video={video} />}
+          ) : (
+            <div className="org-swap">
+              {ghost === "undo" && <div data-exiting="" aria-hidden="true" inert><BoardGhost plan={p} kind="undo" /></div>}
+              <UndoneSummary plan={p} video={video} />
+            </div>
+          )}
         </div>
       )}
       {undoShown.mounted && (
@@ -426,7 +441,7 @@ function MoveDialog({ n, readOnly, pending, onCancel, onConfirm }: { n: number; 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="move-title" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
       <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-        <h2 id="move-title" className="text-lg font-semibold">
+        <h2 id="move-title" className="section-heading">
           {t("organize.moveTitle")}
         </h2>
         <p>{readOnly ? t("organize.proposal.moveBody", { count: n }) : t("organize.moveBody", { n: n.toLocaleString(i18n.language) })}</p>

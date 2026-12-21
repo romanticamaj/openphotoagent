@@ -43,7 +43,7 @@ function PreviewButton({ ids }: { ids: string[] }) {
       <dialog ref={dialog} aria-labelledby="quick-title" className="quick-suggestions"
         onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => e.stopPropagation()}>
         <header>
-          <h2 id="quick-title" className="text-lg font-semibold">{t("explore.quick.title")}</h2>
+          <h2 id="quick-title" className="section-heading">{t("explore.quick.title")}</h2>
           <button type="button" className="min-h-10 underline" onClick={close}>{t("explore.quick.close")}</button>
         </header>
         <p className="text-sm text-[var(--text-muted)]">{t("explore.quick.intro")}</p>

@@ -95,4 +95,56 @@ describe("a run that finished before the board showed it", () => {
     await waitFor(() => expect(cardTexts()).toEqual(["sorted/藝術0 張", "sorted/風景0 張"]));
     await waitFor(() => expect(screen.queryByTestId("run-board")).toBeNull(), { timeout: 2000 });
   });
+
+  it("[ORG-UI-093] 回歸：補播時標題區不跳動：「整理中」那一行與「整理完成」的標題同高（org-run-head），上方狀態列的位置保留到補播結束（UX 稽核 156：標題往上跳約 64 px）", async () => {
+    motion(false);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    show();
+    await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已完成 0／5 個檔案"));
+    const busy = document.querySelector<HTMLElement>(".org-busy")!;
+    expect(busy.className).toContain("org-run-head");
+    const block = busy.parentElement!;
+    expect(screen.getByTestId("plan-status")).toBeTruthy();
+    api.plan.mockResolvedValue(applied());
+    const title = await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    // the recap: the same block shape as the run it follows
+    expect(title.className).toContain("org-run-head");
+    expect(title.parentElement!.className).toBe(block.className);
+    const hold = screen.getByTestId("plan-status-hold");
+    expect(hold.getAttribute("aria-hidden")).toBe("true");
+    expect(hold.textContent).toBe("");
+    expect(screen.queryByTestId("plan-status")).toBeNull(); // the heading says it (audit 152)
+    await waitFor(() => expect(screen.getByTestId("plan-actions")).toBeTruthy(), { timeout: 2000 });
+    expect(screen.queryByTestId("plan-status-hold")).toBeNull();
+    expect(screen.getByTestId("done-title").className).not.toContain("org-run-head");
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/features/organize/organize.css`, "utf-8").replace(/\s+/g, " ");
+    expect(css).toContain(".org-run-head { box-sizing:border-box; min-height:2.75rem; margin:0; }");
+    expect(css).toContain(".org-status-hold { min-height:1.25rem; }");
+  });
+
+  it("[MOTION-060] 補播結束後看板淡出、摘要淡入（200 ms 內交疊），不是硬切；淡出的看板只是影像（aria-hidden、不接操作），減少動態時沒有", async () => {
+    motion(false);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    show();
+    await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已完成 0／5 個檔案"));
+    api.plan.mockResolvedValue(applied());
+    await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    await waitFor(() => expect(screen.getByTestId("plan-actions")).toBeTruthy(), { timeout: 2000 });
+    const swap = document.querySelector<HTMLElement>(".org-swap")!;
+    const ghost = swap.querySelector<HTMLElement>(":scope > [data-exiting]")!;
+    expect(ghost).toBeTruthy();
+    expect(ghost.getAttribute("aria-hidden")).toBe("true");
+    expect(ghost.hasAttribute("inert")).toBe(true);
+    expect(ghost.querySelector(".org-run-cards")).toBeTruthy();
+    expect(swap.contains(screen.getByTestId("plan-actions"))).toBe(true);
+    await waitFor(() => expect(document.querySelector(".org-swap > [data-exiting]")).toBeNull(), { timeout: 1000 });
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/features/organize/organize.css`, "utf-8").replace(/\s+/g, " ");
+    const at = css.indexOf("@media (prefers-reduced-motion:no-preference) { /* run board */");
+    const motionCss = css.slice(at, css.indexOf("} /* run board end */", at));
+    expect(motionCss).toContain(".org-swap > [data-exiting] { animation:org-swap-out var(--motion-base) var(--ease-in) both; }");
+    expect(motionCss).toContain(".org-swap:has(> [data-exiting]) > :not([data-exiting]) { animation:org-swap-in var(--motion-base) var(--ease-out) both; }");
+    expect(css.slice(0, at)).toContain(".org-swap { display:grid; } .org-swap > * { grid-area:1 / 1; min-width:0; }");
+  });
 });

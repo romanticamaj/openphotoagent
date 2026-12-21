@@ -13,6 +13,52 @@ export type Chip =
   /** 「只看開心」: the same query, only the photos that show the expression (SRCH-CNC-012) */
   | { kind: "soft"; value: string; word: string };
 
+/** What /search reads from the address. */
+export type SearchParams = { q: string; tag?: string; year?: string; name?: string; title?: string; /** more tags, comma-joined */ tags?: string };
+
+// a tag is a preset key (people.child) or a free word (地板): letters, digits and . _ - : and spaces inside
+const TAG = /^[\p{L}\p{N}_.:-](?:[\p{L}\p{N}_.: -]{0,62}[\p{L}\p{N}_.:-])?$/u;
+const MAX_TAGS = 12;
+
+/** The address is untrusted input (SRCH-UI-084): what is not a filter this page knows, in a shape it knows, is dropped. */
+export function searchParams(s: Record<string, unknown>): SearchParams {
+  const tag = typeof s.tag === "string" && TAG.test(s.tag) ? s.tag : undefined;
+  const year = (typeof s.year === "string" || typeof s.year === "number") && /^\d{4}$/.test(String(s.year)) ? String(s.year) : undefined;
+  const more = typeof s.tags === "string" ? [...new Set(s.tags.split(","))].filter((x) => TAG.test(x) && x !== tag).slice(0, MAX_TAGS) : [];
+  return {
+    q: typeof s.q === "string" ? s.q : "",
+    ...(tag ? { tag } : {}),
+    ...(typeof s.title === "string" ? { title: s.title.slice(0, 80) } : {}),
+    ...(typeof s.name === "string" ? { name: s.name } : {}),
+    ...(year ? { year } : {}),
+    ...(more.length ? { tags: more.join(",") } : {}),
+  };
+}
+
+/** The address after a facet was chosen (SRCH-UI-085): a year replaces the year, a tag joins the tags. */
+export function withFacet(at: SearchParams, kind: "tag" | "year", value: string, name?: string): SearchParams {
+  if (kind === "year") return { ...at, year: value };
+  if (!at.tag) return { ...at, tag: value, ...(name ? { name } : {}) };
+  const more = at.tags ? at.tags.split(",") : [];
+  if (at.tag === value || more.includes(value)) return at;
+  return { ...at, tags: [...more, value].join(",") };
+}
+
+/** …and after a filter that came from the address was removed (SRCH-UI-040, SRCH-UI-087). */
+export function withoutFacet(at: SearchParams, kind: "tag" | "year", value: string): SearchParams {
+  const { tag, name, tags, year, ...rest } = at;
+  const more = (tags ? tags.split(",") : []).filter((x) => !(kind === "tag" && x === value));
+  const keepTag = tag && !(kind === "tag" && tag === value);
+  // the first of the others takes the place of a removed `tag`; its display name went with it
+  const first = keepTag ? tag : more.shift();
+  return {
+    ...rest,
+    ...(first ? { tag: first, ...(keepTag && name ? { name } : {}) } : {}),
+    ...(more.length ? { tags: more.join(",") } : {}),
+    ...(year && !(kind === "year" && year === value) ? { year } : {}),
+  };
+}
+
 const PERSON = /^「(.+)」→ 人物/;
 
 /** The words of the query a date came from: 「去年」, 「11月10日」 (SRCH-UI-021). */

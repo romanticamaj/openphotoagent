@@ -1,28 +1,26 @@
 /* The filmstrip shows sampled frames. There is no playback control for a still. */
 .films { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
-.films h2, .film-dialog h2 { font-size: 17px; font-weight: 600; }
 .films p { color: var(--text-muted); line-height: 1.65; }
 .films:where(*) :is(p, .film-issue) a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
 .film-head, .film-estimate, .film-setup-row, .film-issue, .film-count, .film-progress, .film-dialog footer {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
 }
-.film-head p { margin-top: 5px; }
 .film-filters { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
 .film-period { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .film-filters > p { flex-basis: 100%; font-size: 13px; }
 .film-filters label { display: inline-flex; gap: 8px; min-width: 0; max-width: 100%; align-items: center; color: var(--text-muted); font-size: 13px; }
 .film-filters select, .film-date input {
   font-size: 13px; min-height: 36px; color: var(--text); background: var(--surface); padding: 5px 9px;
-  border: 1px solid var(--border); border-radius: 9px;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
 }
 .film-filters select { min-width: 0; max-width: 260px; text-overflow: ellipsis; }
 .film-visual { min-height: 34px; cursor: pointer; }
 .film-visual input { width: 16px; height: 16px; }
-.film-setup, .film-progress, .film-issue { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: clamp(14px, 1.8vw, 24px); }
+.film-setup, .film-progress, .film-issue { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: clamp(14px, 1.8vw, 24px); }
 .film-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 /* which folder to index, asked where indexing starts (EMPTY-007) */
 .film-index-folder { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 14px; }
-.film-index-folder select { min-width: 0; max-width: min(320px, 100%); min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); text-overflow: ellipsis; }
+.film-index-folder select { min-width: 0; max-width: min(320px, 100%); min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); text-overflow: ellipsis; }
 .film-setup-row p { margin-top: 4px; }
 .film-estimate { padding-top: 18px; border-top: 1px solid var(--border); }
 .film-estimate > div:first-child, .film-setup-row > div:first-child { flex: 1 1 280px; }
@@ -51,9 +49,9 @@
 .film-none > svg { margin-bottom: 8px; color: var(--text-muted); }
 .film-none > span { margin-top: 8px; }
 .film-more { text-align: center; }
-.film-tile { min-width: 0; overflow: hidden; text-align: left; border-radius: 12px 12px 6px 6px; }
+.film-tile { min-width: 0; overflow: hidden; text-align: left; border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-sm); }
 .film-image, .film-skeleton {
-  aspect-ratio: 16/9; display: block; position: relative; overflow: hidden; background: var(--surface-2); border-radius: 11px;
+  aspect-ratio: 16/9; display: block; position: relative; overflow: hidden; background: var(--surface-2); border-radius: var(--radius-md);
 }
 .film-frame, .film-frame img { display: block; width: 100%; height: 100%; }
 .film-frame img { object-fit: contain; background-color: #0b0b0b; }
@@ -61,7 +59,7 @@
 .film-fallback { display: flex; height: 100%; align-items: center; justify-content: center; flex-direction: column; color: var(--text-muted); gap: 5px; font-size: 12px; }
 .film-duration, .film-match, .film-playhead {
   position: absolute; bottom: 9px; right: 9px; color: #fff; font-size: 12px; padding: 2px 7px; font-weight: 550;
-  background: #090909da; font-variant-numeric: tabular-nums; border-radius: 6px; backdrop-filter: blur(6px);
+  background: #090909da; font-variant-numeric: tabular-nums; border-radius: var(--radius-sm); backdrop-filter: blur(6px);
 }
 .film-match { left: 9px; right: auto; max-width: calc(100% - 90px); }
 .film-match[data-match="visual"] { color: #ffce73; }
@@ -71,7 +69,7 @@
 .film-caption time { flex: none; }
 .film-tile:is(:hover, :focus-visible) .film-filename { color: var(--accent-ink); }
 .film-dialog {
-  padding: 0; background: var(--surface); border-radius: 17px; border: 1px solid var(--border); margin: auto;
+  padding: 0; background: var(--surface); border-radius: var(--radius-lg); border: 1px solid var(--border); margin: auto;
   width: min(920px, 94vw); max-height: 94dvh; color: var(--text); overscroll-behavior: contain;
 }
 .film-dialog::backdrop { background: #050504c9; }
@@ -83,16 +81,16 @@
 .film-coverage > svg { color: var(--warning); margin-top: 2px; }
 .film-coverage .film-decoder { margin-top: 12px; padding-top: 10px; }
 .film-dialog header { display: flex; align-items: center; gap: 10px; padding: 12px 16px 12px 22px; }
-.film-dialog h2 { flex: 1; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.film-dialog header button { display: grid; place-items: center; border-radius: 50%; width: 36px; height: 36px; }
+.film-dialog h2 { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.film-dialog header button { display: grid; place-items: center; border-radius: 50%; width: 36px; height: var(--control-md); }
 .film-dialog header button:hover { background: var(--surface-2); }
 .film-stage { position: relative; background: #090909; height: min(48dvh, 52vw); }
 .film-stage .film-fallback { color: #d3d3d3; }
 .film-playhead { bottom: 12px; right: 12px; }
 .film-strip { margin: 8px auto 4px; padding: 6px 14px; display: flex; justify-content: safe center; align-items: flex-start; gap: 10px; overflow-x: auto; }
-.film-strip button { flex: none; width: clamp(78px, 22%, 132px); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-muted); scroll-margin-inline: 6px; border-radius: 8px; }
-.film-strip .film-frame { display: block; aspect-ratio: 16/9; border-radius: 8px; padding: 2px; overflow: hidden; margin-bottom: 3px; border: 2px solid transparent; }
-.film-strip img { object-fit: cover; border-radius: 5px; }
+.film-strip button { flex: none; width: clamp(78px, 22%, 132px); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-muted); scroll-margin-inline: 6px; border-radius: var(--radius-md); }
+.film-strip .film-frame { display: block; aspect-ratio: 16/9; border-radius: var(--radius-md); padding: 2px; overflow: hidden; margin-bottom: 3px; border: 2px solid transparent; }
+.film-strip img { object-fit: cover; border-radius: var(--radius-sm); }
 .film-strip [aria-pressed="true"] { color: var(--text); }
 .film-strip [aria-pressed="true"] .film-frame { border-color: var(--accent); }
 .film-strip strong { display: block; color: var(--accent-ink); font-weight: 550; }
@@ -125,7 +123,7 @@
 .film-decoder { flex: 1 0 100%; min-width: 0; border-top: 1px solid var(--border); padding-top: 14px; }
 .film-decoder summary { color: var(--accent-ink); font-weight: 550; }
 .film-decoder p { margin-top: 10px; max-width: 70ch; }
-.film-decoder code { display: block; margin: 10px 0; padding: 11px; border: 1px solid var(--border); border-radius: 8px;
+.film-decoder code { display: block; margin: 10px 0; padding: 11px; border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--canvas); overflow-wrap: anywhere; font-size: 13px; user-select: all; }
 .film-match[data-match="suggested"] { color: #ffdfa1; }
 .film-match { max-width: min(92%, calc(100% - 20px)); text-wrap: balance; overflow-wrap: anywhere; }
@@ -133,5 +131,5 @@
 .films:has(.visual-references > div:not([hidden])) .film-none { padding-block: 24px; }
 @media (max-width: 620px) {
   .film-estimate-actions { display: grid; grid-template-columns: minmax(0,1fr); width: 100%; }
-  .film-estimate-actions button { min-height: 42px; }
+  .film-estimate-actions button { min-height: var(--control-lg); }
 }

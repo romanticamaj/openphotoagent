@@ -21,7 +21,7 @@ type Filters = { q?: string; source?: string; from?: string; to?: string; visual
 const active = (op: Operation) => ["running", "queued", "waiting", "cancelling", "pausing"].includes(op.status);
 const stalled = (op: Operation) => ["paused", "interrupted"].includes(op.status);
 import { nextDay, validDay } from "./videoDates";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 const sourceName = (s: { root_alias: string; sub_path: string }) => [s.root_alias, s.sub_path].filter(Boolean).join("/");
 
 function Issue({ message, retry, label }: { message: string; retry?: () => void; label?: string }) {
@@ -51,7 +51,7 @@ function Estimate({ id, fresh, onStarted }: { id: string; fresh: boolean; onStar
           t("film.unknown")}</strong>
         {empty && <p>{t("visualReference.emptyHint")}</p>}
         <p>{t(d.decoder_issue === "decoder_unsupported" ? "frameIssue.decoder_unsupported" : !d.ffmpeg ? "film.noFF" : d.embedding ? "film.yesAI" : "film.noAI")}{" "}
-          {!d.ffmpeg ? <Link to="/system/doctor">{t("film.check")}</Link> : !d.embedding ? <Link to="/models">{t("film.models")}</Link> : null}
+          {!d.ffmpeg ? <Link to="/system/doctor">{t("film.check")}</Link> : !d.embedding ? <Link to="/models" className="touch-link">{t("film.models")}</Link> : null}
         </p>
       </div>
       <div className="film-estimate-actions">
@@ -74,7 +74,7 @@ export function VideosPage(filters: Filters = {}) {
   const { t } = useTranslation();
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: () => api.capabilities(), enabled: false });
   if (caps.data?.single_user === false) return (
-    <PageShell width="wide" as="div" className="films"><PageTitle>{t("film.title")}</PageTitle><p>{t("frameIssue.local")}</p><Link to="/">{t("nav.photos")}</Link></PageShell>
+    <PageShell width="wide" as="div" className="films"><PageHeader><PageTitle>{t("film.title")}</PageTitle><PageLede>{t("frameIssue.local")}</PageLede></PageHeader><Link to="/">{t("nav.photos")}</Link></PageShell>
   );
   return <LocalVideos {...filters} />;
 }
@@ -164,15 +164,15 @@ function LocalVideos(filters: Filters) {
   return (
     <PageShell width="wide" as="div" className="films">
       {filters.prepare && !readOnlyDemo() && <VideoPreparation key={filters.prepare} id={filters.prepare} dismiss={() => change({ prepare: undefined })} />}
-      <header className="film-head">
-        <div>
+      <div className="film-head">
+        <PageHeader>
           <PageTitle>{t("film.title")}</PageTitle>
-          <p>{info?.indexed ? t("film.summary", { n: number(info.indexed), p: number(info.previewed), e: number(embedded) }) : t("film.intro")}</p>
-        </div>
+          <PageLede>{info?.indexed ? t("film.summary", { n: number(info.indexed), p: number(info.previewed), e: number(embedded) }) : t("film.intro")}</PageLede>
+        </PageHeader>
         {!readOnlyDemo() && all.length && !fresh ? <Button variant="ghost" aria-expanded={manage} onClick={() => setManage(!manage)}>
           <StudioIcon name="refresh" size={16} /> {t("film.manage")}
         </Button> : null}
-      </header>
+      </div>
       {all.length && showFilters ? <div className="film-filters">
         <label>
           <StudioIcon name="folder" size={16} /><span className="sr-only">{t("film.source")}</span>
@@ -267,7 +267,7 @@ function LocalVideos(filters: Filters) {
         {visual && info.embedded > embedded ? <p className="film-help">{t("visualReference.changed")}</p> : null}
         {visual && q && (info.visual_status === "unavailable" || embedded < info.indexed) ?
           <p className="film-help">{t(!embedded ? "film.noVisual" : info.visual_status === "unavailable" ? "visualReference.limited" : "film.partialVisual")}{" "}
-            {!embedded && !readOnlyDemo() ? <Link to="/models">{t("film.models")}</Link> : null}
+            {!embedded && !readOnlyDemo() ? <Link to="/models" className="touch-link">{t("film.models")}</Link> : null}
           </p> : null}
         {q.trim() && visual && embedded > 0 && !movies.isError ? (
           <VisualReferences<VideoClip> video key={JSON.stringify([source, q, from, to, basis, stamp])}

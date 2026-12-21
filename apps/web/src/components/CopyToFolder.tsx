@@ -70,7 +70,7 @@ function MoveToFolder({ onCancel, onCreate, count }: { count?: number; onCancel:
       }}
     >
       <div className="max-h-[90vh] w-[min(24rem,94vw)] overflow-y-auto space-y-3 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-        <h2 id="mtf-h" className="text-lg font-semibold">{t("batch.moveTitle")}</h2>
+        <h2 id="mtf-h" className="section-heading">{t("batch.moveTitle")}</h2>
         {count !== undefined && <strong className="tnum">{t("batch.selected", { n: count })}</strong>}
         <p className="text-sm text-[var(--text-muted)]">{t("batch.copyNote")}</p>
         <label className="flex flex-col text-sm">

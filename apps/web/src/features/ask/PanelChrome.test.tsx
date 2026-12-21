@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // Round 155-4: 問 AI closed with a text button 「關閉」 and 活動 with an × icon. One kind of panel, one close control.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -41,5 +42,18 @@ describe("the two right-hand panels", () => {
     expect(activityClose.innerHTML).toBe(askMarkup);
     expect(askClass.split(" ")).toEqual(expect.arrayContaining(["panel-close", "icon-button"]));
     expect(activityClose.className.split(" ")).toEqual(expect.arrayContaining(["panel-close", "icon-button"]));
+  });
+
+  it("[ACT-UI-032] 問 AI 與活動的標題列是同一個：標題同樣大小（section-heading）、× 離上緣與右緣都是 18 px、標題下同一條分隔線；「活動」標題與第一個區塊之間有 12 px（UX 稽核 156：字級、× 的位置與分隔線都不同，標題貼著「需要你」）", () => {
+    const ask = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AskPanel open onClose={() => {}} local /></QueryClientProvider>);
+    expect(screen.getByRole("heading", { level: 2, name: "問你的照片" }).className).toBe("section-heading");
+    ask.unmount();
+    render(<ActivityCenter open ops={[]} onClose={() => {}} />);
+    expect(screen.getByRole("heading", { level: 2, name: "活動" }).className).toBe("section-heading");
+    const css = readFileSync(`${process.cwd()}/src/studio.css`, "utf-8").replace(/\s+/g, " ");
+    expect(css).toContain(".activity-center, .ask-panel { padding: 18px; }");
+    expect(css).toContain(".activity-center > h2, .ask-panel > header { box-sizing: content-box; min-height: 36px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }");
+    expect(css).toContain(".activity-center > h2 { display: flex; align-items: center; margin-bottom: 12px; padding-right: 44px; }");
+    expect(css).toContain(".activity-center .activity-close { position: absolute; top: 18px; right: 18px; width: 36px; height: 36px; }");
   });
 });

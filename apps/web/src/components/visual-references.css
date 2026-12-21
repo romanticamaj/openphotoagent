@@ -1,27 +1,26 @@
 .visual-references { min-width: 0; }
 .visual-trigger {
-  min-height: 36px; border-radius: 9px; padding: 7px 12px; display: inline-flex; gap: 8px; align-items: center;
+  min-height: 36px; border-radius: var(--radius-md); padding: 7px 12px; display: inline-flex; gap: 8px; align-items: center;
   color: var(--accent-ink); background: var(--accent-wash); font-weight: 570; font-size: 13px;
 }
 .visual-trigger:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .visual-trigger[aria-disabled] { cursor: progress; }
 .visual-references > div:not([hidden]) {
   display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; border-left: 2px solid var(--accent-ink);
-  margin-top: 10px; background: var(--surface); padding: clamp(14px, 1.5vw, 22px); border-radius: 0 12px 12px 0;
+  margin-top: 10px; background: var(--surface); padding: clamp(14px, 1.5vw, 22px); border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
 }
-.visual-references h2 { font-size: 17px; font-weight: 600; }
 .visual-references p, .visual-references div[role="status"] { font-size: 13px; color: var(--text-muted); }
 .visual-references div[role="status"]:empty { display: none; }
 .visual-references .film-grid, .reference-wall { margin-top: 7px; }
 .reference-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(130px, 44%), 1fr)); gap: 6px; }
-.reference-wall button { aspect-ratio: 1; border-radius: 9px; overflow: hidden; background: var(--surface-2); }
+.reference-wall button { aspect-ratio: 1; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-2); }
 .reference-wall img { width: 100%; height: 100%; object-fit: cover; }
-.reference-preview { border-radius: 16px; background: var(--surface); color: var(--text); border: 1px solid var(--border); margin: auto; width: min(96vw, 1060px); padding: 0; }
+.reference-preview { border-radius: var(--radius-lg); background: var(--surface); color: var(--text); border: 1px solid var(--border); margin: auto; width: min(96vw, 1060px); padding: 0; }
 .reference-preview::backdrop { background: #050504d8; }
 .reference-preview header, .reference-preview footer { display: flex; align-items: center; padding: 10px 14px; gap: 14px; }
 .reference-preview header { justify-content: space-between; }
 .reference-preview footer { justify-content: center; min-height: 56px; font-variant-numeric: tabular-nums; }
-.reference-preview button { border-radius: 8px; width: 42px; height: 42px; display: grid; place-items: center; flex: none; }
+.reference-preview button { border-radius: var(--radius-md); width: 42px; height: var(--control-lg); display: grid; place-items: center; flex: none; }
 .reference-preview button:hover { background: var(--surface-2); }
 .reference-preview img { height: min(70dvh, calc(100dvh - 156px)); width: 100%; object-fit: contain; background: var(--canvas); }
 @media (prefers-reduced-motion: no-preference) {

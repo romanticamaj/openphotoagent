@@ -27,7 +27,7 @@
   width: 40px;
   height: 40px;
   background: rgb(0 0 0 / 54%);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 .video-pick input { cursor: pointer; width: 20px; height: 20px; accent-color: var(--accent); }
@@ -58,4 +58,4 @@
 .video-copy-dialog li + li { margin-top: 8px; }
 .video-copy-dialog bdi:nth-of-type(2) { color: var(--accent-ink); }
 .video-prepare progress { width: 100%; accent-color: var(--accent); }
-.video-prepare > button { justify-self: start; min-height: 40px; }
+.video-prepare > button { justify-self: start; min-height: var(--control-md); }

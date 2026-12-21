@@ -71,7 +71,7 @@ export function ActivityCenter({
       const when = (
         <span className="tnum text-xs text-[var(--text-muted)]">
           {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
-          {op.finished_at ? ` · ${new Date(op.finished_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}` : ""}
+          {op.finished_at ? <>{" · "}<span className="whitespace-nowrap">{new Date(op.finished_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}</span></> : ""}
         </span>
       );
       return (
@@ -102,7 +102,7 @@ export function ActivityCenter({
   const finished = oneRowPerPlan(recent).filter((op) => !stillDraft.has(op));
   return (
     <aside ref={box} tabIndex={-1} role="dialog" aria-modal="false" aria-label={t("activity.title")} className="activity-center" data-exiting={shown.exiting || undefined} inert={shown.exiting || undefined}>
-      <h2 className="text-base font-semibold">{t("activity.title")}</h2>
+      <h2 className="section-heading">{t("activity.title")}</h2>
       {waiting.length > 0 ? (
         <section role="region" aria-labelledby="needs-you-h" className="needs-you">
           <h3 id="needs-you-h" className="text-xs font-semibold">{t("activity.needsYou")}</h3>

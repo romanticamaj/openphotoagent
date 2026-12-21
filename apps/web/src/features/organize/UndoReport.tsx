@@ -29,9 +29,9 @@ export function UndoReport({ plan, checking }: { plan: Plan; checking: boolean }
   const distinctReason = progress.blocker && !rows.some((row) => row.error === progress.blocker);
   const count = (n: number) => n.toLocaleString(i18n.language);
   return (
-    <section aria-labelledby="restore-title" className="space-y-4 rounded-xl border border-[var(--border)] p-4">
+    <section aria-labelledby="restore-title" className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] p-4">
       <div role="alert" className="space-y-2">
-        <h2 id="restore-title" className="flex items-center gap-2 text-lg font-semibold">
+        <h2 id="restore-title" className="section-heading flex items-center gap-2">
           <StudioIcon name="alert" />{t("restore.title")}
         </h2>
         <p className="tnum">{t("restore.progress", {
@@ -44,7 +44,7 @@ export function UndoReport({ plan, checking }: { plan: Plan; checking: boolean }
       {rows.length > 0 && (
         <ul className="grid gap-3 text-sm">
           {rows.slice(0, limit).map((row) => (
-            <li key={row.id} className="grid gap-2 rounded-lg bg-[var(--surface-2)] p-3 [overflow-wrap:anywhere]">
+            <li key={row.id} className="grid gap-2 rounded-[var(--radius-md)] bg-[var(--surface-2)] p-3 [overflow-wrap:anywhere]">
               <strong>{explain(row.error)}</strong>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                 <dt className="text-[var(--text-muted)]">{t("restore.source")}</dt>

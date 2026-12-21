@@ -1,12 +1,12 @@
 .ask-panel { background: var(--surface); box-shadow: -12px 12px 42px #100c081f; padding: 18px; }
 .ask-panel header { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-.ask-panel header button { padding: 6px 10px; min-height: 38px; border-radius: 10px; font-size: 14px; }
+.ask-panel header button { padding: 6px 10px; min-height: var(--control-md); border-radius: var(--radius-md); font-size: 14px; }
 /* the same × as 活動 (ASK-UI-074) */
 .ask-panel header .panel-close { width: 36px; height: 36px; min-height: 0; padding: 0; }
 .ask-panel header button:hover { background: var(--surface-2); }
 .ask-panel header [data-testid="ask-mode"] { padding: 5px 10px; font-weight: 560; }
-.ask-panel form:not(.ask-draft) input, .ask-panel .ask-draft input { min-width: 0; min-height: 44px; border-radius: 12px; padding: 8px 12px; border: 1px solid var(--border); background: var(--bg); }
-.ask-panel form:not(.ask-draft) button { flex: none; border-radius: 12px; font-weight: 580; }
+.ask-panel form:not(.ask-draft) input, .ask-panel .ask-draft input { min-width: 0; min-height: 44px; border-radius: var(--radius-lg); padding: 8px 12px; border: 1px solid var(--border); background: var(--bg); }
+.ask-panel form:not(.ask-draft) button { flex: none; border-radius: var(--radius-lg); font-weight: 580; }
 .ask-panel .ask-draft { padding: 16px; border: 1px solid var(--border); background: var(--surface-2); max-height: 100%; overflow: auto; }
 .ask-draft p, .ask-panel p { line-height: 1.65; overflow-wrap: anywhere; }
 .ask-panel article { min-width: 0; }
@@ -19,15 +19,15 @@
   .ask-draft, .ask-panel [data-testid="ask-plan-card"] { animation: result-in 160ms var(--ease) both; }
 }
 .draft-photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(32px, 1fr)); gap: 5px; }
-.draft-photos > * { width: 100%; max-height: 136px; aspect-ratio: 1; object-fit: cover; border-radius: 9px; background: var(--surface); }
+.draft-photos > * { width: 100%; max-height: 136px; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-md); background: var(--surface); }
 .draft-photos > span { display: grid; place-items: center; font-size: 12px; }
 /* a turn reads as a conversation: the question on the right, the answer and its evidence on the left (ASK-UI-063) */
 .ask-turn { display: grid; gap: 8px; min-width: 0; }
-.ask-bubble { min-width: 0; padding: 10px 14px; border-radius: 16px; overflow-wrap: anywhere; }
+.ask-bubble { min-width: 0; padding: 10px 14px; border-radius: var(--radius-lg); overflow-wrap: anywhere; }
 .ask-user { justify-self: end; max-width: 88%; background: var(--accent-wash); color: var(--text); border-bottom-right-radius: 5px; font-weight: 520; }
 .ask-assistant { justify-self: stretch; background: var(--surface-2); border: 1px solid var(--border); border-bottom-left-radius: 5px; }
 /* the trace, folded to one line once the turn is over (ASK-UI-064) */
-.ask-steps-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 2px 8px 2px 4px; border-radius: 8px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ask-steps-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 2px 8px 2px 4px; border-radius: var(--radius-md); font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .ask-steps-toggle:hover { background: var(--surface); color: var(--text); }
 .ask-chevron { width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
 .ask-steps-toggle[aria-expanded="true"] .ask-chevron { transform: rotate(45deg); }
@@ -39,12 +39,12 @@
 .ask-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }
 @keyframes ask-dot { 0%, 70%, 100% { opacity: .25; transform: none; } 35% { opacity: 1; transform: translateY(-2px); } }
 /* why nothing was done and the one next step (ASK-UI-060, ASK-UI-062) */
-.ask-card { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.ask-card { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .ask-card-title { font-size: 11px; font-weight: 600; letter-spacing: .08em; color: var(--text-muted); }
-.ask-primary { justify-self: start; display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 10px; background: var(--accent); color: var(--accent-fg); font-weight: 600; text-decoration: none; }
+.ask-primary { justify-self: start; display: inline-flex; align-items: center; min-height: var(--control-md); padding: 8px 16px; border-radius: var(--radius-md); background: var(--accent); color: var(--accent-fg); font-weight: 600; text-decoration: none; }
 .ask-primary:hover { filter: brightness(1.06); }
 .ask-next-photos { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
-.ask-next-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--surface-2); }
+.ask-next-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-2); }
 @media (prefers-reduced-motion: no-preference) {
   .ask-dots i { animation: ask-dot 1.2s ease-in-out infinite; }
   .ask-dots i:nth-child(2) { animation-delay: .15s; }

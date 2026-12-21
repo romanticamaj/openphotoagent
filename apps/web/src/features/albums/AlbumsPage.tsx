@@ -66,7 +66,7 @@ export function AlbumsPage() {
       {list.isSuccess && albums.length <= 1 && !albums[0]?.count ? (
         // nothing yet: one explanation, not a bare 收藏 card beside a note (audit round 34)
         <div data-testid="albums-empty">
-          <EmptyState icon="albums" title={t("albums.emptyTitle")} body={t("albums.empty")}
+          <EmptyState icon="albums" title={t("albums.emptyTitle")} body={t("albums.emptyBody")}
             action={{ label: t("albums.emptyAction"), onClick: () => void nav({ to: "/" }) }} />
         </div>
       ) : null}

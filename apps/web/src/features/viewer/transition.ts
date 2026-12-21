@@ -63,6 +63,25 @@ export function takeEarlySteps(): number {
 }
 
 const SHARED = "opa-photo";
+// While a photo flies the page's root is not captured (styles.css: :root[data-photo-flight]): a captured element is
+// not hit-tested until its snapshot has finished animating, and with the root captured that was the whole page —
+// clicks landed on <html> for ~270 ms after the Lightbox closed (MOTION-056). Only the photo is a snapshot now.
+const FLIGHT = "data-photo-flight";
+let flight = 0;
+function fly(): () => void {
+  const mine = ++flight;
+  document.documentElement.setAttribute(FLIGHT, "");
+  // a later flight keeps the mark: only the last one to land takes it off
+  return () => {
+    if (mine === flight) document.documentElement.removeAttribute(FLIGHT);
+  };
+}
+
+/** How the Lightbox leaves (MOTION-057): at once, shrinking into its tile, or the photo alone fading out. */
+export function closePath(on: { reduced: boolean; native: boolean; tileOnScreen: boolean }): "cut" | "shrink" | "fade" {
+  if (on.reduced || !on.native) return "cut";
+  return on.tileOnScreen ? "shrink" : "fade";
+}
 let latest = 0;
 export function withTransition(update: () => void, from?: Element | null, toSelector = "[data-testid=lightbox-stage]") {
   const current = ++latest;
@@ -75,7 +94,9 @@ export function withTransition(update: () => void, from?: Element | null, toSele
     const el = from instanceof HTMLElement && from !== document.body && from !== document.documentElement ? from : null;
     const tile = el?.querySelector<HTMLElement>("img") ?? el;
     let to: HTMLElement | null = null;
+    const land = fly();
     const clear = () => {
+      land();
       tile?.style.removeProperty("view-transition-name");
       to?.style.removeProperty("view-transition-name");
     };
@@ -120,26 +141,34 @@ function onScreen(el: Element): boolean {
 
 /**
  * Closing is opening backwards (MOTION-035): the photo's stage and its tile take the same name in turn, so the photo
- * shrinks into the tile it came from. When that tile is not on screen nothing is named and the viewer fades with the
- * page's own cross-fade. The arrows are not held here: the grid has them the moment the viewer is gone. `update`
+ * shrinks into the tile it came from. When that tile is not on screen only the stage is named: the photo fades out
+ * alone (the page's root is never part of it, MOTION-056). The arrows are not held here: the grid has them the moment the viewer is gone. `update`
  * runs inside flushSync, so the snapshot after it is the page without the viewer.
  */
 export function withCloseTransition(update: () => void, tileSelector: string | null) {
   const doc = document as unknown as VT;
-  if (reducedMotion() || typeof doc.startViewTransition !== "function") return update();
   const stageEl = document.querySelector<HTMLElement>("[data-testid=lightbox-stage]");
   const tile = tileSelector ? document.querySelector<HTMLElement>(tileSelector) : null;
   const target = tile?.querySelector<HTMLElement>("img") ?? tile;
-  const shared = stageEl && target && onScreen(target) ? { from: stageEl, to: target } : null;
+  const path = closePath({
+    reduced: reducedMotion(),
+    native: typeof doc.startViewTransition === "function",
+    tileOnScreen: Boolean(stageEl && target && onScreen(target)),
+  });
+  if (path === "cut") return update();
+  const to = path === "shrink" ? target : null;
+  const land = fly();
   const clear = () => {
-    shared?.from.style.removeProperty("view-transition-name");
-    shared?.to.style.removeProperty("view-transition-name");
+    land();
+    stageEl?.style.removeProperty("view-transition-name");
+    to?.style.removeProperty("view-transition-name");
   };
-  shared?.from.style.setProperty("view-transition-name", SHARED);
-  const vt = doc.startViewTransition(() => {
+  // named either way: with no tile to take the name over, the photo is an old snapshot alone and fades out
+  stageEl?.style.setProperty("view-transition-name", SHARED);
+  const vt = doc.startViewTransition!(() => {
     flushSync(update);
-    shared?.from.style.removeProperty("view-transition-name"); // one element a name
-    if (shared?.to.isConnected) shared.to.style.setProperty("view-transition-name", SHARED);
+    stageEl?.style.removeProperty("view-transition-name"); // one element a name
+    if (to?.isConnected) to.style.setProperty("view-transition-name", SHARED);
     return Promise.resolve();
   }) as { finished?: Promise<unknown> } | undefined;
   if (vt?.finished) void vt.finished.then(clear, clear);

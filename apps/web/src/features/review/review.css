@@ -4,7 +4,7 @@
 .review-page .page-title span { margin-inline-start:.5rem; font-size:.875rem; font-weight:400; letter-spacing:0; }
 .review-reason, .review-error { padding:.75rem; background:var(--surface); border-inline-start:3px solid var(--accent); }
 .review-error { border-color:var(--danger); }
-.review-studio li button { padding:.45rem .7rem; border:1px solid transparent; font-size:.9rem; min-height:2.5rem; }
+.review-studio li button { padding:.45rem .7rem; border:1px solid transparent; font-size:.9rem; min-height:var(--control-lg); }
 .review-studio li:first-child:not(:last-child) button { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,var(--surface)); }
 .review-studio li kbd { display:inline-grid; place-items:center; font:inherit; min-width:1.6rem; min-height:1.6rem; margin-inline-end:.55rem; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg); }
 @media (max-width: 960px) {

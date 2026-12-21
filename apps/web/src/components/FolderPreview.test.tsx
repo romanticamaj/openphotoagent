@@ -100,4 +100,24 @@ describe("seeing a folder before adding it (ADR-0029)", () => {
     await within(pane).findByText("478");
     expect(pane.textContent).not.toContain("photos / photos");
   });
+
+  it("[IMP-042] 回歸：日期範圍的兩個日期各自不換行，只在破折號換行；字比張數小一級（UX 稽核 156：「2023年1月15日 – 2024年12月19日」在 20 px 粗體時從日期中間斷開）", async () => {
+    state.preview = preview;
+    state.fail = false;
+    ui();
+    fireEvent.click(await screen.findByRole("button", { name: "photos" }));
+    const pane = await screen.findByTestId("folder-preview");
+    const range = await waitFor(() => {
+      const el = pane.querySelector<HTMLElement>("dd.folder-range");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(range.textContent).toBe("2024年4月3日 – 2024年4月9日");
+    const days = [...range.querySelectorAll("span")];
+    expect(days.map((d) => d.textContent)).toEqual(["2024年4月3日", "2024年4月9日"]);
+    for (const d of days) expect(d.className).toBe("whitespace-nowrap");
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/components/FolderPicker.css`, "utf-8");
+    expect(css).toMatch(/\.folder-stats dd\.folder-range\s*\{[^}]*font-size:\s*14px;[^}]*font-weight:\s*500;/);
+  });
 });

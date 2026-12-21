@@ -11,6 +11,7 @@ import { ActivityButton, ActivityDrawer, RecoveryCard } from "./features/activit
 import { useTranslation } from "react-i18next";
 import { SearchBar } from "./features/search/SearchBar";
 import { SearchLoading } from "./features/search/SearchLoading";
+import { searchParams } from "./features/search/searchPlan";
 import { demoPage, readOnlyDemo } from "./lib/demo";
 import { PhotosPage } from "./features/viewer/PhotosPage";
 import { ProgressDock } from "./features/activity/ProgressDock";
@@ -371,16 +372,10 @@ const videos = createRoute({
 const search = createRoute({
   getParentRoute: () => root,
   path: "/search",
-  validateSearch: (s: Record<string, unknown>): { q: string; tag?: string; year?: string; name?: string; title?: string } => ({
-    q: typeof s.q === "string" ? s.q : "",
-    ...(typeof s.tag === "string" ? { tag: s.tag } : {}),
-    ...(typeof s.title === "string" ? { title: s.title.slice(0, 80) } : {}),
-    ...(typeof s.name === "string" ? { name: s.name } : {}),
-    ...(typeof s.year === "string" || typeof s.year === "number" ? { year: String(s.year) } : {}),
-  }),
+  validateSearch: searchParams,
   component: function SearchRoute() {
-    const { q, tag, year, name, title } = search.useSearch();
-    return <SearchPage q={q} tag={tag} year={year} name={name} title={title} />;
+    const { q, tag, year, name, title, tags } = search.useSearch();
+    return <SearchPage q={q} tag={tag} year={year} name={name} title={title} tags={tags} />;
   },
 });
 const importRoute = createRoute({ getParentRoute: () => root, path: "/import", component: ImportPage, loader: () => ImportPage.ready() });

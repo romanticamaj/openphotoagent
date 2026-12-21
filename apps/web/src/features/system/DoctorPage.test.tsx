@@ -77,3 +77,21 @@ it("[DOC-025] 有問題時「重新檢查」仍在標題旁，沒有摘要卡", 
   expect(again).toHaveLength(1);
   expect(view.container.querySelector("h1")!.parentElement!.contains(again[0])).toBe(true);
 });
+
+it("[DOC-026] 通過的檢查展開後排成兩欄，每一項是名稱加一句結果「正常」，不是只有一串名稱（UX 稽核 156）", async () => {
+  s.doctor.mockResolvedValue({ results: ok(18) });
+  show();
+  const card = await screen.findByTestId("doctor-all-good");
+  const list = card.querySelector("details ul")!;
+  expect(list.className).toContain("doctor-passed");
+  const rows = [...list.querySelectorAll("li")];
+  expect(rows).toHaveLength(18);
+  for (const row of rows) {
+    expect(row.querySelector(".doctor-check-name")!.textContent).toMatch(/^check\.\d+$/);
+    expect(row.querySelector(".doctor-check-result")!.textContent).toBe("正常");
+  }
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(`${process.cwd()}/src/features/system/doctor.css`, "utf-8");
+  expect(css).toMatch(/\.doctor-passed\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+  expect(css).toMatch(/@media \(max-width: 560px\)\s*\{\s*\.doctor-passed\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+});

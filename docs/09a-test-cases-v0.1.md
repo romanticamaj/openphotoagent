@@ -1193,6 +1193,42 @@
 | ASK-UI-074 | 問 AI 與活動用同一個關閉按鈕 | 算繪兩個側板 | 都是 `panel-close icon-button` 的 × 圖示，名稱分別是「關閉問 AI」「關閉活動」；標題都是 h2；問 AI 仍是 complementary | C | #— |
 | ORG-UI-089 | 回歸：整理各步驟標題下都有同一句說明 | 第 1 步 → 選資料夾 → 依日期預覽（建立中） | 三個畫面的 `page-header` 結構相同（標題列＋說明），步驟列在其後；標題列 `min-height: 2.5rem` | C | #— |
 | ORG-UI-090 | 步驟列是所選方式真正的步驟 | 還沒選、依內容、依日期、依日期建立計畫中 | 依日期只有「選照片」「整理方式」，建立計畫時仍停在第 2 步；其他情況三步 | C | #— |
+| MOTION-056 | 看圖模式開關時根頁面不參與 view transition | 讀 styles.css；開啟與關閉 | `:root[data-photo-flight] { view-transition-name: none; }`；轉場中根元素帶 `data-photo-flight`，結束後移除，頁面在動畫期間仍接得到點擊 | C | #— |
+| MOTION-057 | 關閉路徑的選擇 | reduced、無原生支援、縮圖在不在畫面上 | `closePath` 依序回 cut／fade／shrink：減少動態或不支援時直接切換，縮圖不在畫面上只淡出 | C | #— |
+| MOTION-058 | 開啟看圖時根頁面也不參與 | 開啟轉場進行中與結束後 | root 帶 `data-photo-flight`（燈箱自己淡入），轉場結束後標記移除 | C | #— |
+| MOTION-059 | 回歸：「找到 N 張」第一次出現就是真正的數字 | 允許動態，搜尋回 20 張 | 第一個畫面就是 20，不從 0 往上滾；答案還在畫面上而數字改變時才滾動 | C | #— |
+| MOTION-060 | 補播結束後看板與摘要交疊淡入淡出 | 執行在看板落後時完成 | 摘要出現時留一份 aria-hidden、inert 的看板影像在同一格淡出（--motion-base），摘要淡入；之後移除；只在 no-preference | C | #— |
+| ASK-UI-075 | 回歸：「問這張」輸入框只有一圈焦點框 | 讀 styles.css | input 自己不畫 outline，外框以 `:has(input:focus-visible)` 畫一圈 | C | #— |
+| SRCH-UI-084 | 搜尋網址參數的驗證 | `searchParams` 收到各種值 | year 只接受四位數；tag 與 tags 只接受合法的 key，去重，最多 12 個；其餘丟棄 | C | #— |
+| SRCH-UI-085 | 加上與拿掉 facet 的網址 | `withFacet`／`withoutFacet` | 第一個 tag 進 `tag`，其餘進 `tags`（逗號）；年份進 `year`；拿掉後不留空參數 | C | #— |
+| SRCH-UI-086 | 點 facet 會改網址 | 搜尋結果點一個 tag | 導向 `/search` 並帶上該 facet，重新整理或分享後篩選還在 | C | #— |
+| SRCH-UI-087 | 帶著篩選的網址重新載入 | 以 `?q=&tag=&tags=&year=` 開啟，planner 回覆後 | 網址的年份與標籤仍是 chip 與搜尋條件，不被規劃結果蓋掉 | C | #— |
+| SRCH-UI-088 | 上一頁／下一頁改了網址的篩選 | 網址的 facet 改變 | chip 與搜尋條件跟著網址；按 chip 的 × 導向不含該 facet 的網址 | C | #— |
+| SRCH-UI-089 | 移除 chip 的 × 有固定大小 | 讀 class 與 studio.css | × 用 `chip-remove`（24 px 圓），觸控時命中區 44 px | C | #— |
+| SRCH-UI-090 | 回歸：以文搜圖無法使用時不提供參考照片 | planner 降級 | `isDegraded` 時不畫「用原句找相似畫面」 | C | #— |
+| EMPTY-011 | 圖庫是空的時搜尋頁的空狀態 | 索引 total 0 | 顯示「還沒有照片」與匯入的動作，不顯示「試試其他說法」 | C | #— |
+| EMPTY-012 | 沒有條件時的無結果文案 | 無 chip、0 筆 | 用 `search.noneBodyPlain`，不叫使用者「拿掉篩選」 | C | #— |
+| EMPTY-013 | 圖庫是空的時整理頁的空狀態 | 沒有來源 | EmptyState 導向 `/import`，不是只有一個標題 | C | #— |
+| ORG-UI-091 | 「圖庫以外的資料夾」不重複標題 | 展開 details | FolderPicker 以 `labelledBy` 指向 summary，沒有第二個「或選其他資料夾」 | C | #— |
+| ORG-UI-092 | 回歸：等待的那一疊空了不畫「0」 | 看板 at 等於總數 | pile 帶 `data-empty`、沒有數字，`visibility:hidden` 保留位置 | C | #— |
+| ORG-UI-093 | 回歸：補播時標題區不跳動 | 執行在看板落後時完成 | 「套用中」與「整理完成」都在 `org-run-head`（同高）、區塊間距相同；狀態列的位置以 aria-hidden 的空行保留到補播結束 | C | #— |
+| EXPLORE-012 | 分類頁說「N 張照片」 | 已載入部分結果 | 文案為 `explore.shown`／`explore.selectShown`，不出現「已載入」 | C | #— |
+| DOC-026 | 通過的檢查是兩欄的名稱與結果 | 全部通過 | `ul.doctor-passed` 兩欄，每列有名稱與「正常」；檢查時間不換行 | C | #— |
+| SHELL-007 | 可展開的列同一個樣子 | 讀 studio.css | `summary` 不畫瀏覽器的三角形，前面是會轉的箭頭；轉動只在 no-preference | C | #— |
+| SHELL-008 | 核取方塊全站一個樣子 | 讀 studio.css 與各頁 | 18 px、強調色、看得到的焦點外框；沒有頁面另外給 16 px | C | #— |
+| SHELL-009 | fieldset 的標題不騎在邊框上 | 讀 studio.css | legend 是框內第一行（整列寬、下方留白），框線與內距一致 | C | #— |
+| SHELL-010 | 頁首說明一律是 PageLede | 掃描各頁原始碼 | 沒有頁面在 `</PageTitle>` 後直接接 `<p>` 當說明 | C | #— |
+| SHELL-011 | 區塊標題只有一個尺寸 | 讀 studio.css 與各頁 | `section-heading` 17 px；沒有 class 的 h2 也是它；各功能的 CSS 不再自訂 h2 字級 | C | #— |
+| SHELL-012 | 按鈕只有三種高度 | 讀所有樣式表 | `--control-sm/md/lg` 為 32／36／44 px，定義一次；樣式表不再寫其他按鈕高度 | C | #— |
+| SHELL-013 | Button 的三種大小 | `size` sm／md／lg | class 為 `btn btn-<size>`，沒寫就是 md | C | #— |
+| SHELL-014 | 圓角只用 token | 讀所有樣式表 | `border-radius` 只用 `--radius-photo/sm/md/lg`（4、6、10、16 px）或整圓 | C | #— |
+| VIEW-115 | 觸控時的命中區 ≥ 44 px | 讀 studio.css 的 coarse 區塊 | facet chip、「今天先不看」、chip 的 ×、`touch-link` 等命中區至少 44 px，畫出來的大小不變 | C | #— |
+| VIEW-116 | 數字與單位、時間不在中間斷行 | 模型頁 VRAM／RAM、活動的時間 | 各自包在 `whitespace-nowrap` 內 | C | #— |
+| VIEW-117 | 圖庫與搜尋結果的縮圖同一個圓角 | 讀 studio.css 與 photo-desk.css | `--tile-radius` 定義一次（手機上改為 `--radius-photo`），兩邊都用它 | C | #— |
+| IMP-042 | 回歸：日期範圍只在破折號換行 | 資料夾預覽，兩個不同日期 | 每個日期各自 `whitespace-nowrap`；`dd.folder-range` 14 px／500 | C | #— |
+| ACT-UI-032 | 問 AI 與活動的標題列一致 | 兩個面板與 studio.css | 標題都是 `section-heading`；× 距上、右 18 px；標題下同一條分隔線；「活動」標題下 12 px | C | #— |
+| VIEW-118 | 回歸：放大後的拖曳不靠舞台自己收到事件 | 放大後在舞台範圍內按下，事件落在 `<html>`、對話框或舞台；另按在工具列與舞台範圍外 | 前三者照片跟著移動（`translate(40px, 20px) scale(1.5)`）；按在控制項或範圍外不拖曳。開啟轉場中舞台不被 hit-test 時仍可拖曳 | C | #— |
+| MCP-UI-007 | 回歸：連接頁清單的直接子元素都是 listitem | 載入中與載入後 | 「載入中」是 `li` 裡的 `role=status`，`ul` 沒有非 listitem 的直接子元素（axe list） | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

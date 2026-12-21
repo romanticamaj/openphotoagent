@@ -9,7 +9,7 @@ import { ApiError, api, type Approval } from "../../lib/api";
 import { useServerEvent } from "../../lib/events";
 import { useOutputSpace } from "../organize/OutputSpace";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "./ProposalWarning";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 export function ApprovalPage() {
   const { approvalId } = useParams({ strict: false }) as { approvalId: string };
@@ -59,10 +59,12 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
   return (
     <PageShell width="narrow" className="space-y-4" aria-labelledby="ap-title" data-testid="approval"
       onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
-      <PageTitle id="ap-title">{t(`approval.title.${ap.kind}`)}</PageTitle>
-      <p data-testid="approval-requester">
-        {t("approval.requestedBy", { client: ap.client ?? "?", grant: ap.grant?.number ?? "?", time: when })}
-      </p>
+      <PageHeader>
+        <PageTitle id="ap-title">{t(`approval.title.${ap.kind}`)}</PageTitle>
+        <PageLede data-testid="approval-requester">
+          {t("approval.requestedBy", { client: ap.client ?? "?", grant: ap.grant?.number ?? "?", time: when })}
+        </PageLede>
+      </PageHeader>
       {ap.note && <p className="text-sm text-[var(--text-muted)]">{t("approval.note")}：<span translate="no">{ap.note}</span></p>}
       <p className="tnum">
         {Object.entries(ap.counts).map(([k, n]) => t("approval.count", { action: t(`approval.action.${k}`, { defaultValue: k }), n })).join("、")}

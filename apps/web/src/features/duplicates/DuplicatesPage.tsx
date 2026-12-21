@@ -10,7 +10,7 @@ import { api, mediaUrl, type DuplicateGroup } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { useLibraryReadOnly } from "../../components/TrashButton";
 import { cardMembers } from "./cardMembers";
-import { PageShell, PageTitle } from "../../components/PageShell";
+import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 const CARD_MAX = 4; // thumbnails on a card; the rest are counted
 
@@ -34,11 +34,11 @@ export function DuplicatesPage() {
   if (q.isLoading) return <p role="status">{t("common.working")}</p>;
   return (
     <PageShell width="wide" className="space-y-4">
-      <PageTitle>{t("duplicates.title")}</PageTitle>
-      <p data-testid="dup-intro" className="text-sm text-[var(--text-muted)]">
+      <PageHeader>
+        <PageTitle>{t("duplicates.title")}</PageTitle>
         {/* on a read-only library nothing can go to the trash: the intro says so too (audit round 65) */}
-        {t(readOnly ? "duplicates.explainReadOnly" : "duplicates.explain")}
-      </p>
+        <PageLede data-testid="dup-intro">{t(readOnly ? "duplicates.explainReadOnly" : "duplicates.explain")}</PageLede>
+      </PageHeader>
       {groups.length === 0 ? (
         <EmptyState icon="copies" title={t("duplicates.empty")} body={t("duplicates.emptyBody")} />
       ) : (

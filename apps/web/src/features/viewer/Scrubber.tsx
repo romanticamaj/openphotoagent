@@ -133,7 +133,7 @@ function JumpDialog({ onClose, onGo }: { onClose: () => void; onGo: (month: stri
           else setErr(true);
         }}
       >
-        <h2 id="jump-title" className="text-base font-semibold">{t("viewer.jump")}</h2>
+        <h2 id="jump-title" className="section-heading">{t("viewer.jump")}</h2>
         <label className="block space-y-1">
           <span className="text-sm text-[var(--text-muted)]">{t("viewer.jumpLabel")}</span>
           <input

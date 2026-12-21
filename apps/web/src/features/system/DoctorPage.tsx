@@ -23,9 +23,13 @@ export function DoctorPage() {
       <summary className="cursor-pointer font-semibold">
         ✓ {t("doctor.ok")} ({by("ok").length})
       </summary>
-      <ul className="mt-2 space-y-1 text-sm">
+      {/* two columns, each check with its result (DOC-026): a bare list of names said nothing about them */}
+      <ul className="doctor-passed">
         {by("ok").map((r) => (
-          <li key={r.check_id}>{title(r.check_id)}</li>
+          <li key={r.check_id}>
+            <span className="doctor-check-name">{title(r.check_id)}</span>
+            <span className="doctor-check-result">{t("doctor.ok")}</span>
+          </li>
         ))}
       </ul>
     </details>
@@ -74,7 +78,7 @@ export function DoctorPage() {
             <div className="doctor-facts">
               {areas.length > 0 && <p data-testid="doctor-checked">{t("doctor.checked", { areas: areas.map((a) => t(`doctor.area.${a}`)).join(t("doctor.areaJoin")) })}</p>}
               {summary}
-              <p data-testid="doctor-checked-at" className="tnum">{t("doctor.checkedAt", { time: new Date(doc.dataUpdatedAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" }) })}</p>
+              <p data-testid="doctor-checked-at" className="tnum whitespace-nowrap">{t("doctor.checkedAt", { time: new Date(doc.dataUpdatedAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" }) })}</p>
             </div>
             {passed}
           </EmptyState>

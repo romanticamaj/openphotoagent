@@ -130,8 +130,9 @@ function LocalModels() {
           <div>
             <strong className="tnum">
               {hw.gpu || t("modelHub.cpu")}
-              {hw.vram_gb != null && ` · ${t("models.vram", { gb: memory(hw.vram_gb) })}`}
-              {` · ${t("models.ram", { gb: memory(hw.ram_gb) })}`}
+              {/* a number stays with its unit: 「VRAM 15.9」 over 「GB」 at 390 px (VIEW-116) */}
+              {hw.vram_gb != null && <>{" · "}<span className="whitespace-nowrap">{t("models.vram", { gb: memory(hw.vram_gb) })}</span></>}
+              {" · "}<span className="whitespace-nowrap">{t("models.ram", { gb: memory(hw.ram_gb) })}</span>
             </strong>
             {models.data && (
               <p className="model-muted">

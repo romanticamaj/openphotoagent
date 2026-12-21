@@ -67,11 +67,11 @@ export function Classification({
       <div className="classify-tools">
         <div className="classify-line">
           <strong className="tnum">
-            {ids.length ? t("batch.selected", { n: ids.length.toLocaleString(i18n.language) }) : t("explore.loaded", { n: count })}
+            {ids.length ? t("batch.selected", { n: ids.length.toLocaleString(i18n.language) }) : t("explore.shown", { n: count })}
           </strong>
           {hits.length > ids.length && (
             <Button variant="ghost" disabledReason={busy} onClick={() => choose(new Set(hits.map((h) => h.asset_id)))}>
-              {t("explore.selectLoaded", { n: count })}
+              {t("explore.selectShown", { n: count })}
             </Button>
           )}
           {ids.length > 0 && (

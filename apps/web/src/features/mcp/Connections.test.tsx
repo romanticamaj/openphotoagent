@@ -157,4 +157,19 @@ describe("local connections", () => {
     expect(ops.config).toHaveBeenCalledTimes(2);
     expect(ops.install).not.toHaveBeenCalled();
   });
+
+  it("[MCP-UI-007] 回歸：清單的直接子元素一律是 listitem：「載入中」是 li 裡的 status，不是把 li 自己改成 status（axe list，A11Y-010 在 /settings/integrations）", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><IntegrationsPage /></QueryClientProvider>);
+    const lists = () => [...document.querySelectorAll("ul, ol")];
+    const bad = () => lists().flatMap((l) => [...l.children]).filter((c) => c.tagName !== "LI" || (c.hasAttribute("role") && c.getAttribute("role") !== "listitem"));
+    // while the connections are still loading
+    const loading = screen.getByRole("status");
+    expect(lists().length).toBeGreaterThan(0);
+    expect(bad()).toEqual([]);
+    expect(loading.closest("li")).toBeTruthy();
+    // and once they are in
+    await waitFor(() => expect(document.querySelector(".connect-empty")).toBeTruthy());
+    expect(bad()).toEqual([]);
+  });
 });

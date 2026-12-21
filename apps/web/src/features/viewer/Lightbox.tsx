@@ -512,6 +512,41 @@ export function Lightbox({
   }, []);
 
   const dragFrom = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  // Dragging a zoomed photo is heard on the document, not on the stage (VIEW-118): while the photo flies in, the
+  // stage is a view-transition snapshot and is not hit-tested, so a press there lands on the dialog or on <html> and
+  // the stage's own handlers never ran. A press inside the stage's box counts when it is on the stage or on one of
+  // those; a press on a control stays that control's.
+  const panNow = useRef(pan);
+  panNow.current = pan;
+  useEffect(() => {
+    if (scale <= 1) return;
+    const down = (e: PointerEvent) => {
+      const el = stageRef.current;
+      const on = e.target;
+      if (!el || !(on instanceof Node)) return;
+      const through = on === document.documentElement || on === document.body || on === dialog.current;
+      if (!el.contains(on) && !through) return;
+      const r = el.getBoundingClientRect();
+      if (through && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) return;
+      dragFrom.current = { x: e.clientX, y: e.clientY, px: panNow.current.x, py: panNow.current.y };
+    };
+    const move = (e: PointerEvent) => {
+      const d = dragFrom.current;
+      if (d) setPan({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y });
+    };
+    const up = () => { dragFrom.current = null; };
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+    return () => {
+      dragFrom.current = null;
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+    };
+  }, [scale > 1]);
   // in the photo's own shape (VIEW-098); turned here, the stored shape is no longer the one on screen
   const ph = shapedPlaceholder(placeholder(asset?.thumbhash), rot === (asset?.rot ?? 0) ? asset?.w : asset?.h, rot === (asset?.rot ?? 0) ? asset?.h : asset?.w);
   // inside a photo's copies the place says so (VIEW-055: the view never said it was a group of near-duplicates)
@@ -800,14 +835,6 @@ export function Lightbox({
         style={{ backgroundImage: ph && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
         onWheel={(e) => setScale((s) => Math.max(1, Math.min(8, s * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))}
         onDoubleClick={() => setScale((s) => (s > 1 ? 1 : 2))}
-        onPointerDown={(e) => {
-          if (scale > 1) dragFrom.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
-        }}
-        onPointerMove={(e) => {
-          const d = dragFrom.current;
-          if (d) setPan({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y });
-        }}
-        onPointerUp={() => (dragFrom.current = null)}
         data-testid="lightbox-stage"
         // which way the photo came from: it slides in from there (VIEW-091); none on opening, that is the zoom
         data-dir={moved.dir}

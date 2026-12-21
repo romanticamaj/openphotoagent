@@ -26,7 +26,7 @@ export function useOutputSpace(plan: UseQueryResult<Plan>, error: unknown, reset
     if (denied.length && result.isSuccess) reset();
   };
   const view = all.length > 0 && (
-    <section aria-label={t("outputSpace.heading")} className="grid gap-2 rounded-xl border border-[var(--border)] p-4 text-sm">
+    <section aria-label={t("outputSpace.heading")} className="grid gap-2 rounded-[var(--radius-lg)] border border-[var(--border)] p-4 text-sm">
       <strong className="flex items-center gap-2"><StudioIcon name="folder" />{t("outputSpace.heading")}</strong>
       {all.map((row) => (
         <div key={row.root} className="tnum flex flex-wrap items-baseline gap-x-4 gap-y-1">
