@@ -89,6 +89,14 @@ export function Lightbox({
   const scale = zoom.scale;
   const pan = zoom;
   const [dragging, setDragging] = useState(false);
+  // one finger at 1× (10 §3.6, VIEW-129/130): the photo follows it sideways to the next or the one before, or down
+  // to close; `k` is how far down it is, as a share of the stage's height
+  const [swipe, setSwipe] = useState(NO_SWIPE);
+  // a step by button, key or double click eases to its place; the wheel, a pinch and a drag are the hand itself and
+  // do not (VIEW-135)
+  const [ease, setEase] = useState(false);
+  // the zoom level's readout restarts its fade on every change (VIEW-134)
+  const [zoomTick, setZoomTick] = useState(0);
   const [showInfo, setShowInfo] = useState(false);
   // ⌘I / Ctrl+I here is 「問這張」 (10 §3.5): the info panel opens and its question field takes the keyboard, once
   // (VIEW-103). The shell's 問 AI panel would open behind this dialog
@@ -117,8 +125,10 @@ export function Lightbox({
     setStage(null);
     setSharp(false);
     setZoom((zoomNow.current = { scale: 1, x: 0, y: 0 }));
+    setEase(false);
     void grid.at(ord).then((r) => {
       if (!live) return;
+      setSwipe(NO_SWIPE); // swiped here: the photo before stayed where the finger left it until this one came
       setAsset(r?.asset ?? null);
       setAssetOrd(ord);
     });
@@ -242,6 +252,8 @@ export function Lightbox({
     if (toast || folderDone) setEditUndo(null);
   }, [toast, folderDone]);
   const stageRef = useRef<HTMLDivElement>(null);
+  const total = useRef(grid.total);
+  total.current = grid.total;
   const [stageBox, setStageBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   useEffect(() => {
     const el = stageRef.current;
@@ -250,30 +262,59 @@ export function Lightbox({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  /** the offset kept inside its bounds: the photo's box (the stage's, scaled) always covers the stage, so the photo
-   * cannot be dragged out of sight (VIEW-120). A stage with no size yet has no bounds to keep. */
+  /** the shape of what is drawn on the stage (the photo as turned, or its crop), for the pan's bounds */
+  const shape = useRef<{ w: number; h: number } | null>(null);
+  /** the offset kept inside its bounds: the picture (its own shape fitted into the stage, scaled) always covers the
+   * stage where it is larger than it and stays centred where it is not, so no empty band can be dragged into view
+   * (VIEW-120; VIEW-131: the bounds were the stage's box, wider than a 4:3 photo). A stage with no size yet has no
+   * bounds to keep. */
   const bounded = useCallback((next: { scale: number; x: number; y: number }) => {
     if (next.scale <= 1) return { scale: 1, x: 0, y: 0 };
     const r = stageRef.current?.getBoundingClientRect();
     if (!r?.width || !r.height) return next;
-    const mx = (r.width * (next.scale - 1)) / 2;
-    const my = (r.height * (next.scale - 1)) / 2;
+    const p = shape.current;
+    const fits = p && p.w > 0 && p.h > 0;
+    const w = fits ? Math.min(r.width, (r.height * p.w) / p.h) : r.width;
+    const h = fits ? Math.min(r.height, (r.width * p.h) / p.w) : r.height;
+    // A little give on an axis where the picture is still smaller than the stage (never more than the stage box
+    // itself allows): a zoomed photo always answers the hand (E2E-L-001 pans 40 px at 1.5×), and the band this can
+    // open is at most PAN_GIVE wide, not the 218 px the stage-box bounds allowed (VIEW-131).
+    const give = (stage: number) => Math.min(PAN_GIVE, (stage * (next.scale - 1)) / 2);
+    const mx = Math.max(give(r.width), (w * next.scale - r.width) / 2);
+    const my = Math.max(give(r.height), (h * next.scale - r.height) / 2);
     return { scale: next.scale, x: Math.max(-mx, Math.min(mx, next.x)) || 0, y: Math.max(-my, Math.min(my, next.y)) || 0 };
   }, []);
-  /** to a scale (1–8×), keeping the point `at` (px from the stage's centre) where it is on screen */
+  /** to a scale (1–8×), keeping the point `at` (px from the stage's centre) where it is on screen; `eased` for a
+   * step (a button, a key, a double click), not for the hand's own movement */
   const zoomTo = useCallback(
-    (to: number | ((s: number) => number), at?: { x: number; y: number }) => {
+    (to: number | ((s: number) => number), at?: { x: number; y: number }, eased = false) => {
       const z = zoomNow.current;
-      const raw = Math.max(1, Math.min(8, typeof to === "function" ? to(z.scale) : to));
+      const raw = Math.max(1, Math.min(MAX_ZOOM, typeof to === "function" ? to(z.scale) : to));
       const next = raw < 1.0001 ? 1 : raw; // 1.15 up and 1.15 down again is 1, not 1.0000000000000002
       const k = next / z.scale;
       const q = at ?? { x: 0, y: 0 };
+      setEase(eased);
+      setZoomTick((n) => n + 1);
       setZoom((zoomNow.current = bounded({ scale: next, x: q.x - (q.x - z.x) * k, y: q.y - (q.y - z.y) * k })));
     },
     [bounded],
   );
-  const panTo = useCallback((x: number, y: number) => setZoom((zoomNow.current = bounded({ scale: zoomNow.current.scale, x, y }))), [bounded]);
-  const view = `translate(${pan.x}px, ${pan.y}px) scale(${scale})`;
+  const panTo = useCallback(
+    (x: number, y: number, eased = false) => {
+      setEase(eased);
+      setZoom((zoomNow.current = bounded({ scale: zoomNow.current.scale, x, y })));
+    },
+    [bounded],
+  );
+  /** one step of a button, a key or a double click */
+  const zoomStep = useCallback((to: number | ((s: number) => number), at?: { x: number; y: number }) => zoomTo(to, at, true), [zoomTo]);
+  /** an arrow key on a zoomed photo: the view moves that way by a tenth of the stage, four tenths with Shift (10 §3.2) */
+  const panBy = (dx: number, dy: number, far: boolean) => {
+    const r = stageRef.current?.getBoundingClientRect();
+    const k = far ? 0.4 : 0.1;
+    panTo(zoomNow.current.x - dx * (r?.width ?? 0) * k, zoomNow.current.y - dy * (r?.height ?? 0) * k, true);
+  };
+  const view = `translate(${pan.x + swipe.x}px, ${pan.y + swipe.y}px) scale(${scale * (1 - 0.3 * swipe.k)})`;
   const quarter = rot === 90 || rot === 270;
   const imgStyle: React.CSSProperties = quarter
     ? {
@@ -304,6 +345,13 @@ export function Lightbox({
     const bh = bw / ratio;
     return { bw, bh, fullW: bw / cw, fullH: bh / ch };
   })();
+  shape.current = cropFrame
+    ? { w: cropFrame.bw, h: cropFrame.bh }
+    : natural && natural.w > 0 && natural.h > 0
+      ? { w: quarter ? natural.h : natural.w, h: quarter ? natural.w : natural.h }
+      : asset?.w && asset.h
+        ? rot === (asset.rot ?? 0) ? { w: asset.w, h: asset.h } : { w: asset.h, h: asset.w }
+        : null;
 
   // zoomed in: have the 2048 px preview made, then show it over the 1024 one (VIEW-035, 10 §3.4)
   useEffect(() => {
@@ -346,6 +394,9 @@ export function Lightbox({
     setEnded(false);
     go(d);
   };
+  // what a finger's gesture does when it ends, as of this render
+  const gesture = useRef({ step, close, ord, off: false });
+  gesture.current = { step, close, ord, off: editing || Boolean(faceAsk) || ended };
   // ← → pressed while this was opening (VIEW-106): carried out now, not lost to the grid behind
   useEffect(() => {
     const steps = takeEarlySteps();
@@ -486,10 +537,15 @@ export function Lightbox({
         return;
       }
     }
+    const zoomed = zoomNow.current.scale > 1;
     const k: Record<string, () => void> = {
       Escape: showInfo && !editing ? closeInfo : close,
-      ArrowLeft: () => step(-1),
-      ArrowRight: () => step(1),
+      // zoomed in, the arrows move over the photo; PageUp and PageDown change it at any zoom (10 §3.2, VIEW-133)
+      ArrowLeft: () => (zoomed ? panBy(-1, 0, e.shiftKey) : step(-1)),
+      ArrowRight: () => (zoomed ? panBy(1, 0, e.shiftKey) : step(1)),
+      ...(zoomed ? { ArrowUp: () => panBy(0, -1, e.shiftKey), ArrowDown: () => panBy(0, 1, e.shiftKey) } : {}),
+      PageUp: () => step(-1),
+      PageDown: () => step(1),
       " ": () => (ended ? replay() : setPlaying((x) => !x)),
       // the trash button's own press: a plan to approve, or its reason when the folder is read-only (VIEW-047)
       Delete: () => dialog.current?.querySelector<HTMLButtonElement>("[data-trash]")?.click(),
@@ -502,10 +558,10 @@ export function Lightbox({
       E: openEdit,
       f: () => setFavWanted(ord), // carried out once this photo and its ★ state are in, not dropped
       F: () => setFavWanted(ord),
-      "+": () => zoomTo((s) => s * 1.5),
-      "=": () => zoomTo((s) => s * 1.5),
-      "-": () => zoomTo((s) => s / 1.5),
-      "0": () => zoomTo(1),
+      "+": () => zoomStep((s) => s * 1.5),
+      "=": () => zoomStep((s) => s * 1.5),
+      "-": () => zoomStep((s) => s / 1.5),
+      "0": () => zoomStep(1),
     };
     if (demo && ["delete", "?", "i", "r", "e", "f"].includes(e.key.toLowerCase())) return;
     const f = k[e.key];
@@ -557,19 +613,31 @@ export function Lightbox({
     const fingers = new Map<number, { x: number; y: number }>();
     let drag: { id: number; x: number; y: number; px: number; py: number } | null = null;
     let pinch: { d: number; scale: number } | null = null;
+    // one finger on a photo at 1×: which way it went once it had moved 8 px, and where it is now
+    let swiping: { id: number; x: number; y: number; h: number; axis: "x" | "y" | null; dx: number; dy: number } | null = null;
     const spread = () => {
       const [a, b] = [...fingers.values()];
       return Math.hypot(a.x - b.x, a.y - b.y);
     };
     const down = (e: PointerEvent) => {
-      if (zoomNow.current.scale <= 1) return;
+      const zoomed = zoomNow.current.scale > 1;
+      // at 1× a finger swipes and two pinch (VIEW-128/129); a mouse has nothing to drag there
+      if (!zoomed && (e.pointerType !== "touch" || gesture.current.off)) return;
       const at = onStage(e);
       if (!at) return;
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      setEase(false);
       if (fingers.size === 2) {
-        // a second finger: the two pinch, neither drags (10 §3.2)
+        // a second finger: the two pinch, neither drags nor swipes (10 §3.2)
         drag = null;
+        swiping = null;
+        setSwipe(NO_SWIPE);
+        setDragging(false);
         pinch = { d: spread() || 1, scale: zoomNow.current.scale };
+        return;
+      }
+      if (!zoomed) {
+        swiping = { id: e.pointerId, x: e.clientX, y: e.clientY, h: at.h, axis: null, dx: 0, dy: 0 };
         return;
       }
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: zoomNow.current.x, py: zoomNow.current.y };
@@ -590,11 +658,38 @@ export function Lightbox({
         zoomTo((pinch.scale * spread()) / pinch.d, mid);
         return;
       }
+      if (swiping && swiping.id === e.pointerId) {
+        swiping.dx = e.clientX - swiping.x;
+        swiping.dy = e.clientY - swiping.y;
+        if (!swiping.axis && Math.hypot(swiping.dx, swiping.dy) >= 8) swiping.axis = Math.abs(swiping.dx) > Math.abs(swiping.dy) ? "x" : "y";
+        // sideways it follows the finger; down it follows and shrinks (10 §3.1); up is not a gesture here
+        if (swiping.axis === "x") setSwipe({ x: swiping.dx, y: 0, k: 0 });
+        else if (swiping.axis === "y") setSwipe({ x: 0, y: Math.max(0, swiping.dy), k: swiping.h ? Math.min(1, Math.max(0, swiping.dy) / swiping.h) : 0 });
+        return;
+      }
       if (drag && drag.id === e.pointerId) panTo(drag.px + e.clientX - drag.x, drag.py + e.clientY - drag.y);
     };
     const up = (e: PointerEvent) => {
       fingers.delete(e.pointerId);
       pinch = null;
+      if (swiping && swiping.id === e.pointerId) {
+        const s = swiping;
+        swiping = null;
+        const g = gesture.current;
+        const to = s.dx < 0 ? 1 : -1;
+        if (e.type === "pointerup" && s.axis === "x" && Math.abs(s.dx) >= SWIPE_PX && g.ord + to >= 0 && g.ord + to < total.current) {
+          g.step(to); // the photo stays where the finger left it until the next one is in
+          return;
+        }
+        if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && s.dy >= s.h * 0.25) {
+          g.close();
+          return;
+        }
+        // not far enough, or nothing that way: back to the middle
+        setEase(true);
+        setSwipe(NO_SWIPE);
+        return;
+      }
       if (!drag || (drag.id !== e.pointerId && fingers.size)) return;
       const el = stageRef.current;
       try {
@@ -633,8 +728,26 @@ export function Lightbox({
   // they are in the order they always were
   const barZoom = (
     <>
-        <button type="button" onClick={() => zoomTo((s) => s / 1.5)} aria-label={t("lightbox.zoomOut")} className="px-2">−</button>
-        <button type="button" onClick={() => zoomTo((s) => s * 1.5)} aria-label={t("lightbox.zoomIn")} className="px-2">+</button>
+        {/* at either end the button stays in the tab order and says why it does nothing (invariant 8, VIEW-134) */}
+        <button
+          type="button"
+          onClick={() => zoomStep((s) => s / 1.5)}
+          aria-label={t("lightbox.zoomOut")}
+          aria-disabled={scale <= 1 || undefined}
+          aria-describedby={scale <= 1 ? "lb-zoom-why" : undefined}
+          title={scale <= 1 ? t("lightbox.zoomOutOff") : undefined}
+          className="px-2 aria-disabled:opacity-50"
+        >−</button>
+        <button
+          type="button"
+          onClick={() => zoomStep((s) => s * 1.5)}
+          aria-label={t("lightbox.zoomIn")}
+          aria-disabled={scale >= MAX_ZOOM || undefined}
+          aria-describedby={scale >= MAX_ZOOM ? "lb-zoom-why" : undefined}
+          title={scale >= MAX_ZOOM ? t("lightbox.zoomInOff") : undefined}
+          className="px-2 aria-disabled:opacity-50"
+        >+</button>
+        {scale <= 1 || scale >= MAX_ZOOM ? <span id="lb-zoom-why" hidden>{t(scale <= 1 ? "lightbox.zoomOutOff" : "lightbox.zoomInOff")}</span> : null}
     </>
   );
   const barHotkey = demo ? null : (
@@ -909,16 +1022,18 @@ export function Lightbox({
         ref={stageRef}
         className="stage"
         // under a turned or cropped photo its box is another: there it goes once the photo is in
-        style={{ backgroundImage: ph && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
+        // …and under any photo once the whole of it is in: zoomed, the unscaled blur stood behind it (VIEW-131)
+        style={{ backgroundImage: ph && !(scale > 1 && (stage === "p1024" || stage === "p2048")) && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
         onDoubleClick={(e) => {
           if (e.target instanceof Element && e.target.closest("button")) return;
           const r = e.currentTarget.getBoundingClientRect();
-          zoomTo((s) => (s > 1 ? 1 : 2), r.width ? { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) } : undefined);
+          zoomStep((s) => (s > 1 ? 1 : 2), r.width ? { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) } : undefined);
         }}
         // the browser's own drag of an <img> took the pointer from the pan: pointerdown → dragstart → pointercancel (VIEW-119)
         onDragStart={(e) => e.preventDefault()}
         data-zoomed={scale > 1 || undefined}
         data-dragging={(scale > 1 && dragging) || undefined}
+        data-ease={ease || undefined}
         data-testid="lightbox-stage"
         // which way the photo came from: it slides in from there (VIEW-091); none on opening, that is the zoom
         data-dir={moved.dir}
@@ -1025,6 +1140,10 @@ export function Lightbox({
 </>
         ) : null}
         {asset && showInfo && natural && scale === 1 && !rot ? <PhotoFaces id={asset.id} photo={natural} /> : null}
+        {/* how far in (VIEW-134): said to a screen reader on each change, and shown for a moment */}
+        <span className="lb-zoom-level tnum" aria-live="polite" data-testid="lightbox-zoom" data-flip={zoomTick % 2}>
+          {scale > 1 ? new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(scale) : null}
+        </span>
         {grid.total > 1 && !ended ? (
           <>
             <button type="button" onClick={() => step(-1)} aria-label={t("lightbox.prev")} className="absolute left-2 rounded-full bg-black/40 px-3 py-2">‹</button>
@@ -1165,6 +1284,14 @@ export function Lightbox({
 }
 
 /** What a key handler reads: React's event from inside the dialog, or the document's own when focus is on <body>. */
+/** the most a photo is enlarged */
+const MAX_ZOOM = 8;
+/** how far a zoomed photo may be moved on an axis where it is still smaller than the stage */
+const PAN_GIVE = 48;
+/** how far sideways a finger goes before letting go changes the photo */
+const SWIPE_PX = 48;
+const NO_SWIPE = { x: 0, y: 0, k: 0 };
+
 type KeyPress = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "defaultPrevented"> & { target: EventTarget | null; currentTarget: EventTarget | null; preventDefault: () => void };
 
 /** A modal dialog that is not this Lightbox, nor inside it, is open: the keyboard is that dialog's. */
@@ -1552,7 +1679,8 @@ function KeyList({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), []);
   const rows: Array<[string, string]> = [
-    ["← →", t("lightbox.k.prevNext")],
+    ["← → PgUp PgDn", t("lightbox.k.prevNext")],
+    ["← ↑ → ↓", t("lightbox.k.pan")],
     [t("lightbox.k.space"), t("lightbox.k.play")],
     ["F", t("lightbox.k.fav")],
     ["R", t("lightbox.k.rotate")],

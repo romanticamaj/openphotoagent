@@ -187,13 +187,16 @@ describe("a phone, or any touch screen", () => {
   const touch = studio.slice(studio.indexOf("@media (max-width: 720px), (pointer: coarse) { /* touch targets */"));
 
   it("[VIEW-115] 觸控或窄螢幕時可按範圍 ≥ 44 px、畫出來的大小不變：篩選晶片、「今天先不看」、「查看模型」、整合頁與分類頁的核取方塊（UX 稽核 156：24、32、16、16、18 px）", () => {
-    expect(touch).toContain(":is(.facet-chip, .on-this-day > div:first-child button, #search-why, .touch-link) { position: relative; }");
-    // side by side: taller only, so no chip takes its neighbour's press
-    expect(touch).toContain(":is(.facet-chip, .on-this-day > div:first-child button, .touch-link)::after { content: \"\"; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }");
+    // Changed in UX round 156-8 (the reviewer measured the chips' targets at 30 px): these three assertions had
+    // .facet-chip in the ::after rule and gave its row 10 px of padding for the overlay. The row scrolls sideways,
+    // which clips the overlay whatever the padding; a chip is 44 px tall itself on a touch screen now (SHELL-019).
+    expect(touch).toContain(":is(.on-this-day > div:first-child button, #search-why, .touch-link) { position: relative; }");
+    // side by side: taller only, so no button takes its neighbour's press
+    expect(touch).toContain(":is(.on-this-day > div:first-child button, .touch-link)::after { content: \"\"; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }");
     // 查看模型 already draws its narrow-screen arrow in ::after
     expect(touch).toContain("#search-why::before { content: \"\"; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }");
-    // the chips' row scrolls sideways and clips: it gives the taller target room inside its own box
-    expect(touch).toContain(".facet-row { padding-block: 10px; margin-block: -10px; }");
+    expect(touch).toContain(".facet-chip { min-height: var(--control-lg); }");
+    expect(touch).not.toContain(".facet-row {");
     // a checkbox is pressed through its label
     expect(touch).toContain('.connections label:has(> input[type="checkbox"]) { min-height: 44px; }');
     expect(flat(read("features/explore/classification.css"))).toMatch(/@media \(max-width: ?720px\), ?\(pointer: ?coarse\) \{ \.classify-check \{ width: ?2\.75rem; height: ?2\.75rem; \} \}/);
@@ -247,5 +250,61 @@ describe("a photo tile", () => {
     expect(desk).not.toMatch(/\.desk-scroll \.tile \{ border-radius: var\(--radius-/);
     expect(studio).toMatch(/@media \(max-width: 720px\) \{ :root \{ --bar-height: 56px; --tile-radius: var\(--radius-photo\); \}/);
     expect(sheets.map((f) => flat(read(f)).match(/--tile-radius\s*:/g)?.length ?? 0).reduce((a, b) => a + b, 0)).toBe(2);
+  });
+});
+
+describe("the last controls off the scale", () => {
+  const styles = flat(read("styles.css"));
+  const rule = (sheet: string, selector: string) => {
+    const at = sheet.indexOf(`${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return sheet.slice(at, sheet.indexOf("}", at) + 1);
+  };
+
+  it("[SHELL-018] 資料夾卡片上的動作（「整理這個資料夾」42 px、「重新分析」35 px）是 --control-md，資料夾列（30 px）與篩選晶片（24 px）是 --control-sm；整理頁不再用上下留白把按鈕撐高（UX 稽核 156-8）", () => {
+    const action = rule(styles, ".library-folder-action");
+    expect(action).toContain("box-sizing: border-box;");
+    expect(action).toContain("min-height: var(--control-md);");
+    expect(action).toContain("padding: 4px 12px;");
+    const organize = flat(read("features/organize/organize.css"));
+    expect(organize).toMatch(/\.org-sources \.library-folder-action \{[^}]*padding-inline: ?\.9rem;/);
+    expect(organize).not.toMatch(/\.org-sources \.library-folder-action \{[^}]*padding(-block)?:/);
+    expect(rule(styles, ".folder-row")).toContain("min-height: var(--control-sm);");
+    const chip = rule(styles, ".facet-chip");
+    expect(chip).toContain("display: inline-flex; align-items: center;");
+    expect(chip).toContain("min-height: var(--control-sm);");
+    expect(chip).toContain("padding: 0 0.6rem;");
+  });
+
+  it("[SHELL-019] 觸控或窄螢幕時，篩選晶片本身 44 px 高（橫向捲動的那一列會把疊上去的可按範圍裁掉，實測只剩 30 px），頂端的搜尋框也是 44 px（實測 30 px）（UX 稽核 156-8）", () => {
+    const touch = studio.slice(studio.indexOf("@media (max-width: 720px), (pointer: coarse) { /* touch targets */"));
+    expect(touch.slice(0, touch.indexOf("/* every control */"))).toContain(".facet-chip { min-height: var(--control-lg); }");
+    const bar = studio.slice(studio.indexOf("@media (max-width: 720px), (pointer: coarse) { .search-field input {"));
+    expect(bar.startsWith("@media (max-width: 720px), (pointer: coarse) { .search-field input { font-size: 16px; height: var(--control-lg); }")).toBe(true);
+  });
+
+  it("[SHELL-020] 核取方塊、radio 與下拉選單不用瀏覽器的外觀：自己畫勾、圓點與箭頭（顏色都來自 token），有焦點外框與停用的樣子；強制色彩模式下交還給瀏覽器（UX 稽核 156-8：三種控制項仍是 appearance: auto）", () => {
+    const BOX = ':where(input[type="checkbox"], input[type="radio"])';
+    expect(studio).toContain(`${BOX} { appearance: none; display: inline-grid; place-content: center; margin: 0; border: 1.5px solid var(--text-muted); background-color: var(--surface); vertical-align: middle; }`);
+    expect(studio).toContain(':where(input[type="checkbox"]) { border-radius: var(--radius-photo); }');
+    expect(studio).toContain(':where(input[type="radio"]) { border-radius: 50%; }');
+    // the mark is there, unseen, until the control is on
+    expect(studio).toContain(`${BOX}::before { content: ""; scale: 0; }`);
+    expect(studio).toContain(':where(input[type="checkbox"])::before { width: 10px; height: 10px; background-color: var(--accent-fg); clip-path: polygon(14% 44%, 0 65%, 40% 100%, 100% 18%, 84% 4%, 38% 68%); }');
+    expect(studio).toContain(':where(input[type="radio"])::before { width: 8px; height: 8px; border-radius: 50%; background-color: var(--accent); }');
+    expect(studio).toContain(`${BOX}:checked::before, :where(input[type="checkbox"]):indeterminate::before { scale: 1; }`);
+    expect(studio).toContain(':where(input[type="checkbox"]):is(:checked, :indeterminate) { border-color: var(--accent); background-color: var(--accent); }');
+    expect(studio).toContain(':where(input[type="checkbox"]):indeterminate::before { height: 2px; clip-path: none; }');
+    expect(studio).toContain(':where(input[type="radio"]):checked { border-color: var(--accent); }');
+    // off: by the attribute, or said to assistive technology while it stays focusable
+    expect(studio).toContain(`:where(input[type="checkbox"], input[type="radio"], select):is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: not-allowed; }`);
+    // a select that drops down: the arrow is two gradients in the text's muted colour, with room kept for it
+    const SELECT = ":where(select:not([multiple], [size]))";
+    expect(studio).toContain(`${SELECT} { appearance: none; padding-inline-end: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat; }`);
+    // the focus rings stay the ones SHELL-008 and SHELL-017 pin; forced colours get the browser's own controls back
+    expect(studio).toContain(`@media (forced-colors: active) { /* native controls */ ${BOX}, ${SELECT} { appearance: auto; background-image: none; } ${BOX}::before { display: none; } }`);
+    // nothing draws a control in a colour of its own
+    const drawn = studio.slice(studio.indexOf(`${BOX} { appearance: none;`), studio.indexOf("@media (forced-colors: active) { /* native controls */"));
+    expect(drawn).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|oklch\(/i);
   });
 });

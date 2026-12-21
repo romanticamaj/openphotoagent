@@ -112,12 +112,31 @@ describe("匯入 (ADR-0029)", () => {
       await waitFor(() => expect(sources).toHaveBeenCalled());
       await waitFor(() => expect(screen.queryByRole("heading", { name: "已在圖庫的資料夾" })).toBeNull());
       expect([...empty.container.querySelectorAll("h1, h2")].map((h) => h.textContent)).toEqual(["匯入照片"]);
-      expect(s.title).toBe("或加入新的資料夾"); // the picker is still there
+      // Changed in UX round 156-8 (the reviewer rejected it): this asserted 「或加入新的資料夾」 here, an 「或」 with
+      // nothing before it once the section above is gone. The picker is still there, under its own name (IMP-044).
+      expect(s.title).toBe("加入資料夾");
       empty.unmount();
       sources.mockResolvedValue([{ id: "s9", root_alias: "t", sub_path: "第19周", photos: 73, analysed: 73 }]);
       ui();
       await waitFor(() => expect(sources).toHaveBeenCalledTimes(2));
       expect(await screen.findByRole("heading", { name: "已在圖庫的資料夾" })).toBeTruthy();
+    } finally {
+      delete (api as unknown as { sources?: unknown }).sources;
+    }
+  });
+
+  it("[IMP-044] 圖庫還沒有資料夾時，選資料夾的區塊叫「加入資料夾」，前面沒有東西可以「或」；已有資料夾時才是「或加入新的資料夾」（UX 稽核 156-8）", async () => {
+    const sources = vi.fn(async (): Promise<unknown[]> => []);
+    (api as unknown as { sources: unknown }).sources = sources;
+    try {
+      s.title = "";
+      const empty = ui();
+      await waitFor(() => expect(s.title).toBe("加入資料夾"));
+      empty.unmount();
+      sources.mockResolvedValue([{ id: "s9", root_alias: "t", sub_path: "第19周", photos: 73, analysed: 73 }]);
+      ui();
+      await screen.findByRole("heading", { name: "已在圖庫的資料夾" });
+      expect(s.title).toBe("或加入新的資料夾");
     } finally {
       delete (api as unknown as { sources?: unknown }).sources;
     }

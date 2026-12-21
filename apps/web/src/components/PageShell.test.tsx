@@ -131,11 +131,27 @@ describe("the page frame", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("[SHELL-021] 窄版頁面（表單與閱讀頁）與寬版頁面的左緣相同：欄寬不變，但不再置中，換頁時內容不會左右跳（UX 稽核 156-8：寬版從 x=256 開始、窄版從 x=325）", () => {
+    const css = read("styles.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+    const narrow = css.match(/:where\(\.page-shell\[data-page="narrow"\]\) \{([^}]*)\}/)?.[1] ?? "";
+    expect(narrow).toContain("max-width: calc(var(--page-narrow) + 2 * var(--inset));");
+    expect(narrow).not.toMatch(/margin(-inline|-left)?\s*:/);
+    // and no rule anywhere centres the frame again
+    for (const file of ["styles.css", "studio.css", ...sources(".css")]) {
+      for (const m of read(file).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (/\.page-shell(?![\w-])[^\s>+~]*$/.test(m[1].trim())) expect(m[2], `${file}: ${m[1].trim()}`).not.toMatch(/margin(-inline|-left)?\s*:[^;]*auto/);
+      }
+    }
+  });
+
   it("[SHELL-003] the frame is drawn once: one inset, one top offset, one narrow width, one title size", () => {
     const css = read("styles.css").replace(/\s+/g, " ");
     // zero specificity: a page's own class may add to the frame (a taller foot), a utility class may not undo it
     expect(css).toContain(":where(.page-shell) { box-sizing: border-box; width: 100%; min-width: 0; padding: var(--page-top) var(--inset) var(--inset); }");
-    expect(css).toContain(':where(.page-shell[data-page="narrow"]) { max-width: calc(var(--page-narrow) + 2 * var(--inset)); margin-inline: auto; }');
+    // Changed in UX round 156-8 (the reviewer measured content starting at x=256 on wide routes and x=325 on narrow
+    // ones): this asserted `margin-inline: auto`, a centred column. The column keeps its width and starts at the same
+    // left edge as a wide page (SHELL-021).
+    expect(css).toContain(':where(.page-shell[data-page="narrow"]) { max-width: calc(var(--page-narrow) + 2 * var(--inset)); }');
     // the same size as the fallback of VIEW-101, in a box as tall as a button so a row of actions does not move it
     expect(css).toContain(".page-title { min-height: 40px; align-content: center; font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; letter-spacing: -.025em; text-wrap: balance; }");
     const all = ["styles.css", "studio.css", ...sources(".css")].map((f) => read(f)).join("\n");

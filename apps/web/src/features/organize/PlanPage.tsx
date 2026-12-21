@@ -156,8 +156,9 @@ function PlanContent({ planId }: { planId: string }) {
         </p>
       )}
       {/* the row the status had, kept so the heading does not jump up: while the recap plays (ORG-UI-093) and after it
-          (ORG-UI-094: the jump had only moved to the recap's end) */}
-      {held && <p data-testid="plan-status-hold" aria-hidden="true" className="text-sm org-status-hold" />}
+          (ORG-UI-094: the jump had only moved to the recap's end). It holds the finished status, in the status's own
+          look: empty, it was a 50 px hole under the title (ORG-UI-096). The heading below says it to a screen reader */}
+      {held && <p data-testid="plan-status-hold" aria-hidden="true" className="text-sm text-[var(--text-muted)] org-status-hold">{t(`organize.planStatus.${status}`, { defaultValue: status })}</p>}
       {status === "superseded" && (
         <div className="space-y-2" role="status">
           <p>{t("organize.proposal.replaced")}</p>

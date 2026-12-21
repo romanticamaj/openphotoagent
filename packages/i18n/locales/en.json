@@ -1072,6 +1072,8 @@
     "next": "Next",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
+    "zoomOutOff": "Already at full view",
+    "zoomInOff": "Already at the largest size",
     "zoomReset": "Fit to window",
     "info": "Info",
     "filmstrip": "Filmstrip",
@@ -1137,6 +1139,7 @@
     "keys": "Keyboard shortcuts",
     "k": {
       "prevNext": "Previous / next",
+      "pan": "Move over a zoomed photo (Shift moves further)",
       "space": "Space",
       "play": "Play or stop the slideshow",
       "fav": "Favourite",
@@ -1914,6 +1917,7 @@
     "analyseRest": "Analyse the rest",
     "reanalyse": "Analyse again",
     "orAddNew": "Or add a new folder",
+    "addNew": "Add a folder",
     "upToDate": "Everything in “{name}” is analysed; only new or changed photos are checked.",
     "analysing": "Analysing “{name}”; progress is at the bottom left.",
     "newOnDisk": "{n} new photos not added yet"

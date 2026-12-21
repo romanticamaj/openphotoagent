@@ -1,6 +1,6 @@
 // One frame for every page (SHELL-001): the title's left edge, top offset and size are the same on every route, so
 // moving between pages no longer shifts the content sideways (audit round 153). Two widths: "wide" for grids, the full
-// width of the page; "narrow" for forms and reading pages, one centred column. Drawn by .page-shell and .page-title in
+// width of the page; "narrow" for forms and reading pages, one column from the same left edge. Drawn by .page-shell and .page-title in
 // styles.css; a page adds its own class for what is inside the frame, never for the frame.
 import type { ComponentPropsWithoutRef, Ref } from "react";
 import "./page-header.css";

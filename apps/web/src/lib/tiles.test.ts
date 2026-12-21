@@ -31,6 +31,14 @@ describe("one photo grid", () => {
     expect(rows[0].tiles[1].x - rows[0].tiles[0].w).toBeCloseTo(TILE_GAP, 6);
   });
 
+  it("[VIEW-136] 分類頁的縮圖從外框到圖片都是共用的圓角（--tile-radius）：外框與按鈕原本是 4 px、稽核量到 0，旁邊的圖庫與搜尋是 6 px（UX 稽核 156-8）", () => {
+    const explore = read("features/explore/classification.css");
+    expect(explore).toMatch(/\.classify-photo \{[^}]*border-radius: ?var\(--tile-radius\);/);
+    expect(explore).toMatch(/\.classification \.explore-tile \{[^}]*border-radius: ?var\(--tile-radius\);/);
+    expect(explore).toMatch(/\.classification \.explore-tile img \{ border-radius: ?var\(--tile-radius\); \}/);
+    expect(explore).not.toMatch(/\.(classify-photo|explore-tile)[^{]*\{[^}]*border-radius: ?var\(--radius-photo\)/);
+  });
+
   it("[VIEW-124] 縮圖大小的設定（緊密／標準／舒適）是全站的：三個格線用同一個目標高度（120／180／240 px），搜尋的方格與分類的 4:3 縮圖都由它算出欄寬；設定記在這台裝置，開啟時就套用", () => {
     expect(TILE_TARGETS).toEqual({ comfortable: 240, standard: 180, compact: 120 });
     // the library's own rows use the same table

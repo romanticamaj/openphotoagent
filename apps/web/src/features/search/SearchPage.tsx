@@ -287,39 +287,42 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
       )}
       {/* not in an empty library: there is nothing to search, by words or by picture (EMPTY-014) */}
       {isDegraded(first) && !emptyLibrary && <p role="status">{t("search.degraded")}</p>}
-      <ul aria-label={t("search.chips")} className="flex flex-wrap gap-2">
-        {chips.map((c) => (
-          <li key={`${c.kind}:${c.value}`} className="flex items-center gap-1 rounded-full border border-[var(--border)] px-3 py-0.5 text-sm">
-            {chipLabel(t, c, { ...tagNames, ...first?.tag_names })}
-            <button type="button" className="chip-remove" aria-label={t("search.remove", { what: chipLabel(t, c, { ...tagNames, ...first?.tag_names }) })} onClick={(e) => {
-                // focus stays in the chips, on the next one, or the search box (SRCH-UI-043)
-                const list = e.currentTarget.closest("ul");
-                const at = [...(list?.querySelectorAll("button") ?? [])].indexOf(e.currentTarget);
-                requestAnimationFrame(() => {
-                  const left = [...(list?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-                  (left[Math.min(at, left.length - 1)] ?? document.querySelector<HTMLInputElement>('[role="search"] input'))?.focus();
-                });
-                return (
-                (c.kind === "tag" || c.kind === "year") && seed.some((x) => x.kind === c.kind && x.value === c.value)
-                  ? // a filter that came from the address leaves the page and the address (SRCH-UI-039/040, 087)
-                    (setChips(chips.filter((x) => x !== c)), void nav({ to: "/search", search: withoutFacet(here, c.kind, c.value) }))
-                  : c.kind === "person"
-                  ? void nav({ to: "/search", search: { q: withoutPerson(q, c.value) } }) // the box follows (SRCH-UI-013)
-                  : (c.kind === "range" || c.kind === "day") && planned?.dates.length && withoutWords(q, planned.dates) !== q
-                    ? void nav({ to: "/search", search: { q: withoutWords(q, planned.dates) } }) // the date leaves the box too (SRCH-UI-021)
-                    : setChips(chips.filter((x) => x !== c)));
-              }}>
-              ×
-            </button>
-          </li>
-        ))}
-      </ul>
       {/* one row that scrolls sideways: two wrapped rows of chips made the header busy (audit round 26) */}
       <div className="facet-row">
+        {/* what is applied stands first in that row (SRCH-UI-092): as a row of its own above, choosing one pushed the
+            grid down 46 px and the choice stood twice, as a chip and still among the choices */}
+        <ul aria-label={t("search.chips")} className="active-chips">
+          {chips.map((c) => (
+            <li key={`${c.kind}:${c.value}`} className="flex items-center gap-1 rounded-full border border-[var(--border)] px-3 py-0.5 text-sm">
+              {chipLabel(t, c, { ...tagNames, ...first?.tag_names })}
+              <button type="button" className="chip-remove" aria-label={t("search.remove", { what: chipLabel(t, c, { ...tagNames, ...first?.tag_names }) })} onClick={(e) => {
+                  // focus stays in the chips, on the next one, or the search box (SRCH-UI-043)
+                  const list = e.currentTarget.closest("ul");
+                  const at = [...(list?.querySelectorAll("button") ?? [])].indexOf(e.currentTarget);
+                  requestAnimationFrame(() => {
+                    const left = [...(list?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+                    (left[Math.min(at, left.length - 1)] ?? document.querySelector<HTMLInputElement>('[role="search"] input'))?.focus();
+                  });
+                  return (
+                  (c.kind === "tag" || c.kind === "year") && seed.some((x) => x.kind === c.kind && x.value === c.value)
+                    ? // a filter that came from the address leaves the page and the address (SRCH-UI-039/040, 087)
+                      (setChips(chips.filter((x) => x !== c)), void nav({ to: "/search", search: withoutFacet(here, c.kind, c.value) }))
+                    : c.kind === "person"
+                    ? void nav({ to: "/search", search: { q: withoutPerson(q, c.value) } }) // the box follows (SRCH-UI-013)
+                    : (c.kind === "range" || c.kind === "day") && planned?.dates.length && withoutWords(q, planned.dates) !== q
+                      ? void nav({ to: "/search", search: { q: withoutWords(q, planned.dates) } }) // the date leaves the box too (SRCH-UI-021)
+                      : setChips(chips.filter((x) => x !== c)));
+                }}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
         <Facet
           label={t("search.tags")}
           values={first?.facets.tags}
           names={{ ...tagNames, ...first?.tag_names }}
+          chosen={chips.filter((c) => c.kind === "tag").map((c) => c.value)}
           onPick={(v) => {
             if (first?.tag_names?.[v]) setTagNames((x) => ({ ...x, [v]: first.tag_names![v] }));
             if (chips.some((c) => c.kind === "tag" && c.value === v)) return;
@@ -330,6 +333,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
         <Facet
           label={t("search.years")}
           values={first?.facets.year}
+          chosen={chips.filter((c) => c.kind === "year").map((c) => c.value)}
           onPick={(v) => {
             setChips([...chips.filter((c) => c.kind !== "year"), { kind: "year", value: v }]);
             void nav({ to: "/search", search: withFacet(here, "year", v) });
@@ -581,11 +585,14 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
   );
 }
 
-export function Facet({ label, values, names, onPick }: { label: string; values?: Record<string, number>; names?: Record<string, string>; onPick: (v: string) => void }) {
-  if (!values || Object.keys(values).length === 0) return null;
+export function Facet({ label, values, names, chosen, onPick }: { label: string; values?: Record<string, number>; names?: Record<string, string>; chosen?: string[]; onPick: (v: string) => void }) {
+  if (!values) return null;
+  // a value already applied is the chip at the start of the row, not a choice again (SRCH-UI-092)
   const top = Object.entries(values)
+    .filter(([v]) => !chosen?.includes(v))
     .sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))
     .slice(0, 12);
+  if (top.length === 0) return null;
   return (
     <div role="group" aria-label={label} className="flex shrink-0 items-center gap-1 text-sm">
       <span className="text-[var(--text-muted)]">{label}</span>

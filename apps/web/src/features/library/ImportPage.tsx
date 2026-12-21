@@ -87,7 +87,8 @@ export function ImportPage() {
       </section>
       )}
       {/* the picker draws its own h2: it carries this section's name, instead of a second heading stacked on it (IMP-041) */}
-      <FolderPicker title={t("library.orAddNew")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
+      {/* 「或…」 only with something before it: over an empty library it is the page's one section (IMP-044) */}
+      <FolderPicker title={t(inLibrary.isSuccess && inLibrary.data.length === 0 ? "library.addNew" : "library.orAddNew")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
     </PageShell>
   );
 }

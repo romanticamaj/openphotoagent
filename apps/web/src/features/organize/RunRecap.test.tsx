@@ -1,7 +1,7 @@
 // Round 155-4: a fast run sat at 「0／20」 for most of a second and cut to the summary: its progress arrived in one
 // tick, so the board never moved. A run that finishes ahead of the board is played out, briefly, as a record.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlanAction } from "../../lib/api";
 import i18n from "../../lib/i18n";
@@ -112,7 +112,9 @@ describe("a run that finished before the board showed it", () => {
     expect(title.parentElement!.className).toBe(block.className);
     const hold = screen.getByTestId("plan-status-hold");
     expect(hold.getAttribute("aria-hidden")).toBe("true");
-    expect(hold.textContent).toBe("");
+    // Changed in UX round 156-8 (the reviewer measured a ~50 px hole here): this asserted an empty row. The row the
+    // status had now holds the finished status, so there is neither a hole nor a jump (ORG-UI-096).
+    expect(hold.textContent).toBe("已完成");
     expect(screen.queryByTestId("plan-status")).toBeNull(); // the heading says it (audit 152)
     await waitFor(() => expect(screen.getByTestId("plan-actions")).toBeTruthy(), { timeout: 2000 });
     // Changed in UX round 156-7 (the reviewer measured the heading jumping from y=217 to y=163 here): these two lines
@@ -146,6 +148,29 @@ describe("a run that finished before the board showed it", () => {
     await screen.findByTestId("done-title");
     expect(screen.queryByTestId("plan-status-hold")).toBeNull();
     expect(screen.getByTestId("done-title").className).not.toContain("org-run-head");
+  });
+
+  it("[ORG-UI-096] 整理完成後，狀態那一列不是空的一塊：同一列改寫「已完成」（復原後「已復原」），樣式與原本的狀態相同；標題已說過，所以不重複唸給螢幕閱讀器（UX 稽核 156-8：標題下方約 50 px 的空洞）", async () => {
+    motion(false);
+    api.plan.mockResolvedValue(plan("applying", "planned"));
+    show();
+    const status = await screen.findByTestId("plan-status");
+    expect(status.textContent).toBe("整理中");
+    const look = status.className;
+    api.plan.mockResolvedValue(applied());
+    await screen.findByTestId("done-title", undefined, { timeout: 2000 });
+    const hold = screen.getByTestId("plan-status-hold");
+    expect(hold.textContent).toBe("已完成");
+    expect(hold.className).toBe(`${look} org-status-hold`);
+    expect(hold.getAttribute("aria-hidden")).toBe("true");
+    cleanup();
+    const undo = (restored: number, state: string) => ({ undo_progress: { state, restored, total: 5, conflicts: 0, can_retry: false, blocker: null } });
+    api.plan.mockResolvedValue(plan("undoing", "done", undo(0, "running")));
+    show();
+    await screen.findByTestId("undo-count");
+    api.plan.mockResolvedValue(plan("undone", "undone", undo(5, "done")));
+    await screen.findByTestId("undone-title", undefined, { timeout: 2000 });
+    expect(screen.getByTestId("plan-status-hold").textContent).toBe("已復原");
   });
 
   it("[MOTION-061] 補播時資料夾卡片的張數從第一格起就是最後的數字（不在「整理完成 5／5」底下寫 0 張），只有縮圖還在飛；復原的補播也是（UX 稽核 156-7：690 ms 寫完成、卡片到 1.2 s 還是 0 張）", async () => {

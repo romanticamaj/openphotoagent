@@ -51,7 +51,9 @@ it("[EMPTY-009] 沒有任何照片帶位置時，地圖頁顯示共用的空狀�
   expect(within(box).getByRole("heading", { level: 2 }).textContent).toBe("還沒有照片帶有位置");
   expect(box.textContent).toContain("GPS");
   expect(mapBox().hidden).toBe(true); // the blank world is not shown
-  expect(screen.getByTestId("map-no-location").textContent).toBe("沒有位置：20 張"); // the count is still stated
+  // Changed in UX round 156-8 (the reviewer rejected it): this asserted the line 「沒有位置：20 張」 above the empty
+  // state, which says the same number in its own sentence two lines below (EMPTY-016).
+  expect(screen.queryByTestId("map-no-location")).toBeNull();
   expect(screen.queryByRole("button", { name: "下載台灣街道圖" })).toBeNull(); // no street map offered for nothing
   // Changed in UX round 156-7 (the reviewer rejected it): this asserted one 匯入照片 button here. The library has
   // 20 photos; importing more is not what is missing, and the app has no way to add a place to a photo, so the
@@ -69,6 +71,20 @@ it("[EMPTY-015] 圖庫裡一張照片都沒有時，地圖的空狀態才帶到�
   expect(box.querySelectorAll("button")).toHaveLength(1);
   fireEvent.click(within(box).getByRole("button", { name: "匯入照片" }));
   expect(s.nav).toHaveBeenCalledWith({ to: "/import" });
+});
+
+it("[EMPTY-016] 空狀態出現時不再另外寫一行「沒有位置：N 張」（空圖庫時是「0 張」）；有地圖而且有照片沒位置時才寫（UX 稽核 156-8）", async () => {
+  points({ points: [], without_location: 0 });
+  const empty = show();
+  await screen.findByTestId("empty-state");
+  expect(screen.queryByTestId("map-no-location")).toBeNull();
+  expect(document.body.textContent).not.toContain("沒有位置：");
+  empty.unmount();
+  // every photo has a place: 「沒有位置：0 張」 is not worth a line either
+  points({ points: [{ id: "a", lat: 25, lon: 121.5, ch: null }], without_location: 0 });
+  show();
+  await waitFor(() => expect(mapBox().hidden).toBe(false));
+  expect(screen.queryByTestId("map-no-location")).toBeNull();
 });
 
 it("[EMPTY-009] 有帶位置的照片時是地圖，沒有空狀態；載入中也不先閃空狀態", async () => {

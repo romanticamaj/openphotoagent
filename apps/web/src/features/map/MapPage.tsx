@@ -162,9 +162,13 @@ export function MapPage() {
           }}
         />
       ) : null}
-      <p data-testid="map-no-location" className="text-sm text-[var(--text-muted)]">
-        {t("map.noLocation", { n: (q.data?.without_location ?? 0).toLocaleString() })}
-      </p>
+      {/* only over a map, and only when some photos are not on it: the empty state says the number in its own
+          sentence, and 「0 張」 is not news (EMPTY-016) */}
+      {!nowhere && q.data?.without_location ? (
+        <p data-testid="map-no-location" className="text-sm text-[var(--text-muted)]">
+          {t("map.noLocation", { n: q.data.without_location.toLocaleString() })}
+        </p>
+      ) : null}
       {nowhere ? (
         // photos, but none with a place: importing more is not what is missing, and there is no way to add a place
         // here, so one sentence and no button (EMPTY-009). An empty library is pointed at 匯入 (EMPTY-015)

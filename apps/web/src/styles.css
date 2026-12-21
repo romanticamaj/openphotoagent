@@ -198,6 +198,7 @@ body {
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-height: var(--control-sm);
   padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -383,9 +384,12 @@ body {
 .library-folders li > div {
   flex: 1;
 }
+/* on the buttons' scale (SHELL-018): 6 px of padding made it 35 px here and 42 px on 整理 */
 .library-folder-action {
   flex: none;
-  padding: 6px 12px;
+  box-sizing: border-box;
+  min-height: var(--control-md);
+  padding: 4px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg);
@@ -625,11 +629,11 @@ body {
    the headings; at zero class specificity, so a page's own rule still decides */
 :where(.page h1:not(.sr-only)) { font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; }
 /* one frame for every page (SHELL-001..003): the title starts at the same left edge and top offset on every route.
-   "wide" is the full width (grids); "narrow" is one centred column (forms, reading). Zero specificity: a page's own
+   "wide" is the full width (grids); "narrow" is one column of limited width from that same left edge (forms, reading; SHELL-021). Zero specificity: a page's own
    class may add to the frame (a taller foot); the utility layer cannot undo it */
 :root { --page-top: clamp(16px, 1.6vw, 24px); --page-narrow: 1000px; }
 :where(.page-shell) { box-sizing: border-box; width: 100%; min-width: 0; padding: var(--page-top) var(--inset) var(--inset); }
-:where(.page-shell[data-page="narrow"]) { max-width: calc(var(--page-narrow) + 2 * var(--inset)); margin-inline: auto; }
+:where(.page-shell[data-page="narrow"]) { max-width: calc(var(--page-narrow) + 2 * var(--inset)); }
 /* as tall as a button, so a row of actions beside the title does not move it */
 .page-title { min-height: 40px; align-content: center; font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; letter-spacing: -.025em; text-wrap: balance; }
 
@@ -809,6 +813,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* every touch on the photo is the viewer's (10 §3.2, VIEW-128): at 1× the browser took a pinch and zoomed the
+     whole page, toolbar included */
+  touch-action: none;
 }
 /* zoomed in, the stage is the photo's handle (VIEW-119): the browser neither scrolls nor zooms the page under a
    finger, and the cursor says the photo can be moved. At 1× the cursor is the page's own. */
@@ -1099,8 +1106,13 @@ body {
 
 /* search facets: one sideways-scrolling row of soft chips (audit round 26) */
 .facet-row { display: flex; gap: 1.25rem; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 92%, transparent); }
+/* the filters applied, first in that row and as tall as the choices beside them (SRCH-UI-092) */
+.active-chips { display: flex; flex: none; gap: 0.5rem; }
+.active-chips:empty { display: none; }
+.active-chips > li { box-sizing: border-box; min-height: var(--control-sm); white-space: nowrap; }
 .facet-row::-webkit-scrollbar { display: none; } /* a grey bar under the chips (audit round 27); wheel, touch and Tab still scroll */
-.facet-chip { white-space: nowrap; border-radius: 9999px; background: var(--surface-2); padding: 0.125rem 0.6rem; transition: background-color 120ms ease; }
+/* a chip is pressed like a small button: the scale's small size, not 24 px (SHELL-018) */
+.facet-chip { display: inline-flex; align-items: center; min-height: var(--control-sm); white-space: nowrap; border-radius: 9999px; background: var(--surface-2); padding: 0 0.6rem; transition: background-color 120ms ease; }
 .facet-chip:hover { background: var(--border); }
 .facet-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -1587,6 +1599,30 @@ body {
   @keyframes lb-slide-next { from { opacity: 0; translate: 32px 0; } }
   @keyframes lb-slide-prev { from { opacity: 0; translate: -32px 0; } }
 }
+/* how far in, at the foot of the photo (VIEW-134); nothing at 1× */
+.lb-zoom-level {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+.lb-zoom-level:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) { /* lightbox zoom */
+  /* a step by button, key or double click, and a swipe let go short of its mark, ease into place (VIEW-135); the
+     wheel, a pinch and a drag never carry the attribute */
+  .lightbox .stage[data-ease] img:not(.story-prev), .lightbox .stage[data-ease] .lb-crop { transition: transform 140ms var(--ease); }
+  /* the readout stays 1.2 s after the last change, then fades; two names so each change restarts it */
+  .lb-zoom-level[data-flip="0"] { animation: lb-zoom-level-a 1400ms linear forwards; }
+  .lb-zoom-level[data-flip="1"] { animation: lb-zoom-level-b 1400ms linear forwards; }
+  @keyframes lb-zoom-level-a { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes lb-zoom-level-b { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
+} /* end lightbox zoom */
 /* a phone, or any touch screen: 44 × 44 to press, drawn no bigger (VIEW-108; ‹ › were 29 × 38). Not the rows of
    更多動作: their ::after is their name */
 @media (max-width: 720px), (pointer: coarse) { /* lightbox targets */

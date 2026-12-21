@@ -238,7 +238,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 /* a phone, or any touch screen (UX audit 155): 16 px in the search box, or iOS zooms the page on focus (SRCH-UI-080);
    44 × 44 to press on every button of the top bar, drawn no bigger (SRCH-UI-081) */
 @media (max-width: 720px), (pointer: coarse) {
-  .search-field input { font-size: 16px; }
+  .search-field input { font-size: 16px; height: var(--control-lg); }
   .topbar :is(.nav-toggle, .studio-ask, [data-testid="activity-button"], .scope-toggle button, .search-field button:not(#search-why)) { position: relative; }
   .topbar :is(.nav-toggle, .studio-ask, [data-testid="activity-button"], .scope-toggle button, .search-field button:not(#search-why))::after {
     content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%;
@@ -261,6 +261,25 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 :where(select) { padding-block: 0; padding-inline: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background-color: var(--surface); color: var(--text); }
 :where(select):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .toolbar :where(select, input), :where(select, input).control-sm { min-height: var(--control-sm); }
+/* …and none of the three looks like the browser's (SHELL-020): a box with a check, a ring with a dot, a field with
+   an arrow, all in the theme's colours. Their sizes, accent and focus rings are the rules around these. Under forced
+   colours the browser draws them again: its own controls are the ones that follow the system's palette */
+:where(input[type="checkbox"], input[type="radio"]) { appearance: none; display: inline-grid; place-content: center; margin: 0; border: 1.5px solid var(--text-muted); background-color: var(--surface); vertical-align: middle; }
+:where(input[type="checkbox"]) { border-radius: var(--radius-photo); }
+:where(input[type="radio"]) { border-radius: 50%; }
+:where(input[type="checkbox"], input[type="radio"])::before { content: ""; scale: 0; }
+:where(input[type="checkbox"])::before { width: 10px; height: 10px; background-color: var(--accent-fg); clip-path: polygon(14% 44%, 0 65%, 40% 100%, 100% 18%, 84% 4%, 38% 68%); }
+:where(input[type="radio"])::before { width: 8px; height: 8px; border-radius: 50%; background-color: var(--accent); }
+:where(input[type="checkbox"], input[type="radio"]):checked::before, :where(input[type="checkbox"]):indeterminate::before { scale: 1; }
+:where(input[type="checkbox"]):is(:checked, :indeterminate) { border-color: var(--accent); background-color: var(--accent); }
+:where(input[type="checkbox"]):indeterminate::before { height: 2px; clip-path: none; }
+:where(input[type="radio"]):checked { border-color: var(--accent); }
+:where(input[type="checkbox"], input[type="radio"], select):is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: not-allowed; }
+:where(select:not([multiple], [size])) { appearance: none; padding-inline-end: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat; }
+@media (forced-colors: active) { /* native controls */
+  :where(input[type="checkbox"], input[type="radio"]), :where(select:not([multiple], [size])) { appearance: auto; background-image: none; }
+  :where(input[type="checkbox"], input[type="radio"])::before { display: none; }
+}
 /* the native controls, drawn once for every page (UX audit 156). Zero specificity: a page may add to them.
    A row that opens (SHELL-007): no browser triangle; a chevron that turns as it opens */
 :where(summary) { list-style: none; border-radius: var(--radius-sm); }
@@ -343,13 +362,14 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 /* a phone, or any touch screen (UX audit 156): 44 px to press, drawn no bigger — the same ::after as the top bar */
 @media (max-width: 720px), (pointer: coarse) { /* touch targets */
   .chip-remove { position: relative; }
-  :is(.facet-chip, .on-this-day > div:first-child button, #search-why, .touch-link) { position: relative; }
-  /* side by side: taller only, so no chip takes its neighbour's press */
-  :is(.facet-chip, .on-this-day > div:first-child button, .touch-link)::after { content: ""; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }
+  :is(.on-this-day > div:first-child button, #search-why, .touch-link) { position: relative; }
+  /* side by side: taller only, so no button takes its neighbour's press */
+  :is(.on-this-day > div:first-child button, .touch-link)::after { content: ""; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }
   /* 查看模型 already draws its narrow-screen arrow in ::after */
   #search-why::before { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
-  /* the chips' row scrolls sideways and clips: it gives the taller target room inside its own box */
-  .facet-row { padding-block: 10px; margin-block: -10px; }
+  /* a chip is 44 px itself (SHELL-019): its row scrolls sideways, which clips an overlay above and below whatever
+     padding the row is given (the target measured 30 px) */
+  .facet-chip { min-height: var(--control-lg); }
   /* a checkbox is pressed through its label */
   .connections label:has(> input[type="checkbox"]) { min-height: 44px; }
   .chip-remove::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }

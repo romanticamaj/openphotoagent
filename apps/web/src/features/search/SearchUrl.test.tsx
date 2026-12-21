@@ -95,6 +95,27 @@ describe("the facets live in the address", () => {
     expect(s.went).toEqual([{ to: "/search", search: { q: "海邊", tag: "beach", year: "2024" } }]);
   });
 
+  it("[SRCH-UI-092] 選了的篩選只出現一次：它是篩選列裡的晶片（同一列、排在最前面，不另外多一列把格線往下推），原本的選項不再並排重複；還沒選時那個清單不佔位置（UX 稽核 156-8：選了之後格線下移 46 px）", async () => {
+    s.result = page();
+    show({ q: "海邊", year: "2024", tag: "beach" });
+    const chips = await screen.findByRole("list", { name: "篩選條件" });
+    await waitFor(() => expect(chips.textContent).toContain("2024"));
+    await waitFor(() => expect(document.querySelector('.facet-chip[data-value="2023"]')).toBeTruthy());
+    const row = document.querySelector(".facet-row")!;
+    expect(row.firstElementChild).toBe(chips); // in the row, not above it
+    expect(chips.className).toBe("active-chips");
+    // chosen: said once, by its chip
+    expect(row.querySelector('.facet-chip[data-value="2024"]')).toBeNull();
+    expect(row.querySelector('.facet-chip[data-value="beach"]')).toBeNull();
+    expect(row.querySelector('.facet-chip[data-value="people.child"]')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "移除 2024" })).toBeTruthy();
+    const css = readFileSync(`${process.cwd()}/src/styles.css`, "utf-8").replace(/\s+/g, " ");
+    // as tall as the choices beside it, so the row is the same height with or without one
+    expect(css).toContain(".active-chips { display: flex; flex: none; gap: 0.5rem; }");
+    expect(css).toContain(".active-chips:empty { display: none; }");
+    expect(css).toContain(".active-chips > li { box-sizing: border-box; min-height: var(--control-sm); white-space: nowrap; }");
+  });
+
   it("[SRCH-UI-088] 上一頁／下一頁改了網址的篩選：晶片與搜尋跟著網址", async () => {
     s.result = page({ planner: { text: "海邊", filters: {}, explain: [] } });
     const client = new QueryClient();
