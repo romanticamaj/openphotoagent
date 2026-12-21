@@ -144,7 +144,25 @@ def _out(props: dict[str, Any], required: list[str] | None = None) -> dict[str, 
 
 _RESULTS = {"type": "array", "items": {"$ref": "#/$defs/PhotoSummary"}}
 _WITHHELD = {"type": ["string", "null"], "description": "scope_missing / policy / privacy_results_only"}
-_PLAN_STATUS = {"enum": ["input_required", "approval_pending", "applying", "applied", "rejected", "expired", "stale"]}
+_PLAN_STATUS = {
+    "enum": [
+        "input_required",
+        "approval_pending",
+        "applying",
+        "applied",
+        "undoing",
+        "undone",
+        "failed",
+        "rejected",
+        "expired",
+        "stale",
+    ]
+}
+_DEGRADED = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "沒有套用的條件或檢索方式。不是空陣列時，結果與張數都不精確。",
+}
 
 
 @dataclass(frozen=True)
@@ -210,7 +228,9 @@ TOOLS: list[Tool] = [
         "搜尋本機影片",
         "在授權資料夾搜尋已建立索引的影片。query 放檔名、資料夾名稱或畫面描述。"
         "日期是檔案修改日，from 含當日，to 不含當日。visual 比對抽樣畫面，可能漏掉未取樣的場景。"
-        "indexed 為 0 時請使用者到 app 的影片頁建立索引。此工具不回傳檔案、路徑、連結或預覽。" + UNTRUSTED_NOTE,
+        "indexed 為 0 時請使用者到 app 的影片頁建立索引。此工具不回傳檔案、路徑、連結或預覽。"
+        "回傳的影片 id 目前不能用在其他工具（get_photo、propose_organize 等只接受照片）；"
+        "請把檔名與日期告訴使用者，讓他們在 app 的影片頁開啟。" + UNTRUSTED_NOTE,
         _in(
             {
                 "query": {"type": "string", "maxLength": 200},
@@ -240,7 +260,10 @@ TOOLS: list[Tool] = [
         "搜尋照片",
         "以自然語言與/或結構化條件搜尋使用者照片庫（hybrid：語意向量 + 全文 + 標籤）。請盡量把日期、地點、標籤拆進 "
         "filters；query 放剩下的視覺描述。若查詢是中文，請另外填 semantic_text_en（英文視覺描述）以提升語意比對。"
-        "return_selection=true 時回傳 selection_id，代表完整結果集。" + UNTRUSTED_NOTE,
+        "return_selection=true 時回傳 selection_id，代表完整結果集。"
+        "tags_all／tags_any／tags_none 請用 list_tags 回傳的 key。"
+        "degraded 列出這次沒有套用的條件（例如 camera、favorite、place）或無法使用的檢索方式；"
+        "不是空的時候，結果包含不符合該條件的照片，total_estimate 不能當成精確數字引用。" + UNTRUSTED_NOTE,
         _in(
             {
                 "query": {"type": "string", "maxLength": 500},
@@ -263,7 +286,7 @@ TOOLS: list[Tool] = [
                 "selection_id": {"type": ["string", "null"]},
                 "applied_filters": {"type": "object"},
                 "planner_explain": {"type": "array", "items": {"type": "string"}},
-                "degraded": {"type": "array", "items": {"type": "string"}},
+                "degraded": _DEGRADED,
                 "facets": {"type": "object"},
                 "media_withheld_reason": _WITHHELD,
             },
@@ -493,7 +516,9 @@ TOOLS: list[Tool] = [
     _t(
         "update_labels",
         "修正標註",
-        "修正照片的標籤、分類或說明（等同人工覆核，不動原檔）。id 或 selection_id（≤ 500 張）二擇一。",
+        "修正照片的標籤、分類或說明（等同人工覆核，不動原檔）。id 或 selection_id（≤ 500 張）二擇一。"
+        "至少要有一項變更（add_tags、remove_tags、category 或 caption）；只有 note 或內容與現況相同會回 NO_CHANGE。"
+        "category 必須是 list_categories 回傳的 key。updated 是實際變更的張數。",
         _in(
             {
                 "id": _ID,
@@ -641,9 +666,16 @@ TOOLS: list[Tool] = [
     _t(
         "propose_organize",
         "產生整理計畫（dry-run）",
-        "優先使用 copy。支援 copy、move 與各來源內的可復原 trash，衝突政策只支援 rename。"
-        "唯讀來源的 move 只會複製。只會產生預覽計畫，不會改動任何檔案。"
-        "請使用者在 app 內檢查計畫並親自核准。",
+        "建立整理的預覽計畫：只會產生預覽，不會改動任何檔案，也不會搬動任何照片。"
+        "action 目前接受 copy、move、trash（移到各來源內可復原的垃圾桶）；優先使用 copy，其餘 action 會被拒絕。"
+        "衝突政策只支援 rename；唯讀來源的 move 只會複製。target 必須是 list_folders 中 writable=true 的資料夾。"
+        "path_template 是 target 之下的完整相對路徑，最後一段必須是檔名並包含 {stem} 與 {ext}，"
+        "例：{date:YYYY}/{date:MM}/{stem}{ext}。可用變數：{stem}（原檔名）、{ext}（含點的副檔名）、"
+        "{date:YYYY}、{date:MM}、{date:DD}、{date:YYYY-MM}、{date:YYYY-MM-DD}、"
+        "{taken_at:%Y-%m}（strftime 只能寫在變數內）、"
+        "{category}、{category_key}；沒有拍攝日期的照片使用檔案時間。"
+        "計畫建立後，請使用者到 app 的「連接 AI 助手」頁面檢查並親自核准；AI 助手不能核准或套用。"
+        "之後可用 get_organize_plan 查看 status。",
         _in(
             {
                 "scope": {
@@ -682,7 +714,9 @@ TOOLS: list[Tool] = [
     _t(
         "get_organize_plan",
         "讀取整理計畫",
-        "計畫狀態、摘要與動作明細（分頁；可只看衝突）。",
+        "計畫狀態、摘要與動作明細（分頁；可只看衝突）。使用者在 app 內核准、套用或復原之後，"
+        "status 會是 draft、approved、applying、applied、partially_applied、undoing、undone 或 failed，"
+        "可用來確認結果。",
         _in(
             {
                 "plan_id": _ID,
@@ -786,9 +820,17 @@ TOOLS: list[Tool] = [
     _t(
         "count_photos",
         "計數照片",
-        "依條件計數照片，回傳整數與計數口徑（tag／semantic／face）。",
+        "依條件計數照片，回傳整數與計數口徑（tag／semantic／face／filter）。"
+        "degraded 列出沒有套用的條件（例如 camera、favorite、rating_min、place）；"
+        "不是空的時候，count 沒有考慮這些條件，不能當成精確數字引用。",
         _in({"filters": {"$ref": "#/$defs/PhotoFilters"}, "query": {"type": "string", "maxLength": 500}}),
-        _out({"count": {"type": "integer"}, "basis": {"enum": ["tag", "semantic", "face", "filter"]}}),
+        _out(
+            {
+                "count": {"type": "integer"},
+                "basis": {"enum": ["tag", "semantic", "face", "filter"]},
+                "degraded": _DEGRADED,
+            }
+        ),
         _RO,
         "photos:read",
         available_from="0.3.0",

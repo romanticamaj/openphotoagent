@@ -180,6 +180,22 @@ def _human_tags(c: Any, asset_id: str) -> list[str] | None:
     return list(row["tags"]) if row and isinstance(row.get("tags"), list) else None
 
 
+def _human_caption(c: Any, asset_id: str) -> str | None:
+    """Latest caption a person (or an assistant on their behalf) wrote. It was stored but never shown
+    (MCP-TOOL-036)."""
+    row = c.execute(
+        select(review.c.corrected)
+        .where(
+            review.c.asset_id == asset_id,
+            review.c.status.in_(("corrected", "approved")),
+            review.c.corrected.op("?")("caption"),
+        )
+        .order_by(review.c.resolved_at.desc().nulls_last(), review.c.created_at.desc(), review.c.id.desc())
+        .limit(1)
+    ).scalar()
+    return str(row["caption"]) if row and isinstance(row.get("caption"), str) else None
+
+
 def _library_result(c: Any, asset_id: str) -> Any:
     """Private categorisation jobs must not replace a library's model labels."""
     return c.execute(
@@ -249,6 +265,9 @@ def index_asset(c: Any, asset_id: str) -> None:
         edited = _human_tags(c, asset_id)
         if edited is not None:
             tags = edited
+        said = _human_caption(c, asset_id)
+        if said is not None:
+            caption = said
         review_state = hr.status
     tok = tokenizer()
     keys = sorted({_tag_key(tok, t) for t in tags} - {""})

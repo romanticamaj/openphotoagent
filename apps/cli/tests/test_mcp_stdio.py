@@ -398,3 +398,61 @@ def test_localized_mcp_client_can_go_from_video_search_to_a_scoped_photo_draft(e
         m.client.close()
         m.eng.dispose()
         m.client.app.state.opa.engine.dispose()
+
+
+def _relay_with(handler):
+    import httpx
+    from opagent_cli.mcp_stdio import Relay
+
+    relay = Relay(Path("/nonexistent"), "opagent_pat_x", server="http://127.0.0.1:9")
+    relay.http = httpx.Client(transport=httpx.MockTransport(handler))
+    return relay
+
+
+@pytest.mark.unit
+@pytest.mark.tc("MCP-TRN-014")
+def test_trn_014_a_server_failure_is_an_error_for_that_request_only():
+    import httpx
+    from opagent_cli.mcp_stdio import serve
+
+    def handler(request):
+        rid = json.loads(request.content)["id"]
+        if rid == 1:
+            return httpx.Response(500, text="Internal Server Error")
+        if rid == 2:
+            return httpx.Response(200, text="<html>not json</html>")
+        if rid == 3:
+            return httpx.Response(503, json={"code": "STARTING"})
+        if rid == 4:
+            return httpx.Response(200, json=["not", "an", "object"])
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": rid, "result": {}})
+
+    lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"}) + "\n" for i in range(1, 6))
+    out = io.StringIO()
+    serve(_relay_with(handler), io.StringIO(lines), out)
+    got = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [g["id"] for g in got] == [1, 2, 3, 4, 5]
+    assert [g["error"]["code"] for g in got[:4]] == [-32603] * 4
+    assert "Internal Server Error" not in json.dumps(got) and "html" not in json.dumps(got)
+    assert got[4] == {"jsonrpc": "2.0", "id": 5, "result": {}}
+
+
+@pytest.mark.unit
+@pytest.mark.tc("MCP-TRN-015")
+def test_trn_015_relay_sends_the_version_agreed_at_initialize():
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        msg = json.loads(request.content)
+        seen.append(request.headers.get("mcp-protocol-version"))
+        result = {"protocolVersion": "2026-07-28"} if msg["method"] == "initialize" else {}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": msg["id"], "result": result})
+
+    relay = _relay_with(handler)
+    relay.handle({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    init = {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}
+    relay.handle(init)
+    relay.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+    assert seen == [None, None, "2026-07-28"]

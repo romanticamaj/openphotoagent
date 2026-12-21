@@ -2263,3 +2263,17 @@ SRCH-UI-056 的第二次 Esc 因此由「取消選取」改為「關彈出框」
 - 未知路徑顯示「找不到這個頁面」與回首頁的連結。影片頁沒有索引時不顯示篩選列，多個資料夾時在設定卡內選「要建立索引的資料夾」。模型列在相容但未安裝時加註「尚未下載」。
 
 仍未處理：各頁標題的左緣與少數頁面自訂的字級；資訊面板開著時 Esc 直接關閉燈箱（10 §4 寫的是先關面板，沒有測試定義）；`output.apply` 的 operation 尚未帶 `plan_id`，計畫頁以總數比對；問 AI 找不到時，回答與「下一步」卡片各說一次沒有符合。Playwright chromium 96 項：94 項一次通過，其餘 2 項（A11Y-011、E2E-B-006）修正後單獨重跑通過。
+
+## ADR-0082 沒有啟動權杖的執行模式下，「只限本機 UI」的路由沒有憑證（2026-12-21，提議中）
+
+**狀態**　提議中，尚未實作。由 MCP 對抗審查發現，另一個 sub-agent 讀程式碼確認。
+
+**問題**　核准、捨棄、復原等決定只接受本機 UI。`ui_only`（`apps/api/src/opagent_api/approvals.py`）拒絕 PAT 並要求 `X-OPA-UI: 1`，但這個標頭不是憑證。桌面版另有每次啟動的 launch token 或 session cookie，加上 Host／Origin 檢查；control plane 有 session、CSRF 與 RBAC。沒有 launch token 的模式（`opagent api` 未帶 `--token-stdin`、`opagent dev`、Docker all-in-one、e2e stack）裡，`DesktopGuard` 全部放行，所以同一台機器上的任何程序只要帶這個標頭就能核准計畫。有 shell 的 AI 助手也算在內，這削弱了不變量 5 在這些模式下的保證。MCP token 本身仍然無法核准（審查實測為 403 `UI_SESSION_REQUIRED`）。
+
+**選項**
+
+1. 沒有 launch token 且不是多人模式時，每次啟動產生一個密鑰，透過 HttpOnly、SameSite=Strict 的 cookie 交給網頁，`ui_only` 一併檢查。只帶標頭的程序會被擋；先抓頁面再帶 cookie 的本機程序仍然過得去。只送標頭的腳本與測試要改。
+2. Docker all-in-one 與 `opagent dev` 一律啟用單人登入（沿用區網模式的登入）。保護較完整，但第一次使用多一步。
+3. 維持現狀，在文件寫明這些模式信任本機所有程序，並建議要讓 AI 助手有 shell 的人使用桌面版。
+
+**暫定**　先採 3（`docs/mcp-clients.md` 已說明助手只能提議），1 與 2 需要再審議後決定；在那之前不要對外宣稱 Docker 模式下「AI 永遠無法自行套用」。

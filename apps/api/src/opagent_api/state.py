@@ -51,6 +51,7 @@ class AppState:
     thumbs_dir: Path | None = None
     home: Path | None = None  # data folder: the local MCP credential fallback lives here (MCP-PAT-001)
     public_url: str = "http://127.0.0.1:47800"  # web/Docker approval links (05 §3.6)
+    public_url_set: bool = False  # configured by the deployment; otherwise links use the address that answered
     multi_user: bool = False  # the self-hosted control plane (v0.5, multiuser.py)
     jwt_secret: str | None = None  # signs worker access JWTs; from OPAGENT_JWT_SECRET
     insecure_cookies: bool = False  # dev only: plain-http control plane (never in the Docker image)

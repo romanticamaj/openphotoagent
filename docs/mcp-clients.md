@@ -94,7 +94,8 @@ claude mcp add openphotoagent -- /Applications/OpenPhotoAgent.app/Contents/MacOS
 
 ## 安全須知
 
-- AI 助手**不能自行套用任何檔案變更**。`apply_organize` 只會建立一個核准請求，你要在 app 內核准，30 分鐘後失效。桌面版會跳出系統通知，點擊即可打開核准頁。
+- AI 助手**不能套用、核准或復原任何檔案變更**，也拿不到做這些事的工具：`organize:apply` 權限永遠不會發給 AI 助手的權杖。它能做的是用 `propose_organize` 提出一份預覽計畫（不動任何檔案）；你在 app 的「連接 AI 助手」頁面檢查這份提案，由你親自核准、套用，之後也由你在 app 內復原。
+- 你處理完之後，AI 助手可以用 `get_organize_plan` 讀到計畫的狀態（`draft`、`applying`、`applied`、`undone` 等），所以可以請它確認結果，但它無法代替你按下核准。
 - 沒有刪除照片、寫入 EXIF、新增根目錄或取得 embedding 的 tool。
 - 照片中的文字、檔名、EXIF 和人名一律標為不可信資料。即使如此，也請**不要讓同一個 AI 助手同時連接照片與能對外寄送的工具**（例如 email），並開啟自動核准。
 - 在「連接 AI 助手」頁可以看到每個權杖最近的呼叫與送出的縮圖數量，並可隨時撤銷。撤銷後，下一次呼叫就會失敗。

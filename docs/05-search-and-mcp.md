@@ -379,7 +379,7 @@ flowchart LR
 | stdio | **`opagent mcp` 獨立進程**，是 REST API 的薄 client（不直連 DB、不碰檔案、不連 Worker） | 本機 Claude Desktop/Code 最常用；PAT 存 OS keychain（`opagent login`）；all-in-one 時連 `http://127.0.0.1:8080`，遠端 CP 也同樣可用 |
 | 為何不放在 Worker | Worker 永不接受 inbound（02 §6.3）；權限、稽核、索引都在 CP | — |
 | 實作 | 官方 Python SDK（`mcp`）的 server 介面 + 自有 `ToolRegistry`（tool schema 由 Pydantic 產生，與 REST DTO 共用 `packages/schemas`）。新程式碼放 `apps/api/mcp/` 與 `packages/mcp-tools/`；`opagent mcp` 放 `apps/cli/` | SDK 對 2026-07-28 的支援版本**未驗證**；以 adapter 隔離 SDK |
-| 協定版本 | 支援 `2026-07-28`（主）與 `2025-11-25`（相容）；實作 `server/discover`；`tools/list` 決定性排序（利於 client 端 prompt cache）；`ttlMs`/`cacheScope: "private"` | 依 2026-07-28 changelog |
+| 協定版本 | 支援 `2026-07-28`（主）與 `2025-11-25`（相容）；實作 `server/discover`；`tools/list` 決定性排序（利於 client 端 prompt cache）；`ttlMs`/`cacheScope: "private"`。請求沒有帶 `MCP-Protocol-Version`（或帶了不支援的版本）時，以 `2025-11-25` 回應；`opagent mcp` 會把 `initialize` 協商出的版本帶在之後每個請求（MCP-TRN-012／015） | 依 2026-07-28 changelog |
 | 本機安全 | HTTP 綁 `127.0.0.1`（all-in-one 預設）；**驗證 `Origin` header 防 DNS rebinding**；`OPAGENT_AUTH=none` 時 `/mcp` 仍強制 PAT（不允許無認證 MCP） | 規格 MUST；MCP 的攻擊面比 UI 大 |
 | **桌面版**（審查補充，08 D11、C-20） | **stdio 是唯一預設通道**：`opagent mcp` 隨 app 附帶，從 data dir 的 `run/api.json` 自動找到 api port（port 可能變動），用 keyring 裡的本機 PAT 呼叫 REST；設定檔一律寫 app 內 CLI 的**絕對路徑**（安裝程式不改 PATH）；`/mcp` HTTP 預設關閉，進階開啟時強制 PAT；桌面免登入不影響 MCP：沒有 PAT 就不能呼叫 | 桌面 UI 用的 `launch_token` 每次啟動輪替、只在記憶體，**不能**給 MCP 使用 |
 
@@ -721,6 +721,9 @@ sequenceDiagram
 - `resources/read` 回應帶 `ttlMs`（photo 60 s、taxonomy 300 s）、`cacheScope: "private"`。
 - 變更通知：`subscriptions/listen` 支援 `resourceSubscriptions`（job://、plan:// 狀態變化）——v1；MVP 先靠 `get_job_status` 輪詢。
 - resource 不存在回 `-32602`（2026-07-28 的新錯誤碼）。
+- `resources/list` 目前沒有 workspace 層級入口，回空清單；`prompts/list` 未宣告 capability，被呼叫時也回空清單而不是錯誤（MCP-TRN-013）。
+- MCP 的 `path_template` 最後一段必須是含 `{stem}` 與 `{ext}` 的檔名，`%` 只能出現在變數內（MCP-TOOL-034）；這是 MCP 層的檢查，preset 與 app 自己組的樣板不受影響。
+- `filters` 中尚未索引的條件（`place`、`camera`、`favorite`、`rating_min`、`review_state`、`media_kind`、`duplicates: only` 等）不會被默默忽略：`search_photos` 與 `count_photos` 都在 `degraded` 列出；以 filters 建立計畫或標註工作時直接回 `FILTER_NOT_SUPPORTED`（MCP-TOOL-031～033）。
 
 **Prompts**（使用者在 client 以 slash/選單觸發的範本，內容會引導 agent 依序呼叫 tools，並重申安全規則）：
 

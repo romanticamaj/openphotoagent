@@ -54,10 +54,13 @@ class Relay:
         self.home, self.token, self.explicit, self.readonly = home, token, server, readonly
         self.client_info: dict[str, Any] | None = None
         self.readonly_tools: set[str] = set()
+        self.protocol: str | None = None  # agreed at initialize; this process is the session (MCP-TRN-015)
         self.http = httpx.Client(timeout=120, trust_env=not local_only)
 
     def _post(self, msg: dict[str, Any]) -> httpx.Response | None:
         headers = {"Authorization": f"Bearer {self.token}", "X-OPA-Transport": "stdio"}
+        if self.protocol:
+            headers["MCP-Protocol-Version"] = self.protocol
         # handle() forwards clientInfo in UTF-8 JSON. A second copy in an HTTP header would
         # break clients with non-ASCII names and interpret their text as header syntax.
         for _attempt in range(2):  # a restarted app has a new port: look it up again once
@@ -96,7 +99,19 @@ class Relay:
             return _err(rid, -32001, "存取權杖無效或已撤銷：請在 app 的「連接 AI 助手」重新建立")
         if r.status_code == 202 or "id" not in msg:
             return None
-        out = r.json()
+        # One failed request must not end the session: whatever is not a JSON-RPC answer becomes an error for this
+        # id, and the next line is read as usual (MCP-TRN-014). The body is not passed on.
+        try:
+            out = r.json() if r.status_code < 500 else None
+        except ValueError:
+            out = None
+        if not isinstance(out, dict) or not ("result" in out or "error" in out):
+            said = out.get("message") if isinstance(out, dict) else None  # e.g. 403: MCP is switched off in the app
+            why = str(said)[:200] if isinstance(said, str) and r.status_code < 500 else "這次呼叫沒有完成，可以再試一次"
+            return _err(rid, -32603, f"OpenPhotoAgent 回應錯誤（HTTP {r.status_code}）：{why}")
+        if method == "initialize" and isinstance(out.get("result"), dict):
+            agreed = out["result"].get("protocolVersion")
+            self.protocol = agreed if isinstance(agreed, str) else None
         if method == "tools/list" and "result" in out:
             tools = out["result"].get("tools") or []
             self.readonly_tools = {t["name"] for t in tools if (t.get("annotations") or {}).get("readOnlyHint")}

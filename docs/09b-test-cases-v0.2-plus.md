@@ -372,6 +372,14 @@
 | MCP-TOOL-026 | `verify_photos` | 每張 yes/no/unsure + score + ≤ 30 字理由 | v0.3 |
 | MCP-TOOL-027 | `compare_photos` | 2–4 張 | v0.3 |
 | MCP-TOOL-029 | `search_videos` | 本機唯讀、可選修改日期與分頁，時間點只代表畫面命中，不回傳可讀路徑、媒體或向量 | v0.4 tools |
+| MCP-TOOL-030 | 回歸：`verify_photos` 的結果沒有 `uri` | worker 回傳兩張的判斷 | HTTP 200、不是 isError；content 沒有 `resource_link`（曾因 `KeyError: uri` 回 500）；`search_photos` 的結果仍附連結 | v0.3 |
+| MCP-TOOL-031 | `search_photos` 的 `degraded` 據實 | `review_state:pending`、`media_kind:raw`、`duplicates:only`、`similar_to`、`camera`、`favorite` | 每個沒有套用的條件都列在 `degraded`，文字摘要也說明；`any`、`include` 等預設值不列 | v0.2 |
+| MCP-TOOL-032 | `count_photos` 回傳 `degraded` | `camera`、`favorite`、`rating_min`、`place`、`review_state`、`media_kind`、`duplicates:only` | 與 `search_photos` 相同的清單；全部套用時為 `[]`；outputSchema 含 `degraded` | v0.3 |
+| MCP-TOOL-033 | 計畫與工作不以被忽略的條件建立 | `propose_organize` 的 `scope.filters` 含 `favorite` | `FILTER_NOT_SUPPORTED`，`unsupported` 列出條件，沒有建立計畫；改用標籤則成功 | v0.2 |
+| MCP-TOOL-034 | `path_template` 必須指到檔名 | `{date:YYYY}/{date:MM}`、`{date:YYYY}/{stem}`、`{stem}{ext}/{date:YYYY}`、`%Y/%m/{stem}{ext}` | `TEMPLATE_INVALID`，附 `hint` 與 `example`，沒有建立計畫；`{date:YYYY}/{date:MM}/{stem}{ext}` 與 `{taken_at:%Y}/{stem}{ext}` 成功 | v0.2 |
+| MCP-TOOL-035 | `update_labels` 需要實際變更 | 不存在的 category；只有 note；與現況相同的 category 或標籤 | `CATEGORY_UNKNOWN`（訊息指向 `list_categories`）／`NO_CHANGE`，不寫入 review；`list_categories` 列出全部可用的 key（含 0 張的） | v0.2 |
+| MCP-TOOL-036 | 回歸：修正後的 caption 會顯示 | `update_labels(caption)` 後 `get_photo` | caption 為新內容且可被搜尋到，分類不變；相同內容再送一次回 `NO_CHANGE` | v0.2 |
+| MCP-TOOL-037 | 工具說明寫出必要資訊 | 讀 `propose_organize`、`search_photos`、`count_photos`、`update_labels`、`search_videos` 的 description 與 server instructions | 範例樣板可通過編譯；列出可用變數與 action；說明 `degraded`、`list_tags`、`list_categories`；instructions 不提 MCP 權杖拿不到的 `apply_organize` | v0.2 |
 
 ### 3.2 MCP-SCOPE：授權矩陣（每 tool × 每 scope）
 
@@ -437,6 +445,7 @@
 | MCP-FOLD-013 | 另一台電腦不能繼承授權，也看不到別台的計畫 | PAT 建立提案後：把工作的 worker_id 改成 w2；移除 w1 的 roots；把來源改屬 w2 | `get_organize_plan` 回 NOT_FOUND；`list_folders`（output）為空；`search_videos` 為空；`get_photo` 回 NOT_FOUND | I/S | #68 |
 | MCP-FOLD-014 | 舊授權只綁定一次，之後不跟著被重用的名稱走 | 移除 token folder_scopes 裡的 `_worker`；三種情況：別名唯一、有兩台同名、尚未註冊；第一次使用後再改變註冊狀態 | 唯一：綁到 w1，看得到影片，之後出現同名的第二台也不變；同名或未註冊：綁定為空字串，查不到影片、`get_photo` 回 NOT_FOUND，之後別名變成唯一或補註冊也維持不變 | I/S | #68 |
 | MCP-FOLD-015 | 新授權建立時別名不存在，之後掛上也不會生效 | w1 沒有任何 root 時建立限定資料夾的 PAT，之後 w1 註冊 inbox | `search_videos` 為空；`get_photo` 回 NOT_FOUND | I/S | #68 |
+| MCP-FOLD-016 | `filters.folders` 只接受相對路徑 | `/home/me/photos`、`C:/Users/…`、`C:\Users\me`、`2025/../..`、`//server/share`，經 `search_photos`、`count_photos`、`list_tags`、`run_labeling_job` | 一律 `PATH_INVALID`（曾回 0 筆）；`2025/trip` 與 `2025/` 正常 | S | #68 |
 | MCP-MEDIA-001 | 預設不外送縮圖 | 桌面、預設 PAT | 所有回應無 image content；附 `media_withheld_reason=scope_missing` | I | #70 |
 | MCP-MEDIA-002 | 取最嚴格 | `photos:media` + `mcp_media_policy=thumb_256` + egress `full` | 影像最長邊 ≤ 256；policy `none` 時即使有 scope 也不給 | U/I | #70 |
 | MCP-MEDIA-003 | 人臉縮圖三重政策 | `faces:media` + `mcp_face_media_policy=none`（預設） | 無人臉影像，`media_withheld_reason=policy` | I | #84 |
@@ -461,6 +470,8 @@
 | MCP-APPR-011 | 等候期間內容或權限改變 | 送出假申請，等待計畫鎖時修改動作、撤銷授權或逾期 | 取得鎖後重查，拒絕並保存失效狀態，未排入任何檔案操作 | I/S | #69 |
 | MCP-APPR-012 | 稽核與工作同一交易 | 隔離測試資料庫強制稽核寫入失敗 | 申請決策、計畫、工作與排程全數回滾，無部分成功 | I/S | #69 |
 | MCP-APPR-013 | 同時核准及拒絕 | 對同一測試申請同時送出兩個相反決定 | 只有一個決定與稽核生效，另一個回 409，不重複入列或死鎖 | I/S | #69 |
+| MCP-APPR-014 | 核准後的狀態跟著計畫走 | 核准套用 → 計畫 applied → 核准復原 → 計畫 undone，各階段再呼叫 `apply_organize`／`undo_organize` | 依序回 `applying`、`applied`、`undoing`、`undone`（曾永遠回 `applying`） | I | #69 |
+| MCP-APPR-015 | 核准連結指向實際回應的位址 | 未設定 public URL 的本機服務；Host 為非本機名稱；設定 public URL | 連結使用請求的 loopback 位址（不是預設 port）；非本機名稱不會被寫進連結；有設定時用設定值 | I | #69 |
 
 | MCP-PROP-001 | 可追溯提案 | 一般 PAT 產生 copy 草稿 | 同交易寫入初始動作 hash，本機 UI 可找到草稿與授權編號。無核准和檔案工作 | I/S | #69 |
 | MCP-PROP-002 | 舊提案與正式請求 | 計畫遭修改、捨棄、已提出明示請求或撤銷權杖 | 不能用舊資料建立新請求。失效草稿無核准入口，已有申請一律經原決策頁 | I/S | #69 |
@@ -482,6 +493,7 @@
 | MCP-RATE-003 | run_labeling_job 限制 | 第 3 個同時進行的 MCP job；50,001 items | 拒絕；說明需在 UI 建立 | I | #72 |
 | MCP-RATE-004 | propose 限制 | 1 小時第 11 次；單計畫 10,001 動作 | 拒絕 | I | #72 |
 | MCP-RATE-005 | faces 列舉防護 | `find_photos_of_person` 61 次／分鐘 | 429 | I | #84 |
+| MCP-RATE-006 | 被拒絕的提案不消耗提案額度 | 12 次無效 `path_template` 後連續 11 次有效提案 | 前 10 次成功，第 11 次 `RATE_LIMITED`（記為 rate_limited）且沒有留下計畫；無效請求仍受一般速率限制 | I | #72 |
 | MCP-AUD-001 | 每次呼叫都記錄 | 呼叫 27 個 tool 各一次（含被拒） | `mcp_call_log` 27 列；欄位齊全（client_info、transport、args_redacted、status、latency） | I | #72 |
 | MCP-AUD-002 | 參數遮蔽 | 呼叫含 500 個 photo_ids | 只記數量與 args_hash；query 文字保留 | U | #72 |
 | MCP-AUD-003 | append-only | 嘗試 UPDATE／DELETE | 拒絕（DB 權限 + trigger） | S | #72 |
@@ -543,6 +555,11 @@
 | MCP-PAT-011 | 授權資料夾 | 輸入絕對路徑、父目錄、空片段或保留名 | 不可將不合規的路徑正規化為較寬的授權 | S | #68 |
 | MCP-TRN-009 | 完整 stdio | 以 Codex TOML 提供的命令執行，隔離本機測試環境 | 完成初始化、列出及搜尋影片，環境既有 token 或 server 不影響精靈授權，撤銷即時生效 | I/S | #60 |
 | MCP-TRN-010 | 中文名稱的助手完整操作 | 以本機精靈產生的命令與獨立憑證啟動，限制可讀的旅行目錄和輸出 | 只傳送允許的照片影片資料，唯讀模式擋提案，正常模式可送草稿並在 app 看見，不能核准，撤銷後拒絕 | I/S | #60 |
+| MCP-TRN-011 | 修復說明是文字不是鍵 | `NOT_FOUND`、`PATH_INVALID`、`INVALID_ARGUMENT`、`SCOPE_TOO_LARGE`、`SELECTION_EMPTY`、`TEMPLATE_INVALID` | `fixes[].label` 為 zh-TW 文案（曾為 `mcp folder scope`） | C | #72 |
+| MCP-TRN-012 | 沒有版本標頭時用較舊的協定 | 不帶 `MCP-Protocol-Version` 的 `initialize` 與 `apply_organize`；帶 `2026-07-28`；帶未知版本 | 無標頭與未知版本回 `2025-11-25` 與 `approval_pending`；只有宣告 `2026-07-28` 才回 `input_required` | I | #60 |
+| MCP-TRN-013 | 宣告的清單都有回應 | `resources/list`、`prompts/list`、`resources/templates/list`、未知方法 | 前兩者回空清單；樣板清單不變；未知方法仍為 `-32601` | C | #60 |
+| MCP-TRN-014 | 回歸：伺服器錯誤不會結束 stdio | 連續 5 個請求，前 4 個分別得到 500 純文字、非 JSON、503、非物件的 JSON | 各自回 `-32603`（不轉送內容），第 5 個正常回應；程序不結束 | U | #60 |
+| MCP-TRN-015 | stdio 帶上協商的版本 | `initialize` 回 `2026-07-28` 之後的請求 | 之後每個請求帶 `MCP-Protocol-Version: 2026-07-28`；協商前不帶 | U | #60 |
 | MCP-UI-001 | 選取 Codex | 預設照片唯讀、勾選影片與指定來源 | 顯示精確授權摘要與 TOML，可複製及關閉，沒有自動寫入 | C | #61 |
 | MCP-UI-002 | 限制範圍與提案 | 只允許影片，資料夾清單未選，切換照片 | 勾選不會隱性擴權，送出前說明外送和人工審核 | C | #68 |
 | MCP-UI-003 | 建立失敗與重試 | 已建立憑證但無法產生設定 | 提示如何重試、保留既有連線，不重複產生憑證 | C | #61 |
