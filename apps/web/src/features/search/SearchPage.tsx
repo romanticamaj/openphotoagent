@@ -1,6 +1,6 @@
 // Search (05 §2, 10 §6): keyword + text-to-image results with tag/year facets as removable chips, an indexing
 // banner while vectors are being built, and selection → batch actions. "Select all" is a query handle (⌘A).
-import { SearchSkeleton } from "./SearchLoading";
+import { SKELETON_TILES, SearchSkeleton } from "./SearchLoading";
 import { skipToken, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +11,8 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { COMPARE_MAX, CompareView } from "./CompareView";
 import { Lightbox } from "../viewer/Lightbox";
+import { tileOf, withCloseTransition } from "../viewer/transition";
+import { allowsMotion, MOTION, useCountUp } from "../../lib/motion";
 import { PhotoReferences } from "./PhotoReferences";
 import type { GridApi } from "../viewer/PhotoGrid";
 import { api, isDegraded, mediaUrl, type PossibleHit, type SearchBody } from "../../lib/api";
@@ -83,6 +85,12 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
   const hits = (res.data?.pages ?? []).flatMap((p) => p.items);
   const total = first?.total ?? 0;
   const count = sel.all ? total : sel.multi ? sel.ids.size : 0; // one clicked photo is not a batch
+  const rolledTotal = useCountUp(total); // 「找到 N 張」 rolls to the real number (MOTION-007)
+  // what was on screen when the question changed: it dims out over the placeholders instead of vanishing (MOTION-041)
+  const lastShown = useRef<Array<{ id: string; ch?: string | null }>>([]);
+  useEffect(() => {
+    if (hits.length) lastShown.current = hits.slice(0, SKELETON_TILES).map((h) => ({ id: h.asset_id, ch: h.ch }));
+  });
 
   const gridRef = useRef<HTMLDivElement>(null);
   // the results are a grid like the timeline (10 §5.5): one tab stop, arrows move, Space selects, Enter opens
@@ -231,7 +239,7 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
           // no count until the answer is here: 「0 張」 flashed before every result (audit round 2); none over
           // 「沒有確定符合的照片」 either, which says it (SRCH-UI-036)
           <span data-testid="result-count" className="tnum text-[var(--text-muted)]">
-            {headerCount(t, total, first.weak ?? 0, Boolean(first.total_capped), i18n.language, first.meaning_only || total === 0 ? [] : first.relaxed)}
+            {headerCount(t, rolledTotal, first.weak ?? 0, Boolean(first.total_capped), i18n.language, first.meaning_only || total === 0 ? [] : first.relaxed)}
             {first.collapsed ? ` · ${t("search.collapsed", { n: first.collapsed.toLocaleString(i18n.language) })}` : ""}
           </span>
         ) : null}
@@ -330,7 +338,7 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
       ) : null}
       {res.isPending ? (
         // room is kept for the rows the answer brings, so the grid does not drop when it comes (SRCH-UI-078)
-        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} />
+        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} />
       ) : null}
       {res.isSuccess && hits.length > 0 && first?.suggest?.length ? (
         // one or two found: the related words too, 跳房子 had 1 doubtful photo and no next step (round 148, SRCH-UI-066)
@@ -444,11 +452,11 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
         <Lightbox
           start={viewing}
           grid={gridApi}
-          onClose={(id) => {
+          onClose={(id) => withCloseTransition(() => {
             setViewing(null);
             const i = Math.max(0, hits.findIndex((h) => h.asset_id === id));
             window.setTimeout(() => focusTile(id ? i : active), 0); // focus goes back to the photo you were on
-          }}
+          }, id ? tileOf(id) : null)}
         />
       ) : null}
       {weak ? (
@@ -583,6 +591,7 @@ export function BatchBar({
     if (labelsOpen) tagRef.current?.focus(); // the popover takes the keyboard as it opens
   }, [labelsOpen]);
   // closing without adding drops what was typed or chosen: a draft came back on reopening (round 131, SRCH-UI-062)
+  const rolled = useCountUp(count, MOTION.fast); // the count rolls to its new number (MOTION-007)
   const closeLabels = () => {
     setLabelsOpen(false);
     setTag("");
@@ -590,7 +599,7 @@ export function BatchBar({
   };
   return (
     <div data-testid="batch-bar" className="toolbar flex flex-wrap items-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3">
-      <strong className="tnum">{t("batch.selected", { n: count.toLocaleString(i18n.language) })}</strong>
+      <strong className="tnum">{t("batch.selected", { n: rolled.toLocaleString(i18n.language) })}</strong>
       {readOnlyDemo() ? <AskSelection ids={shareIds} /> : <>
       <Button
         variant="ghost"

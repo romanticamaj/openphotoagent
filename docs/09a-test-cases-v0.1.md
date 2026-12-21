@@ -1128,6 +1128,47 @@
 | SHELL-004 | PageShell 保留頁面自己的元素、地標與事件；PageTitle 是可接收焦點的 h1 | 以 `as="article"`、aria-labelledby、className 繪製 narrow 頁框與帶 ref、tabIndex 的標題；再繪製預設的 wide 頁框 | 元素是 ARTICLE，`data-page="narrow"`，class 為 `page-shell org-plan`；h1 class 為 `page-title`，ref 指向它且可 focus；預設元素是 SECTION，`data-page="wide"` | C | #— |
 | SHELL-005 | 標題與它下面那一句說明的距離只定義一次：PageHeader 包住 PageTitle 與 PageLede，頁面不自己排（UX 稽核 155：4～16 px 不等） | 繪製 PageHeader；掃描所有 CSS；讀 OrganizeWizard.tsx、ImportPage.tsx | header class 為 `page-header`、說明為 `p.page-lede`；`.page-header { display: grid; gap: 4px; min-width: 0; }` 只出現一次；兩個頁面都使用 PageHeader，不再有 `header.space-y-1` | C | #— |
 | SHELL-006 | 設定頁在 1440×900 不再多出 11 px 的捲動：區塊間距收緊，頁框的留白不動 | SettingsPage.tsx、features/system/settings.css | 頁面匯入 settings.css；`.studio-settings.page-shell { gap: 22px; }` | C | #— |
+| MOTION-001 | 能不能動只問一個地方（lib/motion）：沒有 matchMedia 或要求減少動態時不動 | jsdom 無 matchMedia；再分別模擬 reduce 與 no-preference | `allowsMotion()` 依序為 false、false、true；`reducedMotion()` 只有 reduce 時為 true；時間常數 120／200／280 | U | #— |
+| MOTION-002 | 離場保留：關閉後元素留到離場結束才卸載 | `usePresence(open, 180, after)`，手持計時器，open 由 true 變 false | 同一個元素仍在、`data-exiting`；排了一個 180 ms 計時；觸發後卸載 | C | #— |
+| MOTION-003 | 減少動態時關閉立刻卸載 | 模擬 reduce，open 變 false | 元素立刻不在；沒有排任何計時 | C | #— |
+| MOTION-004 | 離場途中再打開：取消卸載 | open true → false → true | 元素不換、不再標記離場；先前的計時已取消 | C | #— |
+| MOTION-005 | 離場用 setTimeout 結束，不等 animationend | 假計時器，open 變 false | 179 ms 仍掛載，180 ms 卸載 | C | #— |
+| MOTION-006 | 滾動數字不超過兩端，結束正好是真正的數字 | `countAt(10, 250, p)`，p 由 0 到 1 以上；反向；相等 | 整數、單調、p≥1 時等於目標 | U | #— |
+| MOTION-007 | useCountUp：第一次顯示真正的數字，變了才滾動，停在真正的數字 | 假計時器，12 → 240，200 ms | 起始 12；100 ms 時介於兩者之間；結束為 240 | C | #— |
+| MOTION-008 | 減少動態時數字直接換成新的 | 模擬 reduce，12 → 240 | 立刻是 240 | C | #— |
+| MOTION-010 | 整理看板的資料夾與完成摘要同一種分法，照計畫順序落在各自的資料夾 | 5 個動作、兩個第一層資料夾 | 卡片依張數由大到小；`steps` 為每一步的卡片；進度 0 時全空、全部在等待 | U | #— |
+| MOTION-011 | 各資料夾的數字總和永遠不超過真正的進度 | 進度 0～5；超出、負數、NaN | 總和等於進度；超出範圍時夾住 | U | #— |
+| MOTION-012 | 飛行中的縮圖只來自這次真正前進的那幾步 | 進度 1 → 3；3 → 3 | 兩個飛行、各自的卡片與縮圖；沒有前進就沒有飛行 | U | #— |
+| MOTION-013 | 暫停、等待或失敗時數字照實、沒有東西在飛 | `held` 為 true，進度 1 → 3 | 數字為進度 3 的數字；飛行為空 | U | #— |
+| MOTION-014 | 復原是倒著放：數字往下，縮圖離開資料夾 | 進度 5 → 3 | 數字減少；飛行方向 out，最後進去的最先出來 | U | #— |
+| MOTION-015 | 一次前進很多步時最多 6 個在飛，平均取樣 | 10,000 個動作，進度 0 → 9000 | 6 個飛行、互不相同、散布整段；上限可調 | U | #— |
+| MOTION-016 | 資料夾很多時只畫 8 張卡，其餘合成一張；不落在資料夾的動作不算進卡片 | 30 個動作 12 個資料夾；含丟垃圾桶、已知失敗與略過；沒有照片的動作 | 8 張卡加一張「其餘」；垃圾桶、失敗、略過不進任何卡；影片以無縮圖的方塊飛 | U | #— |
+| MOTION-020 | 看板：每個目的資料夾一張卡，數字照進度，完成才打勾 | `RunBoard` 進度 0 → 4 | 卡片文字為「資料夾＋N 張」；完成的卡 `data-done`；卡內縮圖只有已到的；沒有第二條進度條、沒有 live region | C | #— |
+| MOTION-021 | 進度前進時最多 6 張縮圖在飛，飛完移除 | 允許動態，40 個動作，進度 0 → 30，手持計時器 | 開啟時不重播；6 個 `.org-fly`，aria-hidden、在自己的卡片裡；計時觸發後移除 | C | #— |
+| MOTION-022 | 暫停或等待時看板停住並寫出原因 | 允許動態，進度 1 → 3 且 held 並帶原因；之後繼續到 4 | 沒有飛行；數字為真；`data-held`；原因文字可見；繼續後再飛 | C | #— |
+| MOTION-023 | 減少動態（或無法判斷）時沒有飛行，數字與打勾正確 | jsdom 無 matchMedia，進度 0 → 5 | 沒有 `.org-fly`、沒有計時；數字與 `data-done` 正確 | C | #— |
+| MOTION-024 | 10,000 個檔案、30 個資料夾的看板不到 120 個元素 | 允許動態，進度 0 → 9000 | 9 張卡（第 9 張為「還有 22 個資料夾」）；飛行 ≤ 6；元素總數 < 120 | C | #— |
+| MOTION-025 | 復原時卡片數字往下、縮圖往外 | 允許動態，進度 5 → 3 | 兩個飛行皆為 out；數字減少、不再打勾 | C | #— |
+| MOTION-026 | 計畫頁套用中：看板的數字來自這次執行自己的進度 | `output.apply` 操作 3／5 | 看板為 2 張與 1 張；仍只有一條進度條；未標記停住 | C | #— |
+| MOTION-027 | 計畫頁：執行暫停並等待時看板停住，寫出狀態與原因 | 操作 status=paused、waiting_reason=SOURCE_OFFLINE | `data-held`；文字含「已暫停、來源離線，重新接上後會自動繼續」；數字為真 | C | #— |
+| MOTION-028 | 計畫頁復原中：看板從寫出的檔案往回數 | status=undoing，restored 2／5 | 看板為 2 張與 1 張 | C | #— |
+| MOTION-029 | 看板的動態只在沒有要求減少動態時，只動 transform 與 opacity | 讀 organize.css | `.org-fly` 平常絕對定位、透明、不接滑鼠；keyframes 與 transition 都在 no-preference 區塊內且只含 transform／opacity | C | #— |
+| MOTION-030 | 活動面板關閉：離場期間還在、inert，焦點立刻回到「活動」 | 允許動態，假計時器，open true → false | 面板仍在、`data-exiting`、inert；焦點在活動按鈕；200 ms 後卸載 | C | #— |
+| MOTION-031 | 減少動態時活動面板立刻不見 | 模擬 reduce | 面板立刻卸載；焦點在活動按鈕 | C | #— |
+| MOTION-032 | 問 AI 面板離場中：inert，Esc 不會再關一次 | `AskPanel closing` | `data-exiting`、inert；Esc 不呼叫 onClose；不在離場時 Esc 照常 | C | #— |
+| MOTION-033 | 收起的橫幅先收合高度再卸載 | `Collapse` open true → false；再以 reduce 重做 | `data-exiting`、inert，200 ms 後卸載；reduce 時立刻卸載 | C | #— |
+| MOTION-034 | 提示訊息在消失前 200 ms 開始離場，消失時間不變 | `Toast`，假計時器 | 2800 ms 時 `data-exiting`；3000 ms 呼叫 onDone 一次；reduce 時沒有離場階段 | C | #— |
+| MOTION-035 | 關閉燈箱：縮圖還在畫面上時照片縮回縮圖 | 模擬 startViewTransition，縮圖在視窗內 | 舞台與縮圖先後取得同一個 view-transition-name；結束後清掉 | C | #— |
+| MOTION-036 | 關閉燈箱：縮圖不在畫面上時整個淡出；減少動態或無 API 時直接關閉 | 縮圖在視窗外、沒有縮圖、reduce、沒有 startViewTransition | 不借名字仍走轉場；reduce 與無 API 時直接執行更新 | C | #— |
+| MOTION-037 | 關閉燈箱不攔方向鍵 | 關閉後送出 ArrowRight | 事件沒有被 preventDefault | C | #— |
+| MOTION-038 | 換頁時主要區域淡入 120 ms | `useRouteFade`，路徑不變、改變、reduce | 第一頁與同一頁不動；換頁呼叫一次 `animate`（只有 opacity、沒有 fill）；reduce 時不呼叫 | C | #— |
+| MOTION-039 | 復原確認對話框淡出期間不接操作，焦點立刻回到「復原」 | 允許動態，計畫頁按「復原」再按「先不要」 | 對話框 `data-exiting`、inert 後卸載；焦點在「復原」；沒有送出復原 | C | #— |
+| MOTION-040 | 查詢還沒回來時搜尋框標記忙碌；佔位格帶閱讀順序的序號 | `SearchBar` 與一個進行中的 `["search", …]` 查詢；`SearchSkeleton` | 進行中 `data-busy`，回來後與背景重抓時沒有；18 格的 `--i` 為 0～17 | C | #— |
+| MOTION-041 | 換了查詢：剛才的照片在原格淡出 | `SearchSkeleton ghost`；無 ghost | 前幾格內有 aria-hidden 的舊縮圖；沒有 ghost 時沒有 img；頁面只在允許動態時傳入 | C | #— |
+| MOTION-042 | 時間與緩動只定義一次，這一輪的規則都用它們 | 讀 styles.css、studio.css、organize.css | 三個時間與三條曲線各定義一次；motion pass 區塊內寫死的時間只有錯開步距與掃光週期 | C | #— |
+| MOTION-043 | 這一輪的 keyframes、animation、transition 都在 no-preference 區塊內 | 讀 studio.css、organize.css，去掉 no-preference 區塊後檢查 | 九個 keyframes 名稱都不在剩下的樣式裡；`[data-exiting]`、`.collapse`、`.lb-more` 在區塊外沒有動態 | C | #— |
+| MOTION-044 | 離場中的東西不擋操作 | 讀 studio.css | `[data-exiting] { pointer-events: none; }` 在區塊外；舊照片平常 `display: none`；顯影層與掃光不接滑鼠 | C | #— |
+| MOTION-045 | 按鈕按下縮到 .98，零權重；面板、對話框、顯影各有節奏 | 讀 studio.css 的 motion pass 區塊 | `:where(…)` 的 press 規則；panel-out、dialog-in、tile-develop、佔位格延遲與頁面收回邊距的規則 | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

@@ -9,7 +9,7 @@ import type { Density } from "./timeline";
 import "./photo-desk.css";
 import { PhotoGrid, type GridApi } from "./PhotoGrid";
 import { all, chosen, NONE, pick, span, type Selection } from "./selection";
-import { withTransition } from "./transition";
+import { tileOf, withCloseTransition, withTransition } from "./transition";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
 const FaceOptInCard = lazy(() => import("../people/FaceOptInCard").then((m) => ({ default: m.FaceOptInCard })));
@@ -121,10 +121,10 @@ export function PhotosPage() {
         <Lightbox
           start={open.ord}
           grid={open.grid}
-          onClose={(id) => {
+          onClose={(id) => withCloseTransition(() => {
             setOpen(null);
             setBack(id);
-          }}
+          }, id ? tileOf(id) : null)}
         />
         </Suspense>
       )}

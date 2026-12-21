@@ -281,7 +281,7 @@ export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filt
   );
 }
 
-export function AskPanel({ open, onClose, local = false }: { open: boolean; onClose: () => void; local?: boolean }) {
+export function AskPanel({ open, onClose, local = false, closing = false }: { open: boolean; onClose: () => void; local?: boolean; /** leaving: still drawn, out of reach (MOTION-032) */ closing?: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const demo = readOnlyDemo();
@@ -317,7 +317,7 @@ export function AskPanel({ open, onClose, local = false }: { open: boolean; onCl
   }, [open, ids]);
   // Esc closes the panel from anywhere inside it; the shell returns focus to whatever opened it (A11Y-011)
   useEffect(() => {
-    if (!open) return;
+    if (!open || closing) return;
     const on = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[data-testid="lightbox"]')) return; // the lightbox owns Esc while it is open
@@ -327,7 +327,7 @@ export function AskPanel({ open, onClose, local = false }: { open: boolean; onCl
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [open, busy, stop, onClose]);
+  }, [open, closing, busy, stop, onClose]);
   if (!open) return null;
   const s = demo ? undefined : settings.data;
   const cloud = !ids && s?.provider === "openai_compat";
@@ -344,7 +344,7 @@ export function AskPanel({ open, onClose, local = false }: { open: boolean; onCl
     void run(text).then(() => qc.invalidateQueries({ queryKey: ["ask-suggestions"] }));
   };
   return (
-    <aside aria-label={t("ask.title")} className="ask-panel flex flex-col gap-3 border-l border-[var(--border)] bg-[var(--surface-1,var(--bg))] p-4" data-testid="ask-panel">
+    <aside aria-label={t("ask.title")} className="ask-panel flex flex-col gap-3 border-l border-[var(--border)] bg-[var(--surface-1,var(--bg))] p-4" data-testid="ask-panel" data-exiting={closing || undefined} inert={closing || undefined}>
       <header className="flex items-center gap-2">
         <h2 className="font-semibold">{t("ask.title")}</h2>
         {s ? (

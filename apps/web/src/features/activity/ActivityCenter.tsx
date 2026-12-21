@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { groupOps, needsYou, type Op, opStatusKey, opTypeKey, planStateKey } from "./model";
 import { OperationProgress } from "./OperationProgress";
+import { MOTION, usePresence } from "../../lib/motion";
 
 /** 06 §6.1 Activity Center drawer: operations grouped by worker × lane; failed rows show the problem's fixes. */
 export function ActivityCenter({
@@ -42,15 +43,17 @@ export function ActivityCenter({
   // focus on the page (audit round 132, ACT-024)
   const box = useRef<HTMLElement>(null);
   const was = useRef(false);
+  const shown = usePresence(open, MOTION.base); // it leaves as it came (MOTION-030)
   useEffect(() => {
     if (open && !was.current) box.current?.focus();
     if (!open && was.current) {
       const a = document.activeElement;
-      if (!a || a === document.body || !document.contains(a)) document.querySelector<HTMLElement>('[data-testid="activity-button"]')?.focus();
+      // the drawer is still there while it leaves: what has the focus inside it is as good as gone
+      if (!a || a === document.body || !document.contains(a) || box.current?.contains(a)) document.querySelector<HTMLElement>('[data-testid="activity-button"]')?.focus();
     }
     was.current = open;
   }, [open]);
-  if (!open) return null;
+  if (!shown.mounted) return null;
   type Row = (typeof recent)[number];
   /** one finished or waiting row: what it was, which plan, how many and where to, and a way back to it */
   const row = ({ op, times }: { op: Row; times: number }) => {
@@ -93,7 +96,7 @@ export function ActivityCenter({
   // a plan waiting for the person is the most important thing here (ACT-UI-027): its own group, above the rest
   const waiting = needsYou(recent);
   return (
-    <aside ref={box} tabIndex={-1} role="dialog" aria-modal="false" aria-label={t("activity.title")} className="activity-center">
+    <aside ref={box} tabIndex={-1} role="dialog" aria-modal="false" aria-label={t("activity.title")} className="activity-center" data-exiting={shown.exiting || undefined} inert={shown.exiting || undefined}>
       <h2 className="text-base font-semibold">{t("activity.title")}</h2>
       {waiting.length > 0 ? (
         <section role="region" aria-labelledby="needs-you-h" className="needs-you space-y-1">

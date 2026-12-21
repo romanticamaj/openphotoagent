@@ -16,6 +16,7 @@ import { PhotosPage } from "./features/viewer/PhotosPage";
 import { ProgressDock } from "./features/activity/ProgressDock";
 import { api } from "./lib/api";
 import { useServerEvent } from "./lib/events";
+import { MOTION, usePresence, useRouteFade } from "./lib/motion";
 import { navSections } from "./lib/nav";
 import { notificationFor, type OpStatusEvent } from "./lib/notify";
 import { currentWorkspace, platform, setCsrf, setWorkspace } from "./lib/platform";
@@ -159,6 +160,9 @@ function Shell() {
   const sidebar = useRef<HTMLDivElement>(null);
   const drawer = useNavDrawer(path, { toggle: menuButton, panel: sidebar }); // a drawer in a narrow window (VIEW-049/050)
   const href = useRouterState({ select: (st) => st.location.pathname + st.location.searchStr });
+  const askShown = usePresence(asking, MOTION.base); // 問 AI leaves as it came (MOTION-032)
+  const main = useRef<HTMLElement>(null);
+  useRouteFade(path, main); // another page arrives in a 120 ms fade (MOTION-038)
   usePageArrival(href, t); // the window title and focus follow the page, its query too (VIEW-054/059)
   return (
     <div className="shell" data-single-user={caps.data ? String(caps.data.single_user) : undefined} data-nav-open={drawer.open ? "true" : undefined}>
@@ -235,7 +239,7 @@ function Shell() {
       <ProgressDock />
       </div>
       {/* behind the open drawer the page is out of reach for a screen reader too (VIEW-051, audit round 86) */}
-      <main className="page" id="main" tabIndex={-1} inert={drawer.open || undefined}>
+      <main ref={main} className="page" id="main" tabIndex={-1} inert={drawer.open || undefined}>
         {!demo && <RecoveryCard onReview={() => setActivityOpen(true)} />}
         <Suspense fallback={null}>
           {!demo && <ApprovalInbox />}
@@ -247,9 +251,9 @@ function Shell() {
           ) : <Outlet />}
         </Suspense>
       </main>
-      {asking ? (
+      {askShown.mounted ? (
         <Suspense fallback={null}>
-          <AskPanel open={asking} local={caps.data?.single_user === true} onClose={() => setAsking(false)} />
+          <AskPanel open closing={askShown.exiting} local={caps.data?.single_user === true} onClose={() => setAsking(false)} />
         </Suspense>
       ) : null}
       {!demo && <ActivityDrawer open={activity} setOpen={setActivityOpen} />}

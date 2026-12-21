@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { api, type Plan, type PlanAction } from "../../lib/api";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "../mcp/ProposalWarning";
+import { MOTION, usePresence } from "../../lib/motion";
 import { platform } from "../../lib/platform";
 import { Blockers } from "./OrganizeWizard";
 import { FolderIcon } from "./Destination";
@@ -15,6 +16,7 @@ import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } f
 import { UndoReport } from "./UndoReport";
 import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
+import { ApplyBoard, UndoBoard } from "./RunBoard";
 import { StudioIcon } from "../../components/StudioIcon";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -77,6 +79,8 @@ function PlanContent({ planId }: { planId: string }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["plan", planId] }),
   });
   const statusNow = plan.data?.status;
+  // the question leaves in a short fade; it is out of reach while it does (MOTION-039)
+  const undoShown = usePresence(askUndo && (statusNow === "applied" || statusNow === "partially_applied"), MOTION.fast);
   useEffect(() => {
     if (!statusNow) return;
     const before = seenStatus.current;
@@ -173,6 +177,7 @@ function PlanContent({ planId }: { planId: string }) {
         <div className="space-y-3">
           <p className="org-busy" role="status">{t(video ? "videoDraft.progress" : "organize.applying")}</p>
           <ApplyProgress plan={p} />
+          {!video && <ApplyBoard plan={p} />}
           <Button variant="ghost" disabledReason={cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => cancel.mutate()}>
             {t("organize.cancel")}
           </Button>
@@ -217,6 +222,7 @@ function PlanContent({ planId }: { planId: string }) {
         <div className="space-y-3">
           <p className="org-busy" role="status">{t("organize.planStatus.undoing")}</p>
           <UndoProgress plan={p} />
+          {!video && <UndoBoard plan={p} />}
         </div>
       )}
       {status === "undone" && !interrupted && (
@@ -227,8 +233,8 @@ function PlanContent({ planId }: { planId: string }) {
           <UndoneSummary plan={p} video={video} />
         </div>
       )}
-      {askUndo && (status === "applied" || status === "partially_applied") && (
-        <UndoDialog plan={p} onCancel={closeUndo} onConfirm={() => {
+      {undoShown.mounted && (
+        <UndoDialog plan={p} closing={undoShown.exiting} onCancel={closeUndo} onConfirm={() => {
           closeUndo();
           undo.mutate();
         }} />

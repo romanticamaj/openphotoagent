@@ -49,8 +49,7 @@ function Meter({ done, total, label, text, testId }: { done: number; total: numb
 /** While applying: how many of the plan's files have been dealt with. The action rows get their status when the
  * Worker hands the whole run back, so the count comes from the run's own operation, the one the sidebar card shows
  * (ORG-UI-076, audit 153: 「0／20」 here beside 「18／20」 there). The rows are the floor and the fallback. */
-export function ApplyProgress({ plan }: { plan: Plan }) {
-  const { t } = useTranslation();
+export function useApplyRun(plan: Plan) {
   const ops = useActivity().data ?? [];
   const total = plan.actions?.length ?? 0;
   const rows = plan.actions?.filter((a) => a.status !== "planned").length ?? 0;
@@ -61,7 +60,12 @@ export function ApplyProgress({ plan }: { plan: Plan }) {
   const unnamed = applies.filter((o) => !named(o));
   const op = applies.find((o) => named(o) === plan.id) ?? (unnamed.length === 1 ? unnamed[0] : undefined);
   const live = (op?.progress as { done?: number } | null | undefined)?.done ?? 0;
-  const done = Math.min(total, Math.max(rows, live));
+  return { done: Math.min(total, Math.max(rows, live)), total, op };
+}
+
+export function ApplyProgress({ plan }: { plan: Plan }) {
+  const { t } = useTranslation();
+  const { done, total } = useApplyRun(plan);
   return <Meter done={done} total={total} testId="apply-count" label={t("organize.applyProgressLabel")} text={t("organize.applyCount", { done, total })} />;
 }
 
@@ -138,7 +142,7 @@ function undoLines(t: T, prefix: "undoAsk" | "undone", n: ReturnType<typeof tall
 }
 
 /** Undo asks first and says exactly what it will do; the safe choice has the focus, Escape and 取消 change nothing. */
-export function UndoDialog({ plan, onCancel, onConfirm }: { plan: Plan; onCancel: () => void; onConfirm: () => void }) {
+export function UndoDialog({ plan, onCancel, onConfirm, closing = false }: { plan: Plan; onCancel: () => void; onConfirm: () => void; /** leaving: still drawn, out of reach (MOTION-039) */ closing?: boolean }) {
   const { t } = useTranslation();
   const box = useRef<HTMLDivElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -158,7 +162,7 @@ export function UndoDialog({ plan, onCancel, onConfirm }: { plan: Plan; onCancel
     stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
   }
   return (
-    <div ref={box} role="dialog" aria-modal="true" aria-labelledby="undo-title" aria-describedby="undo-body" className="org-dialog fixed inset-0 z-40 grid place-items-center bg-black/50 p-4" onKeyDown={keys}>
+    <div ref={box} role="dialog" aria-modal="true" aria-labelledby="undo-title" aria-describedby="undo-body" className="org-dialog fixed inset-0 z-40 grid place-items-center bg-black/50 p-4" onKeyDown={keys} data-exiting={closing || undefined} inert={closing || undefined}>
       <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
         <h2 id="undo-title" className="text-lg font-semibold">{t("organize.undoAskTitle")}</h2>
         <div id="undo-body" className="space-y-1">

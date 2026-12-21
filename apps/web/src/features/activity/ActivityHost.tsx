@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
+import { Collapse } from "../../components/Presence";
 import { StudioIcon } from "../../components/StudioIcon";
 import { ApiError, api } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
@@ -193,8 +194,10 @@ export function RecoveryCard({ onReview }: { onReview: () => void }) {
       void qc.invalidateQueries({ queryKey: ["operations"] });
     },
   });
-  if (dismissed || ops.length === 0) return null;
+  if (ops.length === 0) return null;
   return (
+    // dismissed, it gives its height back in a short move instead of letting the page jump (MOTION-033)
+    <Collapse open={!dismissed}>
     <section data-testid="recovery-card" aria-labelledby="recovery-h" className="m-4 space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-4">
       <h2 id="recovery-h" className="font-semibold">{t("activity.recoveryTitle", { n: ops.length })}</h2>
       <ul className="text-sm">
@@ -225,5 +228,6 @@ export function RecoveryCard({ onReview }: { onReview: () => void }) {
         </Button>
       </div>
     </section>
+    </Collapse>
   );
 }

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useIsFetching, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,6 +19,8 @@ export function SearchBar({ local = true }: { local?: boolean }) {
   const current = (videos || loc.pathname === "/search") && typeof params.q === "string" ? params.q : "";
   const [q, setQ] = useState(current);
   const input = useRef<HTMLInputElement>(null);
+  // a question on its way: the field shows a sweep along its bottom edge (MOTION-040). Not for 載入更多.
+  const searching = useIsFetching({ queryKey: ["search"], predicate: (query) => query.state.status === "pending" }) > 0;
   // recent searches under the empty box (SRCH-UI-071): "auto" shows them while nothing is typed, ↓ asks for them
   const [menu, setMenu] = useState<"closed" | "auto" | "asked">("closed");
   const [recent, setRecent] = useState<string[]>([]);
@@ -62,7 +64,7 @@ export function SearchBar({ local = true }: { local?: boolean }) {
     else void nav({ to: "/search", search: { q: value } });
   };
   return (
-    <form role="search" className="studio-search"
+    <form role="search" className="studio-search" data-busy={searching || undefined}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMenu("closed");
       }}

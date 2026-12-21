@@ -174,3 +174,37 @@
 .org-sketch .org-folder-icon { display:inline-flex; vertical-align:middle; margin-inline-end:.45rem; color:var(--accent); }
 .org-sketch li[data-file], .org-sketch-more, .org-sketch-hint { color:var(--text-muted); }
 .org-sketch-hint { font-size:.875rem; line-height:1.55; }
+
+/* the run board (MOTION-020…029): the destination folders fill as the run's own count advances. A fixed box for every
+   thumbnail, so nothing moves when one arrives; the card does not clip, a thumbnail on its way crosses its edge */
+.org-run { display:grid; gap:.85rem; }
+.org-run-pile { display:flex; align-items:center; gap:.6rem; width:fit-content; color:var(--text-muted); font-size:.875rem; }
+.org-run-pile > span:first-child { display:inline-flex; min-width:2.25rem; height:2.25rem; }
+.org-run-pile img, .org-run-thumbs img { width:2.25rem; height:2.25rem; flex:none; border-radius:var(--radius-photo, 4px); object-fit:cover; background:var(--surface-2); }
+.org-run-pile img { box-shadow:0 0 0 2px var(--bg); }
+.org-run-pile img + img { margin-inline-start:-1.5rem; }
+.org-run-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(12.5rem,100%),1fr)); gap:.6rem; margin:0; padding:0; list-style:none; }
+.org-run-cards li { position:relative; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.45rem .5rem; padding:.7rem .8rem 1rem; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); font-size:.875rem; }
+.org-run-cards li bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.org-run-cards .org-folder-icon { display:inline-flex; color:var(--accent); }
+.org-run-count { color:var(--text-muted); white-space:nowrap; }
+.org-run-thumbs { grid-column:1 / -1; display:flex; gap:.25rem; height:2.25rem; }
+/* how full the folder is, along the card's bottom edge; and a quiet check on the folder when it is */
+.org-run-cards li::before { content:""; position:absolute; inset:auto .8rem .45rem; height:2px; border-radius:2px; background:var(--accent); transform:scaleX(var(--fill, 0)); transform-origin:left; }
+.org-run-cards li::after { content:""; position:absolute; inset-block-start:.5rem; inset-inline-start:1.75rem; width:.3rem; height:.6rem; border:solid var(--success); border-width:0 2px 2px 0; opacity:0; transform:rotate(45deg) scale(.4); }
+.org-run-cards li[data-done]::before { background:var(--success); }
+.org-run-cards li[data-done]::after { opacity:1; transform:rotate(45deg) scale(1); }
+.org-run[data-held] .org-run-cards, .org-run[data-held] .org-run-pile { opacity:.6; }
+.org-run-held { padding:.5rem .75rem; border-inline-start:3px solid var(--warning); background:var(--surface); font-size:.875rem; }
+/* a thumbnail on its way: drawn only while it flies, never in the way of a click */
+.org-fly { position:absolute; inset-block-end:1rem; inset-inline-start:.8rem; z-index:2; width:2.25rem; height:2.25rem; border-radius:var(--radius-photo, 4px); object-fit:cover; background:var(--surface-2); box-shadow:0 4px 12px rgb(0 0 0 / .35); opacity:0; pointer-events:none; }
+@media (prefers-reduced-motion:no-preference) { /* run board */
+  .org-fly { animation:org-fly-in var(--motion-fly) var(--ease-move) both; animation-delay:calc(var(--k, 0) * 45ms); will-change:transform,opacity; }
+  .org-fly[data-way="out"] { animation-direction:reverse; }
+  .org-run-thumbs img { animation:org-land var(--motion-base) var(--ease-out) both; }
+  .org-run-cards li::before { transition:transform var(--motion-slow) var(--ease-out); }
+  .org-run-cards li::after { transition:transform var(--motion-base) var(--ease-out),opacity var(--motion-base) var(--ease-out); }
+  .org-run-cards, .org-run-pile { transition:opacity var(--motion-base) var(--ease-out); }
+  @keyframes org-fly-in { from { opacity:0; transform:translate(var(--fx, 0px), var(--fy, 0px)) scale(1.1); } 18% { opacity:1; } 82% { opacity:1; } to { opacity:0; transform:translate(0, 0) scale(.82); } }
+  @keyframes org-land { from { opacity:0; transform:scale(.8); } }
+} /* run board end */

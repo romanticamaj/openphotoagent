@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { MOTION, useCountUp } from "../../lib/motion";
 import { useTranslation } from "react-i18next";
 import { api } from "../../lib/api";
 import { AddToAlbum, FavoriteSelection } from "../albums/AlbumButtons";
@@ -17,6 +18,7 @@ export default function TimelineBatch({ sel, onClear }: { sel: Selection; onClea
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
   const total = (buckets.data?.buckets ?? []).reduce((n, b) => n + b.count, 0);
   const n = countOf(sel, total);
+  const rolled = useCountUp(n, MOTION.fast); // the count rolls to its new number (MOTION-007)
   const select = () =>
     sel.all
       ? api.createSelection({ query: { collapse_duplicates: false }, exclude: [...sel.ids] }) // every photo, as shown
@@ -24,7 +26,7 @@ export default function TimelineBatch({ sel, onClear }: { sel: Selection; onClea
   const put = async (albumId: string) => api.selectionAlbum((await select()).id, albumId);
   return (
     <div data-testid="timeline-batch" className="timeline-batch toolbar">
-      <strong className="tnum">{t("batch.selected", { n: n.toLocaleString(i18n.language) })}</strong>
+      <strong className="tnum">{t("batch.selected", { n: rolled.toLocaleString(i18n.language) })}</strong>
       {!readOnlyDemo() && <><FavoriteSelection put={put} /><AddToAlbum put={put} /></>}
       <AskSelection ids={sel.all ? null : [...sel.ids]} />
       <QuickSuggestions ids={sel.all ? null : [...sel.ids]} />

@@ -3,6 +3,7 @@
 // manager on desktop only. role="dialog" aria-modal; position is announced through aria-live.
 import { copyPhoto, photoFileName, sharePhoto } from "../../lib/sharePhoto";
 import { Button } from "../../components/Button";
+import { Toast } from "../../components/Presence";
 import { AddToAlbum, FavoriteButton, typingIn, useFavorite } from "../albums/AlbumButtons";
 import { TrashButton } from "../../components/TrashButton";
 import { ShareSelection } from "../../components/ShareSelection";
@@ -1046,18 +1047,6 @@ function trapFocus(e: React.KeyboardEvent, root: HTMLElement | null) {
     e.preventDefault();
     first.focus();
   }
-}
-
-function Toast({ text, onDone }: { text: string; onDone: () => void }) {
-  useEffect(() => {
-    const h = setTimeout(onDone, 3000);
-    return () => clearTimeout(h);
-  }, [onDone]);
-  return (
-    <div role="status" className="toast">
-      {text}
-    </div>
-  );
 }
 
 function fmtExposure(s?: number): string | null {

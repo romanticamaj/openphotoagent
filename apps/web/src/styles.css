@@ -27,6 +27,14 @@
   --t-micro: 120ms;
   --t-comp: 200ms;
   --t-page: 280ms;
+  /* motion (04 §4.4; lib/motion.ts holds the same numbers): every duration and easing a rule uses comes from here */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 280ms;
+  --motion-fly: 520ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.3, 0, 0.1, 1);
   /* legacy aliases used by slice-1 components */
   --color-accent: var(--accent);
   --color-muted: var(--text-muted);

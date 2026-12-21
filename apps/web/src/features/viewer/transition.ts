@@ -1,9 +1,10 @@
 // Shared-element grid → Lightbox (04 §4.5, 10 §3.1). Fall back to FLIP for WebKitGTK (VIEW-007).
+import { flushSync } from "react-dom";
+import { reducedMotion } from "../../lib/motion";
+
 type VT = { startViewTransition?: (cb: () => Promise<void>) => unknown };
 
-export function reducedMotion(): boolean {
-  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+export { reducedMotion };
 
 // The viewer is a lazy chunk. A single animation frame can capture its loading placeholder.
 // Bound the wait so a missing chunk or a cancelled navigation never leaves a frozen snapshot.
@@ -105,4 +106,42 @@ export function withTransition(update: () => void, from?: Element | null, toSele
       { duration: 280, easing: "cubic-bezier(0.2, 0, 0, 1)" },
     );
   });
+}
+
+/** The grid tile of a photo, timeline or search results alike. */
+export function tileOf(assetId: string): string {
+  return `[data-asset="${assetId.replace(/["\\]/g, "\\$&")}"]`;
+}
+
+function onScreen(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+}
+
+/**
+ * Closing is opening backwards (MOTION-035): the photo's stage and its tile take the same name in turn, so the photo
+ * shrinks into the tile it came from. When that tile is not on screen nothing is named and the viewer fades with the
+ * page's own cross-fade. The arrows are not held here: the grid has them the moment the viewer is gone. `update`
+ * runs inside flushSync, so the snapshot after it is the page without the viewer.
+ */
+export function withCloseTransition(update: () => void, tileSelector: string | null) {
+  const doc = document as unknown as VT;
+  if (reducedMotion() || typeof doc.startViewTransition !== "function") return update();
+  const stageEl = document.querySelector<HTMLElement>("[data-testid=lightbox-stage]");
+  const tile = tileSelector ? document.querySelector<HTMLElement>(tileSelector) : null;
+  const target = tile?.querySelector<HTMLElement>("img") ?? tile;
+  const shared = stageEl && target && onScreen(target) ? { from: stageEl, to: target } : null;
+  const clear = () => {
+    shared?.from.style.removeProperty("view-transition-name");
+    shared?.to.style.removeProperty("view-transition-name");
+  };
+  shared?.from.style.setProperty("view-transition-name", SHARED);
+  const vt = doc.startViewTransition(() => {
+    flushSync(update);
+    shared?.from.style.removeProperty("view-transition-name"); // one element a name
+    if (shared?.to.isConnected) shared.to.style.setProperty("view-transition-name", SHARED);
+    return Promise.resolve();
+  }) as { finished?: Promise<unknown> } | undefined;
+  if (vt?.finished) void vt.finished.then(clear, clear);
+  else setTimeout(clear, 600);
 }
