@@ -208,6 +208,12 @@ Pack 種類（初版；審查補充：**以 08 §4.2 的 Pack 目錄為準**）�
 
 ### 1.6 使用中模型（per task 的預設）
 
+**桌面單機第一階段（ADR-0068）**。下圖與逐任務資料表是完整設計。現階段在模型詳情頁共用一個視覺語言模型處理照片描述、標籤及分類，分類可經既有 cascade。清單分開呈現建議版本、安裝紀錄、檔案核驗狀態和已指派裝置。Worker 不回報載入狀態時，UI 不推定模型已載入。背景下載不替換已有指派。首次指派及明確變更在桌面保留，重啟重新核驗。已指派模型缺檔或內容不符時停止該能力並提示修復。
+
+切換僅限本機 UI，須無進行中工作、下載或 VLM 任務。只可選取已安裝、完整核驗、符合硬體、授權且不使用遠端程式碼的內建 llama.cpp 版本。可選裝置為自動或 CPU，實際支援項目依版本與主記憶體而異。新工作首次辨識才載入。此階段未提供搜尋模型切換，詳情頁說明重建索引需求。
+
+Worker 先暫存候選設定，原本的選擇在收到確認前仍有效。正式發布前再次比對 Worker、啟動識別、請求版本、租約及閒置狀態。同一請求最多送出兩次啟用回報，若仍不確定，第三次只確認已發布的結果或放棄候選。斷線期間暫停新標註，重新連線後只核對先前結果，不重新載入模型。尚未收到確認就重啟時沿用上次已確認的設定，詳情頁提示重新選擇。
+
 ```
 ┌ 使用中模型   Workspace：家庭照片        Worker：desktop-5070ti ▾ ─────────────────────────┐
 │ 任務        預設模型                         variant        狀態                   後備       │
@@ -291,6 +297,8 @@ Pack 種類（初版；審查補充：**以 08 §4.2 的 Pack 目錄為準**）�
 |------|------|------|
 | GET | `/api/v1/models?worker_id=&task=&compat=&installed=&kind=` | 模型清單，每個 variant 附 compat、installation、perf（取代 03 §7.3 的形狀，向下相容） |
 | GET | `/api/v1/models/{id}?worker_id=` | 詳情：variants、files、授權與同意紀錄、使用中狀態、各 Worker 安裝狀態 |
+| GET | `/api/v1/workers/{id}/model-selection?request_id=` | 本機 UI 取得 revision、核驗與忙碌狀態，指定請求時只取該次結果。狀態為 pending、selected、failed |
+| POST | `/api/v1/workers/{id}/model-selection` | 本機 UI 送出 `{variant, mode, expected}`，mode 為 auto 或 cpu，expected 為當前 revision。回傳 202 與 request_id，90 秒內未通過驗證的請求失效。舊 Worker 不提供此能力 |
 | GET | `/api/v1/runtime-packs?worker_id=` | Pack 清單與狀態 |
 | POST | `/api/v1/workers/{id}/installs` | `{variant \| pack, mirror?, priority?}` → preflight 後建立 `model.download`／`runtime.install` Operation（取代 02 的 `/workers/{id}/models/{mv}/install`，舊路徑保留為 alias） |
 | DELETE | `/api/v1/workers/{id}/installations/{inst}?also_external=false` | 刪除（§1.7） |
@@ -356,10 +364,14 @@ flowchart LR
 
 ### 2.5 磁碟預檢與執行中監控
 
+**快取與修復（DL-027、028）。** 下載前以釘選的長度及 SHA-256 核對既有檔案。完整的 blob 可重新建立快照，不需再次下載。同一檔案的硬連結和指向已驗證 blob 的相對連結可沿用，獨立副本須另行核驗。修復損壞的 blob 時以完整替代檔估算空間，先驗證暫存檔再原子替換。失敗不登記安裝成功。
+
 ```
 required = Σ(未完成檔案剩餘 bytes) × 1.05 + (跨檔案系統 finalize 需要的暫存) 
 free     = shutil.disk_usage(models_root 所在檔案系統).free − reserve_floor（預設 max(2 GB, 2%)）
 ```
+
+桌面 Worker 在註冊與每十秒的心跳中，將 `disk_free.models` 回報為扣除保留量後的可用位元組，下限為零。保留量與下載器共用計算，取 2 GiB 和當下剩餘空間 2% 之中較大的一項。API 依 Worker 分開計算，扣掉其他已排程任務尚需的空間。容量變動時，原預檢指紋失效。舊版 Worker 未提供容量時，仍由下載器在第一筆網路要求前檢查。
 
 - `required > free` → blocker `DISK_INSUFFICIENT_MODELS`，`details: {required_bytes, free_bytes, path, fs}`，fixes：
   1. `choose_alternative`：改用更小的 variant（「Q4_K_M 只需 5.0 GB」）。
@@ -920,6 +932,7 @@ Fix 共有欄位：`fix_id`、`type`、`label`、`primary`、`requires_permissio
 | 109 | `IMMICH_AUTH_FAILED` | B | Immich 拒絕了 API key | 重新輸入 API key | Enter the API key again |
 | 110 | `DATA_LAYOUT_TOO_NEW` | B | 資料夾由較新版本的 app 建立（layout {found}），此版本無法使用；資料未被更動 | 用備份還原 · 安裝新版 | Restore from a backup · Install the newer version |
 | 112 | `FACE_IGNORED` | W | 這張臉屬於已忽略的人物，不能用來確認 | 到人物頁取消忽略 | Unignore them on People |
+| 113 | `DISK_INSUFFICIENT_OUTPUT` | B | 輸出空間不足：含排程需要 {req}，剩 {free} | 釋放空間後重新檢查 | Free up space and check again |
 | 111 | `DESK_WEBVIEW_MISSING` | B | 系統缺少 WebKitGTK 4.1（{lib}），Linux 桌面版無法開啟視窗；資料未被更動 | 安裝 WebKitGTK 4.1 | Install WebKitGTK 4.1 |
 | 100 | `CONFIRM_TEXT_MISMATCH` | B | 確認文字不正確（應為「{expected}」） | 重新輸入 | Type it again |
 
@@ -1340,6 +1353,8 @@ mini：    ◔（環形；hover 顯示 row 內容）
 
 ### 6.5 Models 頁（細化 04 §3.8）
 
+**本機推薦與公開目錄（ADR-0060）。** 本機建議依 Worker 硬體、檔案釘選、授權、相容性和可否安全執行決定。透過 `POST /api/v1/models/discover` 查詢公開中繼資料，須具備 `model:manage`、本機 UI 及本次 `online: true`。查詢及排序方式見 ADR-0060。受限、需要執行自訂程式碼或相容性未確認的候選都不能直接安裝。社群資料的對照連結只開啟本機版本清單。
+
 ```
 ┌ 模型   Worker：[desktop-5070ti · RTX 5070 Ti 16 GB ▾]                  [⇪ 匯入既有模型] [⚙ 儲存位置] ┐
 │ 任務[全部▾] 相容[適合我的 GPU▾] 狀態[全部▾] Runtime[全部▾] 授權[全部▾] 🔍           排序：推薦 ▾ │
@@ -1418,6 +1433,12 @@ mini：    ◔（環形；hover 顯示 row 內容）
 **儲存位置**：模型目錄、套件目錄、縮圖目錄三列，每列顯示路徑、檔案系統、已用空間與可用空間的長條，以及［開啟］［更改…］（→ `model.move` 預估：「複製 48 GB · 約 6 分鐘 · 會暫停 1 個下載並卸載 2 個模型」）。
 
 ### 6.6 Environment Doctor 頁與 Onboarding 整合
+
+**初始設定的下載計畫（ADR-0060、PF-073）。**
+
+- `GET /api/v1/onboarding/recommendation?worker_id=…` 的 `combo.variants` 是建議版本，`runtime` 為現有執行環境，`packs` 為選配建議。新增 `installed`、`in_progress` 兩份版本鍵清單，以及 `blocked` 陣列，每項有 `variant` 與 `code`。這三組都不算入本次預計新增的 `download_bytes` 和 `download_minutes`。估時以 20 MB/s 計算，未取得精確檔案長度時標記 `estimated`。
+- `POST /api/v1/onboarding/install` 接受 `worker_id` 與 `variants`，回傳 202 和 `order`、`operations`、`installed`、`in_progress`、`blocked`。先去重，將搜尋用模型排在前面。健康且已安裝的版本略過，同一 Worker 進行中、排隊中、暫停或等待中的版本沿用既有任務 ID。有受阻項目時，其餘通過者仍可排程。使用者須見到受阻原因，只有非空清單全部安裝完成才可顯示整組已安裝。
+- 單筆與整批加入佇列前再次檢查。磁碟額度按 Worker 分開計算，已排入下載的檔案只保留尚未寫入的部分。無法取得可信進度時保留完整檔案長度。整批按順序累加，本機回報可用容量小於預計寫入量乘 1.05 時回傳 `DISK_INSUFFICIENT_MODELS`。Worker 實際下載時仍會自行檢查。
 
 路由 `/system/doctor`（側欄「系統」群組新增「環境檢查」；Workers 頁每張 WorkerCard 新增「環境檢查」連結）。
 

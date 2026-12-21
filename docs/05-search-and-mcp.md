@@ -449,6 +449,10 @@ sequenceDiagram
 > （ADR-0009）tool registry 以 `available_from` 標註每個 tool 的上市版本；尚未上市的 tool 視同不存在。token 已有 scope、只是 workspace 開關（`mcp.allow_apply_requests`、`mcp.faces_enabled`）沒開時，tool 不出現在清單，呼叫時回 tool error 說明要在 app 哪裡開啟。
 
 > （ADR-0039，2026-11-11）`mcp.faces_enabled` 只管 MCP 呼叫端。內建「問 AI」的人物資料規則見 10 §8.9：本機模型只要啟用人臉辨識即可；雲端模型需 `assistant.cloud_people`。
+
+**修改工作區設定（ADR-0075）**　`PUT /api/v1/mcp/settings` 僅更新本次送出的非空值欄位。`false` 和 `media_policy="none"` 都是明確要求。並行更改其他選項或工作區設定不得還原已關閉的服務或放寬分享範圍。同一欄位以最後完成資料列寫入的值為準。每次請求沿用原 UI 工作階段、CSRF 和權限檢查。
+
+「連接 AI 助手」儲存中會標明舊權限可能仍然有效，暫停同組設定與連線修復。伺服器確認後更新畫面，失敗則提示並沿用最近確認的值。若既有工作區設定上限為 1024 px，選單應顯示實際上限，避免誤以為已停用縮圖傳送。
 >
 > （回寫 W-3，09 §9，已採納）**`tools/list` 一律依 token scope 過濾**：token 不具備某 tool 所需 scope 時，該 tool 不出現在 `tools/list`，直接呼叫回 `-32601`（Method not found 語意的 tool not found），不洩漏 tool 的存在；適用全部 tools，不只 faces 類（MCP-SCOPE-001）。
 >

@@ -204,6 +204,8 @@ openphotoagent/
 | VRAM 模擬 | `est_vram_mb`、`vram_used_mb` | 與 ResourceManager 測試搭配 |
 | FakeRuntime | `tests/support/fakeruntime` | 小型 OpenAI 相容 HTTP 伺服器，模擬 `llama-server` 子程序：腳本化回應、logprobs、SIGKILL 自己、啟動慢、`--parallel` 參數回顯；用來測 adapter 的程序管理與重啟策略，不需要模型 |
 
+**影像搜尋整合資料（SRCH-SEM-053、E2E-S-002）** 組合 `photos=library`、`organize=by-content-12` 與 `models=ready` 時，測試環境以 `e2e_scenes.py` 為十個無 EXIF 的合成占位檔指派不同主題、活動和地點。各場景按固定內容雜湊綁定，無查詢字串特判。測試向量以三個相互獨立的語意軸組成，配合測試專用目錄與指紋，完整組合相似度為 1，兩個軸相同約 0.67。這組合成證據只驗證搜尋與展示流程，不能拿來評估真實模型準確率。
+
 ### 3.2 FakeClock（`opagent.testing.clock`）
 
 - 所有產品程式碼透過 `Clock` 協定取得時間（`now()`、`monotonic()`、`async sleep()`、`call_later()`）；ruff 自訂規則禁止 `packages/core`、`apps/*/eta`、`apps/*/operations`、`apps/api/scheduler` 直接呼叫 `time.*` 或 `datetime.now()`。
@@ -463,6 +465,10 @@ PR 總牆鐘時間目標 ≤ 15 分鐘（job 並行）。Required checks：上�
 | `packages/fs-sandbox`（SafePath、executor、journal、recovery）、`packages/core/path_template.py` | mutation score | **≥ 85%**；存活的等價 mutant 記錄在 `mutmut-equivalents.txt` 並經 review | mutmut（PR diff + 每週全量） |
 | `packages/ts-path-template` | mutation score | ≥ 85% | Stryker |
 | `packages/core/decide.py`、`packages/core/eta/` | mutation score | ≥ 75%（追蹤，v0.2 起守門） | mutmut |
+
+`just mutate-diff` 的 Python 執行器會先在隔離副本上跑完整套件基線，再讓各突變使用獨立的套件、暫存檔和測試紀錄。Windows 透過 [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) 管理本次測試建立的程序樹，POSIX 使用獨立程序群組。每十筆輸出進度，每次結果寫入 `.opagent-dev/mutation/*.jsonl`。
+
+分子是實際測試失敗的突變與經獨立驗證的匯入失敗（`import-killed`）兩項之和。後者需要原始模組可獨立載入、突變模組在變更行重現相同例外、pytest 收集錯誤吻合。權限、相依套件、基線或其他工具錯誤會中止計分。逾時獨立列出，只計入分母。等價排除須符合 [既有審查依據](mutation-equivalents.md) 的檔案、行號、運算子及原始行內容，未能確認時保留計分。
 
 覆蓋率不得以 `# pragma: no cover` 規避；`fs-sandbox` 與 `core` 中每一個 `no cover` 需要 CODEOWNERS 同意並說明原因。
 

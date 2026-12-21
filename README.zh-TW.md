@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/romanticamaj/openphotoagent?include_prereleases&style=flat-square&color=F5A524&label=release)](https://github.com/romanticamaj/openphotoagent/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F5A524?style=flat-square)](LICENSE)
-[![Status: design phase](https://img.shields.io/badge/status-%E8%A8%AD%E8%A8%88%E9%9A%8E%E6%AE%B5-8A7F74?style=flat-square)](#-路線圖)
+[![Status: pre-release](https://img.shields.io/badge/status-%E9%A0%90%E7%99%BC%E4%BD%88-8A7F74?style=flat-square)](#-路線圖)
 [![Desktop: Win · macOS · Linux](https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%89%88-Win%20%C2%B7%20macOS%20%C2%B7%20Linux-3B5B6E?style=flat-square)](#-快速開始)
 [![100% local](https://img.shields.io/badge/%E9%9A%B1%E7%A7%81-100%25%20%E6%9C%AC%E6%A9%9F-3B5B6E?style=flat-square)](#-隱私優先的設計)
 [![MCP server](https://img.shields.io/badge/MCP-server-5A4E7A?style=flat-square)](#-給-ai-agent-用mcp)
@@ -28,7 +28,7 @@
 ---
 
 > [!NOTE]
-> **OpenPhotoAgent 目前在設計階段。** 完整的技術規格放在 [`docs/`](docs/)，MVP 會公開開發。歡迎 Star 或 Watch 追蹤進度，也歡迎到 [Discussions](../../discussions) 或 [Issues](../../issues) 對設計提出意見。
+> **OpenPhotoAgent 目前是預發佈階段。** 路線圖到 v1.0 的功能都已在開發分支實作並有測試，也在一台 Windows 11＋RTX 5070 Ti 的電腦上用真實模型跑過。安裝包還沒有發佈，macOS 與 Linux 目前只在 CI 建置過。規格放在 [`docs/`](docs/)，歡迎到 [Discussions](../../discussions) 或 [Issues](../../issues) 提出意見。
 >
 > OpenPhotoAgent 現在是、以後也會是**免費的開源軟體**（Apache-2.0），沒有付費版，也沒有託管服務。
 
@@ -251,7 +251,7 @@ flowchart TB
 ## 🚀 快速開始
 
 > [!IMPORTANT]
-> 預發佈階段。桌面安裝包從 `v0.1.0` 起會出現在 [Releases](https://github.com/romanticamaj/openphotoagent/releases)；在那之前請用 Docker 或從原始碼執行。真實模型的 adapter 還在等實機驗證，目前推論使用內建的測試後端（見 `docs/BLOCKERS.md`）。
+> 預發佈階段。桌面安裝包從 `v0.1.0` 起會出現在 [Releases](https://github.com/romanticamaj/openphotoagent/releases)；在那之前請用 Docker 或從原始碼執行。真實推論走 llama.cpp 與 ONNX Runtime，已在 Windows＋NVIDIA 顯示卡上驗證；其他平台還在等實機檢查（見 `docs/BLOCKERS.md`）。
 
 **桌面版（v0.1.0 起）：** 下載你的作業系統的安裝包（≤ 200 MB，不需要系統管理員權限），開啟後選擇照片資料夾，照著唯一的推薦設定走即可。模型會在背景下載，同時掃描你的圖庫。
 
