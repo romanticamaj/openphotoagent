@@ -1,9 +1,10 @@
 import react from "@vitejs/plugin-react";
+import { catalogPlugin } from "./catalogPlugin";
 import { defineConfig } from "vitest/config";
 import Tc from "../../tools/tc-reporters/vitest.js";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [catalogPlugin(), react()],
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],

@@ -2,6 +2,7 @@
 // not tell whether anything was happening when progress lived only behind the Activity button: the most common
 // complaint about the photo apps we studied, too. It answers four questions: how far along, which folders, which
 // photo right now, and what the AI just found.
+import { readOnlyDemo } from "../../lib/demo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -49,7 +50,21 @@ export function waitNoteKey(type: string, scanning: boolean): string {
   return type === "job.label" ? "dock.preparing" : "dock.waiting";
 }
 
+/** The card's title and closing note say what is running (ACT-UI-020): photos only 「陸續出現」 while a scan or an
+ * analysis runs; an undo puts files back, an apply writes them. */
+export function dockCopy(stages: Stage[]): { title: string; note: string } {
+  const types = stages.map((s) => s.type);
+  if (types.length > 0 && types.every((x) => x === "output.undo")) return { title: "dock.titleUndo", note: "dock.undoNote" };
+  if (types.length > 0 && types.every((x) => x === "output.apply" || x === "output.undo")) return { title: "dock.title", note: "dock.applyNote" };
+  return { title: "dock.title", note: "dock.keepUsing" };
+}
+
+/** Nothing runs in the read-only demo, so its sidebar has no card (ADR-0076). */
 export function ProgressDock() {
+  return readOnlyDemo() ? null : <Dock />;
+}
+
+function Dock() {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const qc = useQueryClient();
@@ -128,10 +143,11 @@ export function ProgressDock() {
     );
   }
   const num = (n: number) => n.toLocaleString(i18n.language);
+  const copy = dockCopy(stages);
   return (
     <aside data-testid="progress-dock" aria-label={t("dock.label")} className="progress-dock">
       <div className="flex items-center justify-between">
-        <p className="font-semibold">{t("dock.title")}</p>
+        <p className="font-semibold">{t(copy.title)}</p>
         <button type="button" className="text-sm underline" onClick={() => setSmall(true)}>{t("dock.minimize")}</button>
       </div>
       {stages.map((s) => {
@@ -159,7 +175,7 @@ export function ProgressDock() {
         );
       })}
       {detail.data ? <Detail status={detail.data} /> : null}
-      <p className="text-xs text-[var(--text-muted)]">{t("dock.keepUsing")}</p>
+      <p className="text-xs text-[var(--text-muted)]">{t(copy.note)}</p>
     </aside>
   );
 }

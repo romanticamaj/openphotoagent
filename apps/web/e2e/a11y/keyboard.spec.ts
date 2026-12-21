@@ -42,7 +42,8 @@ test.describe("keyboard only", () => {
     await expect(page.getByTestId("plan-summary")).toHaveText(/^將複製 20 張/, { timeout: 30_000 });
     await press(page, page.getByRole("button", { name: "核准並開始" }));
     await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
-    await press(page, page.getByRole("button", { name: "復原" }));
+    await press(page, page.getByRole("button", { name: "復原", exact: true }));
+    await press(page, page.getByRole("button", { name: "確定復原" })); // the confirmation is keyboard reachable (ADR-0081)
     await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
     expect(snapshot(t.photos)).toEqual(photosBefore);
   });

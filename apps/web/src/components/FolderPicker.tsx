@@ -5,6 +5,7 @@ import { api, type FolderPreview as Preview, type Root } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { platform } from "../lib/platform";
 import { Button } from "./Button";
+import "./FolderPicker.css";
 
 type Picked = { root: string; path: string };
 const previewKey = (p: Picked) => ["folder-preview", p.root, p.path];
@@ -101,9 +102,16 @@ function PreviewPane({ picked, action, onUse }: { picked: Picked; action: string
   const crumbs = [picked.root, ...picked.path.split("/").filter(Boolean)];
   return (
     <div data-testid="folder-preview" className="folder-preview">
-      <div>
-        <p className="text-base font-semibold">{crumbs[crumbs.length - 1]}</p>
-        {crumbs.length > 1 ? <p className="text-xs text-[var(--text-muted)]" data-testid="current-path">{crumbs.join(" / ")}</p> : null}
+      {/* the confirm button beside the folder's name, in view while the samples scroll (ORG-UI-081: it sat under
+          the preview, a screen and a half down) */}
+      <div data-testid="folder-preview-head" className="folder-preview-head">
+        <div>
+          <p className="text-base font-semibold">{crumbs[crumbs.length - 1]}</p>
+          {crumbs.length > 1 ? <p className="text-xs text-[var(--text-muted)]" data-testid="current-path">{crumbs.join(" / ")}</p> : null}
+        </div>
+        <Button data-testid="use-folder" disabledReason={empty ? { code: "FOLDER_EMPTY", message: t("library.empty") } : null} onClick={onUse}>
+          {action}
+        </Button>
       </div>
       {q.isPending ? <p role="status" className="text-[var(--text-muted)]">{t("library.counting")}</p> : null}
       {q.isError ? <p role="status" className="text-[var(--text-muted)]">{t("library.previewFailed")}</p> : null}
@@ -117,11 +125,6 @@ function PreviewPane({ picked, action, onUse }: { picked: Picked; action: string
           {t("library.safe")}
         </p>
       ) : null}
-      <div>
-        <Button data-testid="use-folder" disabledReason={empty ? { code: "FOLDER_EMPTY", message: t("library.empty") } : null} onClick={onUse}>
-          {action}
-        </Button>
-      </div>
     </div>
   );
 }

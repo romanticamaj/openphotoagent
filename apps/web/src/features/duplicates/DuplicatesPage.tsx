@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
+import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type DuplicateGroup } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { useLibraryReadOnly } from "../../components/TrashButton";
@@ -38,7 +39,7 @@ export function DuplicatesPage() {
         {t(readOnly ? "duplicates.explainReadOnly" : "duplicates.explain")}
       </p>
       {groups.length === 0 ? (
-        <p>{t("duplicates.empty")}</p>
+        <EmptyState icon="copies" title={t("duplicates.empty")} body={t("duplicates.emptyBody")} />
       ) : (
         <>
           <div className="flex items-center gap-4">

@@ -1,14 +1,16 @@
 // Search (05 §2, 10 §6): keyword + text-to-image results with tag/year facets as removable chips, an indexing
 // banner while vectors are being built, and selection → batch actions. "Select all" is a query handle (⌘A).
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Edited } from "../../lib/editView";
 import { themeTitle } from "../memories/titles";
 import { Button } from "../../components/Button";
+import { EmptyState } from "../../components/EmptyState";
 import { COMPARE_MAX, CompareView } from "./CompareView";
 import { Lightbox } from "../viewer/Lightbox";
+import { PhotoReferences } from "./PhotoReferences";
 import type { GridApi } from "../viewer/PhotoGrid";
 import { api, isDegraded, mediaUrl, type PossibleHit, type SearchBody } from "../../lib/api";
 import { turnStyle } from "../../lib/turn";
@@ -17,6 +19,9 @@ import { AddToAlbum, FavoriteSelection, typingIn } from "../albums/AlbumButtons"
 import { askAbout } from "../../lib/askBus";
 import { CopyToFolderButton } from "../../components/CopyToFolder";
 import { ShareSelection } from "../../components/ShareSelection";
+import { AskSelection } from "../ask/AskSelection";
+import { readOnlyDemo } from "../../lib/demo";
+import { QuickSuggestions } from "../explore/QuickSuggestions";
 import { TrashButton } from "../../components/TrashButton";
 import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, relaxedText, softView, tileLabel, type Chip, weakNeedsMore, weakTail, withoutPerson, withoutWords } from "./searchPlan";
 
@@ -24,10 +29,13 @@ const sameChips = (a: Chip[], b: Chip[]) => a.length === b.length && a.every((c,
 
 /** tries for a search page beyond the first: the page says it failed instead of waiting through three (SRCH-UI-047) */
 export const searchRetry = 1;
+/** the first tiles come in one after another, 20 ms apart; the rest at once (SRCH-UI-069) */
+const ENTER_STAGGER = 24;
 
 export function SearchPage({ q: asked, tag, year, name, title }: { q: string; tag?: string; year?: string; name?: string; /** a memory's own name, from its card (SRCH-UI-065) */ title?: string }) {
   // blanks alone are no query: a URL of 「　」 was titled 「「　」的搜尋結果」 over the whole library (SRCH-UI-061)
   const q = asked.trim();
+  const caps = useQuery({ queryKey: ["capabilities"], queryFn: api.capabilities ?? skipToken, enabled: false });
   const { t, i18n } = useTranslation();
   const nav = useNavigate();
   // a theme's 「看全部」 asks by its tag and year, not by words (SRCH-UI-037)
@@ -122,7 +130,7 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
   useEffect(() => {
     if (!choosingNow || viewing !== null) return;
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".ask-panel, .activity-center")) return;
       if ((e.target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]')) return; // theirs
       // from the bar, which goes with the selection: focus back on the results, not the page (round 127, SRCH-UI-055)
       const fromBar = Boolean((e.target as HTMLElement | null)?.closest?.('[data-testid="batch-bar"]'));
@@ -201,12 +209,14 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
   const soft = first ? softView(t, first.soft, total, chips, showWeak ? 0 : (first.weak ?? 0)) : null;
   const weak = first ? weakTail(t, first.weak_from, first.weak ?? 0, showWeak, hits.length) : null;
   const shownHits = weak ? hits.slice(0, weak.from) : hits;
+  // every photo here was found the same way: said once above the grid, not on each tile (SRCH-UI-067)
+  const allByMeaning = shownHits.length > 0 && shownHits.every((h) => onlyByMeaning(h.matched_by));
   const loadWeak = weakNeedsMore(showWeak && Boolean(first?.weak), hits.length, total, Boolean(res.hasNextPage), res.isFetchingNextPage);
   useEffect(() => {
     if (loadWeak) void res.fetchNextPage(); // all the folded ones, not one more page (SRCH-SEM-009)
   }, [loadWeak, res]);
   return (
-    <section className="space-y-4 p-4" aria-labelledby="search-h">
+    <section className="studio-results space-y-4" aria-labelledby="search-h">
       <div className="flex items-baseline gap-3">
         <h1 id="search-h" className="text-lg font-semibold">
           {/* a memory theme's photos are titled with the theme (audit round 83) */}
@@ -310,18 +320,24 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
           }}
         />
       ) : null}
+      {res.isError && !first ? (
+        <div className="search-failure" role="alert">
+          <p>{t("studio.failure")}</p>
+          <Button variant="ghost" onClick={() => void res.refetch()}>{t("studio.retry")}</Button>
+        </div>
+      ) : null}
       {res.isPending ? (
-        // the first answer can take a few seconds after the app idles: say so, and hold the grid's place (SRCH-UI-020)
-        <>
-          <p role="status" aria-label={t("search.busyLabel")} className="text-sm text-[var(--text-muted)]">
+        <div className="search-progress">
+          {/* the placeholder tiles say it to the eye; the words are for a screen reader (SRCH-UI-069) */}
+          <p role="status" aria-label={t("search.busyLabel")} className="sr-only">
             {t("search.busy")}
           </p>
           <div data-testid="search-skeleton" aria-busy="true" className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5">
-            {Array.from({ length: 12 }, (_, i) => (
+            {Array.from({ length: 18 }, (_, i) => (
               <div key={i} className="search-skeleton aspect-square" />
             ))}
           </div>
-        </>
+        </div>
       ) : null}
       {res.isSuccess && hits.length > 0 && first?.suggest?.length ? (
         // one or two found: the related words too, 跳房子 had 1 doubtful photo and no next step (round 148, SRCH-UI-066)
@@ -334,7 +350,25 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
           ))}
         </p>
       ) : null}
-      {res.isSuccess && hits.length === 0 && <p>{t(first?.no_words ? "search.noWords" : first?.possible_total ? "search.noneSure" : "search.none")}</p>}
+      {res.isSuccess && hits.length === 0 ? (
+        // one empty state, as on every page that has nothing (SRCH-UI-070); the filters are the first thing to drop
+        <EmptyState
+          icon="search"
+          title={t(first?.no_words ? "search.noWords" : first?.possible_total ? "search.noneSure" : "search.none")}
+          body={first?.no_words || first?.possible_total ? undefined : t("search.noneBody")}
+          action={chips.length && !first?.no_words ? {
+            label: t("search.clearFilters"),
+            onClick: () => {
+              setChips([]);
+              if (tag || year) void nav({ to: "/search", search: { q } }); // the address's filters leave it too (SRCH-UI-039)
+            },
+          } : undefined}
+        />
+      ) : null}
+      {caps.data?.single_user && first && !first.no_words && !res.isError && q ? (
+        <PhotoReferences q={q} chips={chips} body={body} planned={planned} planner={plannerOut}
+          loaded={[...hits, ...(first.possible ?? [])]} />
+      ) : null}
       {res.isSuccess && hits.length === 0 ? (
         // nothing found: the words inside the query that do find photos (SRCH-UI-030), and the same words for 問 AI
         // (SRCH-UI-031): a page that finds nothing still has a next step, with or without 「可能相關」 (SRCH-UI-034)
@@ -361,7 +395,10 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
           </button>
         </p>
       ) : null}
-      <div ref={gridRef} onKeyDown={onKey} role="grid" aria-label={t("search.results")} aria-multiselectable="true" aria-rowcount={-1} className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5 outline-none">
+      {allByMeaning ? (
+        <p data-testid="matched-all" className="text-sm text-[var(--text-muted)]">{t("search.matchedAll")}</p>
+      ) : null}
+      <div ref={gridRef} onKeyDown={onKey} role="grid" aria-label={t("search.results")} aria-multiselectable="true" aria-rowcount={-1} data-count={shownHits.length} className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5 outline-none">
         <div role="row" className="contents">
         {shownHits.map((h, i) => {
           const selected = sel.all || sel.ids.has(h.asset_id);
@@ -384,14 +421,15 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
               aria-label={tileLabel(t, h)}
               tabIndex={i === active ? 0 : -1}
               data-testid="search-result"
+              data-enter={i < ENTER_STAGGER ? "true" : undefined}
               data-asset={h.asset_id}
               className="tile relative aspect-square"
-              style={{ position: "relative" }}
+              style={{ position: "relative", ...(i < ENTER_STAGGER ? { "--enter": i } : {}) } as React.CSSProperties}
               onFocus={() => setActive(i)}
               onClick={(e) => clickHit(i, h.asset_id, e.shiftKey, e.ctrlKey || e.metaKey)}
             >
               <Edited edit={h.ed}>
-                <img src={mediaUrl(h.asset_id, "t256", h.ch)} alt="" loading="lazy" style={turnStyle(h.rot)} onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
+                <img src={mediaUrl(h.asset_id, shownHits.length <= 3 ? "t512" : "t256", h.ch)} alt="" loading="lazy" style={turnStyle(h.rot)} onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
               </Edited>
               {h.duplicates ? (
                 // copies of this photo, folded into it (SRCH-UI-024): they were hidden without a word
@@ -401,7 +439,7 @@ export function SearchPage({ q: asked, tag, year, name, title }: { q: string; ta
               ) : null}
               <span data-matched={h.matched_by.join(" ")} className="absolute bottom-1 left-1 text-[10px]">
                 {/* found by how it looks, not by its words: worth knowing (E2E-S-002); text and tag matches need no badge */}
-                {onlyByMeaning(h.matched_by) ? <span className="rounded bg-black/55 px-1 text-white/90">{t("search.matched.image_vector")}</span> : null}
+                {!allByMeaning && onlyByMeaning(h.matched_by) ? <span className="rounded bg-black/55 px-1 text-white/90">{t("search.matched.image_vector")}</span> : null}
               </span>
             </button>
             </Fragment>
@@ -560,6 +598,7 @@ export function BatchBar({
   return (
     <div data-testid="batch-bar" className="toolbar flex flex-wrap items-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3">
       <strong className="tnum">{t("batch.selected", { n: count.toLocaleString(i18n.language) })}</strong>
+      {readOnlyDemo() ? <AskSelection ids={shareIds} /> : <>
       <Button
         variant="ghost"
         data-compare-button=""
@@ -647,9 +686,12 @@ export function BatchBar({
           </div>
         ) : null}
       </span>
+      <AskSelection ids={shareIds} />
+      <QuickSuggestions ids={shareIds} />
       <ShareSelection ids={shareIds} count={count} check={api.facesPresent} />
       <TrashButton select={makeSelection} />
       <CopyToFolderButton select={makeSelection} />
+      </>}
     </div>
   );
 }

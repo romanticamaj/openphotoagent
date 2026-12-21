@@ -2,6 +2,9 @@
 // reducer from events to what the panel shows. The answer is rendered from a whitelist: text, bold, cited photos —
 // never links or images, whatever the model wrote (10 §8.6, ASK-GRD-006).
 
+import type { VideoIntent } from "./videoIntent";
+import { readOnlyDemo } from "../../lib/demo";
+
 export type SseEvent = { event: string; data: unknown };
 export type Step = {
   id: string;
@@ -16,6 +19,8 @@ export type Step = {
 export type PlanCard = { kind: "plan"; payload: { plan_id: string; action: string | null; count: number; target: unknown; needs_approval: boolean } };
 export type Turn = {
   question: string;
+  /** Created by the panel only. SSE text never creates a video request. */
+  video?: VideoIntent;
   turnId: string | null;
   mode: "local" | "cloud" | null;
   intent: string | null;
@@ -132,6 +137,7 @@ export function renderAnswer(md: string): Part[] {
 
 /** POST /ask and feed every SSE event to ``on`` as it arrives. */
 export async function streamAsk(body: Record<string, unknown>, on: (e: SseEvent) => void, signal?: AbortSignal): Promise<void> {
+  if (readOnlyDemo()) throw new Error("DEMO_READ_ONLY");
   const { endpoint } = await import("../../lib/platform");
   const { url, headers } = await endpoint("/api/v1/ask");
   const r = await fetch(url, {

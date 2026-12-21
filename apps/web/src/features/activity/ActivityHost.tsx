@@ -5,8 +5,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
+import { StudioIcon } from "../../components/StudioIcon";
 import { ApiError, api } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
+import { loadLanguage } from "../../lib/i18n";
 import { ActivityCenter } from "./ActivityCenter";
 import { fromApi, indicatorState, type Op, opTypeKey } from "./model";
 
@@ -24,18 +26,27 @@ export function ActivityButton({ onToggle, expanded = false }: { onToggle: () =>
   const ind = indicatorState(ops);
   return (
     <button data-testid="activity-button" type="button" aria-expanded={expanded} onClick={onToggle} aria-label={`${t("activity.open")}：${t(ind.labelKey)}`} className="ml-auto flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]">
-      <span aria-hidden="true" style={{ color: `var(${ind.token})` }}>
-        {{ check: "✓", spinner: "◌", pause: "⏸", alert: "⚠", "plug-off": "⏏" }[ind.icon] ?? "•"}
+      <span style={{ color: `var(${ind.token})` }} data-activity={ind.state}>
+        <StudioIcon name={ind.state === "paused" ? "pause" : ind.state === "interrupted" || ind.state === "failed" ? "alert" : "heart"} title={t(ind.labelKey)} size={19} />
       </span>
-      {t("activity.open")}
+      <span>{t("activity.open")}</span>
     </button>
   );
 }
 
 export function ActivityDrawer({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const nav = useNavigate();
+  // The closed drawer still owns Ctrl+J. Bring in the full error messages on the first open.
+  const language = i18n.language;
+  const ready = Boolean(i18n.getResource(language, "translation", "errors"));
+  const messages = useQuery({
+    queryKey: ["activity-messages", language],
+    queryFn: async () => { await loadLanguage(language); return true; },
+    enabled: open && !ready,
+    staleTime: Infinity,
+  });
   const ops = useActivity().data ?? [];
   const [cancelling, setCancelling] = useState<Op | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["operations"] });
@@ -57,11 +68,15 @@ export function ActivityDrawer({ open, setOpen }: { open: boolean; setOpen: (v: 
   return (
     <>
       <ActivityCenter
-        open={open}
+        open={open && (ready || messages.isSuccess || messages.isError)}
         ops={ops}
         recent={(recent.data ?? []) as never}
         onClose={() => setOpen(false)}
         onToggle={() => setOpen(!open)}
+        onOpenVideoDraft={(id) => {
+          setOpen(false);
+          void nav({ to: "/videos", search: { prepare: id } });
+        }}
         onOpenPlan={(planId) => {
           setOpen(false);
           void nav({ to: "/plans/$planId", params: { planId } });

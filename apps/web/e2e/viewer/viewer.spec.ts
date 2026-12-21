@@ -6,6 +6,9 @@ test.use({ scenario: { photos: "library", library: true } });
 
 const grid = (page: Page) => page.getByRole("grid", { name: "照片網格" });
 const firstTile = (page: Page) => grid(page).getByRole("gridcell").first();
+/** Every mounted month has its photos and its layout. Months that share a row (ADR-0081) are placed at once, a month
+ * with a block of its own after its layout: until then the first cell in the DOM is not the first photo. */
+const settled = (page: Page) => expect(page.getByTestId("photo-grid")).toHaveAttribute("data-settled", "true");
 /** open a photo and wait for the dialog (the view transition commits the update asynchronously) */
 async function open(page: Page, tile = firstTile(page)) {
   await tile.click();
@@ -16,6 +19,14 @@ test("[VIEW-005] scrubber：拖到 2023-03 < 100 ms 定位；role=slider 與 ari
   await page.goto("/");
   const slider = page.getByRole("slider", { name: "時間軸" });
   await expect(slider).toHaveAttribute("aria-valuetext", /^\d{4} 年 \d{1,2} 月，\d+ 張$/);
+  // the one-line banners above the grid arrive after the first paint and move the scrubber: measure once it rests
+  let last = -1;
+  await expect.poll(async () => {
+    const y = (await slider.boundingBox())!.y;
+    const still = y === last;
+    last = y;
+    return still;
+  }, { intervals: [400], timeout: 10_000 }).toBe(true);
   const box = (await slider.boundingBox())!;
   const buckets = (await (await page.request.get("/api/v1/timeline/buckets")).json()).buckets as Array<{ month: string; count: number }>;
   const total = buckets.reduce((n, b) => n + b.count, 0);
@@ -45,6 +56,7 @@ test("[VIEW-005] scrubber：拖到 2023-03 < 100 ms 定位；role=slider 與 ari
 
 test("[VIEW-006] 時間軸鍵盤：PgUp／PgDn／Home／End／G", async ({ page }) => {
   await page.goto("/");
+  await settled(page);
   await firstTile(page).focus();
   const scroller = page.getByTestId("photo-grid");
   const top = () => scroller.evaluate((el) => el.scrollTop);
@@ -69,6 +81,7 @@ test("[VIEW-006] 時間軸鍵盤：PgUp／PgDn／Home／End／G", async ({ page 
 
 test("[A11Y-002] 網格語意：grid/row/gridcell、roving tabindex、aria-rowcount／rowindex", async ({ page }) => {
   await page.goto("/");
+  await settled(page);
   const g = grid(page);
   await expect(g).toHaveAttribute("aria-rowcount", /^\d+$/);
   const rows = g.getByRole("row");
@@ -87,6 +100,7 @@ test("[A11Y-002] 網格語意：grid/row/gridcell、roving tabindex、aria-rowco
 
 test("[A11Y-003] Lightbox：role=dialog aria-modal；切換時 aria-live 播報「第 n 張，共 N 張」", async ({ page }) => {
   await page.goto("/");
+  await settled(page);
   await open(page);
   const dlg = page.getByRole("dialog", { name: "照片檢視" });
   await expect(dlg).toHaveAttribute("aria-modal", "true");
@@ -103,6 +117,7 @@ test("[A11Y-003] Lightbox：role=dialog aria-modal；切換時 aria-live 播報�
 test("[VIEW-008] 漸進載入順序：ThumbHash → t512 → p1024", async ({ page }) => {
   await page.goto("/");
   await expect(firstTile(page)).toHaveCSS("background-image", /^url\("data:image\/png/); // ThumbHash painted first
+  await settled(page);
   const seen: string[] = [];
   page.on("request", (r: Request) => {
     const m = /\/assets\/([^/]+)\/media\?variant=(\w+)/.exec(r.url());
@@ -130,6 +145,7 @@ test("[VIEW-007] 轉場降級：沒有 startViewTransition 時改用 FLIP，功�
   });
   await page.goto("/");
   expect(await page.evaluate(() => "startViewTransition" in document)).toBe(false);
+  await settled(page);
   await firstTile(page).click();
   await expect(page.getByRole("dialog", { name: "照片檢視" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __anims: string[] }).__anims)).toContain("lightbox-stage");
@@ -196,6 +212,7 @@ test("[E2E-L-001] Lightbox 完整：縮放、平移、←/→、filmstrip、I �
 
 test("[E2E-L-002] 就地修正：Lightbox 改類別 → toast「已記錄修正」→ 下一次整理計畫使用修正值", async ({ page, request, stack }) => {
   await page.goto("/");
+  await settled(page);
   const id = await firstTile(page).getAttribute("data-asset");
   await open(page);
   await page.keyboard.press("i");
@@ -244,6 +261,7 @@ test("[E2E-L-003] 在檔案總管顯示：desktop build 呼叫 platform.revealIn
 
 test("[VIEW-043] 回歸：Ctrl+A 選取整個圖庫、不反白頁面文字；Shift+方向鍵延伸選取（驗證第 52 輪）", async ({ page }) => {
   await page.goto("/");
+  await settled(page);
   await firstTile(page).focus();
   await page.keyboard.press("ControlOrMeta+a");
   const bar = page.getByTestId("timeline-batch");
@@ -280,6 +298,7 @@ test("[VIEW-044] 回歸：在照片頁任何地方按 Ctrl+A 都是全選；Shif
 
 test("[VIEW-046] 回歸：Shift 範圍越過起點往回時，另一邊會放掉；燈箱裡 Ctrl+A 不反白頁面（驗證第 54 輪）", async ({ page }) => {
   await page.goto("/");
+  await settled(page);
   const cells = grid(page).getByRole("gridcell");
   await cells.nth(3).click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Shift+ArrowRight"); // 3, 4

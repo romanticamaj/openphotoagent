@@ -2,15 +2,28 @@
 // while running and the elapsed time after (invariant 9); the parsed conditions are chips the user can remove and
 // re-run without re-parsing (ASK-SSE-004); cloud mode is always visible (ASK-PRV-001); a machine without a GPU
 // gets two ways forward instead of an error (ASK-PRV-005). Plan cards come from the plan's own data (ASK-ACT-002).
-import { takePendingAsk, useAskRequest } from "../../lib/askBus";
+import { takePendingAsk, useAskRequest, type AskRequest } from "../../lib/askBus";
+import { CopyDraft, targetName } from "./CopyDraft";
+import "./assistant.css";
+import { videoIntent, type VideoIntent } from "./videoIntent";
+import { readOnlyDemo } from "../../lib/demo";
+import { AskVideo } from "./AskVideo";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, mediaUrl } from "../../lib/api";
 import { initialTurn, photoStatus, reduce, renderAnswer, seconds, streamAsk, type Step, type Turn } from "./stream";
 
 const SLOW_OK = "opa.ask.slowLocal";
+/** How far from the end still counts as reading the newest message. */
+const NEAR_END = 48;
+const STARTERS = ["ask.starter.a", "ask.starter.b", "ask.starter.c", "ask.starter.d"] as const;
+const STARTER_MAX = 4;
+
+function starters(own: string[], ready: string[]): string[] {
+  return [...new Set([...own, ...ready])].slice(0, Math.max(STARTER_MAX, own.length));
+}
 
 function slowAccepted(): boolean {
   try {
@@ -38,7 +51,9 @@ export function useAsk() {
     const id = turns.at(-1)?.turnId;
     if (id) void api.cancelAsk(id);
   };
-  return { turns, busy, run, stop };
+  const showVideo = (question: string, video: VideoIntent) =>
+    setTurns((ts) => [...ts, { ...initialTurn(question), mode: "local", status: "completed", video }]);
+  return { turns, busy, run, showVideo, stop };
 }
 
 function StepRow({ s }: { s: Step }) {
@@ -52,6 +67,63 @@ function StepRow({ s }: { s: Step }) {
       {s.summary ? <span className="text-[var(--text-muted)]">{s.summary}</span> : null}
       <span className="tnum ml-auto text-xs text-[var(--text-muted)]">{time}</span>
     </li>
+  );
+}
+
+/** The trace of a turn: open while it runs, one line (how many steps, how long) once it is over (ASK-UI-064). */
+function Steps({ steps, running }: { steps: Step[]; running: boolean }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!steps.length) return null;
+  const total = steps.reduce((ms, s) => ms + (s.elapsed_ms ?? 0), 0);
+  return (
+    <div className="ask-steps">
+      {running ? null : (
+        <button type="button" className="ask-steps-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          <span aria-hidden="true" className="ask-chevron" />
+          {t("ask.steps.summary", { n: steps.length, s: seconds(total) })}
+        </button>
+      )}
+      {/* folded, not removed: the rows stay in the page for whoever expands them */}
+      <ul id={id} hidden={!running && !open} className="space-y-1">
+        {steps.map((s) => (
+          <StepRow key={s.id} s={s} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const NEXT_STRIP = 6;
+
+/** What the suggested word would show, before going there (ASK-UI-061): the search page's own first photos. */
+function SuggestStrip({ q }: { q: string }) {
+  const { t, i18n } = useTranslation();
+  const [items, setItems] = useState<Array<{ id: string; ch?: string | null }>>([]);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => api.search({ q, limit: NEXT_STRIP, facets: [], lang: i18n.language }))
+      .then((r) => {
+        if (live) setItems(r.items.slice(0, NEXT_STRIP).map((x) => ({ id: x.asset_id, ch: x.ch })));
+      })
+      .catch(() => {
+        /* no preview: the word is still a link */
+      });
+    return () => {
+      live = false;
+    };
+  }, [q, i18n.language]);
+  if (!items.length) return null;
+  return (
+    <Link to="/search" search={{ q }} aria-label={t("ask.next.preview", { q, n: items.length })} className="block">
+      <span data-testid="ask-next-photos" className="ask-next-photos">
+        {items.map((x) => (
+          <img key={x.id} src={mediaUrl(x.id, "t256", x.ch)} alt="" loading="lazy" />
+        ))}
+      </span>
+    </Link>
   );
 }
 
@@ -96,21 +168,20 @@ function Answer({ text, onPhoto, hashes }: { text: string; onPhoto?: (id: string
   );
 }
 
-export function TurnView({ turn, onRerun }: { turn: Turn; onRerun: (filters: Record<string, unknown>, text: string) => void }) {
+export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filters: Record<string, unknown>, text: string) => void; onOpen?: () => void }) {
   const { t } = useTranslation();
   const [edited, setEdited] = useState<Record<string, unknown> | null>(null);
   const filters = edited ?? turn.filters?.applied ?? {};
   return (
-    <article className="space-y-2 border-b border-[var(--border)] pb-3">
-      <p className="text-sm">
-        <span className="font-semibold">{t("ask.you")}：</span>
+    <article className="ask-turn">
+      {/* two speakers, two shapes (ASK-UI-063); who is speaking is read out, not printed */}
+      <p data-testid="ask-user" className="ask-bubble ask-user text-sm">
+        <span className="sr-only">{t("ask.you")}：</span>
         {turn.question}
       </p>
-      <ul className="space-y-1">
-        {turn.steps.map((s) => (
-          <StepRow key={s.id} s={s} />
-        ))}
-      </ul>
+      <div data-testid="ask-assistant" className="ask-bubble ask-assistant space-y-2">
+      <span className="sr-only">{t("ask.ai")}：</span>
+      <Steps steps={turn.steps} running={turn.status === "streaming"} />
       {turn.filters && Object.keys(turn.filters.applied).length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           {Object.entries(filters).map(([k, v]) => (
@@ -132,17 +203,43 @@ export function TurnView({ turn, onRerun }: { turn: Turn; onRerun: (filters: Rec
         </div>
       ) : null}
       {/* the answer first, then what it is about: 「在搜尋頁看全部」 came before it (round 139, ASK-UI-024) */}
-      {turn.text ? <Answer text={turn.text} hashes={turn.photos?.hashes} /> : null}
-      {turn.suggest?.length ? (
-        // clickable, worded as the search page words them (round 137, ASK-UI-022); after the answer (round 138, ASK-UI-023)
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-[var(--text-muted)]">{t("search.tryInstead")}</span>
-          {turn.suggest.map((x) => (
-            <Link key={x.q} to="/search" search={{ q: x.q }} className="chip">
-              {t("search.tryWord", { q: x.q, n: x.n.toLocaleString() })}
-            </Link>
-          ))}
+      {turn.status === "streaming" && !turn.text ? (
+        <p data-testid="ask-pending" role="status" className="ask-pending text-sm">
+          <span>{t("ask.pending")}</span>
+          <span aria-hidden="true" className="ask-dots"><i /><i /><i /></span>
         </p>
+      ) : null}
+      {turn.text ? <Answer text={turn.text} hashes={turn.photos?.hashes} /> : null}
+      {turn.video && <AskVideo intent={turn.video} onOpen={onOpen} />}
+      {turn.notices.some((notice) => notice.code === "organize_clarify") && (
+        // why there is no plan, and the one place plans are made: a link only, nothing here applies anything (ASK-UI-062)
+        <div data-testid="ask-organize-card" className="ask-card text-sm">
+          <p>{t("ask.organize.why")}</p>
+          <Link to="/organize" onClick={onOpen} className="ask-primary">{t("askCopy.wizard")}</Link>
+        </div>
+      )}
+      {turn.suggest?.length ? (
+        // the strict answer found nothing; this is another, looser search and says so: 「找不到」 next to
+        // 「（20 張以上）」 read as both at once (UX audit 152, ASK-UI-060). Clickable, worded as the search page words
+        // them (round 137, ASK-UI-022); after the answer (round 138, ASK-UI-023)
+        <div role="group" aria-label={t("ask.next.title")} data-testid="ask-next" className="ask-card space-y-2 text-sm">
+          <p aria-hidden="true" className="ask-card-title">{t("ask.next.title")}</p>
+          <p>
+            {Object.keys(filters).length
+              ? t("ask.next.noMatch", { label: Object.entries(filters).map(([k, v]) => chipLabel(t, k, v, turn.filters?.names)).join("、") })
+              : t("ask.next.noExact")}
+            {t("ask.next.looser")}
+          </p>
+          <p className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--text-muted)]">{t("search.tryInstead")}</span>
+            {turn.suggest.map((x) => (
+              <Link key={x.q} to="/search" search={{ q: x.q }} className="chip">
+                {t("search.tryWord", { q: x.q, n: x.n.toLocaleString() })}
+              </Link>
+            ))}
+          </p>
+          {turn.status === "completed" ? <SuggestStrip q={turn.suggest[0]!.q} /> : null}
+        </div>
       ) : null}
       {/* nothing found is said by the answer: 「找到 0 張」 after it said it again (round 140, ASK-UI-025) */}
       {turn.photos && turn.photos.role === "candidates" && turn.photos.total > 0 ? (
@@ -171,39 +268,57 @@ export function TurnView({ turn, onRerun }: { turn: Turn; onRerun: (filters: Rec
             <span>{t("ask.plan.title")}</span>
             <span className="text-[var(--warn,var(--accent))]">{t("ask.plan.pending")}</span>
           </p>
-          <p>{t("ask.plan.summary", { action: c.payload.action ?? "", count: c.payload.count, target: JSON.stringify(c.payload.target ?? "") })}</p>
+          <p className="break-all">{t("ask.plan.summary", {
+            action: c.payload.action === "copy" ? t("askCopy.action") : t("askCopy.unsupported"),
+            count: c.payload.count, target: targetName(c.payload.target),
+          })}</p>
           <p className="text-xs text-[var(--text-muted)]">{t("ask.plan.note")}</p>
-          <Link to="/plans/$planId" params={{ planId: c.payload.plan_id }} className="text-[var(--accent)] underline">
+          <Link to="/plans/$planId" onClick={onOpen} params={{ planId: c.payload.plan_id }} className="inline-block py-2 text-[var(--accent-ink)] underline">
             {t("ask.plan.open")}
           </Link>
         </div>
       ))}
       {turn.status === "cancelled" ? <p className="text-xs text-[var(--text-muted)]">{t("ask.cancelled")}</p> : null}
       {turn.status === "failed" ? <p role="alert" className="text-xs">{t("ask.failed")}</p> : null}
+      </div>
     </article>
   );
 }
 
-export function AskPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AskPanel({ open, onClose, local = false }: { open: boolean; onClose: () => void; local?: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const settings = useQuery({ queryKey: ["assistant-settings"], queryFn: api.assistantSettings, enabled: open });
-  const sugg = useQuery({ queryKey: ["ask-suggestions"], queryFn: () => api.askSuggestions(), enabled: open });
-  const { turns, busy, run, stop } = useAsk();
+  const demo = readOnlyDemo();
+  const [demoQuery, setDemoQuery] = useState("");
+  const settings = useQuery({ queryKey: ["assistant-settings"], queryFn: api.assistantSettings, enabled: open && !demo });
+  const sugg = useQuery({ queryKey: ["ask-suggestions"], queryFn: () => api.askSuggestions(), enabled: open && !demo });
+  const { turns, busy, run, showVideo, stop } = useAsk();
   const [q, setQ] = useState("");
   const [slow, setSlow] = useState(slowAccepted);
-  // filled in, sent when you press ask (ASK-UI-020); a question asked before the panel was loaded too (ASK-UI-021)
-  useAskRequest((question) => {
-    setQ(question);
-    input.current?.focus();
-  });
+  // An explicit selection is an attachment for just one local draft. Never reuse the previous text.
+  const [ids, setIds] = useState<string[] | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  // the thread follows its newest message unless the reader scrolled up to an older one (ASK-UI-067, 068)
+  const thread = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    const el = thread.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [turns]);
+  const receive = (request: AskRequest) => {
+    setIds(typeof request === "string" ? null : request.photoIds);
+    setQ(typeof request === "string" ? request : "");
+    input.current?.focus();
+  };
+  useAskRequest(receive);
   useEffect(() => {
     if (!open) return;
     const waiting = takePendingAsk();
-    if (waiting) setQ(waiting);
-    input.current?.focus();
+    if (waiting) receive(waiting);
   }, [open]);
+  useEffect(() => {
+    if (open && !ids) input.current?.focus();
+  }, [open, ids]);
   // Esc closes the panel from anywhere inside it; the shell returns focus to whatever opened it (A11Y-011)
   useEffect(() => {
     if (!open) return;
@@ -218,12 +333,17 @@ export function AskPanel({ open, onClose }: { open: boolean; onClose: () => void
     return () => window.removeEventListener("keydown", on);
   }, [open, busy, stop, onClose]);
   if (!open) return null;
-  const s = settings.data;
-  const cloud = s?.provider === "openai_compat";
-  const needsAdvice = s && !cloud && s.advice === "external_or_slow_local" && !slow;
+  const s = demo ? undefined : settings.data;
+  const cloud = !ids && s?.provider === "openai_compat";
+  const needsAdvice = s && !ids && !cloud && s.advice === "external_or_slow_local" && !slow;
   const ask = (text: string) => {
     if (!text.trim() || busy) return;
     setQ("");
+    follow.current = true; // whoever just asked wants to see the answer
+    const video = videoIntent(text, local);
+    if (demo) setDemoQuery(video ? "" : text.trim());
+    if (video) return showVideo(text, video);
+    if (demo) return;
     void run(text).then(() => qc.invalidateQueries({ queryKey: ["ask-suggestions"] }));
   };
   return (
@@ -269,48 +389,77 @@ export function AskPanel({ open, onClose }: { open: boolean; onClose: () => void
           </div>
         </div>
       ) : null}
-      <div className="flex-1 space-y-3 overflow-y-auto" aria-live="polite">
+      <div
+        ref={thread}
+        data-testid="ask-thread"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END;
+        }}
+        className={ids ? "min-h-0 space-y-3 overflow-y-auto" : "flex-1 space-y-3 overflow-y-auto"}
+        aria-live="polite"
+      >
         {turns.map((turn, i) => (
-          <TurnView key={i} turn={turn} onRerun={(filters, text) => void run(turn.question, { filters, text })} />
+          <TurnView key={i} turn={turn} onOpen={onClose} onRerun={(filters, text) => void run(turn.question, { filters, text })} />
         ))}
-        {turns.length === 0 && (sugg.data?.suggestions ?? []).length > 0 ? (
+        {demo && !ids && (
+          <div className="space-y-2 text-sm">
+            <p>{t("studio.demoAsk")}</p>
+            <button type="button" className="chip" onClick={() => ask(t("studio.demoVideoExample"))}>{t("studio.demoVideoExample")}</button>
+            {demoQuery && <Link className="block break-words underline" to="/search" search={{ q: demoQuery }} onClick={onClose}>
+              {t("studio.searchImages")} · {demoQuery}
+            </Link>}
+          </div>
+        )}
+        {!demo && !ids && turns.length === 0 && !sugg.isPending ? (
+          // the library's own suggestions first, then ready-made questions up to four: one chip in an empty panel
+          // said little about what can be asked (UX audit 153, ASK-UI-069). A chip only sends its question.
           <ul aria-label={t("ask.suggestions")} className="flex flex-wrap gap-2">
-            {(sugg.data?.suggestions ?? []).map((x) => (
-              <li key={x.text}>
-                <button type="button" onClick={() => ask(x.text)} className="rounded-full border border-[var(--border)] px-3 py-1 text-sm">
-                  {x.text}
+            {starters((sugg.data?.suggestions ?? []).map((x) => x.text), STARTERS.map((k) => t(k))).map((text) => (
+              <li key={text}>
+                <button type="button" onClick={() => ask(text)} className="rounded-full border border-[var(--border)] px-3 py-1 text-sm">
+                  {text}
                 </button>
               </li>
             ))}
           </ul>
         ) : null}
       </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          ask(q);
-        }}
-        className="flex gap-2"
-      >
-        <input
-          ref={input}
-          aria-label={t("ask.input")}
-          placeholder={t("ask.placeholder")}
-          value={q}
-          aria-describedby={needsAdvice ? "ask-cpu-advice" : undefined}
-          onChange={(e) => setQ(e.target.value)}
-          className="flex-1 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
-        />
-        {busy ? (
-          <button type="button" onClick={stop} className="px-2">
-            {t("ask.stop")}
-          </button>
-        ) : (
-          <button type="submit" className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-3 py-1 text-[var(--accent-fg)]">
-            {t("ask.send")}
-          </button>
-        )}
-      </form>
+      {ids ? (
+        <CopyDraft key={ids.join(",")} ids={ids} busy={busy} cancel={() => setIds(null)}
+          submit={(message) => {
+            if (busy) return;
+            setIds(null);
+            void run(message, { context: { scope: "selection", photo_ids: ids } });
+          }} />
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask(q);
+          }}
+          className="flex gap-2"
+        >
+          <input
+            ref={input}
+            aria-label={t("ask.input")}
+            placeholder={t(demo ? "studio.demoVideoExample" : "ask.placeholder")}
+            value={q}
+            aria-describedby={needsAdvice ? "ask-cpu-advice" : undefined}
+            onChange={(e) => setQ(e.target.value)}
+            className="flex-1 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+          />
+          {busy ? (
+            <button type="button" onClick={stop} className="px-2">
+              {t("ask.stop")}
+            </button>
+          ) : (
+            <button type="submit" className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-3 py-1 text-[var(--accent-fg)]">
+              {t("ask.send")}
+            </button>
+          )}
+        </form>
+      )}
     </aside>
   );
 }

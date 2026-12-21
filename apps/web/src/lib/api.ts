@@ -1,4 +1,5 @@
 import { endpoint, platform } from "./platform";
+import { demoRequest, readOnlyDemo } from "./demo";
 import type { Edit } from "./editMath";
 // Thin REST client for /api/v1 (replaced by the OpenAPI-generated ts-client in slice 9/10).
 export type AnalysisStatus = {
@@ -25,7 +26,13 @@ export class ApiError extends Error {
   }
 }
 
+export type QuickReply = {
+  items: Array<{ asset_id: string; category: string | null; uncertain: boolean; candidates: string[] }>;
+  categories: Array<{ key: string; name: string }>;
+};
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (readOnlyDemo() && !demoRequest(method, path, body)) throw new ApiError(403, { code: "DEMO_READ_ONLY" });
   const { url, headers } = await endpoint(`/api/v1${path}`);
   const r = await fetch(url, {
     method,
@@ -54,13 +61,21 @@ export type McpToken = {
   client: string | null;
   scopes: string[];
   folders: Array<{ source: string; path: string }>;
+  outputs?: Array<{ source: string; path: string }> | null;
   revoked: boolean;
   calls: number;
   images_returned: number;
   last_used_at: string | null;
 };
 export type McpSettings = { enabled: boolean; allow_apply_requests: boolean; faces_enabled: boolean; media_policy: string; exif_free_text: boolean };
-export type McpClientProposal = { client: string; path: string; exists: boolean; before: unknown; after: { command: string; args: string[] }; command_line: string | null };
+export type McpClientProposal = {
+  client: string; path: string; exists: boolean; before: unknown; after: { command: string; args: string[] };
+  command_line: string | null; manual?: boolean; snippet?: string;
+};
+export type McpProposal = {
+  id: string; created_at: string | null; name: string | null; grant: number | null; action: string;
+  total: number; target: string; state: string; approval_id: string | null;
+};
 export type Approval = {
   id: string;
   plan_id: string;
@@ -156,17 +171,68 @@ export function mediaUrl(id: string, variant: Variant, ch?: string | null): stri
 export type Recommendation = {
   mode: "standard" | "fast" | "unsupported";
   hardware: { os: string; gpu: string | null; vram_gb: number | null; ram_gb: number };
-  combo: { variants: string[]; packs: string[]; runtime?: string; download_bytes: number; download_minutes: number; estimated: boolean };
+  combo: {
+    variants: string[]; packs: string[]; runtime?: string; download_bytes: number; download_minutes: number; estimated: boolean;
+    installed?: string[]; in_progress?: string[]; blocked?: Array<{ variant: string; code: string }>;
+  };
   per_1000_minutes: [number, number] | null;
   licenses: string[];
   requires_acceptance: boolean;
   warnings: Array<{ code: string; params: Record<string, unknown>; fixes: Array<{ type: string; url?: string; pack?: string }> }>;
 };
+export type VideoQuery = {
+  q?: string; source_id?: string; from?: string; to?: string; visual?: boolean; offset: number; limit: number;
+  date_basis?: "modified" | "created" | "best";
+  suggest?: boolean;
+};
+export type VideoClip = {
+  worker_id?: string; generation?: string; copy_ready?: boolean;
+  id: string; source_id: string; root_alias: string; rel_path: string; name: string; size_bytes: number;
+  modified_at: string; duration_ms: number | null; frames_ms: number[]; at_ms: number | null;
+  created_at?: string | null;
+  created_source?: "container" | "stream" | null;
+  date_source?: "modified" | "created";
+  match: "name" | "folder" | "date" | "visual" | "all" | "suggested";
+  /** A matching frame. at_ms alone may only be the default cover. */
+  matched_at_ms?: number | null;
+  sample_target?: number;
+  preview_issue?: "decoder_missing" | "decoder_unsupported" | "decode_timeout" | "decode_failed" | "cache_unavailable" | "partial" | null;
+  visual_issue?: "model_unavailable" | "model_failed" | null;
+};
+export type VideoResults = {
+  items: VideoClip[]; total: number; indexed: number; previewed: number; embedded: number;
+  visual_status: "available" | "unavailable" | "unused";
+  current_embedded?: number;
+  suggested?: VideoClip[];
+  suggestion_status?: "available" | "unavailable" | "unused";
+};
+export type VideoEstimate = {
+  expected_files: number | null; estimated_seconds: number | null; ffmpeg: boolean; embedding: boolean;
+  decoder_issue?: "decoder_missing" | "decoder_unsupported" | null;
+};
+export type VideoSnapshot = { video_id: string; generation: string; at_ms: number; frame_hash: string; size_bytes: number };
+export type VideoDraftRequest = {
+  items: Array<Pick<VideoSnapshot, "video_id" | "generation" | "at_ms">>;
+  target: { root_alias: string; sub_path: string };
+  layout: "by-date" | "flat";
+};
+export type VideoDraftStatus = {
+  status: "pending" | "running" | "paused" | "done" | "failed" | "cancelled";
+  plan_id: string | null; error: string | null; done: number; total: number;
+};
+export async function videoFrame(id: string, at: number, signal: AbortSignal, snapshot?: VideoSnapshot): Promise<Blob> {
+  const query = snapshot ? "?" + new URLSearchParams({ generation: snapshot.generation, frame_hash: snapshot.frame_hash }) : "";
+  const { url, headers } = await endpoint(`/api/v1/videos/${encodeURIComponent(id)}/frames/${at}${query}`);
+  const r = await fetch(url, { headers: { ...headers, "X-OPA-UI": "1" }, signal });
+  if (!r.ok || r.headers.get("content-type")?.split(";")[0] !== "image/webp") throw new ApiError(r.status, null);
+  return r.blob();
+}
+
 export type Operation = {
   id: string;
   type: string;
   status: string;
-  subject: { id?: string; kind?: string } | null;
+  subject: { id?: string; kind?: string; source_id?: string } | null;
   progress: { done?: number; total?: number } | null;
   waiting_reason: string | null;
   worker_id?: string | null;
@@ -177,7 +243,7 @@ export type SearchBody = {
   q?: string | null;
   plan?: boolean;
   soft_only?: boolean;
-  filters?: { tags_all?: string[]; taken_from?: string; taken_to?: string; category?: string; persons_any?: string[]; month_day?: string };
+  filters?: { tags_all?: string[]; tags_any?: string[]; taken_from?: string; taken_to?: string; category?: string; persons_any?: string[]; persons_all?: string[]; month_day?: string };
   limit?: number;
   cursor?: string | null;
   facets?: string[];
@@ -188,6 +254,8 @@ export type SearchBody = {
 /** 「可能相關」 (ADR-0047): found by vectors only, unlike the photos the words found; never counted */
 export type PossibleHit = { asset_id: string; ch?: string | null; caption: string | null; taken_at: string | null; matched_by: string[] };
 export type SearchHit = { asset_id: string; ch?: string | null; rot?: number; ed?: Edit | null; score: number; matched_by: string[]; category: string | null; tags: string[]; caption: string | null; taken_at: string | null; /** copies folded into this one (05 §2.1) */ duplicates?: number };
+export type VisualRequest = { q: string; filters: NonNullable<SearchBody["filters"]>; collapse_duplicates: boolean };
+export type VisualResponse = { possible: PossibleHit[]; reason: "ok" | "no_match" | "not_visual" | "unavailable" };
 export type Planner = {
   source: string;
   confidence: number;
@@ -228,16 +296,48 @@ export type SearchResult = {
   planner?: Planner;
 };
 
+export type HubSearch = {
+  online: true;
+  query: string;
+  task: "all" | "vision" | "classify" | "retrieve" | "video" | "video_qa";
+  sort: "recommended" | "newest" | "downloads";
+};
+export type HubEntry = {
+  repo: string;
+  created: string | null;
+  pipeline: string | null;
+  formats: string[];
+  license: string | null;
+  gated: boolean;
+  custom_code: boolean;
+  downloads: number | null;
+  likes: number | null;
+  local_model: string | null;
+  priority: "catalog" | "documented" | "review";
+};
+export type ModelMode = "auto" | "cpu";
+export type ModelSelection = {
+  revision: string;
+  checking: boolean;
+  busy: boolean;
+  issue: string | null;
+  request: { id: string; status: "pending" | "selected" | "failed"; code: string | null; variant: string; mode: ModelMode } | null;
+};
 export type VariantView = {
   id: string;
   key: string;
   runtime: string;
+  pin_state?: "pinned" | "unpinned";
+  trust_remote_code?: boolean;
   size_bytes: number;
   size_estimated: boolean;
   vram_gb: { weights?: number; mmproj?: number; runtime_overhead?: number };
   ram_gb: number | null;
-  compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }> };
+  compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }>; prep?: { code: string }[] };
   installation: { id: string; status: string } | null;
+  verification?: "unknown" | "checking" | "verified" | "corrupt";
+  assignment?: { tasks: string[]; mode: ModelMode; device: string | null } | null;
+  selection_modes?: ModelMode[];
   perf: { basis: string; prior: { items_per_s?: Record<string, [number, number]> } | null };
 };
 export type LibrarySource = { id: string; root_alias: string; sub_path: string; photos: number; analysed: number; tree_photos?: number; tree_analysed?: number };
@@ -246,7 +346,7 @@ export type ModelView = {
   display_name: string;
   kind: string;
   capabilities: string[];
-  license: { spdx: string };
+  license: { spdx: string; requires_acceptance?: boolean };
   best_variant: string | null;
   variants: VariantView[];
 };
@@ -268,11 +368,31 @@ export type Job = {
   source_status?: string | null;
   reviews_pending?: number;
 };
-export type PlanAction = { id: string; asset_id: string; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string };
+export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null };
+export type OutputSpaceRow = {
+  root: string;
+  required_bytes: number;
+  shared_required_bytes?: number;
+  queued_bytes: number;
+  free_bytes: number | null;
+  insufficient: boolean;
+};
 export type Plan = {
+  output_space?: OutputSpaceRow[];
+  undo_progress?: {
+    state: "running" | "blocked" | "complete";
+    restored: number;
+    total: number;
+    conflicts: number;
+    can_retry: boolean;
+    blocker: string | null;
+  };
   id: string;
   job_id: string;
   status: string;
+  origin?: "mcp" | "assistant" | "video";
+  read_only_moves?: number;
+  approval_blocker?: "TOKEN_REVOKED" | "PLAN_STALE" | "APPROVAL_REQUIRED";
   /** 捨棄計畫 (ORG-018): a draft closed without output */
   discarded?: boolean;
   summary: { copy: number; folders: number; total: number; move?: number; trash?: number; kind?: string };
@@ -375,10 +495,13 @@ export const api = {
   revokeMcpToken: (id: string) => req<{ revoked: boolean }>("DELETE", `/mcp/tokens/${encodeURIComponent(id)}`),
   mcpSettings: () => req<McpSettings>("GET", "/mcp/settings"),
   putMcpSettings: (patch: Record<string, unknown>) => req<McpSettings>("PUT", "/mcp/settings", patch),
-  connectMcpClient: (client: string, scopes: string[]) =>
-    req<McpToken & { credential: { store: string; warning: string | null } }>("POST", `/mcp/clients/${client}/connect`, { scopes }),
-  mcpClientProposal: (client: string) => req<McpClientProposal>("GET", `/mcp/clients/${client}/proposal`),
-  installMcpClient: (client: string) => req<{ path: string; backup: string | null }>("POST", `/mcp/clients/${client}/install`),
+  connectMcpClient: (client: string, scopes: string[], folders: McpToken["folders"] = [], outputs?: McpToken["folders"]) =>
+    req<McpToken & { credential: { store: string; warning: string | null } }>("POST", `/mcp/clients/${client}/connect`, { scopes, folders, outputs }),
+  mcpClientProposal: (client: string, id: string) =>
+    req<McpClientProposal>("GET", `/mcp/clients/${client}/proposal?connection_id=${encodeURIComponent(id)}`),
+  installMcpClient: (client: string, id: string) =>
+    req<{ path: string; backup: string | null }>("POST", `/mcp/clients/${client}/install?connection_id=${encodeURIComponent(id)}`),
+  mcpProposals: () => req<McpProposal[]>("GET", "/mcp/proposals"),
   approvals: (status = "pending") => req<Approval[]>("GET", `/approvals?status=${status}`),
   approval: (id: string) => req<Approval>("GET", `/approvals/${encodeURIComponent(id)}`),
   decideApproval: (id: string, body: { decision: string; move_confirmed: boolean; confirm_text: string | null }) =>
@@ -441,6 +564,7 @@ export const api = {
   discardPlan: (id: string) => req<{ id: string; discarded: boolean }>("POST", `/output-plans/${id}/discard`),
   approve: (id: string, body: { move_confirmed?: boolean; confirm_text?: string } = {}) => req<Plan>("POST", `/output-plans/${id}/approve`, body),
   undo: (id: string) => req<Plan>("POST", `/output-plans/${id}/undo`),
+  retryUndo: (id: string) => req<Plan>("POST", `/output-plans/${encodeURIComponent(id)}/undo/retry`, {}),
   duplicates: () => req<{ groups: DuplicateGroup[] }>("GET", "/duplicates"),
   /** a photo's near-duplicate group, its kept photo first (SRCH-DUP-011) */
   assetDuplicates: (id: string) =>
@@ -448,13 +572,32 @@ export const api = {
   cleanupPlan: (group_ids: string[]) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids }),
   recommendation: (worker_id: string) => req<Recommendation>("GET", `/onboarding/recommendation?worker_id=${encodeURIComponent(worker_id)}`),
   installCombo: (worker_id: string, variants: string[]) =>
-    req<{ operations: string[]; blocked: Array<{ variant: string; code: string }> }>("POST", "/onboarding/install", { worker_id, variants }),
+    req<{
+      operations: string[]; blocked: Array<{ variant: string; code: string }>; order?: string[];
+      installed?: string[]; in_progress?: string[];
+    }>("POST", "/onboarding/install", { worker_id, variants }),
   operations: (params = "status=all") => req<Operation[]>("GET", `/operations?${params}`),
   preflight: (action: string, params: Record<string, unknown> = {}) =>
     req<{ blockers: Array<{ code: string; params: Record<string, unknown> }>; warnings: unknown[] }>("POST", "/preflight", { action, params }),
   sources: () => req<LibrarySource[]>("GET", "/sources"),
+  videos: (options: VideoQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    }
+    return req<VideoResults>("GET", `/videos?${params}`);
+  },
+  videoEstimate: (id: string) => req<VideoEstimate>("GET", `/sources/${encodeURIComponent(id)}/videos/estimate`),
+  prepareVideoCopy: (body: VideoDraftRequest) => req<{ operation_id: string }>("POST", "/videos/copy-drafts", body),
+  videoCopyStatus: (id: string) => req<VideoDraftStatus>("GET", `/videos/copy-drafts/${encodeURIComponent(id)}`),
+  indexVideos: (id: string) => req<{ operation_id: string; task_id: string }>("POST", `/sources/${encodeURIComponent(id)}/videos/index`),
   scanSource: (id: string) => req<{ task_id: string }>("POST", `/sources/${encodeURIComponent(id)}/scan`),
+  scanPreview: (source: string, task: string) =>
+    req<{ status: "running" | "error" | "done"; photo_count: number; video_count: number; assets: Array<{ id: string; ch: string | null }> }>(
+      "GET", `/sources/${encodeURIComponent(source)}/scan-preview?task_id=${encodeURIComponent(task)}`,
+    ),
   search: (body: SearchBody) => req<SearchResult>("POST", "/search", body),
+  visualSuggestions: (body: VisualRequest) => req<VisualResponse>("POST", "/search/visual-suggestions", body),
   searchIndex: () => req<{ searchable: number; total: number }>("GET", "/search-index"),
   createSelection: (body: { query?: Partial<SearchBody> & { collapse_duplicates?: boolean }; asset_ids?: string[]; exclude?: string[] }) => req<{ id: string; count: number }>("POST", "/selections", body),
   /** 移到垃圾桶 (TRASH-011): a draft plan to approve; nothing moves until then */
@@ -462,9 +605,19 @@ export const api = {
   /** a selection into an album or 收藏 at once (COL-014) */
   selectionAlbum: (id: string, albumId: string) => req<{ id: string; count: number; added: string[] }>("POST", `/selections/${id}/album`, { album_id: albumId }),
   selectionLabels: (id: string, body: { category?: string; tags?: string[] }) => req<{ updated: number }>("POST", `/selections/${id}/labels`, body),
+  quickAvailable: () => req<{ available: boolean }>("GET", "/quick-suggestions"),
+  quickSuggestions: (asset_ids: string[], lang: string) =>
+    req<QuickReply>("POST", "/quick-suggestions", { asset_ids, lang: lang === "en" ? "en" : "zh-TW" }),
   selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }) =>
     req<{ plan_id: string; job_id: string }>("POST", `/selections/${id}/organize`, { target }),
   models: (worker_id: string) => req<{ items: ModelView[] }>("GET", `/models?worker_id=${encodeURIComponent(worker_id)}`),
+  discoverModels: (body: HubSearch) => req<{ items: HubEntry[] }>("POST", "/models/discover", body),
+  modelSelection: (wid: string, requestId?: string) => req<ModelSelection>("GET",
+    `/workers/${encodeURIComponent(wid)}/model-selection${requestId ? "?request_id=" + encodeURIComponent(requestId) : ""}`),
+  selectModel: (wid: string, body: { variant: string; mode: ModelMode; expected: string }) =>
+    req<{ request_id: string }>("POST", `/workers/${encodeURIComponent(wid)}/model-selection`, body),
+  installVariant: (worker_id: string, variant: string) =>
+    req<{ operation_id: string; status: string }>("POST", `/workers/${encodeURIComponent(worker_id)}/installs`, { variant }),
   model: (id: string, worker_id: string) => req<ModelView>("GET", `/models/${encodeURIComponent(id)}?worker_id=${encodeURIComponent(worker_id)}`),
   preflightFull: (action: string, params: Record<string, unknown>) => req<Preflight>("POST", "/preflight", { action, params }),
   resumeOp: (id: string) => req<unknown>("POST", `/operations/${encodeURIComponent(id)}/resume`),

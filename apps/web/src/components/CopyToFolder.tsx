@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
 import { Button } from "./Button";
+import { folderProblem, useDestination } from "../features/organize/destinationRules";
 
-export function CopyToFolderButton({ select }: { select: () => Promise<{ id: string }> }) {
+export function CopyToFolderButton({ select, count }: { count?: number; select: () => Promise<{ id: string }> }) {
   const { t } = useTranslation();
   const nav = useNavigate();
   const [moving, setMoving] = useState(false);
@@ -21,6 +22,7 @@ export function CopyToFolderButton({ select }: { select: () => Promise<{ id: str
       </span>
       {moving && (
         <MoveToFolder
+          count={count}
           onCancel={() => {
             setMoving(false);
             requestAnimationFrame(() => moveRef.current?.querySelector("button")?.focus()); // back where it opened
@@ -36,48 +38,76 @@ export function CopyToFolderButton({ select }: { select: () => Promise<{ id: str
   );
 }
 
-function MoveToFolder({ onCancel, onCreate }: { onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string }) => Promise<void> }) {
+function MoveToFolder({ onCancel, onCreate, count }: { count?: number; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string }) => Promise<void> }) {
   const { t } = useTranslation();
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
-  const writable = (roots.data ?? []).filter((r) => r.mode === "rw");
-  const [root, setRoot] = useState<string>("");
+  const { writable, alias, setChosen } = useDestination(roots.data);
   const [sub, setSub] = useState("");
-  const create = useMutation({ mutationFn: () => onCreate({ root_alias: root || writable[0]?.alias, sub_path: sub }) });
+  const problem = folderProblem(sub);
+  const submitting = useRef(false);
+  const create = useMutation({
+    mutationFn: onCreate,
+    onSettled: () => { submitting.current = false; },
+  });
+  const busy = create.isPending ? { code: "BUSY", message: t("common.working") } : null;
+  const destination = create.isPending ? create.variables : { root_alias: alias, sub_path: sub };
+  const why = !alias ? (writable.length ? "chooseTarget" : "noWritableTarget") : problem;
   // the dialog takes the keyboard as it opens (audit round 58: focus stayed on the button behind it)
   const first = useRef<HTMLSelectElement>(null);
   useEffect(() => first.current?.focus(), []);
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="mtf-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => {
+    <div role="dialog" aria-busy={create.isPending} aria-modal="true" aria-labelledby="mtf-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => {
+        if (e.key === "Enter" && e.repeat) e.preventDefault();
+        if (e.key === "Tab") {
+          const controls = e.currentTarget.querySelectorAll<HTMLElement>("input,select,button");
+          const last = controls[controls.length - 1];
+          if (e.shiftKey && document.activeElement === first.current) { e.preventDefault(); last?.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.current?.focus(); }
+        }
         if (e.key !== "Escape") return;
         e.stopPropagation(); // its own: on the timeline Esc also cleared the selection (audit round 130, COL-032)
-        onCancel();
+        if (!submitting.current) onCancel();
       }}
     >
-      <div className="w-96 space-y-3 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
+      <div className="max-h-[90vh] w-[min(24rem,94vw)] overflow-y-auto space-y-3 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
         <h2 id="mtf-h" className="text-lg font-semibold">{t("batch.moveTitle")}</h2>
+        {count !== undefined && <strong className="tnum">{t("batch.selected", { n: count })}</strong>}
         <p className="text-sm text-[var(--text-muted)]">{t("batch.copyNote")}</p>
         <label className="flex flex-col text-sm">
           {t("batch.root")}
-          <select ref={first} value={root || writable[0]?.alias || ""} onChange={(e) => setRoot(e.target.value)} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1">
+          <select ref={first} aria-disabled={create.isPending} value={destination.root_alias} onChange={(e) => { if (!submitting.current) setChosen(e.target.value); }} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1">
+            <option value="">{t("organize.chooseTarget")}</option>
             {writable.map((r) => (
-              <option key={r.alias} value={r.alias}>
-                {r.alias}
+              <option key={r} value={r}>
+                {r}
               </option>
             ))}
           </select>
         </label>
         <label className="flex flex-col text-sm">
           {t("batch.subPath")}
-          <input value={sub} onChange={(e) => setSub(e.target.value)} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
+          <input aria-invalid={Boolean(problem)} aria-describedby="copy-sub-hint" readOnly={create.isPending} value={destination.sub_path} onChange={(e) => { if (!submitting.current) setSub(e.target.value); }} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
         </label>
-        <div className="flex gap-2">
+        <p id="copy-sub-hint" className="text-xs text-[var(--text-muted)]">{t("organize.subHint")}</p>
+        {destination.root_alias && !problem && (
+          <p dir="auto" aria-live="polite" className="break-all text-sm font-medium">
+            <bdi>{[destination.root_alias, destination.sub_path].filter(Boolean).join("/")}</bdi>
+          </p>
+        )}
+        {create.isError && <p role="alert">{t("organize.draftError")}</p>}
+        {!writable.length && <button type="button" className="underline" onClick={() => void roots.refetch()}>{t("organize.checkAgain")}</button>}
+        <div className="flex flex-wrap gap-2">
           <Button
-            disabledReason={!writable.length ? { code: "FS_NOT_WRITABLE", message: t("organize.noWritableTarget") } : create.isPending ? { code: "BUSY", message: t("common.working") } : null}
-            onClick={() => create.mutate()}
+            disabledReason={busy ?? (why ? { code: "FS_NOT_WRITABLE", message: t("organize." + why) } : null)}
+            onClick={() => {
+              if (submitting.current || why) return;
+              submitting.current = true;
+              create.mutate({ root_alias: alias, sub_path: sub });
+            }}
           >
             {t("batch.createPlan")}
           </Button>
-          <Button variant="ghost" onClick={onCancel}>
+          <Button variant="ghost" disabledReason={busy} onClick={() => { if (!submitting.current) onCancel(); }}>
             {t("batch.cancel")}
           </Button>
         </div>

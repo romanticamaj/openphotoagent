@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 
 const PAGES: Array<[RegExp, string]> = [
   [/^\/$/, "nav.photos"],
+  [/^\/videos/, "nav.videos"],
   [/^\/albums/, "nav.albums"],
   [/^\/explore/, "nav.explore"],
   [/^\/people/, "nav.people"],
@@ -17,6 +18,7 @@ const PAGES: Array<[RegExp, string]> = [
   [/^\/search/, "nav.search"],
   [/^\/models/, "nav.models"],
   [/^\/system/, "nav.doctor"],
+  [/^\/settings\/integrations/, "nav.integrations"],
   [/^\/settings/, "nav.settings"],
 ];
 
@@ -29,9 +31,12 @@ export function pageTitleKey(path: string): string | null {
 
 export function usePageArrival(path: string, t: (k: string) => string): void {
   const first = useRef(true);
+  const previousPage = useRef<string | null>(null);
   const seen = useRef<HTMLElement | null>(null); // the heading of the page we are on: the one to leave behind
   useEffect(() => {
     const pathname = path.split("?")[0];
+    const filteringVideos = pathname === "/videos" && previousPage.current === pathname;
+    previousPage.current = pathname;
     if (!pathname.startsWith("/people")) {
       // the people wall comes back to the person you came from (FACE-UI-024), only from them: from anywhere else the
       // page's heading takes focus (VIEW-058)
@@ -83,6 +88,8 @@ export function usePageArrival(path: string, t: (k: string) => string): void {
       if (h && (h !== seen.current || h.textContent?.trim() === name || tries >= TRIES)) {
         seen.current = h;
         const now = document.activeElement;
+        // A calendar change updates the URL while the user is still editing the date (VID-UI-017).
+        if (filteringVideos && now === before && now?.closest("#main .film-filters")) return;
         const placed = now !== before && now !== h && now instanceof HTMLElement && Boolean(document.getElementById("main")?.contains(now));
         if (placed) return;
         if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");

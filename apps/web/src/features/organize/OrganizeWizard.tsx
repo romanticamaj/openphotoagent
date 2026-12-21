@@ -1,11 +1,12 @@
 // Organize (04 §3.2 + §8.2 single-user simplification): folder → how (by date / by content / custom categories) and
 // where → for content methods a live 10-photo preview with threshold sliders, the library-wide forecast and custom
 // category cards that accept dragged example photos → create the plan → the plan page (approve, apply, undo).
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, type DisabledReason } from "../../components/Button";
+import { StudioIcon } from "../../components/StudioIcon";
 import { CompatBadge } from "../../components/CompatBadge";
 import { useServerEvents } from "../../lib/events";
 import { FolderPicker } from "../../components/FolderPicker";
@@ -15,6 +16,10 @@ import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem } fr
 import { formatDuration } from "../../lib/format";
 import { PreviewProgress } from "./PreviewProgress";
 import { modelName } from "./modelName";
+import { Destination, SampleTree } from "./Destination";
+import { folderProblem, useDestination } from "./destinationRules";
+import { exampleDraftKey } from "./exampleDraft";
+import "./organize.css";
 
 type Method = "by-date" | "by-content-12" | "custom";
 
@@ -31,14 +36,29 @@ export async function waitForJob(jobId: string, until: (j: Job) => boolean, onTi
 export function OrganizeWizard() {
   const { t, i18n } = useTranslation();
   const nav = useNavigate();
-  const [folder, setFolder] = useState<{ root: string; path: string; source: string } | null>(null);
-  const [method, setMethod] = useState<Method | null>(null);
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState(() => qc.getQueryData<Category>(exampleDraftKey));
+  useEffect(() => {
+    if (draft) qc.removeQueries({ queryKey: exampleDraftKey, exact: true });
+  }, [draft, qc]);
+  const [folder, setFolder] = useState<{ root: string; path: string; source: string; photos?: number } | null>(null);
+  const [method, setMethod] = useState<Method | null>(draft ? "custom" : null);
   const [allowMove, setAllowMove] = useState(false);
-  const [cats, setCats] = useState<Category[]>([]);
-  const [thresholds, setThresholds] = useState({ accept: 0.85, review: 0.5 });
+  const [cats, setCats] = useState<Category[]>(draft ? [draft] : []);
+  const originalCount = (draft?.examples?.length ?? 0).toLocaleString(i18n.language);
+  function clearExamples() {
+    setDraft(undefined);
+    setMethod(null);
+    setCats([]);
+  }
+  const [thresholds, setThresholds] = useState({ accept: 0.8, review: 0.5 });
   const [previewId, setPreviewId] = useState<string | null>(null);
+  // a sample preview has come back for this method and these categories: creating the plan is the next step
+  const [previewed, setPreviewed] = useState(false);
+  const stepTitle = useRef<HTMLHeadingElement>(null);
+  const [examplesChanged, setExamplesChanged] = useState(false);
   const [running, setRunning] = useState<Job | null>(null);
-  const [gate, setGate] = useState<DisabledReason | null>(null);
+  const [preflight, setPreflight] = useState<{ key: string; reason: DisabledReason | null } | null>(null);
   const [autoStart, setAutoStart] = useState(false);
   const [announce, setAnnounce] = useState("");
   const live = (
@@ -47,7 +67,15 @@ export function OrganizeWizard() {
     </p>
   );
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
-  const target = (roots.data ?? []).find((r) => r.mode === "rw" && r.alias !== folder?.root) ?? (roots.data ?? []).find((r) => r.mode === "rw");
+  const { writable, alias, setChosen } = useDestination(roots.data);
+  const readOnlySource = roots.data?.some((r) => r.alias === folder?.root && r.mode === "ro");
+  const [subfolder, setSubfolder] = useState("");
+  const problem = folderProblem(subfolder, folder?.root === alias ? folder.path : undefined);
+  const target = alias && !problem ? { root_alias: alias, sub_path: subfolder } : null;
+  const preflightKey = JSON.stringify([folder?.source, method, target]);
+  const gate = preflight?.key === preflightKey ? preflight.reason : { code: "CHECKING", message: t("common.loading") };
+  const destination = target ? [alias, subfolder].filter(Boolean).join("/") : "—";
+  const source = folder ? [folder.root, folder.path].filter(Boolean).join("/") : t("organize.pickSource");
   const preset = useQuery({
     queryKey: ["preset", "by-content-12", i18n.language],
     queryFn: () => api.preset("by-content-12", i18n.language),
@@ -64,10 +92,18 @@ export function OrganizeWizard() {
       setFolder({ root, path, source: s.id });
     },
   });
+  const previewRequest = useRef(0);
+  const invalidatePreview = () => {
+    previewRequest.current++;
+    setPreviewId(null);
+    setPreviewed(false);
+    setAutoStart(false);
+  };
   const startPreview = useMutation({
     mutationFn: async () => {
+      const request = ++previewRequest.current;
       const p = await api.createPreview(folder!.source, method!, method === "custom" ? cats : undefined);
-      setPreviewId(p.id);
+      if (request === previewRequest.current) setPreviewId(p.id);
     },
   });
   const preview = useQuery({
@@ -77,18 +113,24 @@ export function OrganizeWizard() {
     refetchInterval: (q) => (q.state.data?.status === "ready" && q.state.data.estimate ? false : 500),
   });
 
+  const sampled = Boolean(previewId) && preview.data?.status === "ready";
+  useEffect(() => {
+    if (sampled) setPreviewed(true);
+  }, [sampled]);
+  // the button that chose the folder is gone: the keyboard goes to the next step's title, not <body> (ORG-UI-078)
+  const picked = folder?.source;
+  useEffect(() => {
+    if (picked) stepTitle.current?.focus();
+  }, [picked]);
+
   const create = useMutation({
     mutationFn: async () => {
+      if (!target || !method || !folder) return;
       const extra: Record<string, unknown> = {};
       if (allowMove) Object.assign(extra, { action: "move", advanced: { allow_move: true } });
       if (method === "custom") extra.categories = cats;
-      const j = await api.createJob(folder!.source, method!, { root_alias: target!.alias, sub_path: "" }, extra);
-      let ready = await waitForJob(j.id, (x) => x.status === "awaiting_approval", setRunning);
-      const changed = thresholds.accept !== 0.85 || thresholds.review !== 0.5;
-      if (method !== "by-date" && changed) {
-        await api.reapply(j.id, thresholds);
-        ready = await api.job(j.id);
-      }
+      const j = await api.createJob(folder.source, method, target, extra);
+      const ready = await waitForJob(j.id, (x) => x.status === "awaiting_approval", setRunning);
       if ((ready.reviews_pending ?? 0) > 0) {
         setRunning(ready);
         return;
@@ -99,7 +141,7 @@ export function OrganizeWizard() {
 
   // what 整理 is, on every screen (ADR-0044): three steps, and where the copies go with the originals untouched
   const frame = (step: 1 | 2 | 3) => (
-    <div className="space-y-3">
+    <div className="org-head">
       <ol aria-label={t("organize.steps")} className="organize-steps">
         {(["organize.step1", "organize.step2", "organize.step3"] as const).map((k, i) => (
           <li key={k} aria-current={i + 1 === step ? "step" : undefined}>
@@ -109,34 +151,65 @@ export function OrganizeWizard() {
         ))}
       </ol>
       <p data-testid="organize-strip" className="organize-strip">
-        {t("organize.stripFrom")} <strong>{folder ? `${folder.root}${folder.path ? `/${folder.path}` : ""}` : "—"}</strong> {t("organize.stripTo")}{" "}
-        <strong>{target?.alias ?? "—"}</strong> <span className="text-[var(--text-muted)]">{t("organize.stripCopy")}</span>
+        <span>{t("organize.stripFrom")} <strong><bdi>{source}</bdi></strong></span>
+        <span>{t("organize.stripTo")} <strong data-testid="output-target"><bdi>{destination}</bdi></strong></span>
+        <span className="org-mode" data-move={allowMove}>{t(allowMove ? (readOnlySource ? "organize.readOnlyMove" : "organize.stripMove") : "organize.stripCopy")}</span>
       </p>
     </div>
   );
+
+  useEffect(() => {
+    if (!examplesChanged || method !== "custom" || !target || gate || startPreview.isPending || create.isPending) return;
+    const pending = setTimeout(() => {
+      setExamplesChanged(false);
+      startPreview.mutate();
+    }, 400);
+    return () => clearTimeout(pending);
+  }, [examplesChanged, cats, method, alias, problem, gate, startPreview.isPending, create.isPending]);
 
   if (!folder) {
     // 整理 starts from what is already in the library (IMP-033): photo sources as tiles; a folder outside the library
     // stays one click away, folded, so the page no longer looks like 匯入 (ADR-0044)
     return (
-      <div className="mx-auto max-w-5xl space-y-6 p-8">
+      <div className="org-workspace org-start">
         <header className="space-y-1">
           <h1 className="text-xl font-semibold">{t("organize.title")}</h1>
           <p className="text-[var(--text-muted)]">{t("organize.intro")}</p>
         </header>
         {frame(1)}
-        <section className="space-y-2">
-          <h2 className="font-semibold">{t("organize.fromLibrary")}</h2>
-          <LibraryFolders action={() => t("organize.organizeThis")} onAct={(s) => setFolder({ root: s.root_alias, path: s.sub_path, source: s.id })} />
-        </section>
-        <Link to="/search" search={{ q: "" }} className="organize-source-tile">
-          <strong>{t("organize.fromPhotos")}</strong>
-          <span className="text-sm text-[var(--text-muted)]">{t("organize.fromPhotosHint")}</span>
-        </Link>
-        <details className="organize-outside">
-          <summary>{t("organize.outside")}</summary>
-          <FolderPicker title={t("organize.otherFolder")} onPick={(root, path) => pick.mutate({ root, path })} />
-        </details>
+        {draft && (
+          <div className="org-example-scope">
+            <div>
+              {draft.name && <strong><bdi>{draft.name}</bdi></strong>}
+              <p>{t("organize.exampleSource", { n: originalCount })}</p>
+            </div>
+            <Button variant="ghost" onClick={clearExamples}>{t("organize.clearExamples")}</Button>
+          </div>
+        )}
+        <div className="org-sources">
+          <section className="space-y-4">
+            <h2><StudioIcon name="folder" />{t("organize.fromLibrary")}</h2>
+            <LibraryFolders action={() => t("organize.organizeThis")} onAct={(s) => setFolder({ root: s.root_alias, path: s.sub_path, source: s.id, photos: s.tree_photos ?? s.photos })} />
+            <details className="organize-outside">
+              <summary>{t("organize.outside")}</summary>
+              <FolderPicker title={t("organize.otherFolder")} onPick={(root, path) => pick.mutate({ root, path })} />
+            </details>
+          </section>
+          <nav aria-labelledby="org-pick-h" className="org-pick">
+            <h2 id="org-pick-h">{t("organize.selectIndividually")}</h2>
+            <p>{t("organize.fromPhotosHint")}</p>
+            <Link to="/search" search={{ q: "" }}>
+              <StudioIcon name="search" /><span>{t("organize.fromPhotos")}</span><StudioIcon name="next" size={16} />
+            </Link>
+            <Link to="/explore" search={{ category: undefined, tag: undefined }}>
+              <StudioIcon name="grid" /><span>{t("organize.fromCategories")}</span><StudioIcon name="next" size={16} />
+            </Link>
+            <Link to="/albums">
+              <StudioIcon name="albums" /><span>{t("organize.fromAlbums")}</span><StudioIcon name="next" size={16} />
+            </Link>
+          </nav>
+        </div>
+        <p className="org-assurance"><StudioIcon name="review" />{t("organize.confirmFirst")}</p>
       </div>
     );
   }
@@ -146,24 +219,86 @@ export function OrganizeWizard() {
     return (
       <>
         {live}
-        <JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} />
+        <div className="org-workspace">{frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} /></div>
       </>
     );
   }
 
+  const categoryNames = cats.map((c) => c.name.normalize("NFKC").trim().toLowerCase());
+  const categoryProblem = method !== "custom" ? null
+    : !cats.length || categoryNames.includes("") ? "needCategory"
+    : new Set([...categoryNames, "other", "其他"]).size !== categoryNames.length + 2 ? "duplicateCategory"
+    : cats.some((c) => folderProblem(c.name)) ? "badFolder"
+    : null;
+  function editCategories(next: Category[]) {
+    invalidatePreview();
+    setExamplesChanged(false);
+    setCats(next);
+  }
+  function updateExamples(key: string, id: string, remove = false) {
+    const cat = cats.find((c) => c.key === key);
+    if (!cat) return;
+    const existing = cat.examples ?? [];
+    if (!remove && (!preview.data?.items.some((item) => item.asset_id === id) || existing.includes(id))) return;
+    const examples = remove ? existing.filter((v) => v !== id) : [...existing, id];
+    previewRequest.current++;
+    setCats(cats.map((c) => c === cat ? { ...c, examples } : c));
+    setExamplesChanged(Boolean(previewId));
+  }
   const methodReason = !method
     ? { code: "METHOD_REQUIRED", message: t("organize.pickMethodFirst") }
     : !target
-      ? { code: "FS_NOT_WRITABLE", message: t("organize.noWritableTarget") }
+      ? { code: "FS_NOT_WRITABLE", message: t("organize." + (problem ?? (writable.length ? "chooseTarget" : "noWritableTarget"))) }
+      : categoryProblem ? { code: "CATEGORY_INVALID", message: t("organize." + categoryProblem) }
       : null;
-  const busy = startPreview.isPending || create.isPending ? { code: "BUSY", message: t("common.working") } : null;
+  const previewBusy = Boolean(previewId && (preview.isPending || preview.data?.status === "running"));
+  const busy = startPreview.isPending || create.isPending || (examplesChanged && target && !gate) || previewBusy ? { code: "BUSY", message: t("common.working") } : null;
   const contentGate = method && method !== "by-date" ? gate : null;
+  const byDate = method === "by-date";
+  const actionReason = byDate ? methodReason ?? busy : methodReason ?? contentGate ?? busy;
+  // what the click does, before it is made (ORG-UI-079): 依日期 has no samples to show, so its 「預覽」 is the draft
+  // plan itself; after a sample preview the plan is the next step, and still only a draft
+  const hintKey = byDate ? "organize.previewDateHint" : previewed ? "organize.createPlanHint" : null;
+  const hintId = hintKey ? "org-action-hint" : undefined;
+  const previewButton = (
+    <ActionButton key="preview" id="org-preview" primary={byDate || !previewed} reason={actionReason} noteId="why-org-preview" ownsNote
+      hint={byDate ? hintId : undefined} onClick={() => (byDate ? create.mutate() : startPreview.mutate())}>
+      {t(previewed && !byDate ? "organize.previewAgain" : "organize.preview")}
+    </ActionButton>
+  );
+  const planButton = (
+    <ActionButton key="plan" primary={previewed} reason={actionReason} noteId="why-org-preview" hint={hintId} onClick={() => create.mutate()}>
+      {t("organize.createPlan")}
+    </ActionButton>
+  );
+
+  function changeSource() {
+    setFolder(null); clearExamples(); invalidatePreview(); setExamplesChanged(false);
+    setAllowMove(false); setPreflight(null); setSubfolder(""); setRunning(null);
+    setThresholds({ accept: 0.8, review: 0.5 });
+  }
 
   return (
-    <section className="space-y-6">
+    <section className="org-workspace">
+      <div className="org-toolbar">
+        <h1 ref={stepTitle} tabIndex={-1}>{t("organize.title")}</h1>
+        {/* busy for the reason written under 「預覽」: it points there, and the title row keeps its height (ORG-UI-082) */}
+        {busy && actionReason === busy
+          ? <ActionButton primary={false} reason={busy} noteId="why-org-preview" onClick={changeSource}>{t("organize.changeSource")}</ActionButton>
+          : <Button variant="ghost" disabledReason={busy} onClick={changeSource}>{t("organize.changeSource")}</Button>}
+      </div>
       {live}
       {frame(previewId ? 3 : 2)}
-      <fieldset className="space-y-2">
+      {draft && (
+        <p className="org-example-scope" role="note">
+          {t(folder.photos === undefined ? "organize.exampleWholeFolder" : "organize.exampleFolderCount", {
+            n: originalCount, countText: folder.photos?.toLocaleString(i18n.language), source,
+          })}
+        </p>
+      )}
+      <div className="org-columns">
+      <div className="org-setup">
+      <fieldset className="org-methods">
         <legend className="text-lg font-semibold">{t("organize.method")}</legend>
         {(
           [
@@ -180,17 +315,21 @@ export function OrganizeWizard() {
               checked={method === m}
               onChange={() => {
                 setMethod(m);
-                setPreviewId(null);
+                setPreflight(null);
+                setExamplesChanged(false);
+                invalidatePreview();
               }}
             />
-            <span>{t(label)}</span>
-            <span className="text-sm text-[var(--text-muted)]">{t(hint)}</span>
+            <span><strong>{t(label)}</strong>
+              <span className="block text-sm text-[var(--text-muted)]">{t(hint)}</span>
+            </span>
           </label>
         ))}
       </fieldset>
-      <p>
-        {t("organize.output")}: <strong data-testid="output-target">{target?.alias ?? "—"}</strong>
-      </p>
+      <Destination roots={writable} alias={alias} problem={problem} name={subfolder}
+        choose={(v) => { setChosen(v); setAutoStart(false); }}
+        rename={(v) => { setSubfolder(v); setAutoStart(false); }}
+        refresh={() => void roots.refetch()} />
       <details className="space-y-2">
         <summary className="cursor-pointer">{t("organize.advanced")}</summary>
         <label className="flex items-center gap-2">
@@ -199,7 +338,7 @@ export function OrganizeWizard() {
         </label>
         {allowMove && (
           <p role="note" className="text-sm" style={{ color: "var(--warning)" }}>
-            ⚠ {t("organize.moveWarning")}
+            ⚠ {t(readOnlySource ? "organize.readOnlyMove" : "organize.moveWarning")}
           </p>
         )}
       </details>
@@ -207,57 +346,58 @@ export function OrganizeWizard() {
       {method === "custom" && (
         <CategoryEditor
           cats={cats}
-          setCats={setCats}
-          hits={preview.data?.estimate?.distribution}
-          onExamplesChanged={() => startPreview.mutate()}
+          setCats={editCategories}
+          hits={examplesChanged ? undefined : preview.data?.estimate?.distribution}
+          removeExample={(key, id) => updateExamples(key, id, true)}
+          addExample={updateExamples}
+          problem={categoryProblem}
         />
       )}
 
-      {previewId && method !== "by-date" && preview.data ? (
-        <PreviewProgress status={preview.data.status} progress={preview.data.progress} hasEstimate={Boolean(preview.data.estimate)} />
-      ) : null}
-      {previewId && method !== "by-date" && (
-        <PreviewPanel
-          previewId={previewId}
-          items={preview.data?.items ?? []}
-          estimate={preview.data?.estimate ?? null}
-          names={names}
-          thresholds={thresholds}
-          setThresholds={setThresholds}
-          lang={i18n.language}
-        />
-      )}
+      </div>
+      <div className="org-output">
+      {method && <div className="org-template"><bdi>{destination}</bdi> / {t(method === "by-date" ? "organize.dateLayout" : "organize.contentLayout")}</div>}
 
       {method && method !== "by-date" && folder && target && (
         <Readiness
-          params={{ kind: "organize", preset: method, source_id: folder.source, target: { root_alias: target.alias, sub_path: "" } }}
-          onGate={setGate}
+          key={preflightKey}
+          params={{ kind: "organize", preset: method, source_id: folder.source, target }}
+          onGate={(reason) => setPreflight({ key: preflightKey, reason })}
           autoStart={autoStart}
           setAutoStart={setAutoStart}
           onReady={() => {
             setAnnounce(t("readiness.ready"));
-            if (autoStart && !create.isPending) create.mutate();
+            if (autoStart && !busy && !methodReason) create.mutate();
           }}
         />
       )}
 
-      <div className="flex gap-3">
-        {method === "by-date" ? (
-          <Button disabledReason={methodReason ?? busy} onClick={() => create.mutate()}>
-            {t("organize.preview")}
-          </Button>
-        ) : (
-          <>
-            <Button disabledReason={methodReason ?? contentGate ?? busy} onClick={() => startPreview.mutate()}>
-              {t("organize.preview")}
-            </Button>
-            <Button variant="ghost" disabledReason={methodReason ?? contentGate ?? busy} onClick={() => create.mutate()}>
-              {t("organize.createPlan")}
-            </Button>
-          </>
-        )}
+      <div className="org-actions">
+        {/* one reason for both (ORG-UI-070): it is written under 「預覽」, the other points at it. After a sample
+            preview the plan is the primary action and comes first (ORG-UI-080) */}
+        {byDate ? previewButton : previewed ? [planButton, previewButton] : [previewButton, planButton]}
       </div>
+      {hintKey && <p id={hintId} data-testid="org-action-hint" className="text-sm text-[var(--text-muted)]">{t(hintKey)}</p>}
       {(create.error || startPreview.error) && <Blockers error={create.error ?? startPreview.error} />}
+      {/* one line says what is running, always in the same place (ORG-UI-082) */}
+      <div data-testid="org-status" className="org-status">
+        {create.isPending ? <p className="org-busy text-sm text-[var(--text-muted)]" role="status">{t("organize.planning")}</p>
+          : previewId && !byDate && preview.data ? <PreviewProgress status={preview.data.status} progress={preview.data.progress} hasEstimate={Boolean(preview.data.estimate)} />
+          : startPreview.isPending || (previewId && preview.isPending) ? <p className="org-busy text-sm text-[var(--text-muted)]" role="status">{t("organize.previewStarting")}</p>
+          : null}
+      </div>
+      {previewId && preview.isError && <p role="alert">{t("organize.previewFailed")}</p>}
+      {previewId && method !== "by-date" && preview.data && (
+        <div aria-busy={previewBusy}>
+          <PreviewPanel key={previewId} source={source} target={target ? destination : ""}
+            loading={preview.data.status === "running" && preview.data.items.length === 0} placeholders={preview.data.progress?.total}
+            previewId={previewId} items={preview.data.items} estimate={preview.data.estimate}
+            categories={method === "custom" ? cats : []} addExample={updateExamples}
+            names={names} thresholds={thresholds} setThresholds={setThresholds} lang={i18n.language} />
+        </div>
+      )}
+      </div>
+      </div>
 
 
     </section>
@@ -290,6 +430,10 @@ function Readiness({
   const wasBlocked = useRef(false);
   const blocker = pf.data?.blockers[0];
   useEffect(() => {
+    if (pf.isError || (pf.data && !pf.data.ready && !blocker)) {
+      onGate({ code: "PREFLIGHT_INCOMPLETE", message: t("organize.checkFailed") });
+      return;
+    }
     if (!pf.data) return;
     if (blocker) {
       wasBlocked.current = true;
@@ -301,7 +445,10 @@ function Readiness({
         onReady();
       }
     }
-  }, [pf.data]);
+  }, [pf.data, pf.isError]);
+  if (pf.isError || (pf.data && !pf.data.ready && !blocker)) {
+    return <Button variant="ghost" onClick={() => void pf.refetch()}>{t("organize.checkAgain")}</Button>;
+  }
   return <ReadinessChecklist models={pf.data?.models ?? []} blocked={Boolean(blocker)} autoStart={autoStart} setAutoStart={setAutoStart} />;
 }
 
@@ -341,7 +488,39 @@ export function ReadinessChecklist({
   );
 }
 
+/** The wizard's own action button. Blocked, it stays focusable and says why (invariant 8): the button that owns
+ * the note writes the reason under itself, the others point at that note instead of writing the sentence again
+ * (ORG-UI-070). A hint under the row is read with the button too. */
+function ActionButton({ id, primary, reason, noteId, ownsNote = false, hint, onClick, children }: {
+  id?: string; primary: boolean; reason: DisabledReason | null; noteId: string; ownsNote?: boolean; hint?: string; onClick: () => void; children: React.ReactNode;
+}) {
+  return (
+    <span className="inline-flex flex-col gap-1 self-start">
+      <button
+        type="button"
+        id={id}
+        data-primary={primary}
+        aria-disabled={reason ? true : undefined}
+        aria-describedby={[reason ? noteId : null, hint].filter(Boolean).join(" ") || undefined}
+        data-reason={reason?.code}
+        onClick={() => { if (!reason) onClick(); }}
+        className={`rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:grayscale ${
+          primary ? "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110" : "border border-[var(--border)] hover:bg-[var(--surface-2)]"}`}
+      >
+        {children}
+      </button>
+      {reason && ownsNote && <span id={noteId} role="note" className="text-xs text-[var(--text-muted)]">{reason.message}</span>}
+    </span>
+  );
+}
+
 function PreviewPanel({
+  loading,
+  placeholders,
+  categories,
+  addExample,
+  source,
+  target,
   previewId,
   items,
   estimate,
@@ -350,6 +529,13 @@ function PreviewPanel({
   setThresholds,
   lang,
 }: {
+  /** the preview is running and no sample has come back yet: placeholders, not zeros (ORG-UI-069) */
+  loading: boolean;
+  placeholders?: number;
+  categories: Category[];
+  addExample: (key: string, id: string) => void;
+  source: string;
+  target: string;
   previewId: string;
   items: PreviewItem[];
   estimate: { total: number; distribution: Record<string, number>; time: { p50_s: number } } | null;
@@ -360,18 +546,36 @@ function PreviewPanel({
 }) {
   const { t } = useTranslation();
   // thresholds never re-run inference (invariant 7): the server re-derives decisions from the stored stages
-  const [shown, setShown] = useState<PreviewItem[]>(items);
-  useEffect(() => setShown(items), [items]);
-  const seq = useRef(0);
-  const change = (next: { accept: number; review: number }) => {
-    setThresholds(next);
-    const n = ++seq.current;
-    void api.rerender(previewId, next).then((r) => n === seq.current && setShown(r.items));
-  };
+  const changed = thresholds.accept !== 0.8 || thresholds.review !== 0.5;
+  const projected = useQuery({
+    queryKey: ["preview-decisions", previewId, thresholds, items.map((item) => item.asset_id)],
+    queryFn: () => api.rerender(previewId, thresholds),
+    enabled: changed && items.length > 0,
+    retry: false,
+  });
+  const shown = changed && projected.data ? projected.data.items : items;
+  const time = estimate && estimate.time.p50_s > 0 ? formatDuration(estimate.time.p50_s * 1000, lang).trim() : "";
+  if (loading) {
+    return (
+      <section aria-label={t("organize.samplesLoading")} className="space-y-4">
+        <div data-testid="sample-skeleton" aria-hidden="true" className="org-samples org-skeleton">
+          {Array.from({ length: Math.min(10, placeholders || 10) }, (_, i) => <div key={i} />)}
+        </div>
+      </section>
+    );
+  }
   return (
     <section aria-labelledby="samples-h" className="space-y-4">
-      <h2 id="samples-h" className="text-lg font-semibold">{t("organize.samples")}</h2>
-      <div className="grid grid-cols-5 gap-2">
+      {changed && projected.isError && (
+        <p role="alert">{t("organize.previewFailed")} <Button onClick={() => void projected.refetch()}>{t("organize.checkAgain")}</Button></p>
+      )}
+      <h2 id="samples-h" className="text-lg font-semibold">{t("organize.sampleCount", { n: shown.length })}</h2>
+      <p data-testid="sample-summary" className="org-counts" aria-live="polite">
+        {["accepted", "needs_review", "other"].map((decision) => (
+          <span key={decision} data-decision={decision}>{t("organize.decision." + decision)} {shown.filter((it) => it.decision === decision).length}</span>
+        ))}
+      </p>
+      <div className="org-samples">
         {shown.map((it) => (
           <figure
             key={it.asset_id}
@@ -385,25 +589,37 @@ function PreviewPanel({
             <figcaption className="text-xs">
               <span>{it.decision === "other" ? names.get("other") ?? "other" : (names.get(it.category_key) ?? it.category_key)}</span>{" "}
               <span className="tnum text-[var(--text-muted)]">{t("common.percent", { n: Math.round((it.confidence ?? 0) * 100) })}</span>{" "}
-              <span>{t(`organize.decision.${it.decision}`, { defaultValue: it.decision })}</span>
+              <span data-testid="sample-decision" className="org-chip">{t(`organize.decision.${it.decision}`, { defaultValue: it.decision })}</span>
+              {categories.some((c) => !c.examples?.includes(it.asset_id)) && (
+                <select value="" aria-label={t("organize.chooseSample", { file: it.rel })} onChange={(e) => addExample(e.target.value, it.asset_id)}>
+                  <option value="">{t("organize.addExample")}</option>
+                  {categories.filter((c) => !c.examples?.includes(it.asset_id)).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+                </select>
+              )}
             </figcaption>
           </figure>
         ))}
       </div>
-      <div className="grid max-w-xl grid-cols-[auto_1fr_auto] items-center gap-3">
-        {(["accept", "review"] as const).map((k) => (
-          <ThresholdRow
-            key={k}
-            label={t(k === "accept" ? "organize.acceptThreshold" : "organize.reviewThreshold")}
-            value={thresholds[k]}
-            onChange={(v) => change({ ...thresholds, [k]: v })}
-          />
-        ))}
-      </div>
-      <section aria-labelledby="dist-h">
-        <h3 id="dist-h" className="font-semibold">{t("organize.distribution")}</h3>
-        {estimate ? (
-          <>
+      {target && shown.length > 0 && <SampleTree items={shown} source={source} target={target} />}
+      {/* the 0.80 / 0.50 defaults suit most libraries: the sliders wait folded, one key away (ORG-UI-072) */}
+      <details data-testid="thresholds" className="org-thresholds">
+        <summary>{t("organize.thresholdsAdvanced")}</summary>
+        <p id="preview-threshold-note" className="text-sm text-[var(--text-muted)]">{t("organize.previewThresholdNote")}</p>
+        <div className="grid max-w-xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+          {(["accept", "review"] as const).map((k) => (
+            <ThresholdRow
+              key={k}
+              label={t(k === "accept" ? "organize.acceptThreshold" : "organize.reviewThreshold")}
+              value={thresholds[k]}
+              onChange={(v) => setThresholds({ ...thresholds, [k]: v })}
+            />
+          ))}
+        </div>
+      </details>
+      {/* while the estimate is on its way the line above the samples says so, once (ORG-UI-069) */}
+      {estimate && (
+        <section aria-labelledby="dist-h">
+          <h3 id="dist-h" className="font-semibold">{t("organize.distribution")}</h3>
             <ul data-testid="library-distribution" className="grid grid-cols-3 gap-1 text-sm">
               {Object.entries(estimate.distribution)
                 .sort((a, b) => b[1] - a[1])
@@ -413,14 +629,13 @@ function PreviewPanel({
                   </li>
                 ))}
             </ul>
-            <p data-testid="library-time" className="tnum">
-              {t("organize.libraryTime", { time: formatDuration(estimate.time.p50_s * 1000, lang) })}
-            </p>
-          </>
-        ) : (
-          <p role="status">{t("organize.estimating")}</p>
-        )}
-      </section>
+            {time && (
+              <p data-testid="library-time" className="tnum">
+                {t("organize.libraryTime", { time })}
+              </p>
+            )}
+        </section>
+      )}
     </section>
   );
 }
@@ -429,7 +644,7 @@ function ThresholdRow({ label, value, onChange }: { label: string; value: number
   return (
     <>
       <span>{label}</span>
-      <input type="range" min={0} max={1} step={0.01} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))} />
+      <input type="range" className="min-w-0 w-full" min={0} max={1} step={0.01} value={value} aria-label={label} aria-describedby="preview-threshold-note" onChange={(e) => onChange(Number(e.target.value))} />
       <span className="tnum">{value.toFixed(2)}</span>
     </>
   );
@@ -439,24 +654,24 @@ function CategoryEditor({
   cats,
   setCats,
   hits,
-  onExamplesChanged,
+  addExample,
+  removeExample,
+  problem,
 }: {
   cats: Category[];
   setCats: (c: Category[]) => void;
   hits?: Record<string, number>;
-  onExamplesChanged: () => void;
+  addExample: (key: string, id: string) => void;
+  removeExample: (key: string, id: string) => void;
+  problem: string | null;
 }) {
   const { t, i18n } = useTranslation();
-  const changed = useRef(false);
-  useEffect(() => {
-    if (!changed.current) return;
-    changed.current = false;
-    const h = setTimeout(onExamplesChanged, 400); // debounce several drops into one re-preview
-    return () => clearTimeout(h);
-  }, [cats, onExamplesChanged]);
+  const nextKey = useRef(1);
   const update = (i: number, patch: Partial<Category>) => setCats(cats.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   return (
     <section aria-label={t("organize.custom")} className="space-y-3">
+      <p className="text-sm text-[var(--text-muted)]">{t("organize.categoryHint")}</p>
+      {problem && <p role="alert" className="text-sm">{t("organize." + problem)}</p>}
       {cats.map((c, i) => (
         <article
           key={c.key}
@@ -466,10 +681,7 @@ function CategoryEditor({
           onDrop={(e) => {
             e.preventDefault();
             const id = e.dataTransfer.getData("text/asset-id");
-            if (id && !(c.examples ?? []).includes(id)) {
-              changed.current = true;
-              update(i, { examples: [...(c.examples ?? []), id] });
-            }
+            if (id) addExample(c.key, id);
           }}
         >
           <span className="hidden">{c.name}</span>
@@ -482,11 +694,18 @@ function CategoryEditor({
             <input value={c.description} onChange={(e) => update(i, { description: e.target.value })} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
           </label>
           <div aria-label={t("organize.examples")} className="flex min-h-12 flex-wrap gap-1">
-            {(c.examples ?? []).map((id) => (
-              <img key={id} data-testid="example" src={mediaUrl(id, "t256")} alt="" className="h-12 w-12 rounded-[var(--radius-photo)] object-cover" />
+            {(c.examples ?? []).map((id, index) => (
+              <button key={id} type="button" className="org-example" onClick={() => removeExample(c.key, id)}
+                aria-label={t("organize.removeExample", { name: c.name, n: index + 1 })}>
+                <img data-testid="example" src={mediaUrl(id, "t256")} alt="" className="h-12 w-12 rounded-[var(--radius-photo)] object-cover" />
+                <span aria-hidden="true">×</span>
+              </button>
             ))}
             {(c.examples ?? []).length === 0 && <span className="text-xs text-[var(--text-muted)]">{t("organize.dropHint")}</span>}
           </div>
+          <button type="button" className="text-sm underline" onClick={() => setCats(cats.filter((x) => x.key !== c.key))}>
+            {t("organize.removeCategory")}
+          </button>
           {hits && c.key in hits && (c.examples ?? []).length > 0 && (
             <p data-testid="library-hits" className="tnum text-sm">
               {t("organize.libraryHits", { n: hits[c.key].toLocaleString(i18n.language) })}
@@ -497,7 +716,10 @@ function CategoryEditor({
       <button
         type="button"
         className="rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-1.5"
-        onClick={() => setCats([...cats, { key: `c${cats.length + 1}`, name: "", description: "", examples: [] }])}
+        onClick={() => {
+          while (cats.some((c) => c.key === "c" + nextKey.current)) nextKey.current++;
+          setCats([...cats, { key: "c" + nextKey.current++, name: "", description: "", examples: [] }]);
+        }}
       >
         {t("organize.addCategory")}
       </button>
@@ -521,8 +743,8 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
   });
   return (
     <section className="space-y-4">
-      <p className="flex items-center gap-3">
-        <span>{t(runningKey(job))}</span>
+      <p className={job.status === "awaiting_approval" || job.waiting_reason ? "org-paused" : "org-busy"}>
+        {job.status !== "awaiting_approval" && <span>{t(runningKey(job))}</span>}
         <span data-testid="source-status" className="rounded-[var(--radius-sm)] border border-[var(--border)] px-2 text-xs">
           {job.source_status === "offline" ? t("organize.sourceOffline") : t("organize.sourceOnline")}
         </span>
@@ -534,7 +756,7 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
       )}
       {(job.reviews_pending ?? 0) > 0 && <PrefetchReview />}
       {(job.reviews_pending ?? 0) > 0 && (
-        <div data-testid="review-banner" className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3">
+        <div data-testid="review-banner" className="org-banner">
           <span>{t("organize.reviewBanner", { n: job.reviews_pending })}</span>
           <Link to="/review" search={{ job: job.id }} className="rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[var(--accent-fg)]">
             {t("organize.startReview")}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { groupOps, type Op, opStatusKey, opTypeKey } from "./model";
+import { groupOps, type Op, opStatusKey, opTypeKey, planStateKey } from "./model";
 import { OperationProgress } from "./OperationProgress";
 
 /** 06 §6.1 Activity Center drawer: operations grouped by worker × lane; failed rows show the problem's fixes. */
@@ -12,6 +12,7 @@ export function ActivityCenter({
   onFix,
   actions,
   onOpenPlan,
+  onOpenVideoDraft,
   recent = [],
 }: {
   open: boolean;
@@ -22,6 +23,7 @@ export function ActivityCenter({
   onFix?: (op: Op, fixId: string) => void;
   actions?: (op: Op) => ReactNode;
   onOpenPlan?: (planId: string) => void;
+  onOpenVideoDraft?: (operationId: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   useEffect(() => {
@@ -58,7 +60,9 @@ export function ActivityCenter({
           <ul>
             {g.ops.map((op) => (
               <li key={op.id} data-op={op.id}>
-                <span>{t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type })}</span>
+                {op.type === "video.copy.prepare" && onOpenVideoDraft ?
+                  <button type="button" className="underline" onClick={() => onOpenVideoDraft(op.id)}>{t("activity.type.video.copy.prepare")}</button> :
+                  <span>{t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type })}</span>}
                 <OperationProgress op={op} variant="compact" />
                 {op.auto_resumed ? <span className="text-xs text-[var(--text-muted)]">{t("activity.autoResumed")}</span> : null}
                 {actions?.(op)}
@@ -82,22 +86,30 @@ export function ActivityCenter({
         <section aria-labelledby="recent-h" className="space-y-1">
           <h3 id="recent-h" className="text-xs text-[var(--text-muted)]">{t("activity.recent")}</h3>
           <ul aria-labelledby="recent-h" className="space-y-1 text-sm">
-            {oneRowPerPlan(recent).map((op) => {
+            {repeatsAsOne(oneRowPerPlan(recent)).map(({ op, times }) => {
               const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string };
               // what kind of plan (ACT-026): a copy and a 依日期 plan read alike
               const kind = sub.plan_kind ? t(`activity.planKind.${sub.plan_kind}`, { defaultValue: "" }) : "";
-              const name = t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type });
+              // in the user's words (ACT-UI-023): 「掃描／套用／復原」 alone named the machinery, not what happened
+              const plain = PLAIN[opTypeKey(op)];
+              const typeName = plain ? t(`activity.recentType.${plain}`) : t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type });
+              const name = times > 1 ? t("activity.repeated", { name: typeName, n: times }) : typeName;
+              const planState = planStateKey(op);
               // which plan, how many and where to, and a way back to it (ACT-022)
               const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}`;
               const when = (
                 <span className="tnum text-xs text-[var(--text-muted)]">
-                  {t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
+                  {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
                   {op.finished_at ? ` · ${new Date(op.finished_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}` : ""}
                 </span>
               );
               return (
                 <li key={op.id}>
-                  {sub.plan_id && onOpenPlan ? (
+                  {op.type === "video.copy.prepare" && onOpenVideoDraft ? (
+                    <button type="button" className="recent-row" onClick={() => onOpenVideoDraft(op.id)}>
+                      <span>{name}</span>{when}
+                    </button>
+                  ) : sub.plan_id && onOpenPlan ? (
                     <button type="button" className="recent-row" onClick={() => onOpenPlan(sub.plan_id!)}>
                       <span>{name}{detail}</span>
                       {when}
@@ -114,11 +126,29 @@ export function ActivityCenter({
           </ul>
         </section>
       ) : null}
+      {/* after the rows, so the first Tab still lands on the first row (ACT-024); drawn in the top corner (ACT-UI-025) */}
+      <button type="button" className="activity-close icon-button" aria-label={t("activity.close")} title={t("activity.close")} onClick={onClose}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
     </aside>
   );
 }
 
 type Recent = Pick<Op, "type"> & { subject?: unknown };
+const PLAIN: Record<string, string> = { scan: "scan", "output.apply": "apply", "output.undo": "undo" };
+
+/** Four scans in a row were four identical rows (ACT-UI-023): one row, the newest, with how many times. */
+export function repeatsAsOne<T extends Recent & { status?: string }>(ops: T[]): Array<{ op: T; times: number }> {
+  const out: Array<{ op: T; times: number }> = [];
+  for (const op of ops) {
+    const last = out[out.length - 1];
+    if (last && op.type === "scan" && last.op.type === "scan" && last.op.status === op.status) last.times++;
+    else out.push({ op, times: 1 });
+  }
+  return out;
+}
 
 /** A plan and the job that made it were two rows (ACT-023): the job's row names the plan, so the plan's goes. */
 export function oneRowPerPlan<T extends Recent>(ops: T[]): T[] {

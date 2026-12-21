@@ -41,6 +41,19 @@ const ui = () =>
   );
 
 describe("seeing what the AI found (ADR-0029)", () => {
+  it("[DEMO-010] explains that pre-labelled teaching examples are not measured model predictions", async () => {
+    document.documentElement.dataset.opaDemo = "readonly";
+    try {
+      s.total = 12;
+      s.search.mockResolvedValue(result([hit("food")], { category: { food: 12 }, tags: {} }));
+      ui();
+      const summary = await screen.findByTestId("explore-summary");
+      await waitFor(() => expect(summary.textContent).toMatch(/12.*預先分類/));
+      expect(summary.textContent).not.toContain("已分析");
+    } finally {
+      delete document.documentElement.dataset.opaDemo;
+    }
+  });
   it("[IMP-020] 分類與數量一眼看得到，多到少排列，並標出還沒分析的張數", async () => {
     s.search.mockReset();
     s.search.mockResolvedValue(result([hit("a")], { category: { food: 3, landscape: 7 }, tags: { 海邊: 2 } }));

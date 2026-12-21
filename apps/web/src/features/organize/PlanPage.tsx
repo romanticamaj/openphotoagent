@@ -6,39 +6,67 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { api, type Plan, type PlanAction } from "../../lib/api";
+import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "../mcp/ProposalWarning";
 import { platform } from "../../lib/platform";
 import { Blockers } from "./OrganizeWizard";
+import { FolderIcon } from "./Destination";
+import { useOutputSpace } from "./OutputSpace";
+import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } from "./PlanOutcome";
+import { UndoReport } from "./UndoReport";
+import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
+import { StudioIcon } from "../../components/StudioIcon";
 
 const MOVE_TEXT_ABOVE = 10_000;
-const FINAL = new Set(["applied", "partially_applied", "cancelled", "failed", "undone"]);
+const GROUP_ABOVE = 6;
+const FINAL = new Set(["applied", "partially_applied", "cancelled", "failed", "undone", "superseded"]);
 
 export function PlanPage({ planId }: { planId: string }) {
+  // A previous plan's confirmation, typed text and mutation results must never follow a new URL.
+  return <PlanContent key={planId} planId={planId} />;
+}
+
+function PlanContent({ planId }: { planId: string }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [askUndo, setAskUndo] = useState(false);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  // the completion reveal plays for a run this page watched finish, not for a plan opened later
+  const watched = useRef(false);
+  // the button pressed goes away with the status it belonged to: the keyboard goes to the page title, then to the
+  // result's title, never to <body> (ORG-UI-077). A plan opened as it stands leaves the focus alone.
+  const pageTitle = useRef<HTMLHeadingElement>(null);
+  const resultTitle = useRef<HTMLHeadingElement>(null);
+  const seenStatus = useRef<string | null>(null);
   const plan = useQuery({
     queryKey: ["plan", planId],
     queryFn: () => api.plan(planId),
-    refetchInterval: (q) => (q.state.data && (q.state.data.status === "draft" || FINAL.has(q.state.data.status)) ? false : 300),
+    refetchInterval: (q) => {
+      const plan = q.state.data;
+      return plan && (plan.status === "draft" || plan.undo_progress?.state === "blocked" || FINAL.has(plan.status)) ? false : 300;
+    },
   });
   const p = plan.data;
-  const moves = p?.actions?.filter((a) => a.action === "move").length ?? 0;
+  const frames = useVideoFrames(p);
+  const video = frames.video;
   const approve = useMutation({
     mutationFn: (body: { move_confirmed?: boolean; confirm_text?: string }) => api.approve(planId, body),
     onSuccess: () => {
       setConfirming(false);
-      void qc.invalidateQueries({ queryKey: ["plan", planId] });
+      return qc.invalidateQueries({ queryKey: ["plan", planId] });
     },
+    onError: () => setConfirming(false),
   });
   const cancel = useMutation({ mutationFn: () => api.cancelJob(p!.job_id) });
   // 捨棄計畫 (ORG-020): a plan you do not want; nothing on disk changes (ADR-0045)
   const discard = useMutation({
     mutationFn: () => api.discardPlan(planId),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["plan", planId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["plan", planId] }),
   });
   // the button pressed goes away: focus to the way back (audit round 58: it fell to the page)
   const backRef = useRef<HTMLAnchorElement>(null);
   const discardedNow = Boolean(plan.data?.discarded);
+  const space = useOutputSpace(plan, approve.error, approve.reset, p?.status === "draft" && !discardedNow);
   useEffect(() => {
     if (discardedNow && discard.isSuccess) backRef.current?.focus();
   }, [discardedNow, discard.isSuccess]);
@@ -46,60 +74,93 @@ export function PlanPage({ planId }: { planId: string }) {
     mutationFn: () => api.undo(planId),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["plan", planId] }),
   });
-  if (!p) return <p role="status">{t("common.working")}</p>;
+  const statusNow = plan.data?.status;
+  useEffect(() => {
+    if (!statusNow) return;
+    const before = seenStatus.current;
+    seenStatus.current = statusNow;
+    if (before === null || before === statusNow) return;
+    const at = document.activeElement;
+    if (at && at !== document.body && at !== pageTitle.current && at !== resultTitle.current) return;
+    (resultTitle.current ?? pageTitle.current)?.focus();
+  }, [statusNow]);
+  if (plan.isError) return <div role="alert">{t("organize.planFailed")} <Button onClick={() => void plan.refetch()}>{t("organize.checkAgain")}</Button></div>;
+  if (!p) return <p className="org-busy" role="status">{t("common.working")}</p>;
   const plat = platform();
   const target = p.actions?.[0]?.dst_alias ?? "";
   const status = p.status;
+  if (status === "draft" || status === "applying") watched.current = true;
+  const closeUndo = () => {
+    setAskUndo(false);
+    undoButton.current?.focus();
+  };
+  const interrupted = p.undo_progress?.state === "blocked";
+  const counts = new Map<string, number>();
+  for (const a of p.actions ?? []) counts.set(a.action, (counts.get(a.action) ?? 0) + 1);
+  const moves = counts.get("move") ?? 0;
+  const isTrash = counts.has("trash") || Boolean(p.summary.trash);
+  const assistant = p.origin === "assistant";
+  const blocked = proposalError(approve.error) ?? p.approval_blocker ?? unsupportedProposal(p);
+  const undoBlocker = proposalError(undo.error);
+  const busy = approve.isPending || discard.isPending ? { code: "BUSY", message: t("common.working") } : null;
 
   return (
-    <section className="mx-auto max-w-3xl space-y-6 p-8">
-      <h1 className="text-xl font-semibold">{t(p.summary.trash ? "organize.planTitleTrash" : "organize.planTitle")}</h1>
-      <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
-        {p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${status}`, { defaultValue: status })}
-      </p>
+    <section className="org-plan mx-auto max-w-4xl space-y-6 p-4 md:p-8" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+      <h1 ref={pageTitle} tabIndex={-1} className="text-xl font-semibold">{t(video ? "videoDraft.plan" : isTrash ? "organize.planTitleTrash" : "organize.planTitle")}</h1>
+      {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
+      {(interrupted || (status !== "applied" && status !== "undone")) && (
+        <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
+          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${status}`, { defaultValue: status })}
+        </p>
+      )}
+      {status === "superseded" && (
+        <div className="space-y-2" role="status">
+          <p>{t("organize.proposal.replaced")}</p>
+          <Link to={video ? "/videos" : "/organize"} className="underline">{t(video ? "videoDraft.back" : "organize.backToOrganize")}</Link>
+        </div>
+      )}
       {status === "draft" && p.discarded ? (
         <div data-testid="plan-discarded" role="status" className="space-y-2">
           <p>{t("organize.discarded")}</p>
           {/* what it would have done: opened from 活動 it said only 「已捨棄計畫…」 (audit round 132, ORG-023) */}
           <p className="text-sm text-[var(--text-muted)]">
-            {p.summary.trash
-              ? t("organize.wasTrash", { count: p.summary.trash })
-              : t(moves ? "organize.wasMove" : "organize.wasCopy", { count: moves || p.summary.copy, folders: p.summary.folders })}
+            <ActionSummary plan={p} counts={counts} />
           </p>
-          <PlanTree actions={p.actions ?? []} />
+          <PlanTree plan={p} />
           {/* after what it was: between the note and the tree it split them (round 134, ORG-024) */}
-          <Link ref={backRef} to="/organize" className="underline">
-            {t("organize.backToOrganize")}
+          <Link ref={backRef} to={video ? "/videos" : "/organize"} className="underline">
+            {t(video ? "videoDraft.back" : "organize.backToOrganize")}
           </Link>
         </div>
       ) : null}
       {status === "draft" && !p.discarded && (
         <>
-          <p data-testid="plan-summary" className="text-lg">
-            {p.summary.trash
-              ? // photos you chose are not duplicates: no 「保留代表張」 for them (TRASH-014)
-                t(p.summary.kind === "trash" ? "organize.summaryTrashChosen" : "organize.summaryTrash", { count: p.summary.trash })
-              : moves
-                ? t("organize.summaryMove", { count: moves, folders: p.summary.folders })
-                : t("organize.summaryCopy", { count: p.summary.copy, folders: p.summary.folders })}
-          </p>
-          <PlanTree actions={p.actions ?? []} />
-          <Button
-            disabledReason={approve.isPending ? { code: "BUSY", message: t("common.working") } : null}
-            onClick={() => (moves ? setConfirming(true) : approve.mutate({}))}
-          >
-            {t("organize.approve")}
-          </Button>
-          <Button variant="ghost" disabledReason={discard.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => discard.mutate()}>
-            {t("organize.discard")}
-          </Button>
-          {approve.error && <Blockers error={approve.error} />}
+          {p.origin && !video && <p className="text-sm font-medium">{t(assistant ? "askCopy.source" : "organize.proposal.title")}</p>}
+          <p data-testid="plan-summary" className="text-lg"><ActionSummary plan={p} counts={counts} /></p>
+          {moves > 0 && !video && <p className="org-conflicts">{t("organize.moveLimits")}</p>}
+          {blocked ? video ? <VideoStale /> : <ProposalWarning reason={blocked} assistant={assistant} /> : <p className="text-sm text-[var(--text-muted)]">{t("organize.verifyPlan")}</p>}
+          {!blocked && frames.view}
+          <PlanTree plan={p} />
+          {space.view}
+          {((!blocked && !space.refused && approve.error) || discard.error) && <Blockers error={discard.error ?? approve.error} />}
+          <div data-testid="plan-actions" className="org-actionbar">
+            {!blocked && (
+              <Button disabledReason={busy ?? frames.reason ?? space.reason} onClick={() => (moves ? setConfirming(true) : approve.mutate({}))}>
+                {t(video ? "videoDraft.approve" : "organize.approve")}
+              </Button>
+            )}
+            {blocked !== "APPROVAL_REQUIRED" && (
+              <Button variant="ghost" disabledReason={busy} onClick={() => discard.mutate()}>
+                {t("organize.discard")}
+              </Button>
+            )}
+          </div>
         </>
       )}
       {status === "applying" && (
         <div className="space-y-3">
-          <p role="status">{t("organize.applying")}</p>
-          <Progress plan={p} />
+          <p className="org-busy" role="status">{t(video ? "videoDraft.progress" : "organize.applying")}</p>
+          <ApplyProgress plan={p} />
           <Button variant="ghost" disabledReason={cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => cancel.mutate()}>
             {t("organize.cancel")}
           </Button>
@@ -108,91 +169,194 @@ export function PlanPage({ planId }: { planId: string }) {
       {(status === "applied" || status === "partially_applied" || status === "cancelled") && (
         <div className="space-y-4">
           {status === "applied" && (
-            <h2 data-testid="done-title" className="text-xl font-semibold">
-              {t("organize.doneTitle")}
+            <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className="org-done-title text-xl font-semibold">
+              <span aria-hidden="true"><StudioIcon name="check" size={16} /></span>{t(video ? "videoDraft.completed" : "organize.doneTitle")}
             </h2>
           )}
-          {p.outcome && (
-            <p data-testid="outcome">
-              {t("organize.outcomeDone", { n: p.outcome.done })}
-              {p.outcome.renamed || p.outcome.same_skipped
-                ? ` · ${t("organize.outcome", { renamed: p.outcome.renamed, same: p.outcome.same_skipped })}`
-                : ""}
-            </p>
-          )}
-          <PlanTree actions={p.actions ?? []} />
-          <div className="flex flex-wrap gap-3">
+          {p.outcome && <DoneSummary plan={p} video={video} celebrate={watched.current} />}
+          <PlanTree plan={p} />
+          <div data-testid="plan-actions" className="org-actionbar">
             {plat.kind === "desktop" && plat.revealInFileManager && (
               <Button variant="ghost" onClick={() => void plat.revealInFileManager!(target, "")}>
                 {t("organize.openInFileManager")}
               </Button>
             )}
-            <Link to="/search" search={{ q: "" }} className="rounded-[var(--radius-md)] border border-[var(--border)] px-4 py-2 text-sm">
+            {video ? <Link to="/videos" className="underline">{t("videoDraft.back")}</Link> : <Link to="/search" search={{ q: "" }} className="rounded-[var(--radius-md)] border border-[var(--border)] px-4 py-2 text-sm">
               {t("organize.trySearch")}
-            </Link>
-            {status !== "cancelled" && (
-              <Button variant="ghost" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => undo.mutate()}>
-                {t("organize.undo")}
+            </Link>}
+            {status !== "cancelled" && !undoBlocker && (
+              // a video copy keeps its one-step undo (VID-DRAFT-UI-010); an organize run asks first
+              <Button ref={undoButton} variant="ghost" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => (video ? undo.mutate() : setAskUndo(true))}>
+                {t(video ? "videoDraft.undo" : "organize.undo")}
               </Button>
             )}
           </div>
         </div>
       )}
-      {status === "undoing" && <p role="status">{t("organize.planStatus.undoing")}</p>}
-      {status === "undone" && (
-        <h2 data-testid="undone-title" className="text-xl font-semibold">
-          {t("organize.undoneTitle")}
-        </h2>
+      {interrupted && <UndoReport plan={p} checking={plan.isFetching} />}
+      {status === "undoing" && !interrupted && (
+        <div className="space-y-3">
+          <p className="org-busy" role="status">{t("organize.planStatus.undoing")}</p>
+          <UndoProgress plan={p} />
+        </div>
       )}
-      {confirming && <MoveDialog n={moves} pending={approve.isPending} onCancel={() => setConfirming(false)} onConfirm={(text) => approve.mutate({ move_confirmed: true, confirm_text: text })} />}
+      {status === "undone" && !interrupted && (
+        <div className="space-y-4">
+          <h2 ref={resultTitle} tabIndex={-1} data-testid="undone-title" className="text-xl font-semibold">
+            {t("organize.undoneTitle")}
+          </h2>
+          <UndoneSummary plan={p} video={video} />
+        </div>
+      )}
+      {askUndo && (status === "applied" || status === "partially_applied") && (
+        <UndoDialog plan={p} onCancel={closeUndo} onConfirm={() => {
+          closeUndo();
+          undo.mutate();
+        }} />
+      )}
+      {undoBlocker ? video ? <VideoStale /> : <ProposalWarning reason={undoBlocker} assistant={assistant} /> : (undo.error || cancel.error) && <Blockers error={undo.error ?? cancel.error} />}
+      {confirming && !blocked && status === "draft" && !p.discarded && <MoveDialog n={moves} readOnly={p.read_only_moves} pending={approve.isPending} onCancel={() => setConfirming(false)} onConfirm={(text) => approve.mutate({ move_confirmed: true, confirm_text: text })} />}
     </section>
   );
 }
 
-function Progress({ plan }: { plan: Plan }) {
-  const total = plan.actions?.length ?? 0;
-  const done = plan.actions?.filter((a) => a.status !== "planned").length ?? 0;
-  const pct = total ? Math.round((100 * done) / total) : 0;
-  return (
-    <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="progress" className="h-1.5 w-full rounded bg-[var(--surface-2)]">
-      <div className="h-full rounded bg-[var(--accent)]" style={{ width: `${pct}%` }} />
-    </div>
-  );
+function ActionSummary({ plan, counts }: { plan: Plan; counts: Map<string, number> }) {
+  const { t } = useTranslation();
+  if (plan.origin === "video" || plan.summary.kind === "video-copy") {
+    return t(plan.discarded ? "videoDraft.was" : "videoDraft.summary", { n: plan.summary.copy, folders: plan.summary.folders });
+  }
+  const { discarded, summary } = plan;
+  if (!counts.size) return t("organize.proposal.empty");
+  return [...counts].map(([op, count]) => {
+    const options = { count, folders: summary.folders };
+    if (op === "copy") return t(discarded ? "organize.wasCopy" : "organize.summaryCopy", options);
+    if (op === "move") {
+      if (!discarded && plan.read_only_moves) return t("organize.proposal.requestMoves", options) + " " + t("organize.proposal.readOnly", { n: plan.read_only_moves });
+      return t(discarded ? "organize.wasMove" : "organize.summaryMove", options);
+    }
+    if (op === "trash") {
+      if (discarded) return t("organize.wasTrash", options);
+      return t(summary.kind === "cleanup" && !plan.origin ? "organize.summaryTrash" : "organize.summaryTrashChosen", options);
+    }
+    const label = op === "symlink" ? t("organize.proposal.symlink")
+      : op === "sidecar_csv" ? t("organize.proposal.csv")
+      : op === "write_xmp" || op === "xmp" ? t("approval.action.sidecar_xmp")
+      : ["hardlink", "sidecar_xmp", "sidecar_json"].includes(op) ? t(`approval.action.${op}`)
+      : t("organize.proposal.unknown");
+    return t("organize.proposal.items", { action: label, count });
+  }).join(" · ");
 }
 
-/** Folder tree of the plan, collapsed by default (04 §3.5). */
-function PlanTree({ actions }: { actions: PlanAction[] }) {
+/** Count the complete plan, mounting a small page per folder instead of dropping everything past 2,000. */
+function PlanTree({ plan }: { plan: Plan }) {
   const { t } = useTranslation();
   const groups = new Map<string, PlanAction[]>();
-  for (const a of actions.slice(0, 2000)) {
-    // the folder by its name: 「.」 said nothing about where the copies go (ORG-021)
-    const sub = a.dst_rel.includes("/") ? a.dst_rel.slice(0, a.dst_rel.lastIndexOf("/")) : "";
-    const dir = sub ? `${a.dst_alias}/${sub}` : a.dst_alias;
+  let conflicts = 0;
+  for (const a of plan.actions ?? []) {
+    const dst = actionDestination(plan.id, a);
+    const dir = dst.slice(0, dst.lastIndexOf("/"));
     if (!groups.has(dir)) groups.set(dir, []);
     groups.get(dir)!.push(a);
+    if (conflictKey(a)) conflicts++;
   }
   return (
-    <section data-testid="plan-tree" aria-label={t("organize.planTree")} className="space-y-1 text-sm">
-      {[...groups].map(([dir, list]) => (
-        <details key={dir}>
-          <summary className="cursor-pointer">
-            {dir} <span className="tnum text-[var(--text-muted)]">({list.length})</span>
-          </summary>
-          <ul className="ml-4">
-            {list.map((a) => (
-              <li key={a.id} className="font-mono text-xs">
-                {a.dst_rel.slice(a.dst_rel.lastIndexOf("/") + 1)}
-                {a.conflict === "exists_diff" ? " ↺" : a.conflict === "exists_same" ? " =" : ""}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ))}
+    <section data-testid="plan-tree" aria-label={t("organize.planTree")} className="org-tree text-sm">
+      {conflicts > 0 && (
+        <p data-testid="plan-conflicts" className="org-conflicts">{t("organize.conflictNotice", { n: conflicts })}</p>
+      )}
+      {grouped(groups).map((row) => row.folders
+        ? <PlanGroup key={row.dir} dir={row.dir} folders={row.folders} />
+        : <PlanFolder key={row.dir} dir={row.dir} list={row.list} />)}
     </section>
   );
 }
 
-function MoveDialog({ n, pending, onCancel, onConfirm }: { n: number; pending: boolean; onCancel: () => void; onConfirm: (text?: string) => void }) {
+type TreeRow = { dir: string; list: PlanAction[]; folders?: Array<[string, PlanAction[]]> };
+
+/** More than a handful of folders: those that share a parent become one row (`sorted/2023`, twelve months inside),
+ * in the order the plan lists them. A parent with a single folder, and a short plan, stay as they are. */
+function grouped(groups: Map<string, PlanAction[]>): TreeRow[] {
+  const flat = [...groups].map(([dir, list]) => ({ dir, list }));
+  if (groups.size <= GROUP_ABOVE) return flat;
+  const parentOf = (dir: string) => dir.slice(0, Math.max(0, dir.lastIndexOf("/")));
+  const siblings = new Map<string, Array<[string, PlanAction[]]>>();
+  for (const entry of groups) {
+    const parent = parentOf(entry[0]);
+    if (!siblings.has(parent)) siblings.set(parent, []);
+    siblings.get(parent)!.push(entry);
+  }
+  const rows: TreeRow[] = [];
+  const placed = new Set<string>();
+  for (const { dir, list } of flat) {
+    const parent = parentOf(dir);
+    const folders = siblings.get(parent)!;
+    if (!parent || folders.length < 2) rows.push({ dir, list });
+    else if (!placed.has(parent)) {
+      placed.add(parent);
+      rows.push({ dir: parent, list: [], folders });
+    }
+  }
+  return rows;
+}
+
+function PlanGroup({ dir, folders }: { dir: string; folders: Array<[string, PlanAction[]]> }) {
+  const { t } = useTranslation();
+  // the folders inside mount when the row is opened: a year of months costs one row until then
+  const [open, setOpen] = useState(false);
+  const files = folders.reduce((n, [, list]) => n + list.length, 0);
+  return (
+    <details data-testid="plan-group" className="org-group" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <FolderIcon />{dir} <span>{t("organize.groupCount", { folders: folders.length, files })}</span>
+      </summary>
+      {open && (
+        <div className="org-group-body">
+          {folders.map(([sub, list]) => <PlanFolder key={sub} dir={sub} label={sub.slice(dir.length + 1)} list={list} />)}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function conflictKey(a: PlanAction) {
+  if (a.conflict === "name_collision" || (a.conflict === "exists_diff" && a.status === "done")) return "organize.renameConflict";
+  if (a.conflict === "exists_diff") return "organize.differentConflict";
+  if (a.conflict === "exists_same") return "organize.sameConflict";
+  return null;
+}
+
+function PlanFolder({ dir, label, list }: { dir: string; label?: string; list: PlanAction[] }) {
+  const { t } = useTranslation();
+  const [limit, setLimit] = useState(50);
+  return (
+    <details>
+      <summary>
+        <FolderIcon />{label ?? dir} <span>({list.length})</span>
+      </summary>
+      <ul>
+        {list.slice(0, limit).map((a) => {
+          const conflict = conflictKey(a);
+          return (
+            <li key={a.id}>
+              <bdi>{a.src_alias && a.src_alias + "/"}{a.src_rel}</bdi>
+              <StudioIcon name="arrow" size={16} />
+              <bdi>{a.dst_rel.slice(a.dst_rel.lastIndexOf("/") + 1)}
+                {conflict && <small className="block">{t(conflict)}</small>}
+              </bdi>
+            </li>
+          );
+        })}
+      </ul>
+      {limit < list.length && (
+        <button className="my-2 underline" type="button" onClick={() => setLimit((n) => n + 50)}>
+          {t("organize.showFiles", { n: list.length - limit })}
+        </button>
+      )}
+    </details>
+  );
+}
+
+function MoveDialog({ n, readOnly, pending, onCancel, onConfirm }: { n: number; readOnly?: number; pending: boolean; onCancel: () => void; onConfirm: (text?: string) => void }) {
   const { t, i18n } = useTranslation();
   const [ack, setAck] = useState(false);
   const [text, setText] = useState("");
@@ -211,10 +375,12 @@ function MoveDialog({ n, pending, onCancel, onConfirm }: { n: number; pending: b
         <h2 id="move-title" className="text-lg font-semibold">
           {t("organize.moveTitle")}
         </h2>
-        <p>{t("organize.moveBody", { n: n.toLocaleString(i18n.language) })}</p>
+        <p>{readOnly ? t("organize.proposal.moveBody", { count: n }) : t("organize.moveBody", { n: n.toLocaleString(i18n.language) })}</p>
+        {readOnly ? <p>{t("organize.proposal.readOnly", { n: readOnly })}</p> : null}
+        <p className="text-sm">{t("organize.moveLimits")}</p>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} autoFocus />
-          {t("organize.moveAck")}
+          {t(readOnly ? "organize.proposal.moveAck" : "organize.moveAck")}
         </label>
         {needText && (
           <label className="flex flex-col gap-1 text-sm">

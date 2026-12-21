@@ -1,4 +1,6 @@
-import { useAskRequest } from "./lib/askBus";
+import { PageIcon, StudioIcon, StudioMark } from "./components/StudioIcon";
+import { NotFound } from "./components/NotFound";
+import { takePendingAsk, useAskRequest } from "./lib/askBus";
 import { useNavDrawer } from "./lib/navDrawer";
 import { usePageArrival } from "./lib/pageTitle";
 import { Link, Outlet, createRootRoute, createRoute, createRouter, redirect, useRouterState } from "@tanstack/react-router";
@@ -7,6 +9,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { ActivityButton, ActivityDrawer, RecoveryCard } from "./features/activity/ActivityHost";
 import { useTranslation } from "react-i18next";
 import { SearchBar } from "./features/search/SearchBar";
+import { demoPage, readOnlyDemo } from "./lib/demo";
 import { PhotosPage } from "./features/viewer/PhotosPage";
 import { ProgressDock } from "./features/activity/ProgressDock";
 import { api } from "./lib/api";
@@ -15,56 +18,54 @@ import { navSections } from "./lib/nav";
 import { notificationFor, type OpStatusEvent } from "./lib/notify";
 import { currentWorkspace, platform, setCsrf, setWorkspace } from "./lib/platform";
 
-// only the photos route ships in the first load (PERF-003); every other page is its own chunk, fetched once the
-// first screen has settled so that moving between pages stays instant
-const PAGES = [
-  () => import("./features/organize/OrganizeWizard"),
-  () => import("./features/library/ImportPage"),
-  () => import("./features/library/ExplorePage"),
-  () => import("./features/onboarding/Welcome"),
-  () => import("./features/system/DoctorPage"),
-  () => import("./features/system/SettingsPage"),
-  () => import("./features/organize/PlanPage"),
-  () => import("./features/review/ReviewPage"),
-  () => import("./features/search/SearchPage"),
-  () => import("./features/models/ModelsPage"),
-  () => import("./features/duplicates/DuplicatesPage"),
-  () => import("./features/mcp/IntegrationsPage"),
-  () => import("./features/mcp/ApprovalPage"),
-  () => import("./features/people/PeoplePage"),
-  () => import("./features/ask/AskPanel"),
-  () => import("./features/ask/AssistantSettingsPage"),
-  () => import("./features/map/MapPage"),
-  () => import("./features/albums/AlbumsPage"),
-];
-export function prefetchPages(delayMs = 3000) {
-  if (typeof window === "undefined") return;
-  window.setTimeout(() => PAGES.forEach((load) => void load().catch(() => undefined)), delayMs);
+import { withLanguage } from "./lib/i18n";
+
+// Fetch only where the person is headed. A background sweep used to load even the map after 3 s.
+const pages = {
+  "/videos": () => import("./features/videos/VideosPage"),
+  "/organize": () => import("./features/organize/OrganizeWizard"),
+  "/import": () => import("./features/library/ImportPage"),
+  "/explore": () => import("./features/library/ExplorePage"),
+  "/system/doctor": () => import("./features/system/DoctorPage"),
+  "/settings": () => import("./features/system/SettingsPage"),
+  "/review": () => import("./features/review/ReviewPage"),
+  "/models": () => import("./features/models/ModelsPage"),
+  "/duplicates": () => import("./features/duplicates/DuplicatesPage"),
+  "/settings/integrations": () => import("./features/mcp/IntegrationsPage"),
+  "/people": () => import("./features/people/PeoplePage"),
+  "/map": () => import("./features/map/MapPage"),
+  "/albums": () => import("./features/albums/AlbumsPage"),
+} satisfies Record<string, () => Promise<unknown>>;
+
+function warmPage(path: string) {
+  const load: (() => Promise<unknown>) | undefined = pages[path as keyof typeof pages];
+  if (load) void withLanguage(load()).catch(() => undefined);
 }
-const OrganizeWizard = lazy(() => import("./features/organize/OrganizeWizard").then((m) => ({ default: m.OrganizeWizard })));
-const ImportPage = lazy(() => import("./features/library/ImportPage").then((m) => ({ default: m.ImportPage })));
-const ExplorePage = lazy(() => import("./features/library/ExplorePage").then((m) => ({ default: m.ExplorePage })));
-const Welcome = lazy(() => import("./features/onboarding/Welcome").then((m) => ({ default: m.Welcome })));
-const DoctorPage = lazy(() => import("./features/system/DoctorPage").then((m) => ({ default: m.DoctorPage })));
-const SettingsPage = lazy(() => import("./features/system/SettingsPage").then((m) => ({ default: m.SettingsPage })));
-const PlanPage = lazy(() => import("./features/organize/PlanPage").then((m) => ({ default: m.PlanPage })));
-const ReviewPage = lazy(() => import("./features/review/ReviewPage").then((m) => ({ default: m.ReviewPage })));
-const SearchPage = lazy(() => import("./features/search/SearchPage").then((m) => ({ default: m.SearchPage })));
-const DuplicatesPage = lazy(() => import("./features/duplicates/DuplicatesPage").then((m) => ({ default: m.DuplicatesPage })));
-const IntegrationsPage = lazy(() => import("./features/mcp/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
-const ApprovalPage = lazy(() => import("./features/mcp/ApprovalPage").then((m) => ({ default: m.ApprovalPage })));
+
+const OrganizeWizard = lazy(() => withLanguage(pages["/organize"]()).then((m) => ({ default: m.OrganizeWizard })));
+const ImportPage = lazy(() => withLanguage(pages["/import"]()).then((m) => ({ default: m.ImportPage })));
+const ExplorePage = lazy(() => withLanguage(pages["/explore"]()).then((m) => ({ default: m.ExplorePage })));
+const Welcome = lazy(() => withLanguage(import("./features/onboarding/Welcome")).then((m) => ({ default: m.Welcome })));
+const DoctorPage = lazy(() => withLanguage(pages["/system/doctor"]()).then((m) => ({ default: m.DoctorPage })));
+const SettingsPage = lazy(() => withLanguage(pages["/settings"]()).then((m) => ({ default: m.SettingsPage })));
+const PlanPage = lazy(() => withLanguage(import("./features/organize/PlanPage")).then((m) => ({ default: m.PlanPage })));
+const ReviewPage = lazy(() => withLanguage(pages["/review"]()).then((m) => ({ default: m.ReviewPage })));
+const SearchPage = lazy(() => withLanguage(import("./features/search/SearchPage")).then((m) => ({ default: m.SearchPage })));
+const DuplicatesPage = lazy(() => withLanguage(pages["/duplicates"]()).then((m) => ({ default: m.DuplicatesPage })));
+const IntegrationsPage = lazy(() => withLanguage(pages["/settings/integrations"]()).then((m) => ({ default: m.IntegrationsPage })));
+const ApprovalPage = lazy(() => withLanguage(import("./features/mcp/ApprovalPage")).then((m) => ({ default: m.ApprovalPage })));
 const ApprovalInbox = lazy(() => import("./features/mcp/ApprovalPage").then((m) => ({ default: m.ApprovalInbox })));
-const PeoplePage = lazy(() => import("./features/people/PeoplePage").then((m) => ({ default: m.PeoplePage })));
-const FaceReview = lazy(() => import("./features/people/PeoplePage").then((m) => ({ default: m.FaceReview })));
-const FaceSettingsPage = lazy(() => import("./features/people/PeoplePage").then((m) => ({ default: m.FaceSettingsPage })));
-const AskPanel = lazy(() => import("./features/ask/AskPanel").then((m) => ({ default: m.AskPanel })));
-const AssistantSettingsPage = lazy(() => import("./features/ask/AssistantSettingsPage").then((m) => ({ default: m.AssistantSettingsPage })));
-const MapPage = lazy(() => import("./features/map/MapPage").then((m) => ({ default: m.MapPage })));
-const AlbumsPage = lazy(() => import("./features/albums/AlbumsPage").then((m) => ({ default: m.AlbumsPage })));
-const AlbumPage = lazy(() => import("./features/albums/AlbumsPage").then((m) => ({ default: m.AlbumPage })));
-const ModelsPage = lazy(() => import("./features/models/ModelsPage").then((m) => ({ default: m.ModelsPage })));
-const LoginPage = lazy(() => import("./features/auth/LoginPage").then((m) => ({ default: m.LoginPage })));
-const ModelCard = lazy(() => import("./features/models/ModelsPage").then((m) => ({ default: m.ModelCard })));
+const PeoplePage = lazy(() => withLanguage(pages["/people"]()).then((m) => ({ default: m.PeoplePage })));
+const FaceReview = lazy(() => withLanguage(pages["/people"]()).then((m) => ({ default: m.FaceReview })));
+const FaceSettingsPage = lazy(() => withLanguage(pages["/people"]()).then((m) => ({ default: m.FaceSettingsPage })));
+const AskPanel = lazy(() => withLanguage(import("./features/ask/AskPanel")).then((m) => ({ default: m.AskPanel })));
+const AssistantSettingsPage = lazy(() => withLanguage(import("./features/ask/AssistantSettingsPage")).then((m) => ({ default: m.AssistantSettingsPage })));
+const MapPage = lazy(() => withLanguage(pages["/map"]()).then((m) => ({ default: m.MapPage })));
+const AlbumsPage = lazy(() => withLanguage(pages["/albums"]()).then((m) => ({ default: m.AlbumsPage })));
+const AlbumPage = lazy(() => withLanguage(pages["/albums"]()).then((m) => ({ default: m.AlbumPage })));
+const ModelsPage = lazy(() => withLanguage(pages["/models"]()).then((m) => ({ default: m.ModelsPage })));
+const LoginPage = lazy(() => withLanguage(import("./features/auth/LoginPage")).then((m) => ({ default: m.LoginPage })));
+const ModelCard = lazy(() => withLanguage(pages["/models"]()).then((m) => ({ default: m.ModelCard })));
 
 /** Control plane only (v0.5): which workspace this window works in; others look like they do not exist. */
 function WorkspaceSwitcher() {
@@ -116,13 +117,17 @@ function Shell() {
       askOpener.current = document.activeElement as HTMLElement | null;
       setActivity(false);
     } else {
+      takePendingAsk(); // closing while the panel is still loading must drop the selection
       // focus goes back to whatever opened the panel, or to the 問 AI button when that is gone (a closed drawer)
       window.setTimeout(() => (askOpener.current?.isConnected && askOpener.current !== document.body ? askOpener.current : askButton.current)?.focus(), 0);
     }
     setAskingRaw(v);
   };
   const setActivityOpen = (v: boolean) => {
-    if (v) setAskingRaw(false);
+    if (v) {
+      takePendingAsk();
+      setAskingRaw(false);
+    }
     setActivity(v);
   };
   // ⌘I / Ctrl+I toggles 問 AI; ⌘J stays with the Activity Center (06 §6.1, ACT-005; ADR-0013)
@@ -147,7 +152,7 @@ function Shell() {
   useEffect(() => {
     if (me.data) setCsrf(me.data.csrf);
   }, [me.data]);
-  useEffect(() => prefetchPages(), []);
+
   useServerEvent("operation.status", (d) => {
     const n = platform().notify && notificationFor(d as OpStatusEvent);
     if (n) platform().notify!(t(n.key), n.route);
@@ -155,6 +160,7 @@ function Shell() {
   const faces = useQuery({ queryKey: ["face-settings"], queryFn: api.faceSettings, staleTime: 30_000 });
   const pending = useQuery({ queryKey: ["reviews", "count"], queryFn: () => api.reviewCount(), refetchInterval: 10_000 });
   const path = useRouterState({ select: (st) => st.location.pathname });
+  const demo = readOnlyDemo();
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLDivElement>(null);
   const drawer = useNavDrawer(path, { toggle: menuButton, panel: sidebar }); // a drawer in a narrow window (VIEW-049/050)
@@ -177,10 +183,10 @@ function Shell() {
       </a>
       <header className="topbar">
         <button ref={menuButton} type="button" className="nav-toggle" aria-expanded={drawer.open} aria-controls="app-sidebar" onClick={drawer.toggle}>
-          {t("nav.menu")}
+          <StudioIcon name="menu" size={20} /><span className="sr-only">{t("nav.menu")}</span>
         </button>
-        <strong className="app-name">{t("app.title")}</strong>
-        <SearchBar />
+        <strong className="app-name"><StudioMark />{t("app.title")}</strong>
+        <SearchBar local={!multi} />
         {multi ? (
           <>
             <WorkspaceSwitcher />
@@ -193,12 +199,12 @@ function Shell() {
             </button>
           </>
         ) : (
-          <span className="local-badge text-xs text-[var(--text-muted)]">🔒 {t("nav.local")}</span>
+          <span className="local-badge"><StudioIcon name="lock" size={15} />{t(demo ? "studio.demo" : "studio.status")}</span>
         )}
-        <button ref={askButton} type="button" aria-expanded={asking} onClick={() => setAsking(!asking)} className="rounded-[var(--radius-sm)] px-2 py-1 hover:bg-[var(--surface-2)]">
-          {t("ask.open")}
+        <button ref={askButton} type="button" aria-label={t("ask.open")} aria-keyshortcuts="Control+i Meta+i" aria-expanded={asking} onClick={() => setAsking(!asking)} className="studio-ask">
+          <StudioIcon name="spark" /><span>{t("nav.ask")}</span>
         </button>
-        <ActivityButton expanded={activity} onToggle={() => setActivityOpen(!activity)} />
+        {!demo && <ActivityButton expanded={activity} onToggle={() => setActivityOpen(!activity)} />}
       </header>
       {/* the nav and the progress card share the sidebar column: the card never covers 設定 (ACT-010) */}
       {drawer.open ? <div className="nav-scrim" aria-hidden="true" onClick={drawer.close} /> : null}
@@ -212,8 +218,11 @@ function Shell() {
         {navSections(Boolean(faces.data?.enabled)).map((g) => (
           <div key={g.key} className="sidenav-group">
             <p aria-hidden="true">{t(g.key)}</p>
-            {g.items.map(({ to, label, hint }) => (
-              <Link key={to} to={to} activeOptions={{ exact: to === "/" }} activeProps={{ "aria-current": "page" }} aria-description={hint ? t(hint) : undefined}>
+            {g.items.filter((i) => !multi || i.to !== "/videos").map(({ to, label, hint }) => (
+              <Link key={to} to={to}
+                onPointerEnter={() => warmPage(to)} onFocus={() => warmPage(to)}
+                activeOptions={{ exact: to === "/" || (to === "/settings" && path === "/settings/integrations") }} activeProps={{ "aria-current": "page" }} aria-description={hint ? t(hint) : undefined}>
+                <PageIcon path={to} />
                 {hint ? (
                   // the name stays the link's name; the line under it says what the page does (IMP-040)
                   <span className="nav-two-line">
@@ -233,25 +242,28 @@ function Shell() {
       </div>
       {/* behind the open drawer the page is out of reach for a screen reader too (VIEW-051, audit round 86) */}
       <main className="page" id="main" tabIndex={-1} inert={drawer.open || undefined}>
-        <RecoveryCard onReview={() => setActivityOpen(true)} />
+        {!demo && <RecoveryCard onReview={() => setActivityOpen(true)} />}
         <Suspense fallback={null}>
-          <ApprovalInbox />
+          {!demo && <ApprovalInbox />}
         </Suspense>
         <Suspense fallback={<div aria-busy="true" />}>
-          <Outlet />
+          {demo && !demoPage(path) ? (
+            <p className="p-6">{t("studio.demo")} · <Link className="underline" to="/">{t("nav.photos")}</Link></p>
+          ) : <Outlet />}
         </Suspense>
       </main>
       {asking ? (
         <Suspense fallback={null}>
-          <AskPanel open={asking} onClose={() => setAsking(false)} />
+          <AskPanel open={asking} local={caps.data?.single_user === true} onClose={() => setAsking(false)} />
         </Suspense>
       ) : null}
-      <ActivityDrawer open={activity} setOpen={setActivityOpen} />
+      {!demo && <ActivityDrawer open={activity} setOpen={setActivityOpen} />}
     </div>
   );
 }
 
-const root = createRootRoute({ component: Root });
+// an address that is no page says so, with the way back (VIEW-100)
+const root = createRootRoute({ component: Root, notFoundComponent: NotFound });
 const photos = createRoute({
   getParentRoute: () => root,
   path: "/",
@@ -326,6 +338,23 @@ const assistantRoute = createRoute({ getParentRoute: () => root, path: "/setting
 const faceSettingsRoute = createRoute({ getParentRoute: () => root, path: "/settings/faces", component: FaceSettingsPage });
 const approvalRoute = createRoute({ getParentRoute: () => root, path: "/approvals/$approvalId", component: ApprovalPage });
 const welcome = createRoute({ getParentRoute: () => root, path: "/welcome", component: Welcome });
+const VideosPage = lazy(() => withLanguage(pages["/videos"]()).then((m) => ({ default: m.VideosPage })));
+const videos = createRoute({
+  getParentRoute: () => root,
+  path: "/videos",
+  validateSearch: (s: Record<string, unknown>): { q?: string; source?: string; from?: string; to?: string; visual?: boolean; date_basis?: string; prepare?: string } => ({
+    prepare: typeof s.prepare === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(s.prepare) ? s.prepare : undefined,
+    q: typeof s.q === "string" || typeof s.q === "number" ? String(s.q) : undefined,
+    source: typeof s.source === "string" ? s.source : undefined,
+    from: typeof s.from === "string" ? s.from : undefined,
+    to: typeof s.to === "string" ? s.to : undefined,
+    date_basis: s.date_basis === undefined ? undefined : typeof s.date_basis === "string" ? s.date_basis : "invalid",
+    visual: s.visual === false || s.visual === "false" ? false : undefined,
+  }),
+  component: function VideosRoute() {
+    return <VideosPage {...videos.useSearch()} />;
+  },
+});
 const search = createRoute({
   getParentRoute: () => root,
   path: "/search",
@@ -352,11 +381,11 @@ const exploreRoute = createRoute({
   component: function Explore() {
     const { category, tag } = exploreRoute.useSearch();
     const nav = exploreRoute.useNavigate();
-    const initial = category ? { kind: "category" as const, value: category } : tag ? { kind: "tag" as const, value: tag } : null;
+    const initial = category ? { kind: "category" as const, value: category, tag } : tag ? { kind: "tag" as const, value: tag } : null;
     return (
       <ExplorePage
         initial={initial}
-        onPick={(p) => void nav({ search: { category: p?.kind === "category" ? p.value : undefined, tag: p?.kind === "tag" ? p.value : undefined }, replace: true })}
+        onPick={(p) => void nav({ search: { category: p?.kind === "category" ? p.value : undefined, tag: p?.kind === "tag" ? p.value : p?.tag }, replace: true })}
       />
     );
   },
@@ -365,13 +394,13 @@ const organize = createRoute({
   getParentRoute: () => root,
   path: "/organize",
   component: () => (
-    <div className="mx-auto max-w-3xl space-y-6 p-8">
+    <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
       <OrganizeWizard />
     </div>
   ),
 });
 
-export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]) });
+export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, videos, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]) });
 
 declare module "@tanstack/react-router" {
   interface Register {

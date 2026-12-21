@@ -41,7 +41,8 @@ test("[E2E-S-002] 以文搜圖：英文描述的結果標示 matched_by=image_ve
   await expect(hits.first()).toBeVisible({ timeout: 30_000 });
   const vec = hits.filter({ has: page.locator('[data-matched~="image_vector"]') });
   await expect(vec.first()).toBeVisible();
-  await expect(vec.first().getByText("以文搜圖")).toBeVisible();
+  // the reason is said once above the grid when every hit shares it, per tile otherwise (ADR-0081)
+  await expect(page.getByTestId("matched-all").or(vec.first().getByText("以文搜圖")).first()).toContainText("以文搜圖");
 });
 
 test("[E2E-S-003] 建索引中：橫幅「已可搜尋 X / Y 張」", async ({ page, request }) => {

@@ -206,4 +206,21 @@ describe("那年今日 (10 §2.8)", () => {
     });
     expect(document.querySelector(".on-this-day-tile img")?.getAttribute("src")).toBe("/m/a");
   });
+  it("[VIEW-084] 少於 3 張時是一行的小提示，不佔時間軸上方的版面；3 張以上才是整條卡片（第 152 輪：兩個橫幅佔掉 220 px）", async () => {
+    window.localStorage.clear();
+    s.groups = [{ year: 2024, years_ago: 2, photos: [{ asset_id: "a", ch: null, taken_at: null }, { asset_id: "b", ch: null, taken_at: null }] }];
+    const open = vi.fn();
+    const first = wrap(open);
+    expect(await screen.findByRole("heading", { name: "那年今日" })).toBeTruthy();
+    expect(document.querySelector(".on-this-day")?.getAttribute("data-compact")).toBe("true");
+    // still a way in, and still dismissible
+    fireEvent.click(screen.getAllByRole("button", { name: /2024/ })[1]);
+    expect(open).toHaveBeenCalledWith([{ id: "a", rot: undefined }, { id: "b", rot: undefined }], 1);
+    expect(screen.getByRole("button", { name: "今天先不看" })).toBeTruthy();
+    first.unmount();
+    s.groups = [{ year: 2024, years_ago: 2, photos: ["a", "b", "c"].map((asset_id) => ({ asset_id, ch: null, taken_at: null })) }];
+    render(<QueryClientProvider client={new QueryClient()}><OnThisDay onOpen={open} /></QueryClientProvider>);
+    await screen.findByRole("heading", { name: "那年今日" });
+    expect(document.querySelector(".on-this-day")?.hasAttribute("data-compact")).toBe(false);
+  });
 });

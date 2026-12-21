@@ -89,6 +89,12 @@
     "severity": "B",
     "title": "模型目錄空間不足"
   },
+  "DISK_INSUFFICIENT_OUTPUT": {
+    "cta": "釋放空間後重新檢查",
+    "message": "輸出空間不足：含排程需要 {req}，剩 {free}",
+    "severity": "B",
+    "title": "輸出空間不足"
+  },
   "DISK_INSUFFICIENT_THUMBS": {
     "cta": "更改縮圖位置（只產生小縮圖）",
     "message": "縮圖目錄空間不足：約需 {req}，剩 {free}",

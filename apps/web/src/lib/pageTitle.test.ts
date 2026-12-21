@@ -3,6 +3,44 @@ import { describe, expect, it, vi } from "vitest";
 import { pageTitleKey, usePageArrival } from "./pageTitle";
 
 describe("each page says where you are (audit round 89)", () => {
+  it("[VID-UI-017] keeps focus inside video filters on query changes, but still announces navigation and outside searches", async () => {
+    vi.useFakeTimers();
+    const main = document.createElement("main");
+    main.id = "main";
+    main.innerHTML = '<h1>影片</h1><div class="film-filters"><input type="date"><input type="checkbox"></div><input type="search">';
+    document.body.append(main);
+    const [date, visual, search] = main.querySelectorAll("input");
+    const heading = main.querySelector("h1")!;
+    const t = (key: string) => key === "nav.videos" ? "影片" : "搜尋";
+    const h = renderHook(({ path }) => usePageArrival(path, t), { initialProps: { path: "/videos" } });
+    try {
+      date.focus();
+      h.rerender({ path: "/videos?to=2026-12-01" });
+      expect(document.activeElement).toBe(date);
+      visual.focus();
+      heading.textContent = "影片搜尋";
+      h.rerender({ path: "/videos?visual=false" });
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(document.activeElement).toBe(visual);
+      expect(document.title).toBe("影片搜尋 — OpenPhotoAgent");
+      search.focus();
+      heading.textContent = "影片";
+      h.rerender({ path: "/videos?q=sea" });
+      expect(document.activeElement).toBe(heading);
+      date.focus();
+      heading.textContent = "搜尋";
+      h.rerender({ path: "/search?q=sea" });
+      expect(document.activeElement).toBe(heading);
+      date.focus();
+      heading.textContent = "影片";
+      h.rerender({ path: "/videos" });
+      expect(document.activeElement).toBe(heading);
+    } finally {
+      h.unmount();
+      main.remove();
+      vi.useRealTimers();
+    }
+  });
   it("[VIEW-054] 回歸：視窗標題跟著頁面；換頁後焦點到頁面標題（驗證第 89 輪：標題從不變、焦點在 BODY）", () => {
     expect(pageTitleKey("/")).toBe("nav.photos");
     expect(pageTitleKey("/explore")).toBe("nav.explore");

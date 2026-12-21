@@ -16,16 +16,33 @@ import { turnStyle } from "../../lib/turn";
 import { api, mediaUrl, preparePreview, previewBlob, type AssetInfo, type TimelineAsset } from "../../lib/api";
 import { platform } from "../../lib/platform";
 import { placeholder } from "../../lib/thumbhash";
+import { shapedPlaceholder } from "./stagePlaceholder";
 import type { GridApi } from "./PhotoGrid";
 import { memoryGrid } from "../memories/OnThisDay";
 import { Edited, editFilter } from "../../lib/editView";
 import { autoEdit, turnCrop, type Edit } from "../../lib/editMath";
 import { EditPanel } from "./EditPanel";
+import { reducedMotion } from "./transition";
 
 // 「問這張」 loads with the ask chunk, not with the photos route (PERF-003)
+import { readOnlyDemo } from "../../lib/demo";
 const AskPhoto = lazy(() => import("../ask/AskPanel").then((m) => ({ default: m.AskPhoto })));
 
 const FILM = 7;
+
+const NARROW = "(max-width: 639px)";
+/** A phone-width window: the bar keeps 關閉, 收藏 and 資訊 and puts the rest in one menu (VIEW-086). */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => typeof matchMedia === "function" && Boolean(matchMedia(NARROW)?.matches));
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(NARROW);
+    const on = () => setNarrow(Boolean(m.matches));
+    m?.addEventListener?.("change", on);
+    return () => m?.removeEventListener?.("change", on);
+  }, []);
+  return narrow;
+}
 
 export function Lightbox({
   start,
@@ -47,6 +64,7 @@ export function Lightbox({
 }) {
   const { t, i18n } = useTranslation();
   const [ord, setOrd] = useState(start);
+  const demo = readOnlyDemo();
   // a photo's folded near-duplicates, looked through in place; 「返回全部照片」 goes back where it was (VIEW-052)
   const [copies, setCopies] = useState<{ grid: GridApi; back: number; backId: string } | null>(null);
   const grid = copies?.grid ?? outer;
@@ -54,6 +72,12 @@ export function Lightbox({
   const [assetOrd, setAssetOrd] = useState<number | null>(null); // which photo `asset` is: it arrives after ord moves
   const [favWanted, setFavWanted] = useState<number | null>(null); // F pressed before that photo was in (COL-013)
   const [film, setFilm] = useState<Array<{ ord: number; a: TimelineAsset }>>([]);
+  // the current photo stays in the middle of the filmstrip (audit round 152, VIEW-091): it sat at the left edge
+  const filmRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const now = filmRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    now?.scrollIntoView?.({ inline: "center", block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  }, [film, ord]);
   const [stage, setStage] = useState<"t512" | "p1024" | "p2048" | null>(null);
   const [sharp, setSharp] = useState(false); // p2048 is there to show (VIEW-035)
   const [scale, setScale] = useState(1);
@@ -62,6 +86,14 @@ export function Lightbox({
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow();
+  const [moreOpen, setMoreOpen] = useState(false);
+  /** the rows of 更多動作: its own buttons and the one each control in it shows, not what those open */
+  const moreRows = () => [...(dialog.current?.querySelectorAll<HTMLElement>("#lb-more > button, #lb-more > * > button") ?? [])];
+  useEffect(() => {
+    if (moreOpen) moreRows()[0]?.focus(); // opened: the keyboard is on its first row (VIEW-102)
+  }, [moreOpen]);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(document.activeElement);
 
   useEffect(() => {
@@ -106,7 +138,7 @@ export function Lightbox({
   const dups = useQuery({
     queryKey: ["asset-duplicates", asset?.id],
     queryFn: () => api.assetDuplicates(asset!.id),
-    enabled: Boolean(asset) && !copies,
+    enabled: Boolean(asset) && !copies && !demo,
     staleTime: 60_000,
   });
   const [turns, setTurns] = useState<Record<string, number>>({});
@@ -268,6 +300,9 @@ export function Lightbox({
     awakeTimer.current = window.setTimeout(() => setAwake(false), 2500);
   };
   useEffect(() => () => window.clearTimeout(awakeTimer.current), []);
+  // the way the last change of photo went, kept while rendering: the new photo's image mounts with it
+  const [moved, setMoved] = useState<{ ord: number; dir?: "next" | "prev" }>({ ord });
+  if (moved.ord !== ord) setMoved({ ord, dir: ord > moved.ord ? "next" : "prev" });
   const step = (d: number) => {
     setPlaying(false);
     setEnded(false);
@@ -369,6 +404,24 @@ export function Lightbox({
       else if (e.key === "Tab") dialog.current?.querySelector<HTMLElement>("[role=alertdialog] button")?.focus();
       return;
     }
+    // the 更多動作 menu is open: Esc closes it, and its button has the keyboard again (VIEW-086)
+    if (moreOpen && e.key === "Escape") {
+      e.preventDefault();
+      setMoreOpen(false);
+      moreRef.current?.focus();
+      return;
+    }
+    // …and ↑ ↓ Home End walk its rows (VIEW-102); a list an item opened (加入相簿) has those keys itself
+    if (moreOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) && !(e.target instanceof Element && e.target.closest("#lb-more [role=menu]"))) {
+      const rows = moreRows();
+      if (rows.length) {
+        e.preventDefault();
+        const at = rows.indexOf(document.activeElement as HTMLElement);
+        const to = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : (at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+        rows[at < 0 && e.key === "ArrowUp" ? rows.length - 1 : to].focus();
+        return;
+      }
+    }
     const k: Record<string, () => void> = {
       Escape: close,
       ArrowLeft: () => step(-1),
@@ -393,6 +446,7 @@ export function Lightbox({
         setPan({ x: 0, y: 0 });
       },
     };
+    if (demo && ["delete", "?", "i", "r", "e", "f"].includes(e.key.toLowerCase())) return;
     const f = k[e.key];
     if (f) {
       e.preventDefault();
@@ -402,9 +456,162 @@ export function Lightbox({
   };
 
   const dragFrom = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
-  const ph = placeholder(asset?.thumbhash);
+  // in the photo's own shape (VIEW-098); turned here, the stored shape is no longer the one on screen
+  const ph = shapedPlaceholder(placeholder(asset?.thumbhash), rot === (asset?.rot ?? 0) ? asset?.w : asset?.h, rot === (asset?.rot ?? 0) ? asset?.h : asset?.w);
   // inside a photo's copies the place says so (VIEW-055: the view never said it was a group of near-duplicates)
   const position = t(copies ? "lightbox.copiesPosition" : "lightbox.position", { n: (ord + 1).toLocaleString(i18n.language), total: grid.total.toLocaleString(i18n.language) });
+
+  // the bar's buttons, in pieces: on a narrow screen all but 收藏 and 資訊 go into one 更多動作 menu (VIEW-086); wide,
+  // they are in the order they always were
+  const barZoom = (
+    <>
+        <button type="button" onClick={() => setScale((s) => Math.max(1, s / 1.5))} aria-label={t("lightbox.zoomOut")} className="px-2">−</button>
+        <button type="button" onClick={() => setScale((s) => Math.min(8, s * 1.5))} aria-label={t("lightbox.zoomIn")} className="px-2">+</button>
+    </>
+  );
+  const barHotkey = demo ? null : (
+    <>
+        {asset ? (
+          <FavoriteHotkey
+            assetId={asset.id}
+            wanted={favWanted !== null && favWanted === ord && assetOrd === ord}
+            done={() => setFavWanted(null)}
+          />
+        ) : null}
+    </>
+  );
+  const barCopies = demo ? null : (
+    <>
+        {copies ? (
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]"
+            onClick={() => {
+              setOrd(copies.back);
+              setCopies(null);
+              dialog.current?.focus(); // the keys keep working (VIEW-052)
+            }}
+          >
+            {t("lightbox.copiesBack")}
+          </button>
+        ) : asset && (dups.data?.photos.length ?? 0) > 1 ? (
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]"
+            onClick={() => {
+              const photos = dups.data!.photos;
+              setCopies({ grid: memoryGrid(photos.map((p) => ({ id: p.asset_id, ch: p.ch ?? undefined, rot: p.rot }))), back: ord, backId: asset.id });
+              setOrd(0);
+              dialog.current?.focus();
+            }}
+          >
+            {t("lightbox.copies", { n: (dups.data!.photos.length - 1).toLocaleString(i18n.language) })}
+          </button>
+        ) : null}
+    </>
+  );
+  const barFavorite = demo ? null : (
+    <>
+        {asset ? <FavoriteButton assetId={asset.id} /> : null}
+    </>
+  );
+  const barActions = (
+    <>
+        {!demo && <>
+        {asset ? <AddToAlbum assetIds={[asset.id]} /> : null}
+        {asset ? (
+          // the photo out of the app: the system share sheet, or a saved file; or onto the clipboard (ADR-0050)
+          <>
+            <button
+              type="button"
+              aria-label={t("lightbox.share")}
+              title={t("lightbox.share")}
+              className="icon-button"
+              onClick={() =>
+                facesFirst(() =>
+                  sharePhoto({ id: asset.id, rot, takenAt: asset.taken_at ?? null, ...(saved ? { edit: saved } : {}) }).then(
+                    (r) =>
+                      r === "saved"
+                        ? setToast(t("lightbox.shareSaved", { name: photoFileName({ id: asset.id, takenAt: asset.taken_at ?? null }, "jpg") }))
+                        : typeof r === "object"
+                          ? (setToast(null), setFolderDone({ dir: r.dir, handle: r.handle }))
+                          : undefined,
+                    () => setToast(t("lightbox.shareFailed")),
+                  ),
+                )
+              }
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label={t("lightbox.copyImage")}
+              title={t("lightbox.copyImage")}
+              className="icon-button"
+              onClick={() =>
+                facesFirst(
+                  () =>
+                    copyPhoto({ id: asset.id, rot, takenAt: asset.taken_at ?? null, ...(saved ? { edit: saved } : {}) }).then(
+                      () => setToast(t("lightbox.copied")),
+                      () => setToast(t("lightbox.copyFailed")),
+                    ),
+                  true,
+                )
+              }
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="8" y="8" width="13" height="13" rx="2" />
+                <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+              </svg>
+            </button>
+          </>
+        ) : null}
+        {asset ? <TrashButton compact select={() => api.createSelection({ asset_ids: [asset.id] })} /> : null}
+        {asset ? (
+          <button type="button" onClick={rotate} aria-label={t("lightbox.rotate")} title={`${t("lightbox.rotate")} (R)`} className="icon-button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />
+            </svg>
+          </button>
+        ) : null}
+        {asset ? (
+          <button type="button" data-edit-open="" aria-pressed={editing} onClick={() => (editing ? (setEditing(false), setDraft(null)) : openEdit())} aria-label={t("edit.open")} title={`${t("edit.open")} (E)`} className="icon-button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+              <circle cx="16" cy="7" r="2" />
+              <circle cx="10" cy="17" r="2" />
+            </svg>
+          </button>
+        ) : null}
+        </>}
+        {/* three groups on the bar: the view, the photo, the show (audit round 152) */}
+        {demo ? null : <span className="lb-sep" aria-hidden="true" />}
+        <button
+          type="button"
+          aria-pressed={playing}
+          aria-label={t(playing ? "lightbox.slideshowStop" : "lightbox.slideshow")}
+          title={`${t(playing ? "lightbox.slideshowStop" : "lightbox.slideshow")} (${t("lightbox.k.space")})`}
+          onClick={() => setPlaying((x) => !x)}
+          className="icon-button"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            {playing ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l10.5-6.5z" />}
+          </svg>
+        </button>
+        {!demo && <>
+        <button type="button" aria-label={t("lightbox.keys")} title={`${t("lightbox.keys")} (?)`} onClick={() => setShowKeys(true)} className="icon-button text-sm font-semibold">
+          ?
+        </button>
+        </>}
+    </>
+  );
+  const barInfo = demo ? null : (
+    <>
+        <button type="button" aria-pressed={showInfo} onClick={() => setShowInfo((s) => !s)} className="rounded-[var(--radius-sm)] px-2 py-1 hover:bg-[var(--surface-2)]">{t("lightbox.info")}</button>
+    </>
+  );
 
   return (
     <div
@@ -480,135 +687,61 @@ export function Lightbox({
         </div>
       ) : null}
       {showKeys ? <KeyList onClose={() => (setShowKeys(false), dialog.current?.focus())} /> : null}
-      <div className="col-span-1 flex items-center gap-2 px-3" style={ended ? { visibility: "hidden" } : undefined}>
-        <button type="button" onClick={close} className="rounded-[var(--radius-sm)] px-2 py-1 hover:bg-[var(--surface-2)]">{t("lightbox.close")}</button>
+      <div className="lb-bar col-span-1 flex items-center gap-2 px-3" data-narrow={narrow || undefined} style={ended ? { visibility: "hidden" } : undefined}>
+        {/* an icon: at 390 px the two characters of 關閉 stood one above the other (audit round 152, VIEW-087) */}
+        <button type="button" data-testid="lightbox-close" onClick={close} aria-label={t("lightbox.close")} title={`${t("lightbox.close")} (Esc)`} className="icon-button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
         {/* playing, each step is not read out: it stops when the person stops it (VIEW-062, audit round 112) */}
         <span aria-live={playing ? "off" : "polite"} className="tnum text-[var(--text)]" data-testid="lightbox-position">{position}</span>
         <span className="flex-1" />
-        <button type="button" onClick={() => setScale((s) => Math.max(1, s / 1.5))} aria-label={t("lightbox.zoomOut")} className="px-2">−</button>
-        <button type="button" onClick={() => setScale((s) => Math.min(8, s * 1.5))} aria-label={t("lightbox.zoomIn")} className="px-2">+</button>
-        {asset ? (
-          <FavoriteHotkey
-            assetId={asset.id}
-            wanted={favWanted !== null && favWanted === ord && assetOrd === ord}
-            done={() => setFavWanted(null)}
-          />
-        ) : null}
-        {copies ? (
-          <button
-            type="button"
-            className="rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]"
-            onClick={() => {
-              setOrd(copies.back);
-              setCopies(null);
-              dialog.current?.focus(); // the keys keep working (VIEW-052)
-            }}
-          >
-            {t("lightbox.copiesBack")}
-          </button>
-        ) : asset && (dups.data?.photos.length ?? 0) > 1 ? (
-          <button
-            type="button"
-            className="rounded-[var(--radius-sm)] px-2 py-1 text-sm hover:bg-[var(--surface-2)]"
-            onClick={() => {
-              const photos = dups.data!.photos;
-              setCopies({ grid: memoryGrid(photos.map((p) => ({ id: p.asset_id, ch: p.ch ?? undefined, rot: p.rot }))), back: ord, backId: asset.id });
-              setOrd(0);
-              dialog.current?.focus();
-            }}
-          >
-            {t("lightbox.copies", { n: (dups.data!.photos.length - 1).toLocaleString(i18n.language) })}
-          </button>
-        ) : null}
-        {asset ? <FavoriteButton assetId={asset.id} /> : null}
-        {asset ? <AddToAlbum assetIds={[asset.id]} /> : null}
-        {asset ? (
-          // the photo out of the app: the system share sheet, or a saved file; or onto the clipboard (ADR-0050)
+        {narrow ? (
           <>
+            {barHotkey}
+            {barFavorite}
+            {barInfo}
             <button
               type="button"
-              aria-label={t("lightbox.share")}
-              title={t("lightbox.share")}
+              ref={moreRef}
               className="icon-button"
-              onClick={() =>
-                facesFirst(() =>
-                  sharePhoto({ id: asset.id, rot, takenAt: asset.taken_at ?? null, ...(saved ? { edit: saved } : {}) }).then(
-                    (r) =>
-                      r === "saved"
-                        ? setToast(t("lightbox.shareSaved", { name: photoFileName({ id: asset.id, takenAt: asset.taken_at ?? null }, "jpg") }))
-                        : typeof r === "object"
-                          ? (setToast(null), setFolderDone({ dir: r.dir, handle: r.handle }))
-                          : undefined,
-                    () => setToast(t("lightbox.shareFailed")),
-                  ),
-                )
-              }
+              aria-label={t("lightbox.more")}
+              title={t("lightbox.more")}
+              aria-expanded={moreOpen}
+              aria-controls="lb-more"
+              onClick={() => setMoreOpen((x) => !x)}
             >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.8" />
+                <circle cx="12" cy="12" r="1.8" />
+                <circle cx="19" cy="12" r="1.8" />
               </svg>
             </button>
-            <button
-              type="button"
-              aria-label={t("lightbox.copyImage")}
-              title={t("lightbox.copyImage")}
-              className="icon-button"
-              onClick={() =>
-                facesFirst(
-                  () =>
-                    copyPhoto({ id: asset.id, rot, takenAt: asset.taken_at ?? null, ...(saved ? { edit: saved } : {}) }).then(
-                      () => setToast(t("lightbox.copied")),
-                      () => setToast(t("lightbox.copyFailed")),
-                    ),
-                  true,
-                )
-              }
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="8" y="8" width="13" height="13" rx="2" />
-                <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-              </svg>
-            </button>
+            {/* kept mounted while closed: 加入相簿 and 垃圾桶 hold their own questions */}
+            <div id="lb-more" className="lb-more" role="group" aria-label={t("lightbox.more")} hidden={!moreOpen}>
+              {barZoom}
+              {barCopies}
+              {barActions}
+            </div>
           </>
-        ) : null}
-        {asset ? <TrashButton compact select={() => api.createSelection({ asset_ids: [asset.id] })} /> : null}
-        {asset ? (
-          <button type="button" onClick={rotate} aria-label={t("lightbox.rotate")} title={`${t("lightbox.rotate")} (R)`} className="icon-button">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />
-            </svg>
-          </button>
-        ) : null}
-        {asset ? (
-          <button type="button" data-edit-open="" aria-pressed={editing} onClick={() => (editing ? (setEditing(false), setDraft(null)) : openEdit())} aria-label={t("edit.open")} title={`${t("edit.open")} (E)`} className="icon-button">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
-              <circle cx="16" cy="7" r="2" />
-              <circle cx="10" cy="17" r="2" />
-            </svg>
-          </button>
-        ) : null}
-        <button
-          type="button"
-          aria-pressed={playing}
-          aria-label={t(playing ? "lightbox.slideshowStop" : "lightbox.slideshow")}
-          title={`${t(playing ? "lightbox.slideshowStop" : "lightbox.slideshow")} (${t("lightbox.k.space")})`}
-          onClick={() => setPlaying((x) => !x)}
-          className="icon-button"
-        >
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-            {playing ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l10.5-6.5z" />}
-          </svg>
-        </button>
-        <button type="button" aria-label={t("lightbox.keys")} title={`${t("lightbox.keys")} (?)`} onClick={() => setShowKeys(true)} className="icon-button text-sm font-semibold">
-          ?
-        </button>
-        <button type="button" aria-pressed={showInfo} onClick={() => setShowInfo((s) => !s)} className="rounded-[var(--radius-sm)] px-2 py-1 hover:bg-[var(--surface-2)]">{t("lightbox.info")}</button>
+        ) : (
+          <>
+            {barZoom}
+            {demo ? null : <span className="lb-sep" aria-hidden="true" />}
+            {barHotkey}
+            {barCopies}
+            {barFavorite}
+            {barActions}
+            {barInfo}
+          </>
+        )}
       </div>
       <div
         ref={stageRef}
         className="stage"
-        style={{ backgroundImage: ph ? `url(${ph})` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
+        // under a turned or cropped photo its box is another: there it goes once the photo is in
+        style={{ backgroundImage: ph && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
         onWheel={(e) => setScale((s) => Math.max(1, Math.min(8, s * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))}
         onDoubleClick={() => setScale((s) => (s > 1 ? 1 : 2))}
         onPointerDown={(e) => {
@@ -620,6 +753,8 @@ export function Lightbox({
         }}
         onPointerUp={() => (dragFrom.current = null)}
         data-testid="lightbox-stage"
+        // which way the photo came from: it slides in from there (VIEW-091); none on opening, that is the zoom
+        data-dir={moved.dir}
         // playing, the next photo waits, unseen, until it has loaded, then fades in over the one before (VIEW-075)
         data-wait={(playing && stage === null) || undefined}
         data-scale={scale}
@@ -723,7 +858,7 @@ export function Lightbox({
           </>
         ) : null}
       </div>
-      <nav className="filmstrip" aria-label={t("lightbox.filmstrip")} style={ended ? { visibility: "hidden" } : undefined}>
+      <nav ref={filmRef} className="filmstrip" aria-label={t("lightbox.filmstrip")} style={ended ? { visibility: "hidden" } : undefined}>
         {film.map((f) => (
           <button
             key={f.a.id}

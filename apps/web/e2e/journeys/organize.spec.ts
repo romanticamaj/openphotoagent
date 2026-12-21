@@ -28,6 +28,7 @@ test("[E2E-B-002] 依內容 + 只改門檻：預覽 < 200 ms 更新，不重新�
   const before = await backendCalls(page);
   const decisions = async () => (await cards.evaluateAll((els) => els.map((e) => e.getAttribute("data-decision")))).join(",");
   const was = await decisions();
+  await page.getByText("進階：調整信心門檻").click(); // the sliders sit in a folded disclosure (ADR-0081)
   const slider = page.getByRole("slider", { name: "自動採用門檻" });
   await slider.focus();
   const t0 = await page.evaluate(() => performance.now());
@@ -186,7 +187,12 @@ test("[E2E-B-006] 衝突自動處理：2 個重名已加後綴、1 個相同已�
   await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
   await expect(page.getByTestId("outcome")).toContainText("2 個重名已加後綴、1 個相同已略過");
   const details = page.getByTestId("plan-tree");
-  await details.locator("summary").first().click();
+  // folders are grouped under their parent when there are many: open the tree down to the files (ADR-0081)
+  for (let i = 0; i < 40 && !(await details.getByText(/IMG_0001 \(1\)\.jpg/).isVisible()); i++) {
+    const closed = details.locator("details:not([open]) > summary").first();
+    if (!(await closed.count())) break;
+    await closed.click();
+  }
   await expect(details.getByText(/IMG_0001 \(1\)\.jpg/)).toBeVisible();
 });
 
@@ -227,6 +233,7 @@ test("[E2E-B-008] 套用中取消：計畫 partially_applied；「復原」可�
   const plan = await (await request.get(`/api/v1/output-plans/${page.url().split("/plans/")[1]}`)).json();
   expect(plan.status).toBe("partially_applied");
   await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click(); // undo states what it will do and asks first (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   expect(snapshot(t.sorted)).toEqual(before);
 });
@@ -284,6 +291,7 @@ test("[E2E-B-010] 全鍵盤完成旅程 B", async ({ page }) => {
   await press("核准並開始");
   await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
   await press("復原");
+  await press("確定復原"); // the confirmation is keyboard reachable (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   expect(snapshot(t.photos)).toEqual(photosBefore);
 });

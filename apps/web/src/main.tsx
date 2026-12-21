@@ -5,8 +5,9 @@ import { App } from "./App";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/noto-sans-tc";
 import { i18nReady } from "./lib/i18n";
-import { applyTheme } from "./features/system/SettingsPage";
+import { applyTheme } from "./lib/theme";
 import "./styles.css";
+import "./studio.css";
 
 try {
   applyTheme(localStorage.getItem("opa.theme") ?? "dark");

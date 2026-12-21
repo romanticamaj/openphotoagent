@@ -689,3 +689,91 @@ describe("Esc from the selection bar keeps focus (audit round 127)", () => {
   });
 });
 
+
+describe("the results page, quieter (UX audit 152)", () => {
+  const hit = (id: string, matched_by: string[]) => ({ asset_id: id, ch: null, score: 1, matched_by, category: null, tags: [], caption: null, taken_at: null });
+  const page = (items: unknown[]) => ({ items, facets: {}, total: items.length, next_cursor: null, degraded: [] }) as never;
+  const show = (q = "貓") => render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SearchPage q={q} />
+    </QueryClientProvider>,
+  );
+
+  it("[SRCH-UI-067] 每張都只靠畫面找到時，「以文搜圖」在結果上方說一次，不在每張照片上重複；有的靠文字時才逐張標示", async () => {
+    s.result = page([hit("a", ["image_vector"]), hit("b", ["image_vector", "caption_vector"]), hit("c", ["image_vector"])]);
+    const all = show();
+    expect((await screen.findByTestId("matched-all")).textContent).toContain("以文搜圖");
+    for (const tile of screen.getAllByTestId("search-result")) expect(tile.textContent).not.toContain("以文搜圖");
+    all.unmount();
+    s.result = page([hit("a", ["image_vector"]), hit("b", ["fulltext", "image_vector"])]);
+    show("狗");
+    const tiles = await screen.findAllByTestId("search-result");
+    expect(tiles.map((x) => x.textContent?.includes("以文搜圖"))).toEqual([true, false]);
+    expect(screen.queryByTestId("matched-all")).toBeNull();
+    s.result = null;
+  });
+
+  it("[SRCH-UI-068] 標題由程式取得焦點時不畫外框；結果頁只有一個捲動容器（看不見的狀態文字不撐高整頁）", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("src/studio.css", "utf8");
+    expect(css).toMatch(/\.studio-results h1:focus(-visible)?\s*\{[^}]*outline:\s*(none|0)/);
+    expect(css).toMatch(/\.studio-results\s*\{[^}]*position:\s*relative/);
+  });
+
+  it("[SRCH-UI-069] 搜尋中只畫佔位格（「正在搜尋…」留給螢幕閱讀器）；結果前 24 張依序進場，之後的不延遲", async () => {
+    s.result = null;
+    const busy = show("海");
+    const status = await screen.findByRole("status", { name: "搜尋中" });
+    expect(status.classList.contains("sr-only")).toBe(true);
+    expect(screen.getByTestId("search-skeleton").children.length).toBeGreaterThanOrEqual(12);
+    busy.unmount();
+    s.result = page(Array.from({ length: 30 }, (_, i) => hit(`h${i}`, ["fulltext"])));
+    show("山");
+    const tiles = await screen.findAllByTestId("search-result");
+    expect(tiles[0].getAttribute("data-enter")).toBe("true");
+    expect(tiles[5].style.getPropertyValue("--enter")).toBe("5");
+    expect(tiles[23].getAttribute("data-enter")).toBe("true");
+    expect(tiles[24].getAttribute("data-enter")).toBeNull();
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("src/studio.css", "utf8");
+    const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference)"));
+    expect(motion).toMatch(/\.tile\[data-enter\][^}]*animation-delay:\s*calc\(var\(--enter[^)]*\)\s*\*\s*20ms\)/);
+    expect(css.slice(0, css.indexOf("@media (prefers-reduced-motion: no-preference)"))).not.toMatch(/\.tile\[data-enter\][^}]*animation/);
+    expect(css).toMatch(/@keyframes tile-in\s*\{\s*from\s*\{[^}]*translateY\(8px\)/);
+    s.result = null;
+  });
+});
+
+describe("nothing found, as one empty state (UX audit 152)", () => {
+  const none = { items: [], facets: {}, total: 0, next_cursor: null, degraded: [], possible_total: 0, possible: [] };
+  it("[SRCH-UI-070] 找不到時用共用的空狀態：圖示、標題、一句建議；有篩選條件時主要動作是「清除篩選條件」，沒有時不出現", async () => {
+    s.result = { ...none, tag_names: { "activity.crafts": "手工" } };
+    const went: unknown[] = [];
+    s.nav = (a) => went.push(a);
+    const withChips = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SearchPage q="貓" tag="activity.crafts" year="2026" />
+      </QueryClientProvider>,
+    );
+    const box = await screen.findByTestId("empty-state");
+    expect(box.querySelector("svg")?.getAttribute("width")).toBe("48");
+    expect(box.querySelector("h2")?.textContent).toBe("找不到符合的照片");
+    expect(box.textContent).toContain("換個說法");
+    fireEvent.click(screen.getByRole("button", { name: "清除篩選條件" }));
+    expect(went).toEqual([{ to: "/search", search: { q: "貓" } }]);
+    await waitFor(() => expect(screen.getByRole("list", { name: "篩選條件" }).children).toHaveLength(0));
+    expect(screen.queryByRole("button", { name: "清除篩選條件" })).toBeNull();
+    expect(screen.getByTestId("suggest")).toBeTruthy(); // the next steps stay (SRCH-UI-034)
+    withChips.unmount();
+    s.result = { ...none, no_words: true };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SearchPage q="！" />
+      </QueryClientProvider>,
+    );
+    const ask = await screen.findByTestId("empty-state");
+    expect(ask.querySelector("h2")?.textContent).toContain("請輸入要找的字或詞");
+    expect(ask.textContent).not.toContain("換個說法"); // the title is the advice
+    s.result = null;
+  });
+});

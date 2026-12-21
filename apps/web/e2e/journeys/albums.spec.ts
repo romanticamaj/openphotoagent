@@ -93,6 +93,8 @@ test("[VIEW-038] 時間軸多選：Ctrl 點選、Shift 範圍、選取時點一�
 test("[VIEW-041] 回歸：取消選取後焦點回到照片（驗證第 51 輪：Esc 後焦點掉到頁面）", async ({ page }) => {
   await page.goto("/");
   const tiles = page.getByRole("grid", { name: "照片網格" }).getByRole("gridcell");
+  // months that share a row fill in as they load: pick tiles by position once the grid rests (ADR-0081)
+  await expect(page.getByTestId("photo-grid")).toHaveAttribute("data-settled", "true");
   await tiles.nth(1).click({ modifiers: ["ControlOrMeta"] });
   const bar = page.getByTestId("timeline-batch");
   await bar.getByRole("button", { name: "取消選取" }).focus();

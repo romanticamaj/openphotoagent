@@ -1,19 +1,21 @@
 // 分類 (ADR-0029): what the AI found, at a glance. Categories and tags with their counts, biggest first; choosing one
-// narrows the photos below. Filtering only: nothing here changes a label or a file.
+// narrows the photos below. Corrections act on checked IDs only. Copies stay drafts until approved.
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
-import { api, mediaUrl, type SearchBody } from "../../lib/api";
+import { api, type SearchBody } from "../../lib/api";
+import { Classification } from "../explore/Classification";
 import { HiddenMemories } from "../memories/HiddenMemories";
+import { readOnlyDemo } from "../../lib/demo";
 import { memoryGrid } from "../memories/OnThisDay";
 import { Events, type StoryAll } from "../memories/Events";
 import { Themes } from "../memories/Themes";
 import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
 
-type Pick = { kind: "category" | "tag"; value: string } | null;
+type Pick = { kind: "category" | "tag"; value: string; tag?: string } | null;
 const TOP_TAGS = 16;
 const PAGE = 120;
 const byCount = (m: Record<string, number> = {}) => Object.entries(m).sort((a, b) => b[1] - a[1]);
@@ -27,8 +29,14 @@ export type ExplorePick = Pick;
 export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick?: (p: Pick) => void } = {}) {
   const { t, i18n } = useTranslation();
   const [pick, setPickState] = useState<Pick>(initial);
+  const category = pick?.kind === "category" ? pick.value : undefined;
+  const tag = pick?.kind === "tag" ? pick.value : pick?.tag;
+  const [term, setTerm] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const setPick = (p: Pick) => {
     setPickState(p);
+    setTerm("");
+    setViewing(null);
     onPick?.(p);
   };
   const [viewing, setViewing] = useState<number | null>(null);
@@ -37,16 +45,16 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
   const preset = useQuery({ queryKey: ["preset", "by-content-12", i18n.language], queryFn: () => api.preset("by-content-12", i18n.language) });
   const names = useMemo(() => new Map((preset.data?.categories ?? []).map((c) => [c.key, c.name])), [preset.data]);
   const all = useQuery({
-    queryKey: ["explore", "facets"],
+    queryKey: ["explore", "facets", i18n.language],
     // every photo counts: folding copies hid 180 analysed photos (20 groups of 10) from 「已分析」 (IMP-039)
     queryFn: () => api.search({ q: null, limit: 1, facets: ["category", "tags"], lang: i18n.language, collapse_duplicates: false }),
     refetchInterval: 5000, // counts grow while a folder is being analysed
   });
   const library = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
-  const filters: SearchBody["filters"] = pick?.kind === "category" ? { category: pick.value } : pick?.kind === "tag" ? { tags_all: [pick.value] } : {};
+  const filters: SearchBody["filters"] = { ...(category && { category }), ...(tag && { tags_all: [tag] }) };
   const res = useInfiniteQuery({
-    queryKey: ["explore", "photos", pick],
-    queryFn: ({ pageParam }) => api.search({ q: null, filters, limit: PAGE, cursor: pageParam }),
+    queryKey: ["explore", "photos", filters, i18n.language],
+    queryFn: ({ pageParam }) => api.search({ q: null, filters, limit: PAGE, cursor: pageParam, lang: i18n.language, collapse_duplicates: false }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
   });
@@ -72,21 +80,36 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
   const categories = byCount(all.data?.facets.category);
   // concepts first, then free tags, never the generic ones (IMP-020, IMP-026): those stay searchable
   const named = (k: string) => all.data?.tag_names?.[k] !== undefined;
-  const tags = byCount(all.data?.facets.tags)
+  const availableTags = byCount(all.data?.facets.tags)
     .filter(([k]) => !GENERIC.has(k))
-    .sort((a, b) => Number(named(b[0])) - Number(named(a[0])))
-    .slice(0, TOP_TAGS);
+    .sort((a, b) => Number(named(b[0])) - Number(named(a[0])));
+  const needle = term.trim().normalize("NFKC").toLowerCase();
+  const tagName = (key: string) => all.data?.tag_names?.[key] ?? key;
+  const tags = needle
+    ? availableTags.filter(([key]) => tagName(key).normalize("NFKC").toLowerCase().includes(needle))
+    : availableTags.filter(([key], index) => expanded || key === tag || index < TOP_TAGS);
   const analysed = categories.reduce((n, [, c]) => n + c, 0);
   const total = (library.data?.buckets ?? []).reduce((n, b) => n + b.count, 0);
   const left = Math.max(0, total - analysed);
   const num = (n: number) => n.toLocaleString(i18n.language);
   // what was picked, named over the photos with its count (IMP-038)
-  const pickedName = pick ? (pick.kind === "category" ? (names.get(pick.value) ?? pick.value) : (all.data?.tag_names?.[pick.value] ?? pick.value)) : "";
-  const pickedCount = pick ? ((pick.kind === "category" ? all.data?.facets.category : all.data?.facets.tags)?.[pick.value] ?? 0) : 0;
-  const chip = (next: Pick, label: string, count: number) => {
-    const on = pick?.kind === next?.kind && pick?.value === next?.value;
+  const categoryName = category ? names.get(category) ?? category : "";
+  const pickedName = category && tag
+    ? t("explore.tagAndCategory", { category: categoryName, tag: tagName(tag) })
+    : categoryName || (tag ? tagName(tag) : "");
+  const pickedCount = category && tag ? res.data?.pages[0]?.total
+    : category ? all.data?.facets.category?.[category] : tag ? all.data?.facets.tags?.[tag] : 0;
+  const chip = (next: NonNullable<Pick>, label: string, count: number) => {
+    const on = (next.kind === "category" ? category : tag) === next.value;
+    const toggle = () => {
+      const nextCategory = next.kind === "category" ? (on ? undefined : next.value) : category;
+      const nextTag = next.kind === "tag" ? (on ? undefined : next.value) : tag;
+      setPick(nextCategory
+        ? { kind: "category", value: nextCategory, ...(nextTag && { tag: nextTag }) }
+        : nextTag ? { kind: "tag", value: nextTag } : null);
+    };
     return (
-      <button key={`${next?.kind}-${next?.value}`} type="button" aria-pressed={on} className="chip" onClick={() => setPick(on ? null : next)}>
+      <button key={next.kind + "-" + next.value} type="button" aria-pressed={on} className="chip" onClick={toggle}>
         {label}
         <span className="tnum chip-count">{num(count)}</span>
       </button>
@@ -104,47 +127,66 @@ export function ExplorePage({ initial = null, onPick }: { initial?: Pick; onPick
     );
   }
   return (
-    <div className="space-y-4 p-6">
+    <div className="classification space-y-4 p-4 md:p-6">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold">{t("explore.title")}</h1>
         <p data-testid="explore-summary" className="text-[var(--text-muted)]">
-          {t("explore.analysed", { n: num(analysed) })}
+          {t(readOnlyDemo() ? "studio.demoCategories" : "explore.analysed", { n: num(analysed) })}
           {left ? ` ${t("explore.left", { n: num(left) })}` : ""}
         </p>
-        {left ? (
+        {left && !readOnlyDemo() ? (
           <Button variant="ghost" disabledReason={rest.isPending || rest.isSuccess ? { code: "BUSY", message: t("explore.started") } : null} onClick={() => rest.mutate()}>
             {t("explore.analyseRest", { n: num(left) })}
           </Button>
         ) : null}
       </header>
       {/* a year's frequent subjects, before the counts (MEM-011) */}
-      {!pick ? <Events onOpen={(photos, start, play, title, all) => setMemory({ start, grid: memoryGrid(photos), play, title, all })} /> : null}
-      {!pick ? <Themes onOpen={(photos, start, play, title, all) => setMemory({ start, grid: memoryGrid(photos), play, title, all })} /> : null}
-      {!pick ? <HiddenMemories /> : null}
+      {!pick && !readOnlyDemo() && <>
+        <Events onOpen={(photos, start, play, title, all) => setMemory({ start, grid: memoryGrid(photos), play, title, all })} />
+        <Themes onOpen={(photos, start, play, title, all) => setMemory({ start, grid: memoryGrid(photos), play, title, all })} />
+        <HiddenMemories />
+      </>}
       {/* each row says what it is: 類別 (one per photo) and 標籤 (any number) were two unlabelled rows (IMP-038) */}
       <section aria-labelledby="explore-cat-h" className="explore-row">
         <h2 id="explore-cat-h" className="explore-row-h">{t("explore.categoryRow")}</h2>
         <div className="flex flex-wrap gap-2">{categories.map(([k, n]) => chip({ kind: "category", value: k }, names.get(k) ?? k, n))}</div>
       </section>
-      {tags.length > 0 ? (
+      {availableTags.length > 0 ? (
         <section aria-labelledby="explore-tag-h" className="explore-row">
           <h2 id="explore-tag-h" className="explore-row-h">{t("explore.tags")}</h2>
-          <div className="flex flex-wrap gap-2 text-sm">{tags.map(([k, n]) => chip({ kind: "tag", value: k }, all.data?.tag_names?.[k] ?? k, n))}</div>
+          <div className="classify-tags">
+            <input type="search" value={term} aria-label={t("explore.findTag")} placeholder={t("explore.findTag")} onChange={(e) => setTerm(e.target.value)} />
+            {tags.map(([k, n]) => chip({ kind: "tag", value: k }, tagName(k), n))}
+            {!tags.length && <p role="status">{t("explore.noTags")}</p>}
+            {!needle && availableTags.length > TOP_TAGS && (
+              <button type="button" className="underline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                {t(expanded ? "explore.hideTags" : "explore.showTags", { n: availableTags.length })}
+              </button>
+            )}
+          </div>
         </section>
       ) : null}
-      {pick ? (
-        <h2 className="text-lg font-semibold">
-          {pickedName} <span className="tnum text-sm font-normal text-[var(--text-muted)]">{t("albums.count", { n: num(pickedCount) })}</span>
-        </h2>
-      ) : null}
-      <div className="explore-grid">
-        {hits.map((h, i) => (
-          <button key={h.asset_id} type="button" className="explore-tile" onClick={() => setViewing(i)}>
-            <img src={mediaUrl(h.asset_id, "t256", h.ch)} alt="" loading="lazy" />
-            <span className="explore-caption">{h.caption ?? (h.category ? (names.get(h.category) ?? h.category) : t("explore.photo"))}</span>
-          </button>
-        ))}
-      </div>
+      {pick && (
+        <div className="classify-line">
+          <h2 className="text-lg font-semibold">
+            {pickedName} {pickedCount !== undefined && <span className="tnum text-sm font-normal text-[var(--text-muted)]">{t("albums.count", { n: num(pickedCount) })}</span>}
+          </h2>
+          <button type="button" className="underline text-sm" onClick={() => setPick(null)}>{t("explore.clearFilters")}</button>
+        </div>
+      )}
+      {(all.isError || res.isError || rest.isError) && (
+        <p role="alert">
+          {t("explore.fetchError")} <button type="button" className="underline" onClick={() => {
+            if (all.isError) void all.refetch();
+            if (res.isError) void res.refetch();
+            if (rest.isError) rest.reset();
+          }}>{t("organize.checkAgain")}</button>
+        </p>
+      )}
+      {res.isPending && <p className="classify-loading" role="status">{t("common.working")}</p>}
+      {res.isSuccess && !hits.length && <p role="status">{t("explore.noMatch")}</p>}
+      <Classification key={JSON.stringify(filters)} hits={hits} names={names} open={setViewing}
+        suggested={tag ? tagName(tag) : category === "other" ? "" : categoryName} />
       {res.hasNextPage ? (
         <Button variant="ghost" disabledReason={res.isFetchingNextPage ? { code: "BUSY", message: t("common.working") } : null} onClick={() => void res.fetchNextPage()}>
           {t("explore.more")}

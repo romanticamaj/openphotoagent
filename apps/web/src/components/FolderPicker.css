@@ -1,0 +1,18 @@
+/* The chosen folder's name and its confirm button stay at the top of the preview (ORG-UI-081). */
+.folder-preview-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block: 8px;
+  background: var(--bg);
+}
+.folder-preview-head > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -119,8 +119,11 @@ export function OnThisDay({ onOpen, away = false }: { onOpen: (photos: MemoryPho
   const perYear = allocate(width, (q.data?.groups ?? []).map((g) => g.photos.length));
   // `away`: the timeline has been scrolled down; the card steps aside and comes back at the top (MEM-009)
   if (!q.data?.groups.length || hidden || away || hiddenToday(day)) return null;
+  // one or two photos are a one-line note, not a strip above the timeline (audit round 152, VIEW-084)
+  const compact = q.data.groups.reduce((n, g) => n + g.photos.length, 0) < 3;
   return (
-    <section ref={box} aria-labelledby="otd-h" className="on-this-day">
+    <section ref={box} aria-labelledby="otd-h" className="on-this-day" data-years={q.data.groups.length} data-compact={compact || undefined}
+      data-single={(q.data.groups.length === 1 && q.data.groups[0].photos.length === 1) || undefined}>
       <div className="flex items-baseline gap-3">
         {/* none near the day: the same month, said so (round 135, MEM-027) */}
         <h2 id="otd-h" className="font-semibold">{t(month ? "memories.thisMonth" : "memories.onThisDay")}</h2>

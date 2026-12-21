@@ -1,6 +1,7 @@
 // 匯入 (ADR-0029): see what a folder holds, add it, and it is analysed in the background. Nothing here touches a file;
 // organizing into folders is a separate step that goes through a plan (invariant 3).
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { StudioIcon } from "../../components/StudioIcon";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +14,7 @@ import { ApiError, api, type LibrarySource } from "../../lib/api";
 export function ImportPage() {
   const { t } = useTranslation();
   const nav = useNavigate();
+  const caps = useQuery({ queryKey: ["capabilities"], queryFn: () => api.capabilities(), enabled: false });
   const [blocked, setBlocked] = useState<{ source: string; problems: Problem[] } | null>(null);
   const add = useMutation({
     mutationFn: async ({ root, path }: { root: string; path: string }) => {
@@ -45,11 +47,15 @@ export function ImportPage() {
     },
   });
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-8">
+    <div className="studio-import mx-auto max-w-5xl space-y-6 p-8">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold">{t("library.importTitle")}</h1>
         <p className="text-[var(--text-muted)]">{t("library.importLede")}</p>
       </header>
+      {caps.data?.single_user !== false ? <div className="import-video">
+        <StudioIcon name="video" size={22} /><p>{t("film.notice")}</p>
+        <Button variant="ghost" onClick={() => void nav({ to: "/videos" })}>{t("film.go")}</Button>
+      </div> : null}
       {blocked ? (
         <div className="space-y-3" role="alert">
           {blocked.problems.map((p, i) => (

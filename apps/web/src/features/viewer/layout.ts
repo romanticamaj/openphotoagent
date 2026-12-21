@@ -58,6 +58,35 @@ export function justify(aspects: ArrayLike<number>, width: number, target: numbe
   return { rows, height: Math.max(0, y - gap), width };
 }
 
+/** One row at its natural size (VIEW-080): a month that shares its row with others. ``width`` is what it takes. */
+export function single(aspects: ArrayLike<number>, height: number, gap = 2): Layout {
+  const tiles: Tile[] = [];
+  let x = 0;
+  for (let i = 0; i < aspects.length; i++) {
+    const w = aspects[i] * height;
+    tiles.push({ index: i, x, w });
+    x += w + gap;
+  }
+  return { rows: tiles.length ? [{ y: 0, height, count: tiles.length, tiles }] : [], height: tiles.length ? height : 0, width: Math.max(0, x - gap) };
+}
+
+/** One row fitted to ``width`` at ``height`` (VIEW-094): a month in a shared row that was scaled to the container. The
+ * photos share the width in proportion to their shapes, so the row ends where its place does. */
+export function fitRow(aspects: ArrayLike<number>, width: number, height: number, gap = 2): Layout {
+  const n = aspects.length;
+  if (!n) return { rows: [], height: 0, width: 0 };
+  const sum = sumAspect(aspects, 0, n);
+  const avail = width - gap * (n - 1);
+  const tiles: Tile[] = [];
+  let x = 0;
+  for (let i = 0; i < n; i++) {
+    const w = (aspects[i] / sum) * avail;
+    tiles.push({ index: i, x, w });
+    x += w + gap;
+  }
+  return { rows: [{ y: 0, height, count: n, tiles }], height, width };
+}
+
 export const DAY_H = 28;
 
 /** A month laid out day by day (VIEW-023): ``groups`` are the photo counts of consecutive days; each day starts on a

@@ -1,0 +1,61 @@
+.video-choice, .video-copy-dialog footer, .video-prepare footer, .video-copy-dialog fieldset {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.video-choice { color: var(--text-muted); font-size: 14px; }
+.video-choice[data-active="true"] {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding-block: 8px;
+}
+.video-choice button.underline { margin-left: auto; }
+.video-pick { position: relative; min-width: 0; }
+.video-pick .film-tile { width: 100%; }
+.video-pick[data-selected="true"] .film-tile { outline: 2px solid var(--accent); outline-offset: 3px; }
+.video-pick .film-match { max-width: calc(100% - 68px); }
+.video-pick > label {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: rgb(0 0 0 / 54%);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.video-pick input { cursor: pointer; width: 20px; height: 20px; accent-color: var(--accent); }
+.video-pick input[aria-disabled="true"] { cursor: not-allowed; opacity: .6; }
+.video-pick small { color: var(--text-muted); }
+.video-copy-dialog {
+  width: min(610px, calc(100vw - 24px));
+  max-height: calc(100dvh - 30px);
+  overflow-y: auto;
+  padding: clamp(16px, 4vw, 28px);
+  background: var(--surface);
+  color: var(--text);
+  margin: auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  font-size: 14px;
+}
+.video-copy-dialog[open], .video-prepare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.video-copy-dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.video-copy-dialog h2 { font-size: 20px; font-weight: 600; }
+.video-copy-dialog p, .video-copy-dialog small, .video-copy-dialog li { color: var(--text-muted); }
+.video-copy-target { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.video-copy-target label { display: grid; gap: 4px; }
+.video-copy-target select, .video-copy-target input { min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+.video-copy-dialog fieldset label { display: flex; min-height: 38px; align-items: center; gap: 6px; }
+.video-copy-dialog input { accent-color: var(--accent); }
+.video-copy-dialog ul { max-height: 28dvh; overflow-y: auto; overflow-wrap: anywhere; background: var(--surface-2); padding: 12px; border-radius: var(--radius-sm); }
+.video-copy-dialog li + li { margin-top: 8px; }
+.video-copy-dialog bdi:nth-of-type(2) { color: var(--accent-ink); }
+.video-prepare progress { width: 100%; accent-color: var(--accent); }
+.video-prepare > button { justify-self: start; min-height: 40px; }

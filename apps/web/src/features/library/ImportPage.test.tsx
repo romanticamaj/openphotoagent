@@ -46,6 +46,18 @@ beforeEach(() => {
 });
 
 describe("匯入 (ADR-0029)", () => {
+  it("[VID-UI-009] 提供獨立的影片索引入口，不會誤啟動照片分析", () => {
+    const { unmount } = ui();
+    expect(screen.getByText(/影片需另外建立索引/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "前往影片" }));
+    expect(s.nav).toHaveBeenCalledWith({ to: "/videos" });
+    expect(s.analyze).not.toHaveBeenCalled();
+    unmount();
+    const client = new QueryClient();
+    client.setQueryData(["capabilities"], { single_user: false });
+    render(<QueryClientProvider client={client}><ImportPage /></QueryClientProvider>);
+    expect(screen.queryByRole("button", { name: "前往影片" })).toBeNull();
+  });
   it("[IMP-011] 加入資料夾就開始分析，並回到照片頁", async () => {
     s.analyze.mockResolvedValue({ job_id: "j1" });
     ui();

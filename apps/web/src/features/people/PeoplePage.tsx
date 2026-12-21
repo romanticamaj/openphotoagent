@@ -1,7 +1,7 @@
 // People (07 §4): off until the person opts in (never blocking), a wall of named and unnamed people, a keyboard
 // review loop 「這是不是 X？」 (least certain first) and Settings › 人臉 with consent and disable-with-delete.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
@@ -10,28 +10,8 @@ import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
 import { api, mediaUrl, type FaceCandidate, type PersonRow, type PurgeReport } from "../../lib/api";
 
-export function useFaceSettings() {
-  return useQuery({ queryKey: ["face-settings"], queryFn: api.faceSettings, staleTime: 30_000 });
-}
-
-/** Photos page card (FACE-GATE-004): one tap to skip, never shown again; Settings keeps the switch. */
-export function FaceOptInCard() {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const loc = useLocation();
-  const s = useFaceSettings();
-  const later = useMutation({ mutationFn: api.dismissFacePrompt, onSuccess: (d) => qc.setQueryData(["face-settings"], d) });
-  if (loc.pathname !== "/" || !s.data || s.data.enabled || s.data.prompt_dismissed) return null;
-  return (
-    <aside data-testid="faces-optin-card" className="mb-3 flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-sm">
-      <span>{t("faces.card")}</span>
-      <span className="flex items-center gap-2">
-        <Link to="/settings/faces" className="underline">{t("faces.learnMore")}</Link>
-        <Button variant="ghost" onClick={() => later.mutate()}>{t("faces.later")}</Button>
-      </span>
-    </aside>
-  );
-}
+import { useFaceSettings } from "./FaceOptInCard";
+export { FaceOptInCard, useFaceSettings } from "./FaceOptInCard";
 
 type Mark = "none" | "yes" | "no";
 // 「全部都是」 marks only clear, sure candidates; the rest are decided one at a time (ADR-0035, FACE-FIND-020)

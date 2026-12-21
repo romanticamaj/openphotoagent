@@ -12,10 +12,10 @@ import { api, mediaUrl, type TimelineAsset } from "../../lib/api";
 import { turnStyle } from "../../lib/turn";
 import { placeholder } from "../../lib/thumbhash";
 import type { Layout } from "./layout";
-import { DAY_H, thumbVariant, visibleTiles } from "./layout";
+import { DAY_H, fitRow, single, thumbVariant, visibleTiles } from "./layout";
 import { layoutAsync } from "./layoutClient";
 import { Scrubber } from "./Scrubber";
-import { HEADER_H, TimelineModel, monthLabel, type Bucket } from "./timeline";
+import { HEADER_H, TimelineModel, estimateWidth, flowHeight, fluidMonths, monthLabel, reflowTop, timelineSize, type Bucket, type Density } from "./timeline";
 
 
 /** The first grid photo has come: the memory card's thumbnails may load now (round 142, MEM-056). Once a page. */
@@ -65,7 +65,7 @@ export type GridApi = {
   at: (ordinal: number) => Promise<{ asset: TimelineAsset; pos: GridPos } | null>;
 };
 
-const DENSITY = { comfortable: 260, standard: 200, compact: 120 } as const;
+
 const FAST_SCREENS_PER_S = 4;
 // the tiles below come from React state, a frame behind the browser's scroll: a wheel flick moves three screens in that
 // frame. Only ThumbHash backgrounds are painted while scrolling fast, so reaching further ahead is cheap (VIEW-003).
@@ -86,7 +86,7 @@ export function PhotoGrid({
   onScrolledAway,
   onSpan,
 }: {
-  density?: keyof typeof DENSITY;
+  density?: Density;
   onOpen: (pos: GridPos, api: GridApi) => void;
   focusAsset?: string | null;
   /** photos chosen on the timeline (VIEW-038); with `onPick`, Ctrl/⌘-click, Shift-click, Space and Shift+arrows choose */
@@ -105,18 +105,22 @@ export function PhotoGrid({
   const [width, setWidth] = useState(0);
   const [viewport, setViewport] = useState(800);
   const [scrollTop, setScrollTop] = useState(0);
+  const [jumped, setJumped] = useState<string | null>(null);
   const [fast, setFast] = useState(false);
   const [, bump] = useState(0);
   const [focus, setFocus] = useState<GridPos>({ bucket: 0, index: 0 });
   const layouts = useRef(new Map<string, Layout>());
-  const target = DENSITY[density];
+  const { inner: innerWidth, target } = timelineSize(width, density);
+  const shown = useRef(new Map<string, Layout>());
   const qc = useQueryClient();
 
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
   const list: Bucket[] = useMemo(() => buckets.data?.buckets ?? [], [buckets.data]);
   const hasPhotos = list.length > 0;
-  const innerWidth = Math.max(0, width - 72); // scrubber gutter
-  const model = useMemo(() => new TimelineModel(list, innerWidth || 1, target), [list, innerWidth, target]);
+  const model = useMemo(() => new TimelineModel(list, innerWidth || 1, target, list.map((month) => {
+    const old = shown.current.get(`${month.month}@${innerWidth}@${target}`);
+    return old ? HEADER_H + old.height : undefined;
+  })), [list, innerWidth, target]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -136,6 +140,11 @@ export function PhotoGrid({
     getScrollElement: () => scrollRef.current,
     estimateSize: (i) => model.height(i),
     overscan: 1,
+    // every month of a shared row with the row (VIEW-092): only its first month has a height for the virtualizer
+    rangeExtractor: (r) => {
+      const [from, to] = model.span(Math.max(0, r.startIndex - r.overscan), Math.min(r.count - 1, r.endIndex + r.overscan));
+      return Array.from({ length: Math.max(0, to - from + 1) }, (_, k) => from + k);
+    },
   });
 
   // fast scroll: paint ThumbHash only, load images once scrolling settles for 120 ms (10 §2.2)
@@ -172,12 +181,72 @@ export function PhotoGrid({
     })),
   });
 
+  // months that do not fill a row share one (VIEW-080): placed from their photos' widths, guessed until they load
+  const flowH = flowHeight(target);
+  const flowLayouts = useRef(new Map<string, Layout>());
+  const flowLayout = (i: number): Layout | undefined => {
+    const data = bucketData[i]?.data;
+    if (!data) return undefined;
+    const key = layoutKey(list[i]?.month, 0, target, shapesOf(data.assets));
+    let l = flowLayouts.current.get(key);
+    if (!l) flowLayouts.current.set(key, (l = single(data.assets.map(aspect), target)));
+    return l;
+  };
+  // the row is then scaled to end at the right edge (VIEW-093): the size setting is a target, not a fixed width
+  const places = fluidMonths(list.map((b, i) => {
+    // surely a full row, however narrow its photos: not measured (a month of thousands, on every scroll frame)
+    if (estimateWidth(b.count, target * 0.25) >= innerWidth) return Infinity;
+    return flowLayout(i)?.width ?? estimateWidth(b.count, target);
+  }), innerWidth, target);
+  const placed = useRef(new Map<string, Layout>());
+  /** a month's photos in its place in a shared row: stretched to it, at the row's height */
+  const placedLayout = (i: number): Layout | undefined => {
+    const data = bucketData[i]?.data;
+    const place = places[i];
+    if (!data || !place) return undefined;
+    const h = place.h ?? target;
+    const key = `${layoutKey(list[i]?.month, place.w, h, shapesOf(data.assets))}@${place.fit}`;
+    let l = placed.current.get(key);
+    if (!l) {
+      if (placed.current.size > 600) placed.current.clear(); // a window dragged wider leaves a layout a pixel
+      const shapes = data.assets.map(aspect);
+      placed.current.set(key, (l = place.fit ? fitRow(shapes, place.w, h) : single(shapes, h)));
+    }
+    return l;
+  };
+  useLayoutEffect(() => {
+    if (!model.setFlow(places, flowH)) return;
+    virt.measure();
+    bump((n) => n + 1);
+  });
+
+  // The virtualizer also caches sizes. Invalidate those when returning to a previously measured density.
+  const lastModel = useRef(model);
+  useLayoutEffect(() => {
+    const previous = lastModel.current;
+    lastModel.current = model;
+    if (previous === model) return;
+    // (after the shared rows above are in the new model: the reading position is kept against its real heights)
+    const el = scrollRef.current;
+    const y = el?.scrollTop ?? 0;
+    virt.measure();
+    if (el && previous.buckets === model.buckets && y > 0) {
+      el.scrollTop = reflowTop(previous, model, y);
+      setScrollTop(el.scrollTop);
+    }
+  }, [model, virt]);
+
   // lay out loaded buckets off the main thread; replace estimates with real heights. A pending layout is never
   // dropped by a re-render (that left months stuck empty); only unmounting discards results.
   const alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (settle.current) clearTimeout(settle.current);
+    };
+  }, []);
   const pendingLayout = useRef(new Map<string, Layout>());
-  const shown = useRef(new Map<string, Layout>());
   useEffect(() => {
     if (!innerWidth) return;
     list.forEach((b, i) => {
@@ -191,8 +260,10 @@ export function PhotoGrid({
         if (!alive.current) return;
         layouts.current.set(key, l);
         shown.current.set(`${b.month}@${innerWidth}@${target}`, l); // the month's latest, until the next is ready
-        const idx = list.findIndex((x) => x.month === b.month);
-        if (idx >= 0) model.setHeight(idx, HEADER_H + l.height);
+        const current = lastModel.current;
+        if (current.width !== innerWidth || current.target !== target) return;
+        const idx = current.buckets.findIndex((x) => x.month === b.month);
+        if (idx >= 0) current.setHeight(idx, HEADER_H + l.height);
         virt.measure();
         bump((n) => n + 1);
       });
@@ -201,6 +272,7 @@ export function PhotoGrid({
 
   // a re-layout (a photo turned, ROT-004) shows the previous one until it is ready: tiles never blink out
   const layoutOf = (i: number) => {
+    if (places[i]?.flow) return placedLayout(i);
     const data = bucketData[i]?.data;
     const exact = data ? layouts.current.get(layoutKey(list[i]?.month, innerWidth, target, shapesOf(data.assets))) : undefined;
     return exact ?? shown.current.get(`${list[i]?.month}@${innerWidth}@${target}`);
@@ -269,11 +341,16 @@ export function PhotoGrid({
       if (nr && tile) {
         const cx = tile.x + tile.w / 2;
         index = nr.tiles.reduce((best, x) => (Math.abs(x.x + x.w / 2 - cx) < Math.abs(best.x + best.w / 2 - cx) ? x : best)).index;
-      } else if (!nr && dir === "down" && bucket < list.length - 1) {
-        bucket++;
-        index = 0;
-      } else if (!nr && dir === "up" && bucket > 0) {
-        bucket--;
+      } else if (!nr && dir === "down") {
+        // out of this row: the months beside it in a shared row are not below it (VIEW-083)
+        let next = bucket + 1;
+        while (next < list.length && model.lead(next) === model.lead(bucket)) next++;
+        if (next < list.length) {
+          bucket = next;
+          index = 0;
+        }
+      } else if (!nr && dir === "up" && model.lead(bucket) > 0) {
+        bucket = model.lead(bucket) - 1;
         index = 0;
       }
     }
@@ -281,7 +358,7 @@ export function PhotoGrid({
     setFocus({ bucket, index });
     const id = assetsOf(bucket)?.[index]?.id;
     moved = id;
-    if (bucket !== focus.bucket) virt.scrollToIndex(bucket, { align: "start" });
+    if (bucket !== focus.bucket) virt.scrollToIndex(model.lead(bucket), { align: "start" });
     requestAnimationFrame(() => {
       const el = document.querySelector<HTMLElement>(`[data-asset="${id}"]`);
       el?.focus();
@@ -290,6 +367,7 @@ export function PhotoGrid({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    setJumped(null);
     const el = scrollRef.current!;
     if (!e.shiftKey && e.key !== "Shift") spanAnchor.current = null; // a key without Shift ends the range
     // Shift+arrow extends the choice to the photo it moves to, as in Finder (VIEW-043)
@@ -328,9 +406,19 @@ export function PhotoGrid({
   };
 
   const jumpTo = (bucket: number) => {
-    virt.scrollToIndex(bucket, { align: "start" });
+    setJumped(list[bucket]?.month ?? null);
+    virt.scrollToIndex(model.lead(bucket), { align: "start" }); // the row it is in, when it shares one
   };
 
+  if (buckets.isPending) return (
+    <div role="status" className="desk-loading search-progress">{t("photoDesk.loading")}</div>
+  );
+  if (buckets.isError && !list.length) return (
+    <div role="alert" className="desk-loading">
+      {t("photoDesk.failed")}
+      <button type="button" onClick={() => void buckets.refetch()}>{t("photoDesk.retry")}</button>
+    </div>
+  );
   if (buckets.isSuccess && list.length === 0) {
     return <EmptyLibrary />;
   }
@@ -349,6 +437,8 @@ export function PhotoGrid({
         ref={scrollRef}
         className="timeline"
         onScroll={onScroll}
+        onWheelCapture={() => setJumped(null)}
+        onPointerDownCapture={() => setJumped(null)}
         role="grid"
         aria-label={t("viewer.grid")}
         aria-rowcount={rows}
@@ -357,6 +447,8 @@ export function PhotoGrid({
         onKeyDown={onKeyDown}
         tabIndex={-1}
         data-testid="photo-grid"
+        data-density={density}
+        data-selecting={anyChosen || undefined}
         // every mounted month has its photos and its real layout (tests and snapshots wait for this)
         data-settled={items.length > 0 && items.every((v) => assetsOf(v.index) && (layoutOf(v.index)?.rows.length ?? 0) > 0) ? "true" : "false"}
       >
@@ -365,7 +457,11 @@ export function PhotoGrid({
             const b = list[v.index];
             const l = layoutOf(v.index);
             const assets = assetsOf(v.index);
-            const top = v.start;
+            const place = places[v.index];
+            const flow = Boolean(place?.flow);
+            // in a shared row only the first month has the row's height: the others start where it ends
+            const top = flow ? model.anchor(v.index) : v.start;
+            const rowH = flow ? flowHeight(place.h ?? target) : v.size;
             const label = monthLabel(b.month, i18n.language) ?? t("viewer.unknownDate");
             const local = scrollTop - top - HEADER_H;
             const tiles = l && assets ? visibleTiles(l, local, viewport, fast ? FAST_OVERSCAN_ROWS : 2) : [];
@@ -383,12 +479,27 @@ export function PhotoGrid({
                 data-month={b.month}
                 role="rowgroup"
                 aria-label={label}
-                style={{ position: "absolute", top, left: 0, width: innerWidth, height: v.size }}
+                data-flow={flow || undefined}
+                style={flow
+                  ? { position: "absolute", top, left: place.x, width: place.w, height: rowH }
+                  : { position: "absolute", top, left: 0, width: innerWidth, height: v.size }}
               >
                 <div className="bucket-header" role="row" aria-rowindex={rowBase[v.index] + 1}>
-                  <span role="columnheader">{label}</span>
-                  <span className="tnum text-[var(--text-muted)]">{t("viewer.count", { count: b.count })}</span>
+                  {/* a heading inside the column header (VIEW-096): screen readers step month by month */}
+                  <span role="columnheader" title={flow ? label : undefined}><h2>{label}</h2></span>
+                  {/* beside other months there is room for the name only; the count is the photos themselves */}
+                  {flow ? null : <span className="tnum text-[var(--text-muted)]">{t("viewer.count", { count: b.count })}</span>}
                 </div>
+                {bucketData[v.index].isError && !assets ? (
+                  <div role="row">
+                    <div role="gridcell">
+                      <div className="desk-loading" role="alert">
+                        {t("photoDesk.monthError", { month: label })}
+                        <button type="button" onClick={() => void bucketData[v.index].refetch()}>{t("photoDesk.retryMonth")}</button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
                 {(l?.heads ?? []).map((h) => (
                   <div key={`d${h.first}`} className="day-header" style={{ position: "absolute", top: HEADER_H + h.y, left: 0, height: DAY_H }}>
                     {dayLabel(assets?.[h.first]?.taken_at ?? null, i18n.language) ?? t("viewer.unknownDate")}
@@ -401,7 +512,7 @@ export function PhotoGrid({
                       key={ri}
                       role="row"
                       aria-rowindex={rowBase[v.index] + 2 + ri}
-                      style={{ position: "absolute", top: HEADER_H + r.y, left: 0, height: r.height, width: innerWidth }}
+                      style={{ position: "absolute", top: HEADER_H + r.y, left: 0, height: r.height, width: flow ? place.w : innerWidth }}
                     >
                       {rowTiles.map((x) => {
                         const a = assets![x.index];
@@ -463,7 +574,7 @@ export function PhotoGrid({
         </div>
       </div>
       {list.length > 0 && (
-        <Scrubber model={model} current={model.indexAt(scrollTop)} onJump={jumpTo} />
+        <Scrubber model={model} current={model.visibleMonth(scrollTop, viewport, jumped)} onJump={jumpTo} />
       )}
     </div>
   );

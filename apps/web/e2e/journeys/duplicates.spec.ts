@@ -18,6 +18,7 @@ test("[TRASH-005] 重複照片一鍵計畫：選 20 組 → 保留代表張、�
   const root = snapshot(tree().sorted); // the trash lives at the root: <root>/.opagent-trash/<plan>/dups/b/…
   expect(Object.keys(root).filter((k) => k.startsWith(".opagent-trash/") && root[k] !== "dir")).toHaveLength(20);
   await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click(); // undo states what it will do and asks first (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   const restored = snapshot(lib.dups);
   for (const [k, v] of Object.entries(before)) expect(restored[k]).toEqual(v); // every file back, bytes and mtime
@@ -37,6 +38,7 @@ test("[TRASH-014] 選一張照片 → 移到垃圾桶 → 計畫頁核准 → �
   const root = snapshot(tree().sorted);
   expect(Object.keys(root).filter((k) => k.startsWith(".opagent-trash/") && root[k] !== "dir")).toHaveLength(2); // both copies
   await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click(); // undo states what it will do and asks first (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   const restored = snapshot(lib.dups);
   for (const [k, v] of Object.entries(before)) expect(restored[k]).toEqual(v); // every file back, bytes and mtime

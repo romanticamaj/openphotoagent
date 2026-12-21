@@ -7,26 +7,57 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { ApiError, api, type Approval } from "../../lib/api";
 import { useServerEvent } from "../../lib/events";
+import { useOutputSpace } from "../organize/OutputSpace";
+import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "./ProposalWarning";
 
 export function ApprovalPage() {
   const { approvalId } = useParams({ strict: false }) as { approvalId: string };
+  return <ApprovalRequest key={approvalId} approvalId={approvalId} />;
+}
+
+function ApprovalRequest({ approvalId }: { approvalId: string }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const a = useQuery({ queryKey: ["approval", approvalId], queryFn: () => api.approval(approvalId) });
-  const plan = useQuery({ queryKey: ["plan", a.data?.plan_id], queryFn: () => api.plan(a.data!.plan_id), enabled: Boolean(a.data) });
+  const plan = useQuery({ queryKey: ["plan", a.data?.plan_id], queryFn: () => api.plan(a.data!.plan_id), enabled: a.data?.status === "pending" });
   const [moveOk, setMoveOk] = useState(false);
   const [text, setText] = useState("");
+  const [limit, setLimit] = useState(200);
   const decide = useMutation({
     mutationFn: (d: "approve" | "reject") => api.decideApproval(approvalId, { decision: d, move_confirmed: moveOk, confirm_text: text || null }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["approval", approvalId] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["approval", approvalId] }),
+      qc.invalidateQueries({ queryKey: ["approvals"] }),
+      qc.invalidateQueries({ queryKey: ["mcp-proposals"] }),
+      qc.invalidateQueries({ queryKey: ["plan", a.data?.plan_id] }),
+    ]),
   });
+  const space = useOutputSpace(plan, decide.error, decide.reset, a.data?.kind === "apply");
+  if (a.isError) return (
+    <div role="alert" className="p-8">{t("organize.proposal.requestFailed")} <Button onClick={() => void a.refetch()}>{t("organize.checkAgain")}</Button></div>
+  );
   if (!a.data) return <p role="status" className="p-8">{t("common.loading")}</p>;
   const ap = a.data;
-  const moves = ap.counts.move ?? 0;
+  const status = decide.data?.status ?? ap.status;
+  const moves = ap.kind === "apply" ? (ap.counts.move ?? 0) : 0;
   const err = decide.error instanceof ApiError ? (decide.error.body as { code?: string; expected?: string } | null) : null;
+  const blocker = proposalError(decide.error);
+  const unsupported = ap.kind === "apply" && plan.data ? unsupportedProposal(plan.data) : undefined;
+  const actions = plan.data?.actions ?? [];
+  const incomplete = plan.isError || !actions.length || actions.length !== Object.values(ap.counts).reduce((sum, n) => sum + n, 0);
+  const expected = moves > 10_000 ? `MOVE ${moves}` : err?.code === "CONFIRM_TEXT_REQUIRED" ? err.expected : undefined;
+  const busy = decide.isPending ? { code: "BUSY", message: t("common.working") } : null;
+  const reason = busy ?? space.reason ?? (plan.isPending
+    ? { code: "BUSY", message: t("organize.proposal.loading") }
+    : unsupported ? { code: unsupported, message: t(`organize.proposal.${unsupported}`) }
+    : incomplete ? { code: "INCOMPLETE", message: t("organize.proposal.missing") }
+    : moves && !moveOk ? { code: "MOVE_NOT_CONFIRMED", message: t("approval.needMoveConfirm") }
+    : expected && text !== expected ? { code: "CONFIRM_TEXT_REQUIRED", message: t("organize.proposal.typed") }
+    : null);
   const when = new Date(ap.requested_at).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" });
   return (
-    <section className="mx-auto max-w-3xl space-y-4 p-8" aria-labelledby="ap-title" data-testid="approval">
+    <section className="mx-auto max-w-3xl space-y-4 p-8" aria-labelledby="ap-title" data-testid="approval"
+      onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
       <h1 id="ap-title" className="text-2xl font-semibold">{t(`approval.title.${ap.kind}`)}</h1>
       <p data-testid="approval-requester">
         {t("approval.requestedBy", { client: ap.client ?? "?", grant: ap.grant?.number ?? "?", time: when })}
@@ -35,44 +66,55 @@ export function ApprovalPage() {
       <p className="tnum">
         {Object.entries(ap.counts).map(([k, n]) => t("approval.count", { action: t(`approval.action.${k}`, { defaultValue: k }), n })).join("、")}
       </p>
-      {ap.status !== "pending" ? (
-        <p role="status" data-testid="approval-status">{t(`approval.status.${ap.status}`)}</p>
+      {blocker ? <ProposalWarning reason={blocker} /> : status !== "pending" ? (
+        <>
+          <p role="status" data-testid="approval-status">{t(`approval.status.${status}`)}</p>
+          <Link to="/settings/integrations" className="underline">{t("organize.proposal.inbox")}</Link>
+        </>
       ) : (
         <>
-          {plan.data && (
-            <table className="w-full text-sm" data-testid="approval-actions">
+          {!plan.isPending && incomplete && <Button variant="ghost" onClick={() => void plan.refetch()}>{t("organize.checkAgain")}</Button>}
+          {plan.data && !plan.isError && (
+            <table className="w-full table-fixed text-sm [overflow-wrap:anywhere]" data-testid="approval-actions">
               <tbody>
-                {(plan.data.actions ?? []).slice(0, 200).map((x) => (
+                {actions.slice(0, limit).map((x) => (
                   <tr key={x.id}>
                     <td>{t(`approval.action.${x.action}`, { defaultValue: x.action })}</td>
-                    <td translate="no">{`${x.src_alias ?? ""}/${x.src_rel}`}</td>
-                    <td translate="no">{`→ ${x.dst_alias}/${x.dst_rel}`}</td>
+                    <td translate="no"><bdi>{`${x.src_alias ?? ""}/${x.src_rel}`}</bdi></td>
+                    <td translate="no"><bdi>{`→ ${actionDestination(ap.plan_id, x)}`}</bdi></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
+          {actions.length > limit && (
+            <Button variant="ghost" onClick={() => setLimit((n) => n + 200)}>{t("organize.showFiles", { n: actions.length - limit })}</Button>
+          )}
+          {moves > 0 && plan.data?.read_only_moves ? (
+            <p>{t("organize.proposal.readOnly", { n: plan.data.read_only_moves })}</p>
+          ) : null}
           {moves > 0 && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={moveOk} onChange={(e) => setMoveOk(e.target.checked)} />
               {t("approval.confirmMove", { n: moves })}
             </label>
           )}
-          {err?.code === "CONFIRM_TEXT_REQUIRED" && (
+          {expected && (
             <label className="block text-sm">
-              {t("approval.typeToConfirm", { text: err.expected })}
+              {t("approval.typeToConfirm", { text: expected })}
               <input className="ml-2 rounded border border-[var(--border)] px-2" value={text} onChange={(e) => setText(e.target.value)} />
             </label>
           )}
-          {err && err.code !== "CONFIRM_TEXT_REQUIRED" && <p role="alert">{t(`errors.${err.code}.title`, { defaultValue: err.code })}</p>}
+          {space.view}
+          {!space.refused && decide.error && err?.code !== "CONFIRM_TEXT_REQUIRED" && <p role="alert">{t("organize.proposal.decisionFailed")}</p>}
           <div className="flex gap-2">
             <Button
-              disabledReason={moves > 0 && !moveOk ? { code: "MOVE_NOT_CONFIRMED", message: t("approval.needMoveConfirm") } : null}
+              disabledReason={reason}
               onClick={() => decide.mutate("approve")}
             >
               {t("approval.approve")}
             </Button>
-            <Button variant="ghost" onClick={() => decide.mutate("reject")}>{t("approval.reject")}</Button>
+            <Button variant="ghost" disabledReason={busy} onClick={() => decide.mutate("reject")}>{t("approval.reject")}</Button>
           </div>
         </>
       )}

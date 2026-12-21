@@ -28,6 +28,7 @@ const MAIN: Record<string, string> = {
 };
 const heading = (p: Page) => p.getByRole("heading", { level: 1 }).first().waitFor();
 const EXTRA: Record<string, (p: Page, lang: string) => Promise<void>> = {
+  "/videos": async (p, l) => void (await go(p, "/videos", l), await heading(p)),
   "/map": async (p, l) => void (await go(p, "/map", l), await p.getByTestId("map-borders").waitFor({ state: "attached" })),
   "/people": async (p, l) => void (await go(p, "/people", l), await heading(p)),
   "/people/review": async (p, l) => void (await go(p, "/people/review", l), await p.locator("main").waitFor()),

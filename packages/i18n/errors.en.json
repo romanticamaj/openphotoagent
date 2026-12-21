@@ -89,6 +89,12 @@
     "severity": "B",
     "title": "Not enough space for models"
   },
+  "DISK_INSUFFICIENT_OUTPUT": {
+    "cta": "Free up space and check again",
+    "message": "Not enough output space: {req} needed including queued files, {free} left",
+    "severity": "B",
+    "title": "Not enough output space"
+  },
   "DISK_INSUFFICIENT_THUMBS": {
     "cta": "Change thumbnail location (small only)",
     "message": "Not enough space for thumbnails: about {req} needed, {free} left",

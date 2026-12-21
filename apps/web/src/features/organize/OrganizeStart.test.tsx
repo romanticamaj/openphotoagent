@@ -67,3 +67,11 @@ describe("整理 looks like what it does (ADR-0044)", () => {
     expect(screen.getByRole("list", { name: "整理步驟" }).querySelectorAll("li")[1].getAttribute("aria-current")).toBe("step");
   });
 });
+
+it("[ORG-050] 從整理起點可直接挑選分類或相簿，選定來源前清楚說明接下來的核准步驟", async () => {
+  ui();
+  expect(screen.getByRole("link", { name: /依分類挑選/ }).getAttribute("href")).toBe("/explore");
+  expect(screen.getByRole("link", { name: /從相簿挑選/ }).getAttribute("href")).toBe("/albums");
+  expect(screen.getByTestId("organize-strip").textContent).toContain("請選擇來源");
+  expect(screen.getByText(/核准計畫後才會複製/)).toBeTruthy();
+});

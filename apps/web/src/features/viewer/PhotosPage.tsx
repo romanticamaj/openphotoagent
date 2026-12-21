@@ -2,20 +2,38 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "../../lib/api";
-import { AddToAlbum, FavoriteSelection, typingIn } from "../albums/AlbumButtons";
-import { CopyToFolderButton } from "../../components/CopyToFolder";
-import { ShareSelection } from "../../components/ShareSelection";
-import { TrashButton } from "../../components/TrashButton";
+import { withLanguage } from "../../lib/i18n";
+import { typingIn } from "../../lib/typing";
 import { memoryGrid, OnThisDay } from "../memories/OnThisDay";
-import { Lightbox } from "./Lightbox";
+import type { Density } from "./timeline";
+import "./photo-desk.css";
 import { PhotoGrid, type GridApi } from "./PhotoGrid";
-import { all, chosen, countOf, NONE, pick, span, type Selection } from "./selection";
+import { all, chosen, NONE, pick, span, type Selection } from "./selection";
 import { withTransition } from "./transition";
 
-const FaceOptInCard = lazy(() => import("../people/PeoplePage").then((m) => ({ default: m.FaceOptInCard })));
+const FaceOptInCard = lazy(() => import("../people/FaceOptInCard").then((m) => ({ default: m.FaceOptInCard })));
+const TimelineBatch = lazy(() => withLanguage(import("./TimelineBatch")));
+const Lightbox = lazy(() => withLanguage(import("./Lightbox")).then((m) => ({ default: m.Lightbox })));
+const STORAGE = "opa.photoDensity";
+const sizes = ["compact", "standard", "comfortable"] as const;
+function storedDensity(): Density {
+  try {
+    const value = localStorage.getItem(STORAGE);
+    if (value === "compact" || value === "comfortable") return value;
+  } catch { /* use the default when storage is unavailable */ }
+  return "standard";
+}
 
 export function PhotosPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [density, setDensity] = useState<Density>(storedDensity);
+  const [picking, setPicking] = useState(false);
+  const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
+  const total = buckets.data?.buckets.reduce((n, b) => n + b.count, 0);
+  const resize = (size: Density) => {
+    setDensity(size);
+    try { localStorage.setItem(STORAGE, size); } catch { /* keep it for this session */ }
+  };
   const [open, setOpen] = useState<{ ord: number; grid: GridApi } | null>(null);
   const [back, setBack] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection>(NONE);
@@ -25,6 +43,7 @@ export function PhotosPage() {
   const choosing = Boolean(sel.all) || sel.ids.size > 0;
   // back to the photo you were on: the bar's buttons go away with the selection and focus fell to the page (VIEW-041)
   const clear = () => {
+    setPicking(false);
     setSel(NONE);
     requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="photo-grid"] .tile[tabindex="0"]')?.focus());
   };
@@ -40,26 +59,47 @@ export function PhotosPage() {
     return () => window.removeEventListener("keydown", selectAll);
   }, [open]);
   useEffect(() => {
-    if (!choosing || open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && clear();
+    if (!(choosing || picking) || open) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".ask-panel, .activity-center, [role=dialog], dialog[open]")) return;
+      clear();
+    };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [choosing, open]);
+  }, [choosing, picking, open]);
   return (
-    <div className="flex h-full flex-col">
-      {/* the page's name for a screen reader and the window title; arriving here, focus has a place (VIEW-060) */}
-      <h1 className="sr-only">{t("viewer.title")}</h1>
+    <div className="photo-desk flex h-full flex-col">
+      <header className="desk-tools">
+        <h1>{t("viewer.title")}</h1>
+        {total != null && <span className="tnum">{t("photoDesk.total", { n: total.toLocaleString(i18n.language) })}</span>}
+        <div className="desk-sizes" role="group" aria-label={t("photoDesk.size")}>
+          {sizes.map((size, index) => (
+            <button type="button" key={size} aria-label={t(`photoDesk.${size}`)} title={t(`photoDesk.${size}`)}
+              aria-pressed={density === size} onClick={() => resize(size)}>
+              <span className={`desk-size-mark size-${size}`} aria-hidden="true">
+                {Array.from({ length: (3 - index) ** 2 }, (_, i) => <i key={i} />)}
+              </span>
+            </button>
+          ))}
+        </div>
+        {!!total && <button type="button" className="desk-pick" aria-pressed={picking || choosing}
+          onClick={() => { if (picking || choosing) clear(); else setPicking(true); }}>
+          {t(picking || choosing ? "photoDesk.reset" : "photoDesk.choose")}
+        </button>}
+      </header>
+      {picking && !choosing && <p role="status" className="desk-hint">{t("photoDesk.hint")}</p>}
       {/* here, not above the page: a card outside the grid's box pushed its bottom past the window */}
       <Suspense fallback={null}>
-        <FaceOptInCard />
+        {!choosing && !picking && !scrolledAway && <FaceOptInCard />}
       </Suspense>
-      <OnThisDay away={scrolledAway} onOpen={(ids, start) => setOpen({ ord: start, grid: memoryGrid(ids) })} />
-      {choosing ? <TimelineBatch sel={sel} onClear={clear} /> : null}
-      <div className="min-h-0 flex-1">
+      <OnThisDay away={scrolledAway || choosing || picking} onOpen={(ids, start) => setOpen({ ord: start, grid: memoryGrid(ids) })} />
+      {choosing && <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} onClear={clear} /></Suspense>}
+      <div className="desk-scroll min-h-0 flex-1">
       <PhotoGrid
+        density={density}
         focusAsset={back}
         chosen={(id) => chosen(sel, id)}
-        choosing={choosing}
+        choosing={choosing || picking}
         onPick={(id, how, order) => {
           spanBase.current = null;
           setSel((s) => pick(s, id, how, order));
@@ -76,6 +116,7 @@ export function PhotosPage() {
       />
       </div>
       {open && (
+        <Suspense fallback={<p role="status" className="desk-opening">{t("common.loading")}</p>}>
         <Lightbox
           start={open.ord}
           grid={open.grid}
@@ -84,34 +125,8 @@ export function PhotosPage() {
             setBack(id);
           }}
         />
+        </Suspense>
       )}
-    </div>
-  );
-}
-
-/** What chosen photos can do (VIEW-038): ★ and 加入相簿 at once, as on the search page (COL-015). */
-function TimelineBatch({ sel, onClear }: { sel: Selection; onClear: () => void }) {
-  const { t, i18n } = useTranslation();
-  // the library's size, from the timeline's own months (already loaded): what 「全選」 counts
-  const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
-  const total = (buckets.data?.buckets ?? []).reduce((n, b) => n + b.count, 0);
-  const n = countOf(sel, total);
-  const select = () =>
-    sel.all
-      ? api.createSelection({ query: { collapse_duplicates: false }, exclude: [...sel.ids] }) // every photo, as shown
-      : api.createSelection({ asset_ids: [...sel.ids] });
-  const put = async (albumId: string) => api.selectionAlbum((await select()).id, albumId);
-  return (
-    <div data-testid="timeline-batch" className="timeline-batch toolbar">
-      <strong className="tnum">{t("batch.selected", { n: n.toLocaleString(i18n.language) })}</strong>
-      <FavoriteSelection put={put} />
-      <AddToAlbum put={put} />
-      <ShareSelection ids={sel.all ? null : [...sel.ids]} count={n} check={api.facesPresent} />
-      <CopyToFolderButton select={select} />
-      <TrashButton select={select} />
-      <button type="button" className="ml-auto text-sm underline" onClick={onClear}>
-        {t("batch.clear")} <kbd className="text-xs text-[var(--text-muted)]">Esc</kbd>
-      </button>
     </div>
   );
 }

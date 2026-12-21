@@ -36,6 +36,7 @@ test("[E2E-B-001] 依日期端到端：選資料夾 → 依日期 → 預設輸�
 
   // 6. undo -> output folder back to the pre-apply state
   await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click(); // undo states what it will do and asks first (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   expect(snapshot(t.sorted)).toEqual(sortedBefore);
   expect(snapshot(t.photos)).toEqual(photosBefore);

@@ -1,13 +1,15 @@
 @import "tailwindcss";
 
+
 /* 「暗房裡的燈箱」design tokens (docs/04 §4.2). Dark is the default; light follows the OS or [data-theme]. */
 :root {
   color-scheme: dark;
-  --bg: oklch(0.17 0.005 60);
-  --surface: oklch(0.21 0.005 60);
-  --surface-2: oklch(0.26 0.006 60);
-  --canvas: oklch(0.13 0 0);
-  --border: oklch(0.32 0.006 60);
+  --bg: #151515;
+  --surface: #1c1c1c;
+  --surface-2: #292928;
+  --canvas: #121212;
+  --border: #393938;
+  --surface-1: var(--surface);
   --text: oklch(0.95 0.004 60);
   --text-muted: oklch(0.72 0.006 60);
   --accent: oklch(0.8 0.15 75);
@@ -606,6 +608,34 @@ body {
 .page {
   overflow: auto;
   min-width: 0;
+  /* room for the scroll bar before it is needed (VIEW-101): content moved 5 px sideways when a page grew long */
+  scrollbar-gutter: stable;
+}
+/* the photo desk scrolls inside itself, with the scrubber as its bar */
+.page:has(> .photo-desk) { scrollbar-gutter: auto; }
+/* one size for a page's title (VIEW-101: 18, 20 or 29 px by route). Unlayered, so it is above the utility classes on
+   the headings; at zero class specificity, so a page's own rule still decides */
+:where(.page h1:not(.sr-only)) { font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; }
+
+/* an address that is no page (VIEW-100) */
+.not-found {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: clamp(32px, 12vh, 120px) 16px;
+  text-align: center;
+  color: var(--text-muted);
+}
+.not-found > .studio-icon { margin-bottom: 6px; stroke-width: 1.3; }
+.not-found h1 { color: var(--text); }
+.not-found > p { max-width: 46ch; }
+.not-found-home {
+  margin-top: 10px;
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
 }
 
 /* photo grid */
@@ -629,6 +659,15 @@ body {
   padding: 10px 12px;
   background: color-mix(in oklch, var(--canvas) 88%, transparent);
   font-weight: 600;
+}
+/* the month's name is a heading (VIEW-096) that looks like the label it is in */
+.bucket-header h2 {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tile {
   position: absolute;
@@ -1446,3 +1485,65 @@ body {
 
 /* while editing, the photo gives the panel its room: the panel covered about 104 px of it (round 147, EDIT-027) */
 .lightbox[data-editing] .stage { margin-right: 300px; }
+
+/* the Lightbox's bar and room (audit round 152). The bar's own width widened the dialog to 527 px on a 390 px screen:
+   the photo's column may shrink (VIEW-086) */
+.lightbox { grid-template-columns: minmax(0, 1fr) auto; }
+.lb-bar { position: relative; min-width: 0; }
+.lb-bar [data-testid="lightbox-position"] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 36 px to press, in three groups: the view, the photo, the show */
+.lb-bar .icon-button, .lb-bar > button, .lb-more > button { min-width: 36px; min-height: 36px; }
+.lb-bar .icon-button { width: 36px; height: 36px; }
+.lb-sep { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--border); }
+.lb-more .lb-sep { display: none; }
+/* air around the photo: it touched the bar and the filmstrip */
+.lightbox .stage { margin: 24px; }
+/* the filmstrip scrolls by itself to the current photo: no bar under it */
+.lightbox .filmstrip { scrollbar-width: none; }
+.lightbox .filmstrip::-webkit-scrollbar { display: none; }
+/* centred while it fits (VIEW-099: it sat at the left, the current photo at x 470 of 1440); auto margins collapse when
+   it overflows, so its start can still be scrolled to */
+.lightbox .filmstrip > :first-child { margin-left: auto; }
+.lightbox .filmstrip > :last-child { margin-right: auto; }
+/* 更多動作 on a narrow screen: the buttons that do not fit the bar */
+/* a list, one action a row with its name (VIEW-102: it was ten icons with no words) */
+.lb-more {
+  position: absolute; top: calc(100% + 4px); right: 8px; z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  min-width: 208px; max-width: calc(100vw - 16px); padding: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+.lb-more[hidden] { display: none; }
+.lb-bar[data-narrow] .icon-button, .lb-more .icon-button { width: 40px; height: 40px; }
+.lb-bar .lb-more > button, .lb-bar .lb-more > * > button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; height: auto; min-height: 44px;
+  padding: 0 12px; border-radius: var(--radius-sm); font-size: 15px; font-weight: 400; text-align: start; white-space: nowrap;
+}
+.lb-bar .lb-more > button > svg, .lb-bar .lb-more > * > button > svg { flex: none; }
+/* the name is the one the button already has */
+.lb-more > button[aria-label]::after, .lb-more > * > button[aria-label]::after { content: attr(aria-label); }
+.lb-more > button:hover, .lb-more > * > button:hover { background: var(--surface-2); }
+@media (max-width: 639px) {
+  .lightbox .stage { margin: 8px 0; }
+  .lightbox[data-editing] .stage { margin-right: 0; margin-bottom: 46dvh; }
+  .lightbox .edit-panel { top: auto; left: 0; width: auto; height: 46dvh; border-left: 0; border-top: 1px solid var(--border); }
+  /* 資訊 comes up under the photo; beside it there is no room. It takes 55% of the screen and scrolls inside, and the
+     photo moves up above it (VIEW-099: at 62% it left ~30 px of the photo) */
+  .lightbox .info {
+    grid-column: 1; grid-row: 2; z-index: 16; align-self: end; width: auto; max-height: 55dvh;
+    border-left: 0; border-top: 1px solid var(--border);
+  }
+  .lightbox:has(> .info) .stage { margin-bottom: 55dvh; }
+}
+
+/* a photo grows out of its tile, and the next one slides in from its side (VIEW-090/091); still, with reduced motion */
+@media (prefers-reduced-motion: no-preference) { /* lightbox motion */
+  ::view-transition-group(opa-photo) { animation-duration: 220ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  /* the page the photo leaves is gone before the photo has grown (VIEW-097): no ghost of the grid under it */
+  ::view-transition-old(root) { animation-duration: 90ms; }
+  ::view-transition-old(opa-photo), ::view-transition-new(opa-photo) { height: 100%; object-fit: cover; animation-duration: 220ms; }
+  .lightbox:not(.story) .stage[data-dir="next"] img[data-variant="t512"] { animation: lb-slide-next 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .lightbox:not(.story) .stage[data-dir="prev"] img[data-variant="t512"] { animation: lb-slide-prev 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  @keyframes lb-slide-next { from { opacity: 0; translate: 32px 0; } }
+  @keyframes lb-slide-prev { from { opacity: 0; translate: -32px 0; } }
+}

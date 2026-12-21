@@ -5,10 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../../lib/api";
 
 /** Keys typed into a field are text, not shortcuts (COL-008): 「問這張」 lost the panel at every 「i」. */
-export function typingIn(el: EventTarget | null): boolean {
-  const tag = (el as HTMLElement | null)?.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean((el as HTMLElement | null)?.isContentEditable);
-}
+export { typingIn } from "../../lib/typing";
 
 function Star({ on }: { on: boolean }) {
   return (

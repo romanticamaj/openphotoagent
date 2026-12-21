@@ -1,30 +1,35 @@
-// 「問 AI」 from anywhere (ASK-UI-020): a page hands a question to the ask panel, which the shell opens with it filled in.
-// The panel is loaded when it first opens, after the event: the question waits for it (ASK-UI-021).
+// A page can open the assistant before its chunk has loaded (ASK-UI-020/021).
+// Keep IDs in memory, attached to this one request. A later request always replaces them.
 import { useEffect, useRef } from "react";
 
 const EVENT = "opa:ask";
-let pending: string | null = null;
+export type AskRequest = string | { photoIds: string[] };
+let pending: AskRequest | null = null;
 
-export function askAbout(question: string): void {
-  pending = question;
-  window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: question }));
+function send(request: AskRequest) {
+  pending = request;
+  window.dispatchEvent(new CustomEvent<AskRequest>(EVENT, { detail: request }));
 }
 
-/** The question asked before anyone listened for it, once. */
-export function takePendingAsk(): string | null {
+export function askAbout(question: string) { send(question); }
+
+export function askToCopy(ids: string[]) {
+  if (ids.length && ids.length <= 1000) send({ photoIds: [...ids] });
+}
+
+export function takePendingAsk(): AskRequest | null {
   const q = pending;
   pending = null;
   return q;
 }
 
-/** Called with each question; `take` also clears it, for the one that fills it in (the panel). */
-export function useAskRequest(on: (question: string) => void, take = true): void {
+export function useAskRequest(on: (request: AskRequest) => void, take = true): void {
   const ref = useRef(on);
   ref.current = on;
   useEffect(() => {
     const h = (e: Event) => {
       if (take) pending = null;
-      ref.current((e as CustomEvent<string>).detail);
+      ref.current((e as CustomEvent<AskRequest>).detail);
     };
     window.addEventListener(EVENT, h);
     return () => window.removeEventListener(EVENT, h);
