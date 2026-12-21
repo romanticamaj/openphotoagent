@@ -70,6 +70,7 @@ test("[COL-008] Lightbox：在「問這張」打字不會觸發快捷鍵；按 F
 test("[VIEW-038] 時間軸多選：Ctrl 點選、Shift 範圍、選取時點一下也是選；一次加入收藏；Esc 取消（驗證第 50 輪）", async ({ page, request }) => {
   await page.goto("/");
   const tiles = page.getByRole("grid", { name: "照片網格" }).getByRole("gridcell");
+  await expect(page.getByTestId("photo-grid")).toHaveAttribute("data-settled", "true"); // tiles are picked by position (ADR-0081)
   await tiles.nth(0).click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByTestId("lightbox")).toHaveCount(0); // picked, not opened
   await expect(tiles.nth(0)).toHaveAttribute("aria-selected", "true");

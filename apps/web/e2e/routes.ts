@@ -43,7 +43,7 @@ export const ROUTES: Route[] = [
     },
   },
   { name: "review", open: async (p, s, l) => void (await go(p, `/review?job=${s.job_id}`, l), await p.getByRole("heading").first().waitFor()) },
-  { name: "models", open: async (p, _s, l) => void (await go(p, "/models", l), await p.getByRole("table").waitFor()) },
+  { name: "models", open: async (p, _s, l) => void (await go(p, "/models", l), await p.getByRole("table").waitFor(), await p.locator(".model-hardware").waitFor()) /* the hardware line arrives after the table and fades in: axe must not sample it mid-fade */ },
   { name: "model card", open: async (p, _s, l) => void (await go(p, "/models/qwen3-vl-8b-instruct", l), await p.getByTestId("license").waitFor()) },
   { name: "doctor", open: async (p, _s, l) => void (await go(p, "/system/doctor", l), await p.getByTestId("doctor-summary").waitFor()) },
   { name: "search", open: async (p, _s, l) => void (await go(p, "/search?q=photo", l), await p.getByTestId("search-result").first().waitFor()) },
