@@ -12,7 +12,7 @@ export const ROUTES: Route[] = [
   { name: "duplicates", open: async (p, _s, l) => void (await go(p, "/duplicates", l), await p.getByRole("heading", { level: 1 }).waitFor()) },
   { name: "import", open: async (p, _s, l) => void (await go(p, "/import", l), await p.getByRole("heading", { level: 1 }).waitFor()) },
   { name: "explore", open: async (p, _s, l) => void (await go(p, "/explore", l), await p.getByRole("heading", { level: 1 }).waitFor()) },
-  { name: "photos", open: async (p, _s, l) => void (await go(p, "/", l), await p.getByRole("gridcell").first().waitFor()) },
+  { name: "photos", open: async (p, _s, l) => void (await go(p, "/", l), await p.getByRole("gridcell").first().waitFor(), await p.locator('[data-testid="photo-grid"][data-settled="true"]').waitFor()) },
   {
     name: "lightbox",
     open: async (p, _s, l) => {
@@ -54,6 +54,7 @@ export const ROUTES: Route[] = [
       // the button, not Ctrl+J: right after navigation the shortcut listener may not be attached yet (see OP-012)
       await p.getByTestId("activity-button").click();
       await p.locator(".activity-center").waitFor();
+      await p.locator(".model-hardware").waitFor(); // the page behind fades this line in when it arrives
     },
   },
   { name: "settings", open: async (p, _s, l) => void (await go(p, "/settings", l), await p.getByRole("combobox").first().waitFor()) },

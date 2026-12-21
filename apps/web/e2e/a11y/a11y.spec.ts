@@ -14,7 +14,14 @@ for (const scheme of ["light", "dark"] as const) {
       for (const r of ROUTES) {
         await r.open(page, stack, lang);
         // contrast is measured on the final frame, not mid fade-in
-        await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
+        // content that arrives late fades in too: wait until nothing has been animating for 300 ms
+        await page.evaluate(async () => {
+          let quiet = 0;
+          while (quiet < 6) {
+            quiet = document.getAnimations().every((a) => a.playState !== "running") ? quiet + 1 : 0;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        });
         const res = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
         for (const v of res.violations.filter((x) => x.impact === "serious" || x.impact === "critical")) {
           problems.push(`${r.name}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`);
