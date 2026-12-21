@@ -158,24 +158,25 @@ def queue_batch(st: AppState, c: Any, source_id: str, files: int, priority: str,
         if running is not None:
             return str(running.id)
         waiting = c.execute(
-            select(job.c.id, job.c.plan_id).where(
+            select(job.c.id)
+            .where(
                 job.c.params["origin"].astext == "watch",
                 job.c.params["source_id"].astext == source_id,
                 job.c.status == "awaiting_approval",
             )
+            .order_by(job.c.id)
         ).all()
         for w in waiting:  # a newer plan covers these files too; the old draft is never applied (03 plan rules)
             from opagent_core.state_machine import JobStatus
             from opagent_db.schema import output_plan
 
             from .db import set_job_status
+            from .organize import lock_draft
 
-            if w.plan_id:
-                c.execute(
-                    update(output_plan)
-                    .where(output_plan.c.id == w.plan_id, output_plan.c.status == "draft")
-                    .values(status="superseded")
-                )
+            current = lock_draft(c, w.id)
+            if current is None:
+                continue  # another reviewer, approval or discard may have won the race
+            c.execute(update(output_plan).where(output_plan.c.id == current.plan_id).values(status="superseded"))
             set_job_status(c, w.id, JobStatus.completed, clock=st.clock, finished_at=st.clock.now())
         from .routes_public import JobIn, start_job
 

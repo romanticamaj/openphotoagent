@@ -4,14 +4,15 @@ produces a draft output plan that a person approves (invariant 3/5)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_core.ids import uuid7
 from opagent_core.planner import PlanItem, assign_collisions, plan, summarize
-from opagent_db.schema import asset, asset_location, job, output_action, output_plan, selection, source
+from opagent_db.schema import asset, asset_location, job, output_action, output_plan, selection, source, worker
 from pydantic import BaseModel, Field
-from sqlalchemy import insert, select
+from sqlalchemy import ARRAY, Text, any_, cast, insert, select
 
 from . import labels
 from .state import DEFAULT_WS, AppState
@@ -86,13 +87,21 @@ def batch_labels(sid: str, body: BatchLabels, req: Request) -> dict[str, Any]:
     from .routes_review import apply_correction
 
     st = _st(req)
-    if body.category is None and body.tags is None:
+    if body.category is None and not body.tags:
         raise HTTPException(422, detail={"code": "NOTHING_TO_CHANGE"})
     with st.engine.begin() as c:
         ids = _ids(c, sid)
+        # A 200k selection exceeds the bind limit of IN (...). One array and a deterministic lock order
+        # preserve atomicity for overlapping additions and reject stale handles before the first correction.
+        rows = c.execute(
+            select(asset.c.id).where(asset.c.id == any_(cast(ids, ARRAY(Text)))).order_by(asset.c.id).with_for_update()
+        ).all()
+        if len(rows) != len(ids):
+            raise HTTPException(404, detail={"code": "NOT_FOUND"})
         for aid in ids:
-            apply_correction(st, c, aid, body.category, body.tags, reason="batch")
-        labels.drain_index(c)
+            tags = labels.append_tags(c, aid, body.tags) if body.tags else None
+            apply_correction(st, c, aid, body.category, tags, reason="batch")
+        labels.drain_index_snapshot(c)
     return {"updated": len(ids)}
 
 
@@ -106,6 +115,42 @@ class BatchOrganize(BaseModel):
     action: str = Field(default="copy", pattern="^(copy|move)$")
 
 
+def check_output_roots(c: Any, wid: str, sources: set[str], targets: set[str]) -> None:
+    roots = c.scalar(select(worker.c.roots).where(worker.c.id == wid).with_for_update()) or []
+    if not targets <= {r["alias"] for r in roots if r.get("mode") == "rw"}:
+        raise HTTPException(409, detail={"code": "TARGET_NOT_WRITABLE"})
+    if not sources <= {r["alias"] for r in roots}:
+        raise HTTPException(409, detail={"code": "SELECTION_CHANGED"})
+
+
+def verify_selection_plan(c: Any, wid: str, plan_id: str, acts: Sequence[Any], *, person: bool = False) -> None:
+    """A rescan or changed worker registration must not silently change an approved selection."""
+    check_output_roots(c, wid, {a.src_alias for a in acts}, {a.dst_alias for a in acts})
+    location = (
+        select(asset_location.c.asset_id)
+        .join(source, source.c.id == asset_location.c.source_id)
+        .join(asset, asset.c.id == asset_location.c.asset_id)
+        .where(
+            asset_location.c.asset_id == output_action.c.asset_id,
+            asset_location.c.rel_path == output_action.c.src_rel,
+            asset_location.c.missing.is_(False),
+            asset.c.content_hash == output_action.c.src_hash,
+            source.c.root_alias == output_action.c.src_alias,
+        )
+    )
+    if person:
+        from .faces import person_plan_sources
+
+        permitted = person_plan_sources(c)
+        if permitted is not None:
+            location = location.where(source.c.id.in_(permitted))
+    # Older drafts kept only the alias, path and hash. The same triple can exist on two machines.
+    missing = ~location.where(source.c.worker_id == wid).exists()
+    ambiguous = location.where(source.c.worker_id.is_distinct_from(wid)).exists()
+    if c.scalar(select(output_action.c.id).where(output_action.c.plan_id == plan_id, missing | ambiguous).limit(1)):
+        raise HTTPException(409, detail={"code": "SELECTION_CHANGED"})
+
+
 @router.post("/selections/{sid}/organize", status_code=201)
 def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any]:
     """「移到資料夾」: a draft plan copying (or moving) the selected photos into one folder, for approval."""
@@ -117,6 +162,7 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
                 asset_location.c.asset_id,
                 asset_location.c.rel_path,
                 asset_location.c.mtime,
+                asset_location.c.missing,
                 source.c.root_alias,
                 source.c.worker_id,
                 asset.c.content_hash,
@@ -125,15 +171,25 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
             )
             .join(source, source.c.id == asset_location.c.source_id)
             .join(asset, asset.c.id == asset_location.c.asset_id)
-            .where(asset_location.c.asset_id.in_(ids), asset_location.c.missing.is_(False))
-            .order_by(asset_location.c.asset_id, asset_location.c.rel_path)
+            .where(asset_location.c.asset_id == any_(cast(ids, ARRAY(Text))))
+            .order_by(asset_location.c.asset_id, asset_location.c.rel_path, source.c.id)
         ).all()
         first: dict[str, Any] = {}
         for r in rows:
-            first.setdefault(r.asset_id, r)
+            if not r.missing:
+                first.setdefault(r.asset_id, r)
         picked = [first[a] for a in ids if a in first]
         if not picked:
             raise HTTPException(422, detail={"code": "SELECTION_EMPTY"})
+        if len(first) != len({r.asset_id for r in rows}):
+            raise HTTPException(409, detail={"code": "SELECTION_CHANGED"})
+        owners = {r.worker_id for r in picked}
+        if len(owners) != 1:
+            raise HTTPException(409, detail={"code": "MULTIPLE_WORKERS"})
+        wid = owners.pop()
+        if not wid:
+            raise HTTPException(409, detail={"code": "PLAN_WORKER_UNAVAILABLE"})
+        check_output_roots(c, wid, {r.root_alias for r in picked}, {body.target.root_alias})
         items = [
             PlanItem(
                 asset_id=r.asset_id,
@@ -161,7 +217,7 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
                     "selection_id": sid,
                     "action": body.action,
                     "target": body.target.model_dump(),
-                    "worker_id": picked[0].worker_id,
+                    "worker_id": wid,
                 },
             )
         )
@@ -229,7 +285,7 @@ def batch_trash(sid: str, req: Request) -> dict[str, Any]:
             (r.asset_id, r.source_id, r.rel_path, "")
             for r in c.execute(
                 select(asset_location.c.asset_id, asset_location.c.source_id, asset_location.c.rel_path)
-                .where(asset_location.c.asset_id.in_(ids or ["-"]), asset_location.c.missing.is_(False))
+                .where(asset_location.c.asset_id == any_(cast(ids, ARRAY(Text))), asset_location.c.missing.is_(False))
                 .order_by(asset_location.c.asset_id, asset_location.c.rel_path)
             )
         ]

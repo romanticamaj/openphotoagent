@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -23,6 +24,8 @@ from typing import Any
 
 import yaml
 from opagent_core.vocabularies import VOCAB_DIR
+
+from .visual_terms import VisualPhrase, image_noun, restricted_description, visual_anchor, visual_detail, visual_phrase
 
 # @26 跳房子 (SRCH-TOK-050); @25 跳床 (SRCH-TOK-048); history in git
 TOKENIZER_VERSION = "jieba-zh-hant@26+opencc-s2twp+bigram"
@@ -94,6 +97,13 @@ class ParsedQuery:
     tag_keys: list[str]
     english: str = ""
     alts: dict[str, list[str]] = field(default_factory=dict)  # word -> other names of its vocabulary term
+
+
+@lru_cache(maxsize=1)
+def _pos_tokenizer(jieba_tokenizer: Any) -> Any:
+    from jieba.posseg import POSTokenizer
+
+    return POSTokenizer(jieba_tokenizer)
 
 
 def _jieba() -> Any:
@@ -419,6 +429,91 @@ class Tokenizer:
         d += self.bigrams(caption or "")
         return {"A": a, "B": b, "C": c, "D": d}
 
+    def visual_restriction(self, text: str, *, person_names: Iterable[str] = ()) -> bool:
+        """Reject names and constraints before any lossy video translation or manual raw-image request."""
+        normalized = normalize(text).strip()
+        compact = "".join(normalized.split())
+        if not compact or restricted_description(normalized):
+            return True
+        if any(name and "".join(normalize(name).split()) in compact for name in person_names):
+            return True
+        if not _CJK.search(compact) or self.tag_key(compact):
+            return False
+        _, t2s = _opencc()
+        # A name can be absent from this workspace. Check jieba's own person-name analysis too.
+        for w in _pos_tokenizer(self._jb).cut(t2s.convert(compact)):
+            if not w.flag.startswith("nr"):
+                continue
+            # jieba mislabels some vocabulary terms (沙灘) and mountain place names as people.
+            # Explicit aliases were already checked, and a later name must still veto the sentence.
+            term = normalize(w.word)
+            if self.tag_key(term) or visual_anchor(term):
+                continue
+            if len(term) >= 3 and term.endswith("山") and re.search(re.escape(term) + "[上下頂腰旁]", compact):
+                continue
+            if any(
+                (self.tag_key(term[:i]) or visual_anchor(term[:i]))
+                and (self.tag_key(term[i:]) or visual_anchor(term[i:]))
+                for i in range(2, len(term) - 1)
+            ):
+                continue
+            return True
+        return False
+
+    def raw_visual_text(self, text: str, *, person_names: Iterable[str] = ()) -> str | None:
+        """Opt-in similarity only. Never use as a substitute for vector_text in normal search (ADR-0065)."""
+        raw = text.strip()
+        if not 4 <= len(raw) <= 128 or not re.fullmatch(r"[一-鿿 　，、。！？]+", raw):
+            return None
+        compact = "".join(normalize(raw).split()).strip("。!?")
+        if len(compact) < 4 or self.visual_restriction(raw, person_names=person_names):
+            return None
+        words = self.words(compact)
+        if len(words) < 2:
+            return None
+        if any(self.tag_key(w) or visual_anchor(w) for w in words):
+            return raw
+        _, t2s = _opencc()
+        tagged = [(w.word, w.flag) for w in _pos_tokenizer(self._jb).cut(t2s.convert(compact))]
+        return raw if visual_detail(compact, tagged) else None
+
+    def video_vector_text(self, text: str, *, person_names: Iterable[str] = ()) -> str | None:
+        """Video automatic matching cannot drop an unrecognized object and count the place alone."""
+        if self.visual_restriction(text, person_names=person_names):
+            return None
+        if not _CJK.search(text):
+            return self.vector_text(text)
+        phrase = self.image_phrase(text, video=True)
+        return phrase.english if phrase else None
+
+    def image_phrase(self, text: str, *, video: bool = False) -> VisualPhrase | None:
+        """Extra query-only terms are eligible only when the complete CJK phrase translates (ADR-0065)."""
+        if not _CJK.search(text):
+            return None
+        normalized = normalize(text).strip().rstrip("?。!")
+        if not _CJK.fullmatch("".join(normalized.split())):
+            return None
+        # Strip only anchored photo-question frames. Never treat 張 in a name as a bare measure.
+        normalized = re.sub(
+            r"^(?:請|你能|可以|能不能)?(?:幫我|我想要|我想)?(?:找出|找找看|找|搜尋|看看|看)(?:一下)?",
+            "",
+            normalized,
+        )
+        normalized = re.sub(r"^(?:我拍到的|我拍的|那一?張|有(?=.{2,}))", "", normalized)
+        normalized = re.sub(r"(?:的?那一?張|的?這一?張)?(?:照片|相片|圖片)?(?:嗎|呢)?$", "", normalized)
+
+        def known_name(word: str) -> str | None:
+            key = self.tag_key(word)
+            return self.term_name(key, "en") if key else None
+
+        words = self.words(normalized)
+        if not video and len(words) == 1 and words[0] == normalized.removesuffix("的"):
+            # Add only a whole, otherwise unknown subject. Never mine compounds or replace tag semantics.
+            noun = words[0]
+            if (extra := image_noun(noun)) and not known_name(noun) and not self.visual_restriction(text):
+                return VisualPhrase(extra, frozenset({noun}))
+        return visual_phrase(words, known_name, video=video)
+
     def vector_text(self, text: str) -> str | None:
         """What the image model is asked (ADR-0031). SigLIP does not separate Chinese queries from noise on real
         photos, English ones it does: CJK words go through the vocabulary to their English name; words it does not
@@ -434,6 +529,8 @@ class Tokenizer:
                 if (k := self.tag_key(parts[i])) and (n := self.term_name(k, "en")):
                     parts[i] = n
             return "".join(parts).strip() or None
+        if phrase := self.image_phrase(text):
+            return phrase.english
         # the query's own terms: 車子 asks for "vehicle", not for each kind it includes (SRCH-TOK-020)
         own = sorted({k for w in [*self.words(text), text] if (k := self.tag_key(w))})
         names = [n for k in own if (n := self.term_name(k, "en"))]

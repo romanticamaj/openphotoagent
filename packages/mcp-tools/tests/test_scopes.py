@@ -27,6 +27,7 @@ READ = [
 ]
 MATRIX = {
     **{t: "photos:read" for t in READ},
+    "search_videos": "videos:read",
     **{t: "photos:describe" for t in ("describe_photo", "verify_photos", "compare_photos")},
     "update_labels": "labels:write",
     **{t: "collections:write" for t in ("create_collection", "add_to_collection", "remove_from_collection")},
@@ -49,8 +50,10 @@ OFF = Settings()
 
 @pytest.mark.contract
 @pytest.mark.tc("MCP-SCOPE-001")
-def test_matrix_covers_exactly_27_tools_and_10_scopes():
-    assert len(ALL_SCOPES) == 10 and sorted(MATRIX) == sorted(BY_NAME) and len(TOOLS) == 27
+def test_matrix_covers_all_versions_and_scopes():
+    assert len(set(ALL_SCOPES) - {"videos:read"}) == 10
+    assert len([t for t in TOOLS if t.available_from <= "0.3.0"]) == 27
+    assert len(ALL_SCOPES) == 11 and sorted(MATRIX) == sorted(BY_NAME) and len(TOOLS) == 28
     assert {t.name: t.scope for t in TOOLS} == MATRIX
 
 
@@ -84,6 +87,7 @@ def test_version_gate_and_visible_order():
             "count_photos",
             "verify_photos",
             "compare_photos",
+            "search_videos",
         ]
     )
     for name in later:
@@ -94,7 +98,9 @@ def test_version_gate_and_visible_order():
     old_read = [t.name for t in visible(frozenset({"photos:read"}), OFF, "0.2.0")]
     assert old_read == sorted(t for t in READ if t not in later)
     now = [t.name for t in visible(every, ON)]
-    assert SERVER_VERSION == "0.3.0" and now == sorted(now) and len(now) == 27
+    v03 = [t.name for t in visible(every, ON, "0.3.0")]
+    assert len(v03) == 27 and v03 == sorted(set(MATRIX) - {"search_videos"})
+    assert SERVER_VERSION == "0.4.0" and now == sorted(now) and len(now) == 28
     assert [t.name for t in visible(frozenset({"photos:read"}), OFF)] == sorted(READ)
     assert visible(frozenset(), ON) == []
 

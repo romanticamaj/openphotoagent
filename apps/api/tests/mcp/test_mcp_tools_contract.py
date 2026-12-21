@@ -43,9 +43,11 @@ TOOL_IDS = {
     "count_photos": "MCP-TOOL-025",
     "verify_photos": "MCP-TOOL-026",
     "compare_photos": "MCP-TOOL-027",
+    "search_videos": "MCP-TOOL-029",
 }
 ALL = [
     "photos:read",
+    "videos:read",
     "photos:media",
     "photos:describe",
     "labels:write",

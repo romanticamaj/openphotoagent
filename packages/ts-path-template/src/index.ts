@@ -15,7 +15,7 @@ export type Values = {
 type Part = { literal?: string; variable?: string; fmt?: string | null };
 export type Template = { source: string; parts: Part[]; usesDate: boolean };
 
-const TOKEN = /\{([a-z_]+)(?::([^}]*))?\}/g;
+const TOKEN = /\{([a-z_][a-z_0-9]*)(?::([^}]*))?\}/g;
 const DATE_ALIASES: Record<string, string> = { YYYY: "%Y", "YYYY-MM": "%Y-%m", MM: "%m", DD: "%d", "YYYY-MM-DD": "%Y-%m-%d" };
 const KNOWN = new Set(["category", "category_key", "taken_at", "date", "stem", "ext", "country", "admin1", "city", "tag", "source"]);
 const STRF_OK = new Set("YmdHMSyj%".split(""));

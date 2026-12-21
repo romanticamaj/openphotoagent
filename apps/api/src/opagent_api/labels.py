@@ -11,9 +11,11 @@ from typing import Any
 
 from opagent_core.decide import Policy, VlmResult, decide, redecide
 from opagent_core.ids import uuid7
-from opagent_db.schema import asset, event, index_outbox, job_item, result, review, search_doc
-from sqlalchemy import and_, func, insert, select, update
+from opagent_db.schema import asset, event, index_outbox, job, job_item, result, review, search_doc
+from sqlalchemy import and_, func, insert, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from .db import write_setting
 
 LOCAL_TZ = "Asia/Taipei"  # the planner's zone for dates (05 §2.3)
 
@@ -29,15 +31,49 @@ def model_outcome(raw: dict[str, Any] | None, category: str | None, confidence: 
     return decide(vlm=VlmResult(category or "other", confidence or 0.0), policy=policy)
 
 
+# The wizard numbers categories locally (c1, c2…). Identical keys in two vocabularies do not
+# represent the same judgement. Examples can be refined without changing the vocabulary.
+_Domain = tuple[tuple[str, str, str], ...] | None
+
+
+def _domain(params: dict[str, Any] | None) -> _Domain:
+    if not params or params.get("preset") != "custom":
+        return None
+    return tuple(sorted((x["key"], x["name"], x.get("description") or "") for x in params.get("categories") or []))
+
+
+def _job_domain(c: Any, job_id: str | None) -> _Domain:
+    if job_id is None:
+        return None
+    return _domain(c.execute(select(job.c.params).where(job.c.id == job_id)).scalar())
+
+
+def pending_in_scope(c: Any, asset_id: str, domain: _Domain = None) -> list[str]:
+    rows = c.execute(
+        select(review.c.id, job.c.params)
+        .outerjoin(job, job.c.id == review.c.job_id)
+        .where(review.c.asset_id == asset_id, review.c.status == "pending")
+    )
+    return [r.id for r in rows if _domain(r.params) == domain]
+
+
 def human_label(c: Any, asset_id: str, job_id: str | None) -> dict[str, Any] | None:
+    return _human_label(c, asset_id, job_id, _job_domain(c, job_id))
+
+
+def _human_label(c: Any, asset_id: str, job_id: str | None, domain: _Domain) -> dict[str, Any] | None:
     for r in c.execute(  # the latest person-given category; tag-only corrections don't count
-        select(review)
+        select(review, job.c.params)
+        .outerjoin(job, job.c.id == review.c.job_id)
         .where(review.c.asset_id == asset_id, review.c.status.in_(("corrected", "approved")))
-        .order_by(review.c.resolved_at.desc().nulls_last(), review.c.created_at.desc())
+        .order_by(review.c.resolved_at.desc().nulls_last(), review.c.created_at.desc(), review.c.id.desc())
     ):
         cat = (r.corrected or {}).get("category") or (r.suggested or {}).get("category")
-        if cat:
-            return {"category": cat, "source": r.source or "review"}
+        if not cat or _domain(r.params) != domain:
+            continue
+        if domain is not None and cat != "other" and not any(key == cat for key, _, _ in domain):
+            continue
+        return {"category": cat, "source": r.source or "review"}
     if job_id is not None:
         s = c.execute(
             select(review.c.id).where(
@@ -51,12 +87,15 @@ def human_label(c: Any, asset_id: str, job_id: str | None) -> dict[str, Any] | N
 
 def on_result(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     """Called for every new model result: review queue for needs_review, search index outbox."""
-    c.execute(  # a question about a replaced result has no answer worth asking for (IMP-024)
-        update(review)
-        .where(review.c.asset_id == asset_id, review.c.status == "pending", review.c.job_id != job_id)
-        .values(status="superseded", resolved_at=st.clock.now())
-    )
-    if out.get("decision") == "needs_review" and human_label(c, asset_id, None) is None:
+    domain = _job_domain(c, job_id)
+    pending = pending_in_scope(c, asset_id, domain)
+    if pending:  # only retire a question replaced in the same vocabulary (IMP-024)
+        c.execute(
+            update(review)
+            .where(review.c.id.in_(pending), review.c.status == "pending", review.c.job_id != job_id)
+            .values(status="superseded", resolved_at=st.clock.now())
+        )
+    if out.get("decision") == "needs_review" and _human_label(c, asset_id, job_id, domain) is None:
         exists = c.execute(select(review.c.id).where(review.c.asset_id == asset_id, review.c.job_id == job_id)).first()
         if exists is None:
             rid = uuid7(st.clock)
@@ -126,6 +165,48 @@ def _tag_key(tok: Any, t: str) -> str:
     return normalize(t).strip()
 
 
+def _human_tags(c: Any, asset_id: str) -> list[str] | None:
+    """Latest explicit tag edit. No edit (None) and clearing all tags ([]) have different meanings."""
+    row = c.execute(
+        select(review.c.corrected)
+        .where(
+            review.c.asset_id == asset_id,
+            review.c.status.in_(("corrected", "approved")),
+            review.c.corrected.op("?")("tags"),
+        )
+        .order_by(review.c.resolved_at.desc().nulls_last(), review.c.created_at.desc(), review.c.id.desc())
+        .limit(1)
+    ).scalar()
+    return list(row["tags"]) if row and isinstance(row.get("tags"), list) else None
+
+
+def _library_result(c: Any, asset_id: str) -> Any:
+    """Private categorisation jobs must not replace a library's model labels."""
+    return c.execute(
+        select(result)
+        .outerjoin(job_item, job_item.c.id == result.c.job_item_id)
+        .outerjoin(job, job.c.id == job_item.c.job_id)
+        .where(result.c.asset_id == asset_id, job.c.params["preset"].astext.is_distinct_from("custom"))
+        .order_by(result.c.created_at.desc(), result.c.id.desc())
+        .limit(1)
+    ).first()
+
+
+def append_tags(c: Any, asset_id: str, additions: list[str]) -> list[str]:
+    """Build one corrected snapshot per photo. A different photo in the batch may have different tags."""
+    current = _human_tags(c, asset_id)
+    if current is None:
+        latest = _library_result(c, asset_id)
+        current = (latest.tags or []) if latest else []
+    tok = tokenizer()
+    values: dict[str, str] = {}
+    for name in [*current, *additions]:
+        key = _tag_key(tok, name)
+        if key:
+            values.setdefault(key, name)
+    return list(values.values())
+
+
 def _person_fields(c: Any, asset_id: str) -> dict[str, Any]:
     from .faces import person_fields
 
@@ -140,9 +221,7 @@ def index_asset(c: Any, asset_id: str) -> None:
     a = c.execute(select(asset).where(asset.c.id == asset_id)).first()
     if a is None:
         return
-    res = c.execute(
-        select(result).where(result.c.asset_id == asset_id).order_by(result.c.created_at.desc()).limit(1)
-    ).first()
+    res = _library_result(c, asset_id)
     caption = res.caption if res else None
     tags = [str(t) for t in (res.tags or [])] if res else []
     cat, conf = (res.category, res.confidence) if res else (None, None)
@@ -153,14 +232,23 @@ def index_asset(c: Any, asset_id: str) -> None:
         review_state = o.decision
     hr = c.execute(
         select(review)
-        .where(review.c.asset_id == asset_id, review.c.status.in_(("corrected", "approved")))
-        .order_by(review.c.resolved_at.desc().nulls_last(), review.c.created_at.desc())
+        .outerjoin(job, job.c.id == review.c.job_id)
+        .where(
+            review.c.asset_id == asset_id,
+            review.c.status.in_(("corrected", "approved")),
+            job.c.params["preset"].astext.is_distinct_from("custom"),
+        )
+        .order_by(review.c.resolved_at.desc().nulls_last(), review.c.created_at.desc(), review.c.id.desc())
         .limit(1)
     ).first()
     if hr is not None:
-        corr = hr.corrected or {}
-        cat = corr.get("category") or (hr.suggested or {}).get("category") or cat
-        tags = list(corr.get("tags") or tags)
+        # Resolve each field independently. Tag-only edits must not undo a previous category, or vice versa.
+        human = human_label(c, asset_id, None)
+        if human is not None:
+            cat = human["category"]
+        edited = _human_tags(c, asset_id)
+        if edited is not None:
+            tags = edited
         review_state = hr.status
     tok = tokenizer()
     keys = sorted({_tag_key(tok, t) for t in tags} - {""})
@@ -206,11 +294,22 @@ def index_asset(c: Any, asset_id: str) -> None:
     )
 
 
-def drain_index(c: Any, limit: int = 10_000) -> int:
+INDEX_PAGE = 10_000
+
+
+def drain_index_snapshot(c: Any) -> None:
+    """Publish a whole batch before returning, without chasing unrelated later arrivals forever."""
+    through = c.execute(select(func.max(index_outbox.c.id))).scalar()
+    if through is not None:
+        while drain_index(c, through=through) == INDEX_PAGE:
+            pass
+
+
+def drain_index(c: Any, limit: int = INDEX_PAGE, *, through: int | None = None) -> int:
     """index_outbox → search_doc, in order (02 §10, ORG-009, SRCH-SEM-006)."""
     rows = c.execute(
         select(index_outbox.c.id, index_outbox.c.asset_id)
-        .where(index_outbox.c.processed_at.is_(None))
+        .where(index_outbox.c.processed_at.is_(None), index_outbox.c.id <= through if through is not None else true())
         .order_by(index_outbox.c.id)
         .limit(limit)
         .with_for_update(skip_locked=True)
@@ -237,6 +336,7 @@ def workspace_policy(c: Any) -> Policy:
 
 def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, dict[str, Any]]:
     pol = policy or workspace_policy(c)
+    domain = _job_domain(c, job_id)
     rows = c.execute(
         select(job_item.c.asset_id, result.c.category, result.c.confidence, result.c.raw)
         .join(result, result.c.id == job_item.c.result_id)
@@ -245,7 +345,7 @@ def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, d
     out = {}
     for r in rows:
         o = model_outcome(r.raw, r.category, r.confidence, pol)
-        hl = human_label(c, r.asset_id, job_id)
+        hl = _human_label(c, r.asset_id, job_id, domain)
         if hl:
             out[r.asset_id] = {
                 "category_key": hl["category"],
@@ -328,11 +428,7 @@ def retokenize(st: Any) -> int:
             return 0
         n = c.execute(select(func.count()).select_from(search_doc)).scalar_one()
         c.execute(index_outbox.insert().from_select(["asset_id"], select(search_doc.c.asset_id)))
-        c.execute(
-            update(workspace)
-            .where(workspace.c.id == "default")
-            .values(settings={**cur, "search_tokenizer": TOKENIZER_VERSION})
-        )
+        write_setting(c, "default", "search_tokenizer", TOKENIZER_VERSION)
     while True:
         with st.engine.begin() as c:
             if not drain_index(c, limit=RETOKENIZE_BATCH):

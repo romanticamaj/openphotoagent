@@ -5,7 +5,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "依條件把照片 copy/move/symlink/trash 到輸出資料夾，或寫 XMP sidecar。只會產生預覽計畫，不會改動任何檔案。套用需另呼叫 apply_organize，並由使用者在 app 內核准。建議優先使用 copy。",
+  "description": "優先使用 copy。支援 copy、move 與各來源內的可復原 trash，衝突政策只支援 rename。唯讀來源的 move 只會複製。只會產生預覽計畫，不會改動任何檔案。請使用者在 app 內檢查計畫並親自核准。",
   "inputSchema": {
     "$defs": {
       "FolderRef": {

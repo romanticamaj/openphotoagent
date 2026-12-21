@@ -34,11 +34,11 @@ def child_main(
     files: list[dict[str, Any]],
     reserve_floor: int | None = None,
 ) -> None:
-    from .downloads import CancelToken, DlFile, Downloader, DownloadError
+    from .downloads import CancelToken, DlFile, Downloader, DownloadError, Result
 
     token = CancelToken()
 
-    def watch_control() -> None:
+    def watch_control(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
         try:
             while True:
                 msg = control.recv()
@@ -46,11 +46,15 @@ def child_main(
                     token.pause()
                 elif msg == "cancel":
                     token.cancel()
+                elif msg == "shutdown":
+                    token.cancel(keep_part=True)
+                    if not loop.is_closed():
+                        loop.call_soon_threadsafe(task.cancel)
+                    return
         except (EOFError, OSError):  # the worker died: stop, keep the parts for resume, never linger as an orphan
             token.cancel(keep_part=True)
             threading.Timer(3.0, lambda: os._exit(0)).start()
 
-    threading.Thread(target=watch_control, daemon=True).start()
     last = [0.0]
 
     def progress(ev: dict[str, Any]) -> None:
@@ -62,8 +66,18 @@ def child_main(
 
     d = Downloader(Path(models_root), sources=sources, on_progress=progress, reserve_floor=reserve_floor)
     dl = [DlFile(f["repo"], f["revision"], f["path"], int(f["size"]), f["sha256"]) for f in files]
+
+    async def run() -> Result:
+        task = asyncio.current_task()
+        assert task is not None
+        threading.Thread(target=watch_control, args=(asyncio.get_running_loop(), task), daemon=True).start()
+        try:
+            return await d.download(op_id, dl, token)
+        except asyncio.CancelledError:
+            return Result(status="cancelled")
+
     try:
-        res = asyncio.run(d.download(op_id, dl, token))
+        res = asyncio.run(run())
         out: dict[str, Any] = {
             "status": res.status,
             "error_code": res.error_code,
@@ -102,10 +116,12 @@ class ChildDownload:
         ev_w.close()
         ctl_r.close()
         self.cancel_sent_at: float | None = None
+        self._control_lock = threading.Lock()
 
     def send(self, msg: str) -> None:
         try:
-            self._ctl_w.send(msg)
+            with self._control_lock:
+                self._ctl_w.send(msg)
         except (BrokenPipeError, OSError):
             return
         if msg == "cancel" and self.cancel_sent_at is None:
@@ -129,7 +145,10 @@ class ChildDownload:
         return None
 
     def close(self) -> None:
-        self._ctl_w.close()
-        self.proc.join(5)
+        self.send("shutdown")
+        with self._control_lock:
+            self._ctl_w.close()
+        self.proc.join(8)
         if self.proc.is_alive():
-            self.proc.terminate()
+            raise TimeoutError("download child has not released its files")
+        self._ev_r.close()

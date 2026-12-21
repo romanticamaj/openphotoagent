@@ -12,6 +12,7 @@ import os
 import threading
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,6 +46,11 @@ class _Abandoned(Exception):
     """The worker is stopping: the download is dropped like a crash and resumed by the next worker (DL-014)."""
 
 
+class _InvalidVideoCopy(Exception):
+    """Reject a malformed or non-local video copy before writing anything."""
+
+
+VIDEO_HEARTBEAT_S = 20.0
 WATCH_SYNC_S = 15.0
 CLUSTER_CHECK_S = 60.0
 VLM_IDLE_UNLOAD_S = 600.0  # 03 §4: an idle large slot gives the GPU and RAM back after ten minutes (INF-VRAM-005)
@@ -76,17 +82,22 @@ RPC_KINDS = frozenset(
         "remove",
         "scan",
         "scan_models",
+        "select_vlm",
         "thumb_fetch",
         "query_plan",
+        "quick_suggest",
         "try_one",
         "undo",
+        "video_copy_prepare",
+        "video_estimate",
+        "video_index",
         "vlm_ask",
     }
 )
 
 
 # quick and read-only: a person is waiting on these, so they do not queue behind a scan (IMP-004)
-QUICK_KINDS = ("browse", "folder_preview", "folder_thumb")
+QUICK_KINDS = ("browse", "folder_preview", "folder_thumb", "video_estimate")
 
 
 class _ScanReporter(NullReporter):
@@ -130,11 +141,18 @@ class WorkerAgent:
         self.bench_backends: dict[str, Any] = {}  # benchmark candidates by name (03 §6); loaded on demand
         self.text_embedders: dict[str, Any] = {}  # caption text models by registry key (R2, ADR-0014)
         self.backend_factory: Any = None  # production: rebuilds the adapters from the models on disk (backends.py)
+        self._selection_pending: tuple[str, Any] | None = None
+        self._download_ready = threading.Event()
         self.face_backend = face_backend  # detection + embedding run only here, on the decoded image (07 §2.2)
         self._faces: dict[str, tuple[str, list[dict[str, Any]]]] = {}
         self._active_child: Any = None  # the running download child (ADR-0007)
         self._dl_abandon = threading.Event()
+        self._dl_lock = threading.Lock()
+        self._dl_idle = threading.Event()
+        self._dl_idle.set()
         self.download_reserve_floor: int | None = None  # None = 06 §2.5 default (max(2 GB, 2 %)); test harness only
+        self._volume_lock = threading.Lock()
+        self._volume_probes: set[str] = set()
         self.policy: Any = None  # ResourcePolicy: heavy labelling waits on battery / busy GPU (06 §5)
         self.hw_profile = hw_profile
         self.doctor_env: dict[str, Any] = {}  # raw-fact overrides for the doctor (tests / FakeWorkerLink)
@@ -189,9 +207,103 @@ class WorkerAgent:
 
         probes = read_profile(self.hw_profile)["probes"] if self.hw_profile else collect_probes()
         roots = [{"alias": r.alias, "path": str(r.path), "mode": r.mode} for r in self.roots]
-        env = {**collect_env(roots, str(self.models_root)), **self.doctor_env}
+        env = collect_env(roots if self.remote else [], str(self.models_root))
+        outputs: dict[str, int] = {}
+        volumes: dict[str, int] = {}
+        if not self.remote:
+            outputs, env["roots"], volumes = self._inspect_roots(include_readonly=True)
+        env.update(self.doctor_env)
         results = asyncio.run(run_checks(Ctx(probes=probes, env=env, clock=self.clock), group="quick"))
-        return {"doctor": to_preflight(results), "doctor_results": [r.to_dict() for r in results]}
+        report: dict[str, Any] = {"doctor": to_preflight(results), "doctor_results": [r.to_dict() for r in results]}
+        if not self.remote:
+            report["disk_free"] = self._model_budget(env.get("disk"), outputs)
+            report["output_volumes"] = volumes
+        return report
+
+    def _disk_report(self) -> dict[str, dict[str, int]]:
+        outputs, _, volumes = self._inspect_roots()
+        return {"disk_free": self._model_budget(outputs=outputs), "output_volumes": volumes}
+
+    def _model_budget(
+        self, disk: dict[str, Any] | None = None, outputs: dict[str, int] | None = None
+    ) -> dict[str, int]:
+        """Model storage has a safety reserve. Output volumes report usable bytes by registered alias only."""
+        import shutil
+
+        from .downloads import model_disk_budget
+
+        raw = (disk or self.doctor_env.get("disk") or {}).get("models_free")
+        if raw is None:
+            root = self.models_root
+            while not root.exists() and root != root.parent:
+                root = root.parent
+            raw = shutil.disk_usage(root).free
+        if outputs is None:
+            outputs, _, _ = self._inspect_roots()
+        return {"models": model_disk_budget(raw, self.download_reserve_floor), **outputs}
+
+    def _inspect_roots(
+        self, *, include_readonly: bool = False
+    ) -> tuple[dict[str, int], list[dict[str, Any]], dict[str, int]]:
+        """Do not let a disconnected share block the UI or start a new stalled probe at every heartbeat."""
+        import shutil
+
+        if self.remote:
+            return {}, [], {}
+        states: dict[str, dict[str, Any]] = {
+            r.alias: {"alias": r.alias, "mode": r.mode, "state": "unknown", "writable": None}
+            for r in self.sb.roots.values()
+            if include_readonly or r.mode == "rw"
+        }
+        with self._volume_lock:
+            aliases = [alias for alias in states if alias not in self._volume_probes]
+        if not aliases:
+            return {}, list(states.values()), {}
+        batch = set(aliases)
+        ready = threading.Event()
+        found: dict[str, int] = {}
+        devices: dict[str, int] = {}
+
+        def probe() -> None:
+            while True:
+                with self._volume_lock:
+                    if not aliases or len(self._volume_probes) >= 8:
+                        return
+                    alias = aliases.pop()
+                    if alias in self._volume_probes:
+                        continue
+                    self._volume_probes.add(alias)
+                free = None
+                device = 0
+                state, writable = "ENOENT", None
+                try:
+                    root = self.sb.resolve(alias, "").real
+                    state = "ok" if os.access(root, os.R_OK) else "EACCES"
+                    writable = os.access(root, os.W_OK)
+                    if state == "ok" and writable and self.sb.roots[alias].mode == "rw":
+                        free = shutil.disk_usage(root).free
+                        device = root.stat().st_dev
+                except (OSError, RootUnavailable):
+                    pass
+                finally:
+                    with self._volume_lock:
+                        self._volume_probes.discard(alias)
+                        states[alias] = {**states[alias], "state": state, "writable": writable}
+                        if type(free) is int and free >= 0:
+                            found["output:" + alias] = free
+                            if device > 0:
+                                devices[alias] = device
+                        if not aliases and self._volume_probes.isdisjoint(batch):
+                            ready.set()
+
+        for _ in range(min(8, len(aliases))):
+            threading.Thread(target=probe, daemon=True).start()
+        ready.wait(0.15)
+        with self._volume_lock:
+            # The CP only needs equality within this sample. Never send serials, device IDs or paths.
+            groups: dict[int, int] = {}
+            volumes = {a: groups.setdefault(devices[a], len(groups) + 1) for a in sorted(devices)}
+            return found.copy(), list(states.values()), volumes
 
     def hw_summary(self) -> dict[str, Any]:
         """Doctor's hardware summary: a recorded/synthesized profile in tests, live probes otherwise."""
@@ -210,27 +322,35 @@ class WorkerAgent:
         f.write_text(wid, encoding="utf-8")
         return wid
 
-    def refresh_backends(self) -> None:
-        """A model that finished downloading goes live here, with no restart; a running one is left alone."""
+    def refresh_backends(self, *, fill_missing: bool = False, notify: bool = True) -> None:
+        """Install new capabilities between tasks. Downloads never replace an existing assignment."""
         if self.backend_factory is None:
             return
 
         def fp(b: Any) -> str | None:
             return b.describe().model_fingerprint if b is not None else None
 
+        prior_state = getattr(self.backend_factory, "state", None)
         try:
             new = self.backend_factory()
         except Exception:  # a broken model must cost that model, not the worker and its running download
             _log.exception("cannot load the models on disk")
             return
+        if fill_missing:
+            if self.backend is not None:
+                new.vlm = self.backend
+            if self.embedder is not None:
+                new.embedder = self.embedder
         faces = getattr(new, "faces", None)
-        if fp(faces) != fp(self.face_backend):
+        if (not fill_missing or self.face_backend is None) and fp(faces) != fp(self.face_backend):
             self.face_backend = faces  # the fingerprint travels with each result, so no re-registration
         texts = getattr(new, "text_embedders", None) or {}
         for key, emb in texts.items():  # caption text models: build an index once one is on disk (SRCH-R2-006)
-            if fp(self.text_embedders.get(key)) != fp(emb):
+            if (not fill_missing or key not in self.text_embedders) and fp(self.text_embedders.get(key)) != fp(emb):
                 self.text_embedders[key] = emb
         if fp(new.vlm) == fp(self.backend) and fp(new.embedder) == fp(self.embedder):
+            if notify and prior_state != getattr(self.backend_factory, "state", None):
+                self.register()
             return
         old = self.backend
         if fp(new.vlm) != fp(old):
@@ -240,10 +360,18 @@ class WorkerAgent:
         if fp(new.embedder) != fp(self.embedder):
             self.embedder = new.embedder
         self._cascade = None
-        self.register()
+        if notify:
+            self.register()
 
-    def register(self) -> None:
+    def _accept_download(self) -> None:
+        if self._download_ready.is_set():
+            self._download_ready.clear()
+            self.refresh_backends(fill_missing=True)
+
+    def register(self, *, selection_request: str | None = None) -> None:
         models: dict[str, str] = {}
+        report = getattr(self.backend_factory, "report", None)
+        selection = getattr(self.backend_factory, "selection", None)
         if self.backend is not None:
             info = self.backend.describe()
             models = {t: info.model_fingerprint for t in info.task_types}
@@ -257,8 +385,14 @@ class WorkerAgent:
                 "worker_id": self.worker_id,
                 "name": self.name,
                 "boot_id": self.boot_id,
+                "output_replay": True,
+                "video_copy_v1": not self.remote,
                 "app_version": _version(),
                 "models": models,
+                "quick_suggest": not self.remote and self.embedder is not None,
+                **({"model_state": report(self.backend, self.embedder)} if report and not self.remote else {}),
+                **({"selection": selection()} if selection and not self.remote else {}),
+                **({"selection_request": selection_request} if selection_request else {}),
                 "hw": self.hw_summary(),
                 **self.doctor_report(),
                 "roots": [{"alias": r.alias, "mode": r.mode} for r in self.roots],
@@ -266,6 +400,8 @@ class WorkerAgent:
                 "deployment": "remote" if self.remote else "desktop",
             },
         )
+        if selection_request and r.status_code == 409:
+            raise ValueError(r.json().get("code", "MODEL_SELECTION_FAILED"))
         r.raise_for_status()
         self.on_welcome(r.json().get("welcome"))
 
@@ -290,6 +426,11 @@ class WorkerAgent:
         thread — one at a time (06 §2.4) — so browsing, scans and labelling keep going meanwhile (04 §8.2 W6 ∥ W7)."""
         if self.blocked_reason:  # e.g. upgrade_required: no work until this worker is updated (MU-WORKER-005)
             return False
+        if self._selection_pending:
+            # Reconnection can only confirm an existing decision or abandon the request.
+            self._selection_receipt(activate=False)
+            return True
+        self._accept_download()
         busy = self._dl_thread is not None and self._dl_thread.is_alive()
         body: dict[str, Any] = {"worker_id": self.worker_id, "wait_s": wait_s, "boot_id": self.boot_id}
         if background_downloads and busy:
@@ -316,10 +457,14 @@ class WorkerAgent:
                 return False
             r.raise_for_status()
             task = r.json()
+        self._accept_download()  # a waiting lease may have received the first index task for the new model
         if background_downloads and task["kind"] == "download":
             # the thread only supervises: the bytes move in a child process (ADR-0007, DL-019)
-            self._dl_thread = threading.Thread(target=self._run_task, args=(task, True), daemon=True)
-            self._dl_thread.start()
+            with self._dl_lock:
+                if self._dl_abandon.is_set():
+                    return False
+                self._dl_thread = threading.Thread(target=self._run_task, args=(task, True), daemon=True)
+                self._dl_thread.start()
             return True
         self._run_task(task)
         return True
@@ -351,8 +496,24 @@ class WorkerAgent:
             ok = True
         except _Abandoned:
             return  # report nothing: the restart recovery marks it interrupted and resumes it
+        except _InvalidVideoCopy:
+            result, ok = {"error": "VIDEO_COPY_INVALID"}, False
         except _Waiting as w:  # e.g. SOURCE_OFFLINE: keep the task, retry automatically (SCAN-020)
-            self.client.post(f"/worker-api/v1/tasks/{task['id']}/progress", json={"waiting_reason": w.reason})
+            waiting = {"waiting_reason": w.reason}
+            if task["kind"] == "video_index":
+                waiting["cursor"] = task["payload"].get("generation")
+            response = self.client.post(f"/worker-api/v1/tasks/{task['id']}/progress", json=waiting)
+            if task["kind"] == "video_index" and response.json().get("status") == "ignored":
+                self.waiting.pop(task["id"], None)
+                return
+            if task["kind"] == "video_index" and response.json().get("control") in ("pause", "cancel"):
+                outcome = "paused" if response.json()["control"] == "pause" else "cancelled"
+                self.waiting.pop(task["id"], None)
+                self.client.post(
+                    f"/worker-api/v1/tasks/{task['id']}/complete",
+                    json={"result": {"status": outcome, "generation": waiting["cursor"]}},
+                )
+                return
             self.waiting[task["id"]] = (task, self.clock.monotonic())
             return
         except Exception as e:
@@ -361,9 +522,25 @@ class WorkerAgent:
             code = "EGRESS_POLICY_DENIED" if isinstance(e, EgressDenied) else type(e).__name__
             result, ok = {"error": code, "detail": str(e)[:500]}, False
         self.waiting.pop(task["id"], None)
+        if task["kind"] == "video_index" and "generation" in task["payload"]:
+            result = {**result, "generation": task["payload"]["generation"]}
+        if task["kind"] in ("video_index", "video_estimate", "video_copy_prepare", "quick_suggest") or (
+            "video_copy" in task["payload"]
+        ):
+            result.pop("detail", None)  # a decoder or filesystem error may contain a local path
+        if in_child and self._dl_abandon.is_set():
+            return
+        if task["kind"] == "select_vlm":
+            if result.get("_receipt_handled"):
+                return
+            result.update(selection_worker=self.worker_id, selection_boot=self.boot_id)
+        installed = ok and task.get("kind") == "download" and result.get("status") == "done"
+        if installed:
+            # The API may immediately create an index task. Publish success before it returns the next lease.
+            self._download_ready.set()
         self.client.post(f"/worker-api/v1/tasks/{task['id']}/complete", json={"result": result, "ok": ok})
-        if ok and task.get("kind") == "download":
-            self.refresh_backends()
+        if installed and not in_child:
+            self._accept_download()
 
     RETRY_WAITING_S = 5.0
 
@@ -377,6 +554,8 @@ class WorkerAgent:
 
     def process_items_once(self) -> int:
         """Lease one batch of job items, run inference (halving the batch on OOM), report results (02 §4.3)."""
+        if self._selection_pending:
+            return 0
         r = self.client.post(
             "/worker-api/v1/leases",
             json={
@@ -503,7 +682,10 @@ class WorkerAgent:
             )
 
     def close(self) -> None:
-        """Release the database files: Windows cannot delete or replace a file that is still open."""
+        """Release the download handles before the database files. Windows cannot replace an open file."""
+        self.stop_downloads()
+        if self._selection_pending:
+            self._resolve_selection(False)
         self.executor.journal.close()
         self.cache.close()
 
@@ -711,13 +893,17 @@ class WorkerAgent:
 
     def stop_downloads(self) -> None:
         """Worker shutdown: drop the running download (no report; parts kept) and wait for its supervisor."""
-        self._dl_abandon.set()
-        if self._dl_thread is not None:
-            self._dl_thread.join(10)
-        deadline = time.monotonic() + 10  # noqa: TID251 - shutdown wait on a real child process
-        while self._active_child is not None and time.monotonic() < deadline:  # noqa: TID251
-            time.sleep(0.05)  # noqa: TID251
-        self._dl_abandon.clear()
+        with self._dl_lock:
+            self._dl_abandon.set()
+            supervisor = self._dl_thread
+            if self._active_child is not None:
+                self._active_child.send("shutdown")
+        if supervisor is not None and supervisor is not threading.current_thread():
+            supervisor.join(10)
+            if supervisor.is_alive():
+                raise TimeoutError("worker download supervisor is still running")
+        if not self._dl_idle.wait(10):
+            raise TimeoutError("worker download process is still running")
 
     def run_forever(self, stop: Any) -> None:
         try:
@@ -752,7 +938,18 @@ class WorkerAgent:
     def _quick_loop(self, stop: Any) -> None:
         """Browsing and folder previews answer while the main loop is inside a scan (IMP-004)."""
         body = {"worker_id": self.worker_id, "wait_s": 0.5, "boot_id": self.boot_id, "only_kinds": list(QUICK_KINDS)}
+        next_disk = 0.0
         while not stop.is_set():
+            now = self.clock.monotonic()
+            if not self.remote and now >= next_disk:
+                next_disk = now + 10
+                try:
+                    self.client.post(
+                        "/worker-api/v1/heartbeat",
+                        json={"worker_id": self.worker_id, **self._disk_report()},
+                    )
+                except Exception:
+                    _log.warning("model disk report unavailable")
             try:
                 r = self.client.post("/worker-api/v1/lease", json=body)
                 if r.status_code == 200:
@@ -765,6 +962,9 @@ class WorkerAgent:
     def _loop_once(self, stop: Any) -> None:
         try:
             busy = self.run_once(wait_s=0.5, background_downloads=True)
+            if self._selection_pending:
+                stop.wait(1.0)
+                return
             if self.backend is not None:
                 worked = bool(self.process_items_once())
                 if worked:
@@ -785,7 +985,34 @@ class WorkerAgent:
             stop.wait(1.0)
 
     # ---- task handlers -------------------------------------------------
+    def _do_video_copy_prepare(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .video_prepare import prepare
+
+        return prepare(self, p, task_id)
+
+    def _do_video_estimate(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .videos import estimate
+
+        return estimate(self, p)
+
+    def _do_video_index(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .videos import VideoWaiting, index
+
+        try:
+            return index(self, p, task_id)
+        except RootUnavailable:
+            raise _Waiting("SOURCE_OFFLINE") from None
+        except VideoWaiting as exc:
+            raise _Waiting(str(exc)) from None
+
     def _do_scan(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .scanner import VIDEO_EXT
+
+        count_videos = p.get("count_videos") is True and p.get("job_id") is None and not self.remote
+        if count_videos and p.get("include_default_videos") is True:
+            # The scanner skips video candidates before opening files. Reuse its one protected traversal.
+            pattern = "**/*.{" + ",".join(sorted(ext[1:] for ext in VIDEO_EXT)) + "}"
+            p = {**p, "include": [*p["include"], pattern]}
         pages = 0
 
         def send(found: list[Any]) -> None:  # pages with a resume cursor (SCAN-019), as the scan goes (IMP-006)
@@ -805,10 +1032,17 @@ class WorkerAgent:
         except RootUnavailable:
             raise _Waiting("SOURCE_OFFLINE") from None
         self.last_scan_skipped_before_cursor = res.skipped_before_cursor
+        skipped = res.skipped
+        summary = {}
+        if count_videos:
+            summary["video_count"] = sum(s.reason == "video_unsupported_v0_1" for s in skipped)
+            # A count is enough for onboarding. Keep filenames out of the report, including cloud placeholders.
+            skipped = [s for s in skipped if Path(s.rel).suffix.lower() not in VIDEO_EXT]
         return {
             "entries": [],
-            "skipped": [{"rel": s.rel, "reason": s.reason} for s in res.skipped],
+            "skipped": [{"rel": s.rel, "reason": s.reason} for s in skipped],
             "bytes_read": res.bytes_read,
+            **summary,
         }
 
     def _upload_thumbs(self, entries: list[dict[str, Any]]) -> None:
@@ -871,6 +1105,12 @@ class WorkerAgent:
         )
 
     def _do_apply(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .video_lease import output
+
+        with output(self, p, task_id) as (executor, lease):
+            return self._apply_output(p, task_id, executor, lease)
+
+    def _apply_output(self, p: dict[str, Any], task_id: str, executor: Executor, lease: Any) -> dict[str, Any]:
         eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
         actions = [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
         done = [0]
@@ -879,16 +1119,25 @@ class WorkerAgent:
             """Between file actions: report progress and pick up pause/cancel from the control channel."""
             if self.apply_throttle_s:
                 threading.Event().wait(self.apply_throttle_s)
-            r = self.client.post(
-                f"/worker-api/v1/tasks/{task_id}/progress",
-                json={"progress": {"done": done[0], "total": len(actions), "unit": "files"}},
-            )
+            progress = {"done": done[0], "total": len(actions), "unit": "files"}
+            value: str | None
+            if lease is not None:
+                value = lease.poll(progress)
+            else:
+                r = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={"progress": progress})
+                if r.status_code != 200 or r.json().get("status") != "ok":
+                    raise _Abandoned()
+                value = r.json().get("control")
             done[0] += 1
-            return r.json().get("control") if r.status_code == 200 else None
+            return value
 
-        rep = self.executor.apply(
-            p["plan_id"], actions, move_confirmed=bool(p.get("move_confirmed")), control=control if task_id else None
-        )
+        confirmed = bool(p.get("move_confirmed"))
+        if task_id and p.get("output_epoch") and (lease is None or executor.journal.entries(p["plan_id"])):
+            from .output_resume import resume_apply
+
+            rep = resume_apply(executor, p["plan_id"], actions, confirmed, control)
+        else:
+            rep = executor.apply(p["plan_id"], actions, move_confirmed=confirmed, control=control if task_id else None)
         return {
             "results": [r.__dict__ for r in rep.results],
             "status": rep.status,
@@ -896,8 +1145,30 @@ class WorkerAgent:
         }
 
     def _do_undo(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
-        res = self.executor.undo(p["plan_id"])
-        return {"results": [r.__dict__ for r in res]}
+        from .undo import reverse
+        from .video_lease import output
+
+        if not task_id and "action_ids" not in p and "video_copy" not in p:
+            # Local, in-process executor callers. Leased tasks always carry a nonempty opaque id.
+            res = self.executor.undo(p["plan_id"])
+            return {"results": [r.__dict__ for r in res]}
+
+        def control() -> str | None:
+            if not task_id:
+                return None
+            if lease is not None:
+                return "pause" if lease.poll() in ("pause", "cancel") else None
+            try:
+                response = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={})
+                data = response.json() if response.status_code == 200 else {}
+                if data.get("status") != "ok":
+                    raise _Abandoned()
+                return "pause" if data.get("control") in ("pause", "cancel") else None
+            except Exception as exc:
+                raise _Abandoned() from exc
+
+        with output(self, p, task_id, undo=True) as (executor, lease):
+            return {"results": reverse(executor, p["plan_id"], p.get("action_ids"), control)}
 
     def _progress_poster(self, task_id: str, on_control: Any) -> Any:
         """Stream download progress to the Operation (≤ 4/s) and hand pause/cancel requests back (06 §2)."""
@@ -957,30 +1228,41 @@ class WorkerAgent:
 
     def _download_in_child(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
         """model.download in the long-running loop: the same Downloader in a child process (ADR-0007)."""
+        import httpx
+
         from .dlchild import ChildDownload
 
-        child = ChildDownload(
-            self.models_root, self.download_sources, p["op_id"], list(p["files"]), self.download_reserve_floor
-        )
-        self._active_child = child
+        with self._dl_lock:
+            if self._dl_abandon.is_set():
+                raise _Abandoned()
+            child = ChildDownload(
+                self.models_root, self.download_sources, p["op_id"], list(p["files"]), self.download_reserve_floor
+            )
+            self._active_child = child
+            self._dl_idle.clear()
         progress = self._progress_poster(task_id, child.send)
         try:
             while True:
                 if self._dl_abandon.is_set():
-                    child.proc.terminate()  # like kill -9: parts stay on disk for the resume
-                    child.proc.join(5)
                     raise _Abandoned()
                 ev = child.next_event()
+                if self._dl_abandon.is_set():
+                    raise _Abandoned()
                 if ev is None:
                     continue
                 kind, data = ev
                 if kind == "progress":
-                    progress(data)
+                    try:
+                        progress(data)
+                    except httpx.TransportError:
+                        raise _Abandoned() from None
                 elif kind == "result":
                     return dict(data)
         finally:
-            self._active_child = None
             child.close()
+            with self._dl_lock:
+                self._active_child = None
+                self._dl_idle.set()
 
     def _post_embeddings(self, images: list[Any]) -> None:
         """Upload image vectors computed by the cascade (searchable right away, 05 §1.1)."""
@@ -1071,13 +1353,40 @@ class WorkerAgent:
         if self.embedder is not None:
             self._ensure_loaded(self.embedder)
 
+    def _do_quick_suggest(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        import asyncio
+
+        from .quick_suggest import score_suggestions
+
+        embedder = self.embedder
+        if (
+            self.remote
+            or self.egress is not None
+            or embedder is None
+            or p.get("boot_id") != self.boot_id
+            or p.get("local_only") is not True
+            or p.get("embed_fp") != embedder.describe().model_fingerprint
+            or not 1 <= len(p["items"]) <= 24
+        ):
+            raise ValueError("QUICK_UNAVAILABLE")
+        images = []
+        for item in p["items"]:
+            aid = item["asset_id"]
+            image, _ = self._prepare({"id": aid, "root_alias": item["root_alias"], "rel": item["rel"], "attempt": 1})
+            self._facts.pop(aid, None)
+            if image is None or image.content_hash != item["content_hash"]:
+                raise ValueError("QUICK_STALE")
+            images.append(image)
+        rows = asyncio.run(score_suggestions(embedder, images, p["task_config"]))
+        return {"items": rows}
+
     def _do_embed_text(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
         """``embed.text`` RPC (05 §2.6): the query vector must come from the same space as the stored vectors."""
         import asyncio
         import inspect
 
         emb = self.text_embedders.get(p.get("model") or "") if p.get("modality") == "caption" else self.embedder
-        if emb is None:
+        if emb is None or (p.get("local_only") and (self.remote or emb.describe().adapter_key != "onnx")):
             return {"error": "MODEL_UNAVAILABLE"}
         own = emb.describe().model_fingerprint
         if p.get("modality") == "caption":
@@ -1137,6 +1446,87 @@ class WorkerAgent:
             except OSError:
                 continue
         return {"sha1": out}
+
+    def _do_select_vlm(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        """Main task loop only. Register the verified candidate before retiring the previous assignment."""
+        from .desktop_models import DesktopModels
+
+        factory = self.backend_factory
+        if (
+            self.remote
+            or not isinstance(factory, DesktopModels)
+            or factory.checking
+            or not task_id
+            or p.get("worker_id") != self.worker_id
+            or p.get("boot_id") != self.boot_id
+            or p.get("expected") != factory.revision
+        ):
+            return {"status": "failed", "code": "MODEL_SELECTION_STALE"}
+        if self._selection_pending or not self._dl_idle.is_set() or (self._dl_thread and self._dl_thread.is_alive()):
+            return {"status": "failed", "code": "MODEL_SELECTION_BUSY"}
+        old, cascade = self.backend, self._cascade
+        try:
+            deadline = datetime.fromisoformat(p["expires_at"])
+            if self.clock.now() >= deadline:
+                return {"status": "failed", "code": "MODEL_SELECTION_STALE"}
+            with factory.select(p["variant"], p["mode"], task_id) as candidate:
+                if self.clock.now() >= deadline:
+                    raise ValueError("MODEL_SELECTION_STALE")
+                self.backend, self._cascade = candidate, None
+                self.register(selection_request=task_id)
+        except Exception as e:
+            self.backend, self._cascade = old, cascade
+            code = str(e) if isinstance(e, ValueError) else ""
+            if code not in {
+                "MODEL_VERIFICATION_FAILED",
+                "MODEL_SELECTION_STALE",
+                "MODEL_SELECTION_BUSY",
+                "RUNTIME_NOT_INSTALLED",
+                "MODEL_UNSUPPORTED",
+            }:
+                code = "MODEL_PREFERENCE_FAILED" if isinstance(e, OSError) else "MODEL_SELECTION_FAILED"
+            return {"status": "failed", "code": code}
+        self.backend, self._cascade = old, cascade
+        self._selection_pending = (task_id, candidate)
+        return {"status": self._selection_receipt(activate=True), "_receipt_handled": True}
+
+    def _selection_receipt(self, *, activate: bool) -> str:
+        """Retry the receipt, never the load. The last attempt cannot publish a pending candidate."""
+        import httpx
+
+        assert self._selection_pending
+        task_id, _ = self._selection_pending
+        for commit in (True, True, False) if activate else (False,):
+            result = {
+                "selection_worker": self.worker_id,
+                "selection_boot": self.boot_id,
+                "status": "selected" if commit else "failed",
+            }
+            try:
+                reply = self.client.post(
+                    f"/worker-api/v1/tasks/{task_id}/complete", json={"ok": commit, "result": result}
+                )
+                if reply.status_code != 200:
+                    continue
+                status = reply.json().get("status")
+            except (httpx.TransportError, ValueError, AttributeError):
+                continue
+            if status in ("selected", "failed", "ignored"):
+                self._resolve_selection(status == "selected")
+                return "selected" if status == "selected" else "failed"
+        return "pending"
+
+    def _resolve_selection(self, selected: bool) -> None:
+        assert self._selection_pending
+        task_id, candidate = self._selection_pending
+        self.backend_factory.resolve(task_id, selected)
+        self._selection_pending = None
+        retired = candidate
+        if selected:
+            retired = self.backend
+            self.backend, self._cascade = candidate, None
+        if retired is not None and hasattr(retired, "close"):
+            retired.close()
 
     def _do_scan_models(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
         from .model_import import default_ollama_dir, scan_folder, scan_ollama

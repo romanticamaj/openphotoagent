@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import insert, select, update
 
 from .approvals import ui_only
+from .db import write_setting
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -177,9 +178,7 @@ def apply_threshold(bid: str, body: ApplyIn, req: Request) -> dict[str, Any]:
         if cand is None or not cand.get("suggested"):
             raise HTTPException(422, detail={"code": "NO_SUGGESTED_THRESHOLD"})
         tau = float(cand["suggested"]["tau"])
-        cur = c.execute(select(workspace.c.settings).where(workspace.c.id == DEFAULT_WS)).scalar() or {}
-        th = {**(cur.get("thresholds") or {}), "default": {"accept": tau}}
-        c.execute(update(workspace).where(workspace.c.id == DEFAULT_WS).values(settings={**cur, "thresholds": th}))
+        write_setting(c, DEFAULT_WS, "thresholds", {"default": {"accept": tau}}, merge=True)
     return {"applied": {"accept": tau}, "recompute": False}
 
 

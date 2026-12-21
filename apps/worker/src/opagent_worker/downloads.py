@@ -121,6 +121,28 @@ def _cache_dir(root: Path, repo: str) -> Path:
     return root / "hf" / ("models--" + repo.replace("/", "--"))
 
 
+def model_disk_budget(free: int, reserve_floor: int | None = None) -> int:
+    """Space the downloader may spend on model files, before the per-download 5% margin (06 §2.5)."""
+    reserve = reserve_floor if reserve_floor is not None else max(2 * GB, int(free * 0.02))
+    return max(0, free - reserve)
+
+
+def verify_model_file(path: Path, size: int, digest: str, token: CancelToken | None = None) -> bool:
+    """Check a regular cache file against its pin. A blob must never redirect the read elsewhere."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+            return False
+        h = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(CHUNK), b""):
+                if token is not None and token.requested:
+                    raise _Stop()
+                h.update(chunk)
+        return h.hexdigest() == digest
+    except OSError:
+        return False
+
+
 class Downloader:
     def __init__(
         self,
@@ -171,8 +193,22 @@ class Downloader:
         return _cache_dir(self.root, f.repo) / "snapshots" / f.revision / f.path
 
     def installed_state(self, files: list[DlFile]) -> str:
-        ok = all(self._snapshot(f).exists() and self._blob(f).exists() for f in files)
+        ok = bool(files) and all(
+            verify_model_file(self._blob(f), f.size, f.sha256) and self._snapshot_matches(f) for f in files
+        )
         return "installed" if ok else "not_installed"
+
+    def _snapshot_matches(self, f: DlFile, token: CancelToken | None = None) -> bool:
+        """The blob was verified already. Only detached copies require a second digest."""
+        snap, blob = self._snapshot(f), self._blob(f)
+        try:
+            if snap.is_symlink():
+                return Path(os.path.abspath(snap.parent / os.readlink(snap))) == blob.absolute()
+            if snap.samefile(blob):
+                return True
+        except OSError:
+            return False
+        return verify_model_file(snap, f.size, f.sha256, token)
 
     @staticmethod
     def _load_meta(p: Path) -> dict[str, Any]:
@@ -192,21 +228,24 @@ class Downloader:
     # ---- public ----
     async def download(self, op_id: str, files: list[DlFile], token: CancelToken) -> Result:
         res = Result(status="done")
-        todo = [f for f in files if not (self._blob(f).exists() and self._snapshot(f).exists())]
+        try:
+            todo = [f for f in files if not verify_model_file(self._blob(f), f.size, f.sha256, token)]
+        except _Stop:
+            return self._stopped(op_id, token)
         metas = {f: self._load_meta(self._paths(op_id, f)[1]) for f in todo}
-        remaining = sum(f.size - int(metas[f].get("written", 0)) for f in todo if not self._blob(f).exists())
+        remaining = sum(f.size - int(metas[f].get("written", 0)) for f in todo)
         total = sum(f.size for f in files)
         done = total - remaining
         # precheck (06 §2.5): before any request
         free = self.disk_free(str(self.root if self.root.exists() else self.root.parent))
-        reserve = self.reserve_floor if self.reserve_floor is not None else max(2 * GB, int(free * 0.02))
+        available = model_disk_budget(free, self.reserve_floor)
         required = int(remaining * 1.05)
-        if required > free - reserve:
+        if required > available:
             raise DownloadError(
                 "DISK_INSUFFICIENT_MODELS",
                 True,
                 required_bytes=required,
-                free_bytes=free - reserve,
+                free_bytes=available,
                 path=str(self.root),
             )
         self._opdir(op_id).mkdir(parents=True, exist_ok=True)
@@ -216,14 +255,12 @@ class Downloader:
         rng = random.Random(op_id)  # noqa: S311 - backoff jitter, not cryptography
         try:
             for f in sorted(todo, key=lambda x: (x.size, x.path)):  # small files first (06 §2.4)
-                if self._blob(f).exists():
-                    continue
                 prog["file"] = f.path
                 for attempt in (0, 1):
                     await self._fetch(op_id, f, token, sem, rng, prog, res)
-                    if self._verify(op_id, f):
-                        break
                     part, meta = self._paths(op_id, f)
+                    if verify_model_file(part, f.size, f.sha256, token):
+                        break
                     prog["done_bytes"] -= f.size
                     part.unlink(missing_ok=True)
                     meta.unlink(missing_ok=True)
@@ -231,7 +268,8 @@ class Downloader:
                         raise DownloadError("DL_CHECKSUM_MISMATCH", True, path=f.path, expected=f.sha256)
                 self._to_blob(op_id, f)
             for f in files:
-                self._link(f)
+                if not self._snapshot_matches(f, token):
+                    self._link(f, token)
                 res.installed.append(
                     {"path": f.path, "sha256": f.sha256, "size": f.size, "repo": f.repo, "revision": f.revision}
                 )
@@ -239,10 +277,7 @@ class Downloader:
             res.status, res.waiting_reason = "paused", p.reason
             return res
         except _Stop:
-            res.status = "paused" if token.mode == "pause" else "cancelled"
-            if token.mode == "cancel" and not token.keep_part:
-                shutil.rmtree(self._opdir(op_id), ignore_errors=True)
-            return res
+            return self._stopped(op_id, token)
         except DownloadError as e:
             res.status, res.error_code, res.permanent = "failed", e.code, e.permanent
             return res
@@ -313,13 +348,10 @@ class Downloader:
         if self.on_progress:
             self.on_progress(dict(prog))
 
-    def _verify(self, op_id: str, f: DlFile) -> bool:
-        part, _ = self._paths(op_id, f)
-        h = hashlib.sha256()
-        with part.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(CHUNK), b""):
-                h.update(chunk)
-        return h.hexdigest() == f.sha256
+    def _stopped(self, op_id: str, token: CancelToken) -> Result:
+        if token.mode == "cancel" and not token.keep_part:
+            shutil.rmtree(self._opdir(op_id), ignore_errors=True)
+        return Result(status="paused" if token.mode == "pause" else "cancelled")
 
     def _to_blob(self, op_id: str, f: DlFile) -> None:
         part, meta = self._paths(op_id, f)
@@ -328,22 +360,25 @@ class Downloader:
         os.replace(part, blob)  # atomic on the same filesystem
         meta.unlink(missing_ok=True)
 
-    def _link(self, f: DlFile) -> None:
+    def _link(self, f: DlFile, token: CancelToken) -> None:
         snap, blob = self._snapshot(f), self._blob(f)
         crash_point("download_finalize")  # chaos: die between blob and snapshot (DL-017)
-        if snap.exists():
-            return
         snap.parent.mkdir(parents=True, exist_ok=True)
         tmp = snap.with_name(snap.name + ".tmp-link")
         tmp.unlink(missing_ok=True)
         try:
-            os.symlink(os.path.relpath(blob, snap.parent), tmp)
-        except OSError:  # Windows without symlink privilege (DL-018): hardlink, else copy
             try:
-                os.link(blob, tmp)
-            except OSError:
-                shutil.copyfile(blob, tmp)
-        os.replace(tmp, snap)
+                os.symlink(os.path.relpath(blob, snap.parent), tmp)
+            except OSError:  # Windows without symlink privilege (DL-018): hardlink, else copy
+                try:
+                    os.link(blob, tmp)
+                except OSError:
+                    shutil.copyfile(blob, tmp)
+                    if not verify_model_file(tmp, f.size, f.sha256, token):
+                        raise DownloadError("DL_CHECKSUM_MISMATCH", True, path=f.path) from None
+            os.replace(tmp, snap)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _url(self, f: DlFile) -> str:
         return f"{self.sources[self.src].rstrip('/')}/{f.repo}/resolve/{f.revision}/{f.path}"

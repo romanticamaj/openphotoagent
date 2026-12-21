@@ -48,7 +48,7 @@ ACCESS_TTL = timedelta(minutes=15)
 CODE_TTL = timedelta(minutes=5)
 CIMD_TTL = timedelta(hours=1)
 CIMD_MAX = 64 * 1024
-NEVER = {"organize:apply"}
+NEVER = {"organize:apply", "videos:read"}  # Local video access is granted by the desktop user only.
 
 
 def _st(req: Request) -> AppState:
@@ -777,6 +777,7 @@ class OAuthToken:
         self.client = self.name
         self.scopes = scopes
         self.folders: list[dict[str, str]] = []
+        self.outputs: list[dict[str, str]] | None = None
         self.media_policy: str | None = None
         self.owner: str | None = str(claims["sub"])
 

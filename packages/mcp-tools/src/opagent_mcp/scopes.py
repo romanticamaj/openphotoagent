@@ -14,6 +14,7 @@ from .tools import SERVER_VERSION, TOOLS, Tool
 
 ALL_SCOPES = (
     "photos:read",
+    "videos:read",
     "photos:media",
     "photos:describe",
     "labels:write",
@@ -25,7 +26,7 @@ ALL_SCOPES = (
     "faces:media",
 )
 DEFAULT_SCOPES = ("photos:read",)  # what the connect wizard issues (MCP-SCOPE-002, D-1)
-READONLY_SCOPES = frozenset({"photos:read", "photos:media", "faces:read", "faces:media"})
+READONLY_SCOPES = frozenset({"photos:read", "photos:media", "faces:read", "faces:media", "videos:read"})
 
 
 @dataclass(frozen=True)

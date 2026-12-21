@@ -16,6 +16,7 @@ from alembic import op
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from opagent_db.frozen_v1_0 import metadata
+from opagent_db.video_snapshot_v14 import is_snapshot_difference
 
 revision = "0002"
 down_revision = "0001"
@@ -46,6 +47,8 @@ def upgrade() -> None:
             op.add_column(table, col.copy(), schema=schema)
         elif kind == "add_index":
             diff[1].create(bind, checkfirst=True)  # the frozen Index itself: expressions and DESC included
+        elif kind == "modify_nullable" and is_snapshot_difference(diff, bind):
+            continue  # already the validated, copy-only v14 shape on a developer database
         elif kind in IGNORED:
             continue
         else:  # a type or nullability change between a v0.x release and v1.0 would need its own migration

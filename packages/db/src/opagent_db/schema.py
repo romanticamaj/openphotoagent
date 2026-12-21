@@ -154,7 +154,15 @@ output_action = Table(
     Column("id", Text, primary_key=True),
     Column("plan_id", Text, ForeignKey("output_plan.id"), nullable=False),
     Column("seq", Integer, nullable=False),
-    Column("asset_id", Text, ForeignKey("asset.id"), nullable=False),
+    Column("asset_id", Text, ForeignKey("asset.id")),
+    Column("video_ref", Text),  # snapshot ID. A rescan must not delete history.
+    CheckConstraint(
+        "(asset_id IS NOT NULL AND video_ref IS NULL) OR "
+        "(asset_id IS NULL AND video_ref IS NOT NULL AND action = 'copy' AND "
+        "COALESCE(payload->>'media_kind' = 'video' AND payload->>'video_id' = video_ref "
+        "AND jsonb_typeof(payload->'size_bytes') = 'number' AND (payload->>'size_bytes')::numeric > 0, false))",
+        name="output_media_kind",
+    ),
     Column("action", Text, nullable=False),
     Column("src_alias", Text, nullable=False),
     Column("src_rel", Text, nullable=False),
@@ -230,6 +238,37 @@ class Vector(UserDefinedType):  # type: ignore[type-arg]
 
     def get_col_spec(self, **kw: Any) -> str:
         return "vector"
+
+
+video = Table(  # independent of the photo index. A copy plan snapshots identity separately (ADR-0080).
+    "video",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("source_id", Text, ForeignKey("source.id", ondelete="CASCADE"), nullable=False),
+    Column("rel_path", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("modified_at", Text, nullable=False),  # offset preserved: dates belong to the source, not the DB session
+    Column("created_at", Text),  # explicit source offset, normalized from the optional container or video track tag
+    Column("created_source", Text),
+    Column("duration_ms", Integer),
+    Column("frames_ms", ARRAY(Integer), nullable=False),
+    Column("sample_target", Integer, nullable=False, server_default="0"),
+    Column("preview_issue", Text),
+    Column("visual_issue", Text),
+    Column("fingerprint", Text),
+    Column("generation", Text, nullable=False),
+    Column("file_identity", Text),  # opaque, computed only by the Worker. Reindex before preparing old entries.
+    UniqueConstraint("source_id", "rel_path"),
+)
+video_frame = Table(
+    "video_frame",
+    metadata,
+    Column("video_id", Text, ForeignKey("video.id", ondelete="CASCADE"), primary_key=True),
+    Column("at_ms", Integer, primary_key=True),
+    Column("content_hash", Text, nullable=False),
+    Column("vec", Vector()),
+)
 
 
 search_doc = Table(  # 05 §1.2: one row per asset, denormalised facets + application-tokenised tsvector
@@ -572,6 +611,8 @@ mcp_token = Table(  # local PATs for `opagent mcp`; only the SHA-256 of the valu
     Column("prefix", Text, nullable=False),
     Column("scopes", ARRAY(Text), nullable=False),
     Column("folder_scopes", JSONB, nullable=False, server_default="[]"),
+    # NULL preserves the original combined source/target grant. New scoped assistants have separate targets.
+    Column("output_scopes", JSONB(none_as_null=True)),
     Column("media_policy", Text),
     Column("owner_user_id", Text),  # control plane: whose role caps the scopes (MU-RBAC-001); NULL on desktop
     _ts("created_at", server_default=func.now()),

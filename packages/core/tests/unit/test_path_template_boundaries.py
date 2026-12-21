@@ -108,6 +108,42 @@ def test_full_path_exact_limits():
 
 
 @pytest.mark.unit
+@pytest.mark.tc("CORE-TPL-016")
+def test_full_path_does_not_drop_trailing_letters_from_root():
+    win = check_full_path("C:/" + "X" * 197, "a" * 59, "windows", False)
+    assert isinstance(win, PathTooLong) and win.length == 260
+    posix = check_full_path("/" + "X" * 3999, "a" * 95, "linux", False)
+    assert isinstance(posix, PathTooLong) and posix.length == 4096
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-TPL-013")
+def test_long_literal_prefix_cannot_invent_unrequested_extension():
+    values = RenderValues(stem="x" * 255, ext=".jpg")
+    assert render(compile_template("AA{stem}"), values).rel == "AA" + "x" * 253
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-TPL-005", "CORE-TPL-017")
+def test_admin1_uses_sanitized_region_or_normal_fallback():
+    tpl = compile_template("{admin1}/{stem}{ext}")
+    assert r(tpl.source, admin1="京都/府") == "京都_府/s.jpg"
+    assert r(tpl.source) == "_未知/s.jpg"
+    values = RenderValues(stem="s", ext=".jpg")
+    assert render(tpl, values, lang="en").rel == "_unknown/s.jpg"
+    assert render(tpl, values, fallback_values={"admin1": "no/region"}).rel == "no_region/s.jpg"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-TPL-017")
+@pytest.mark.parametrize("unknown", ["admin2", "admin11", "category_2", "person1"])
+def test_digits_do_not_bypass_variable_whitelist(unknown):
+    with pytest.raises(TemplateError) as exc:
+        compile_template(f"p/{{{unknown}}}/{{stem}}{{ext}}")
+    assert (exc.value.code, exc.value.pos) == ("UNKNOWN_VAR", 3)
+
+
+@pytest.mark.unit
 @pytest.mark.tc("CORE-TPL-017")
 @pytest.mark.parametrize(
     "var", ["category", "category_key", "taken_at", "date", "stem", "ext", "country", "admin1", "city", "source"]
@@ -127,7 +163,7 @@ def test_template_error_message_and_positions():
 
 @pytest.mark.unit
 @pytest.mark.tc("CORE-TPL-018")
-@pytest.mark.parametrize("tpl", ["C:{stem}", "z:{stem}"])
+@pytest.mark.parametrize("tpl", ["C:{stem}", "z:{stem}", "{stem}:photo"])
 def test_drive_without_backslash(tpl):
     with pytest.raises(TemplateError) as e:
         compile_template(tpl)
@@ -136,7 +172,7 @@ def test_drive_without_backslash(tpl):
 
 @pytest.mark.unit
 @pytest.mark.tc("CORE-TPL-019")
-@pytest.mark.parametrize("fmt", ["%Y%", "x%c", "%Yx%c", "%"])
+@pytest.mark.parametrize("fmt", ["%Y%", "x%c", "%Yx%c", "%", "%X"])
 def test_strftime_edge_cases(fmt):
     with pytest.raises(TemplateError):
         compile_template(f"{{taken_at:{fmt}}}/{{stem}}{{ext}}")

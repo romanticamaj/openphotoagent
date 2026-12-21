@@ -86,7 +86,7 @@ def mcp_manifest() -> dict[str, Any]:
     return {
         "x-manifest-version": MANIFEST_VERSION,
         "type": "object",
-        "required": sorted(props),
+        # No "required" list: a new tool is additive (VERSIONING §4). A removed tool still reads as "field removed".
         "properties": props,
     }
 

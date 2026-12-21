@@ -25,7 +25,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from opagent_db.schema import audit_log, mcp_call_log, mcp_token, rate_bucket, workspace
+from opagent_db.schema import audit_log, mcp_call_log, mcp_token, rate_bucket, source, worker, workspace
 from opagent_mcp.ratelimit import GPU_SECONDS_PER_DAY, GPU_TOOLS, Bucket, kind_for
 from opagent_mcp.redact import redact
 from opagent_mcp.scopes import Settings, allowed, visible
@@ -60,6 +60,18 @@ class ToolError(Exception):
         self.code, self.message, self.fixes, self.extra = code, message or code, fixes or [], extra
 
 
+def root_owners(c: Any) -> dict[str, set[str]]:
+    """A currently registered owner is required. Old index rows can veto a reused alias."""
+    by_alias: dict[str, set[str]] = {}
+    for wid, roots in c.execute(select(worker.c.id, worker.c.roots)):
+        for r in roots or []:
+            by_alias.setdefault(r["alias"], set()).add(wid)
+    for wid, alias in c.execute(select(source.c.worker_id, source.c.root_alias).distinct()):
+        if wid and alias in by_alias:
+            by_alias[alias].add(wid)
+    return by_alias
+
+
 class Token:
     def __init__(self, row: Any) -> None:
         self.id: str = row.id
@@ -67,12 +79,16 @@ class Token:
         self.client: str = row.client or row.name
         self.scopes = frozenset(row.scopes or [])
         self.folders: list[dict[str, str]] = list(row.folder_scopes or [])
+        self.outputs: list[dict[str, str]] | None = getattr(row, "output_scopes", None)
         self.media_policy: str | None = row.media_policy
         self.owner: str | None = getattr(row, "owner_user_id", None)
 
     @property
     def scope_key(self) -> str:
         """Identifies the folder scope inside signed handles (MCP-FOLD-002)."""
+        if self.outputs is not None or any("_worker" in f for f in self.folders):
+            scope = json.dumps([self.folders, self.outputs], sort_keys=True, separators=(",", ":"))
+            return hashlib.sha256(scope.encode()).hexdigest()
         if not self.folders:
             return "*"
         return "|".join(sorted(f"{f['source']}:{f.get('path', '').strip('/')}" for f in self.folders))
@@ -117,8 +133,21 @@ def _auth(st: AppState, req: Request) -> Token | None:
         row = c.execute(select(mcp_token).where(mcp_token.c.token_hash == h)).first()
         if row is None or row.revoked_at is not None:
             return None
-        c.execute(update(mcp_token).where(mcp_token.c.id == row.id).values(last_used_at=st.clock.now()))
-    return Token(row)
+        tok = Token(row)
+        # Old root-only grants carry no computer identity. Resolve a unique owner once, under
+        # the token lock. Ambiguous or unknown aliases stay inaccessible until a fresh grant.
+        if any("_worker" not in f for f in tok.folders):
+            row = c.execute(select(mcp_token).where(mcp_token.c.id == tok.id).with_for_update()).first()
+            if row is None or row.revoked_at is not None:
+                return None
+            tok = Token(row)
+            registered = root_owners(c)
+            for f in tok.folders:
+                owners = registered.get(f["source"], set())
+                f.setdefault("_worker", next(iter(owners)) if len(owners) == 1 else "")
+            c.execute(update(mcp_token).where(mcp_token.c.id == tok.id).values(folder_scopes=tok.folders))
+        c.execute(update(mcp_token).where(mcp_token.c.id == tok.id).values(last_used_at=st.clock.now()))
+    return tok
 
 
 def _client_info(msg: dict[str, Any], req: Request) -> tuple[str | None, str | None]:
@@ -180,6 +209,20 @@ def _role_denied(st: AppState, tok: Token, msg: dict[str, Any]) -> dict[str, Any
     return _rpc_error(msg.get("id"), -32003, "forbidden by role", {"code": "FORBIDDEN_ROLE"})
 
 
+def _local_video(st: AppState, req: Request) -> bool:
+    return (
+        not st.multi_user
+        and req.client is not None
+        and req.client.host
+        in (
+            "127.0.0.1",
+            "::1",
+            "localhost",
+            "testclient",
+        )
+    )
+
+
 def handle(st: AppState, tok: Token, msg: dict[str, Any], req: Request) -> dict[str, Any] | None:
     rid, method = msg.get("id"), msg["method"]
     params = msg.get("params") or {}
@@ -200,7 +243,9 @@ def handle(st: AppState, tok: Token, msg: dict[str, Any], req: Request) -> dict[
     if method == "ping":
         return {"jsonrpc": "2.0", "id": rid, "result": {}}
     if method == "tools/list":
-        tools = [t.definition() for t in visible(tok.scopes, settings)]
+        tools = [
+            t.definition() for t in visible(tok.scopes, settings) if t.scope != "videos:read" or _local_video(st, req)
+        ]
         return {"jsonrpc": "2.0", "id": rid, "result": {"tools": tools, "ttlMs": 300_000, "cacheScope": "private"}}
     if method == "tools/call":
         return _call(st, tok, settings, rid, params, msg, req, proto)
@@ -302,6 +347,8 @@ def _call(
 
     tool = BY_NAME.get(name)
     ok, reason = allowed(tool, tok.scopes, settings) if tool else (False, "unknown_tool")
+    if tool and tool.scope == "videos:read" and not _local_video(st, req):
+        ok, reason = False, "not_available"
     if reason == "setting_disabled" and tool is not None:  # the token holds the scope: say what to switch on
         err = ToolError(*SWITCH_OFF[tool.setting or ""])
         _log(st, tok, msg, req, **base, status="denied", error_code=err.code, latency_ms=ms())

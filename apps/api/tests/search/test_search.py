@@ -1814,3 +1814,183 @@ def test_srch_sug_003_a_word_with_few_hits_offers_its_related_word_too(s):
     assert [x["q"] for x in res["suggest"]] == ["遊樂場"]
     many = s.search(q="遊樂場", semantic=False)
     assert many["total"] == 3 and many["suggest"] == []  # enough found: nothing to add
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-031")
+@pytest.mark.parametrize("q", ["山上的日出", "掛著燈籠的街道", "滿山楓葉", "雨天夜市"])
+def test_srch_sem_031_complete_visual_phrase_can_match_a_fast_image_index(s, monkeypatch, q):
+    ids = _near(s, [0.113, 0.076, 0.04])
+    _gate(monkeypatch, 0.082)
+    res = s.search(q=q)
+    assert [x["asset_id"] for x in res["items"]] == ids[:1] and res["total"] == 1
+    assert s.search(q=q, semantic=False)["total"] == 0
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-032")
+def test_srch_sem_032_no_partial_phrase_or_new_expansion_in_a_tagged_library(s, monkeypatch):
+    ids = _near(s, [0.14, 0.04], captions={1: "雨天的夜市"}, tags={0: ("夜市",), 1: ("夜市",)})
+    _gate(monkeypatch, 0.082)
+    for semantic in (False, True):
+        res = s.search(q="雨天夜市", semantic=semantic)
+        assert [x["asset_id"] for x in res["items"]] == ids[1:] and res["total"] == 1
+        assert s.search(q="霧中的夜市", semantic=semantic)["total"] == 0
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-033")
+def test_srch_sem_033_no_answer_for_a_weak_phrase_or_a_name(s, monkeypatch):
+    _near(s, [0.07643, 0.03])
+    _gate(monkeypatch, 0.082)
+    assert s.search(q="掛著燈籠的街道").get("image_only_weak") is True
+    assert s.search(q="陳櫻花")["total"] == 0
+
+
+VISUAL_PATH = "/api/v1/search/visual-suggestions"
+VISUAL_QUERY = "紅色的熱氣球飛過山谷"
+VISUAL_FP = "siglip2-so400m-384@fixture:1"
+
+
+def _visual_index(s):
+    ids = _near(s, [0.13, 0.106, 0.081, 0.03])
+    s.sql("update embedding_space set fingerprint=:fp where model_key='fake-img'", fp=VISUAL_FP)
+    s.sql(
+        "update worker set capabilities=jsonb_build_object('deployment','desktop',"
+        "'models',jsonb_build_object('embed',CAST(:fp AS text)))",
+        fp=VISUAL_FP,
+    )
+    s.sql("update search_doc set category='trip' where asset_id<>:id", id=ids[0])
+    return ids
+
+
+def _visual_request(s, q=VISUAL_QUERY, **extra):
+    r = s.client.post(VISUAL_PATH, headers={"X-OPA-UI": "1"}, json={"q": q, **extra})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-037")
+def test_srch_sem_037_manual_visual_suggestions_are_unconfirmed_scoped_and_local(s, monkeypatch):
+    import opagent_api.search as search_mod
+
+    ids = _visual_index(s)
+    asked = []
+
+    def local(st, text_q, space, *, local_worker_id):
+        asked.append((text_q, space.fingerprint, local_worker_id))
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(search_mod, "query_vector", local)
+    out = _visual_request(s, filters={"category": "trip"})
+    assert asked == [(VISUAL_QUERY, VISUAL_FP, "w1")]
+    assert set(out) == {"possible", "reason"} and out["reason"] == "ok"
+    assert [i["asset_id"] for i in out["possible"]] == [ids[1]]
+    assert out["possible"][0]["ch"] == "h1"
+    assert out["possible"][0]["matched_by"] == ["image_vector"]
+    assert _visual_request(s, filters={"within": []}) == {"possible": [], "reason": "no_match"}
+    assert _visual_request(s, filters={"taken_to": "2001-01-01"})["reason"] == "no_match"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-038")
+def test_srch_sem_038_manual_visual_is_ui_only_and_never_falls_back_to_another_worker(s, monkeypatch):
+    import opagent_api.search as search_mod
+
+    _visual_index(s)
+    monkeypatch.setattr(search_mod, "query_vector", lambda *args, **kwargs: pytest.fail("must not send a query"))
+    assert s.client.post(VISUAL_PATH, json={"q": VISUAL_QUERY}).status_code == 403
+    headers = {"Authorization": "Bearer opagent_pat_fake", "X-OPA-UI": "1"}
+    assert s.client.post(VISUAL_PATH, headers=headers, json={"q": VISUAL_QUERY}).status_code == 403
+    assert _visual_request(s, "王小明在海邊") == {"possible": [], "reason": "not_visual"}
+    assert _visual_request(s, filters={"persons_any": ["private"]})["reason"] == "not_visual"
+    s.sql("update worker set capabilities='{}'")
+    assert _visual_request(s) == {"possible": [], "reason": "unavailable"}
+    s.sql("update embedding_space set fingerprint='other-model@unknown' where model_key='fake-img'")
+    assert _visual_request(s)["reason"] == "unavailable"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-040")
+def test_srch_sem_040_visual_endpoint_rejects_lan_sessions_and_nonstandard_pat_casing(s):
+    remote = TestClient(s.client.app, client=("192.0.2.1", 50000))
+    response = remote.post(VISUAL_PATH, json={"q": VISUAL_QUERY}, headers={"X-OPA-UI": "1"})
+    assert response.status_code == 403 and response.json()["code"] == "LOCAL_ONLY"
+    response = s.client.post(
+        VISUAL_PATH,
+        json={"q": VISUAL_QUERY},
+        headers={"X-OPA-UI": "1", "Authorization": "bearer opagent_pat_fake"},
+    )
+    assert response.status_code == 403 and response.json()["code"] == "UI_SESSION_REQUIRED"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-052")
+def test_srch_sem_052_complete_object_respects_existing_gate_and_literal_mode(s, monkeypatch):
+    ids = _near(s, [0.113, 0.081, 0.04])
+    _gate(monkeypatch, 0.082)
+    for q in ("帆船", "漁船", "纜車"):
+        result = s.search(q=q)
+        assert [x["asset_id"] for x in result["items"]] == ids[:1] and result["total"] == 1
+        assert s.search(q=q, semantic=False)["total"] == 0
+    for q in ("不含帆船", "陳帆船", "兩艘帆船", "找一下兩艘帆船"):
+        assert s.search(q=q)["total"] == 0
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-SEM-053")
+def test_srch_sem_053_library_fixture_has_genuine_visual_hits_and_contrasting_scenes(
+    embedded_pg, sandbox_tree, tmp_path
+):
+    """E2E-S-002 exercises an English description whose first hit must not be a word/tag hit."""
+    import shutil
+
+    from opagent_registry.loader import BUILTIN_DIR
+    from opagent_testing.e2e_stack import FIX, ready_models
+
+    registry = tmp_path / "registry"
+    shutil.copytree(BUILTIN_DIR, registry)
+    backend, embedder = ready_models("library", registry, 0.9)
+    for folder in ("basic", "no-exif"):
+        for f in sorted((FIX / folder).glob("*.jpg")):
+            shutil.copyfile(f, sandbox_tree.photos / f.name)
+    client = TestClient(create_app(dsn=embedded_pg.dsn, registry_dir=registry))
+    w = WorkerAgent(
+        client, roots=sandbox_tree.roots, home=tmp_path / "w", backend=backend, embedder=embedder, worker_id="w1"
+    )
+    w.register()
+    src = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": ""}).json()["id"]
+    client.post(
+        "/api/v1/jobs",
+        json={
+            "kind": "organize",
+            "preset": "by-content-12",
+            "source_id": src,
+            "target": {"root_alias": "sorted"},
+        },
+    ).raise_for_status()
+    for _ in range(100):
+        if not (w.run_once() | bool(w.process_items_once())):
+            break
+    stop = serve(w)
+    try:
+
+        def hits(q):
+            r = client.post("/api/v1/search", json={"q": q})
+            r.raise_for_status()
+            return r.json()["items"]
+
+        a = hits("a cat sleeping on a sofa")
+        assert len(a) == 1 and set(a[0]["matched_by"]) == {"image_vector"}, a[:2]
+        assert "feline" in a[0]["caption"]
+        b = hits("running dog on the beach")
+        assert len(b) == 1 and b[0]["asset_id"] != a[0]["asset_id"]
+        assert "image_vector" in b[0]["matched_by"] and "hound" in b[0]["caption"]
+        assert not hits("a cat running on a sofa")
+        assert not hits("a dog sleeping on the beach")
+        assert not hits("a cat sleeping on a mountain")
+        assert not hits("a dog running in a garden")
+        assert len(hits("photo")) >= 10
+    finally:
+        stop.set()

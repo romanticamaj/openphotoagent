@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, delete, func, insert, select, text, true, update
 
 from .approvals import ui_only
+from .db import write_setting
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -116,8 +117,7 @@ def fsettings(c: Any, ws: str = DEFAULT_WS) -> dict[str, Any]:
 
 
 def _put(c: Any, ws: str, faces: dict[str, Any]) -> None:
-    cur = c.execute(select(workspace.c.settings).where(workspace.c.id == ws)).scalar() or {}
-    c.execute(update(workspace).where(workspace.c.id == ws).values(settings={**cur, "faces": faces}))
+    write_setting(c, ws, "faces", faces, merge=True)
 
 
 def enabled_for(c: Any, source_id: str | None, ws: str = DEFAULT_WS) -> bool:
@@ -187,7 +187,7 @@ def dismiss_prompt(req: Request) -> dict[str, Any]:
     ui_only(req)
     st = _st(req)
     with st.engine.begin() as c:
-        _put(c, DEFAULT_WS, {**fsettings(c), "prompt_dismissed": True})
+        _put(c, DEFAULT_WS, {"prompt_dismissed": True})
     return get_settings(req)
 
 
@@ -203,7 +203,7 @@ def disable(body: DisableIn, req: Request) -> dict[str, Any]:
     if body.delete:
         return {"purged": purge(PurgeIn(confirm=body.confirm or ""), req)}
     with st.engine.begin() as c:
-        _put(c, DEFAULT_WS, {**fsettings(c), "enabled": False})
+        _put(c, DEFAULT_WS, {"enabled": False})
         c.execute(
             insert(face_consent).values(
                 id=uuid7(st.clock),
@@ -241,7 +241,7 @@ def enable(body: EnableIn, req: Request) -> dict[str, Any]:
                 at=st.clock.now(),
             )
         )
-        _put(c, DEFAULT_WS, {**fsettings(c), "enabled": True, "sources": body.sources})
+        _put(c, DEFAULT_WS, {"enabled": True, "sources": body.sources})
     _ensure_partitions(st, DEFAULT_WS)
     return get_settings(req)
 
@@ -482,7 +482,7 @@ def ingest(body: FacesIn, req: Request) -> dict[str, Any]:
             raise HTTPException(409, detail={"code": "FACES_NOT_FOR_SOURCE"})
         space = s.get("space_id") or _space(c, body.fingerprint)
         if not s.get("space_id"):
-            _put(c, DEFAULT_WS, {**s, "space_id": space})
+            _put(c, DEFAULT_WS, {"space_id": space})
         # a photo is analysed again and again; the job and the idle backlog can also meet on it, hence the row lock
         c.execute(select(asset.c.id).where(asset.c.id == body.asset_id).with_for_update())
         known = c.execute(
@@ -1683,6 +1683,14 @@ class ByPersonIn(BaseModel):
     fallback: str = "_未知人物"
 
 
+def person_plan_sources(c: Any) -> list[str] | None:
+    settings = fsettings(c)
+    if not settings.get("enabled"):
+        raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+    selected: list[str] | None = settings.get("sources")
+    return selected
+
+
 @router.post("/faces/plan-by-person")
 def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
     """A draft copy plan with ``{person}``: one copy per named person in the photo (fan-out), the fallback when
@@ -1690,8 +1698,12 @@ def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
     from opagent_core.planner import PlanItem, assign_collisions, plan, summarize
     from opagent_db.schema import job, output_action, output_plan
 
+    from .routes_selection import check_output_roots
+
     st = _st(req)
     with st.engine.begin() as c:
+        permitted = person_plan_sources(c)
+        scope = source.c.id.in_(permitted) if permitted is not None else source.c.id.is_not(None)
         rows = c.execute(
             select(
                 asset_location.c.asset_id,
@@ -1705,12 +1717,19 @@ def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
             )
             .join(source, source.c.id == asset_location.c.source_id)
             .join(asset, asset.c.id == asset_location.c.asset_id)
-            .where(asset_location.c.missing.is_(False))
-            .order_by(asset_location.c.asset_id, asset_location.c.rel_path)
+            .where(asset_location.c.missing.is_(False), scope)
+            .order_by(asset_location.c.asset_id, asset_location.c.rel_path, source.c.id)
         ).all()
         first: dict[str, Any] = {}
         for r in rows:
             first.setdefault(r.asset_id, r)
+        owners = {r.worker_id for r in first.values()}
+        if len(owners) > 1:
+            raise HTTPException(409, detail={"code": "MULTIPLE_WORKERS"})
+        wid = next(iter(owners), None)
+        if not wid:
+            raise HTTPException(409, detail={"code": "PLAN_WORKER_UNAVAILABLE"})
+        check_output_roots(c, wid, {r.root_alias for r in first.values()}, {body.target.get("root_alias", "")})
         names: dict[str, list[str]] = {}
         for aid, nm in c.execute(
             select(face.c.asset_id, person.c.display_name)
@@ -1755,7 +1774,7 @@ def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
                 params={
                     "preset": "person",
                     "target": body.target,
-                    "worker_id": next(iter(first.values())).worker_id if first else None,
+                    "worker_id": wid,
                 },
             )
         )
@@ -1831,12 +1850,7 @@ def purge_workspace(st: AppState, ws: str) -> dict[str, Any]:
         )
         for aid in assets:
             c.execute(insert(index_outbox).values(asset_id=aid))
-        cur = c.execute(select(workspace.c.settings).where(workspace.c.id == ws)).scalar() or {}
-        c.execute(
-            update(workspace)
-            .where(workspace.c.id == ws)
-            .values(settings={**cur, "faces": {"enabled": False, "prompt_dismissed": True}})
-        )
+        write_setting(c, ws, "faces", {"enabled": False, "prompt_dismissed": True})
         _drain(c)  # after faces are off: the index then records "no face data", not "nobody"
         c.execute(
             insert(face_consent).values(
@@ -2023,7 +2037,7 @@ def complete_migration(mid: str, req: Request) -> dict[str, Any]:
                 .values(status="retired", created_at=st.clock.now())
             )
         c.execute(update(face).where(face.c.workspace_id == DEFAULT_WS).values(space_id=new))
-        _put(c, DEFAULT_WS, {**s, "space_id": new})
+        _put(c, DEFAULT_WS, {"space_id": new})
     return {"space_id": new, "retired": old}
 
 

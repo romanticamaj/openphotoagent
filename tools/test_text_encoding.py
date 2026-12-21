@@ -47,7 +47,7 @@ def test_fs_027_every_text_io_names_its_encoding():
     found = []
     for p in ROOT.rglob("*.py"):
         s = str(p)
-        if any(x in s for x in SKIP):
+        if any(x in s for x in SKIP) or p.relative_to(ROOT).parts[0] == "build":  # build/ is a gitignored bundle
             continue
         try:
             src = p.read_text(encoding="utf-8")

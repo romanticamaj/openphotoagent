@@ -6,6 +6,7 @@ registry view, compat (computed from the worker's reported hardware summary) and
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from typing import Any, Literal
@@ -17,13 +18,16 @@ from opagent_db.schema import installation, license_acceptance, operation, perf_
 from opagent_registry.compat import compat
 from opagent_registry.loader import LoadedModel, Registry
 from pydantic import BaseModel
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 
+from . import model_selection
+from .hub_catalog import CatalogSearch, discover
 from .labels import emit
 from .operations import ensure_operation, set_op_status
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
+router.include_router(model_selection.router)
 worker_router = APIRouter()
 LEVEL_ORDER = {"ok": 0, "degraded": 1, "blocked": 2}
 ACTIVE_JOBS = ("queued", "running", "paused", "planning", "applying", "awaiting_review")
@@ -76,9 +80,10 @@ def license_hash(m: LoadedModel) -> str:
 
 def _ctx(c: Any, st: AppState, worker_id: str) -> dict[str, Any]:
     reg = st.registry()
-    caps = c.execute(select(worker.c.capabilities).where(worker.c.id == worker_id)).scalar()
-    if caps is None:
+    row = c.execute(select(worker.c.capabilities, worker.c.disk_free).where(worker.c.id == worker_id)).first()
+    if row is None:
         raise HTTPException(404, detail={"code": "WORKER_NOT_FOUND"})
+    caps = row.capabilities or {}
     inst = {
         r.key: r
         for r in c.execute(
@@ -97,7 +102,17 @@ def _ctx(c: Any, st: AppState, worker_id: str) -> dict[str, Any]:
         .order_by(perf_observation.c.id)
     ):
         obs[r.variant] = float(r.vram_gb)
-    return {"reg": reg, "hw": hw_of(caps), "inst": inst, "consents": consents, "obs": obs}
+    return {
+        "reg": reg,
+        "hw": hw_of(caps),
+        "inst": inst,
+        "consents": consents,
+        "obs": obs,
+        "models": caps.get("models") or {},
+        "model_state": caps.get("model_state") or {},
+        "selection": caps.get("selection") if not st.multi_user and caps.get("deployment") == "desktop" else None,
+        "free": (caps.get("disk_free") or row.disk_free or {}).get("models"),
+    }
 
 
 def _variant_view(m: LoadedModel, vid: str, ctx: dict[str, Any]) -> dict[str, Any]:
@@ -118,6 +133,18 @@ def _variant_view(m: LoadedModel, vid: str, ctx: dict[str, Any]) -> dict[str, An
     exact = all(f.size for f in files) and bool(files)
     size = sum(f.size or 0 for f in files) if exact else int((v.vram_gb.weights + v.vram_gb.mmproj) * 1e9)
     inst = ctx["inst"].get(key)
+    state = ctx.get("model_state", {}).get(key, {})
+    verification = state.get("verification", "unknown")
+    if inst and (ctx.get("selection") or {}).get("checking"):
+        verification = "checking"
+    models = ctx.get("models", {})
+    tasks = [t for t in ("caption", "tag", "classify", "embed") if models.get(t, "").partition(":")[0] == key]
+    if ("caption" in tasks or "tag" in tasks) and models.get("classify", "").startswith("cascade-"):
+        tasks.append("classify")
+    assignment = None
+    if tasks and verification != "corrupt":
+        assignment = {"tasks": tasks, "device": state.get("device"), "mode": state.get("mode", "auto")}
+    status = "corrupt" if verification == "corrupt" else inst.status if inst else None
     cd = c.to_dict()
     return {
         "id": vid,
@@ -125,20 +152,25 @@ def _variant_view(m: LoadedModel, vid: str, ctx: dict[str, Any]) -> dict[str, An
         "runtime": v.runtime,
         "quant": v.quant,
         "pin_state": m.pin_state.get(vid, "unpinned"),
+        "trust_remote_code": v.trust_remote_code,
         "size_bytes": size,
         "size_estimated": not exact,
         "vram_gb": v.vram_gb.model_dump(),
         "ram_gb": v.ram_gb if v.ram_gb is not None else getattr(v.requires, "min_ram_gb", None),
         "compat": cd,
         "fits_now": cd["fits_now"],  # legacy field (03 §7.3, MDL-012)
-        "installation": {"id": inst.id, "status": inst.status, "size_bytes": inst.size_bytes} if inst else None,
+        "installation": {"id": inst.id, "status": status, "size_bytes": inst.size_bytes} if inst else None,
+        "verification": verification,
+        "assignment": assignment,
+        "selection_modes": model_selection.modes(m, vid, ctx, cd.get("level", "unknown")),
         "perf": {"basis": "observed" if key in ctx["obs"] else "estimated", "prior": v.perf_prior},
     }
 
 
 def model_view(m: LoadedModel, ctx: dict[str, Any]) -> dict[str, Any]:
     variants = [_variant_view(m, v.id, ctx) for v in m.spec.variants] if m.status == "valid" else []
-    best = min(variants, key=lambda x: LEVEL_ORDER[x["compat"]["level"]], default=None)
+    known = (v for v in variants if v["compat"].get("level") in LEVEL_ORDER)
+    best = min(known, key=lambda x: LEVEL_ORDER[x["compat"]["level"]], default=None)
     return {
         "id": m.spec.id,
         "display_name": m.spec.display_name,
@@ -169,6 +201,15 @@ def list_models(req: Request, worker_id: str, kind: str | None = None, task: str
         if (kind is None or m.spec.kind == kind) and (task is None or task in m.spec.capabilities)
     ]
     return {"items": items, "registry_errors": [e.__dict__ for e in reg.errors], "registry_version": reg.version}
+
+
+@router.post("/models/discover")
+async def discover_models(req: Request, body: CatalogSearch) -> dict[str, Any]:
+    """Browse public model metadata only after explicit consent in the app (ADR-0060)."""
+    from .approvals import ui_only
+
+    ui_only(req)
+    return await discover(body, await asyncio.to_thread(_st(req).registry))
 
 
 @router.get("/models/{model_id}")
@@ -212,6 +253,28 @@ def install_blockers(m: LoadedModel, vid: str, ctx: dict[str, Any]) -> list[dict
     return out
 
 
+def _safety_blocker(view: dict[str, Any]) -> dict[str, Any] | None:
+    """The catalog and setup must not download a variant they cannot verify or run."""
+    if view.get("trust_remote_code") is not False:
+        return blocker(
+            "MODEL_REMOTE_CODE_UNCONFIRMED",
+            [fix("other_variant", "choose_alternative", True)],
+            model=view["key"],
+            files=[],
+        )
+    cp = view["compat"]
+    if cp.get("level") not in ("ok", "degraded"):
+        reason = (cp.get("reasons") or [{}])[0]
+        return blocker(
+            reason.get("code") or "MODEL_CAPABILITY_MISMATCH",
+            [fix("other_variant", "choose_alternative", True)],
+            **(
+                (reason.get("params") or {}) if reason.get("code") else {"model": view["key"], "task": "model.download"}
+            ),
+        )
+    return None
+
+
 def _queue_download(c: Any, st: AppState, worker_id: str, m: LoadedModel, vid: str) -> str:
     tid = uuid7(st.clock)
     files = [
@@ -227,6 +290,7 @@ def _queue_download(c: Any, st: AppState, worker_id: str, m: LoadedModel, vid: s
         )
     )
     ensure_operation(c, st.clock, tid, "model.download", {"kind": "variant", "id": f"{m.spec.id}@{vid}"})
+    c.execute(update(operation).where(operation.c.id == tid).values(worker_id=worker_id))
     return tid
 
 
@@ -239,6 +303,7 @@ def install(worker_id: str, body: InstallIn, req: Request) -> dict[str, Any]:
     st = _st(req)
     mid, _, vid = body.variant.partition("@")
     with st.engine.begin() as c:
+        c.execute(select(worker.c.id).where(worker.c.id == worker_id).with_for_update())
         ctx = _ctx(c, st, worker_id)
         m = ctx["reg"].models.get(mid)
         if m is None or m.status != "valid" or vid not in {v.id for v in m.spec.variants}:
@@ -246,6 +311,8 @@ def install(worker_id: str, body: InstallIn, req: Request) -> dict[str, Any]:
         from .preflight import enforce
 
         enforce(c, st, "model.download", {"variant": body.variant, "worker_id": worker_id})
+        if denied := _safety_blocker(_variant_view(m, vid, ctx)):
+            raise blocked([denied])
         tid = _queue_download(c, st, worker_id, m, vid)
     return {"operation_id": tid, "status": "queued"}
 
@@ -321,32 +388,102 @@ class OnboardIn(BaseModel):
     variants: list[str]
 
 
+def pending_downloads(c: Any, worker_id: str) -> tuple[dict[str, str], int]:
+    """Active operations plus bytes still to be written on this Worker, including paused downloads."""
+    from .preflight import DOWNLOAD_ACTIVE
+
+    rows = c.execute(
+        select(worker_task.c.payload, worker_task.c.id, operation.c.progress)
+        .join(operation, operation.c.id == worker_task.c.id)
+        .where(
+            worker_task.c.kind == "download",
+            worker_task.c.worker_id == worker_id,
+            operation.c.status.in_(DOWNLOAD_ACTIVE),
+        )
+        .order_by(worker_task.c.created_at, worker_task.c.id)
+    )
+    active: dict[str, str] = {}
+    remaining = 0
+    for payload, oid, progress in rows:
+        if key := payload.get("variant"):
+            active[key] = oid
+        total = sum(int(f.get("size") or 0) for f in payload.get("files", []))
+        done = (progress or {}).get("done") if (progress or {}).get("unit") == "bytes" else 0
+        remaining += total - (done if type(done) is int and 0 <= done <= total else 0)
+    return active, remaining
+
+
+def _setup_plan(
+    c: Any, st: AppState, worker_id: str, ctx: dict[str, Any], keys: list[str], *, enqueue: bool = False
+) -> dict[str, Any]:
+    """Estimate exactly the queue this request would add. Packs are optional and never enqueued here."""
+    from .preflight import run_preflight
+
+    reg: Registry = ctx["reg"]
+    pending, reserved = pending_downloads(c, worker_id)
+
+    def rank(key: str) -> int:
+        model = reg.models.get(key.partition("@")[0])
+        return 0 if model and model.spec.kind == "embedding" else 1
+
+    order = sorted(dict.fromkeys(keys), key=rank)
+    installed, running, ops, denied = [], [], [], []
+    total = 0
+    estimated = False
+    for key in order:
+        mid, _, vid = key.partition("@")
+        m = reg.models.get(mid)
+        if m is None or m.status != "valid" or vid not in {v.id for v in m.spec.variants}:
+            denied.append({"variant": key, "code": "NOT_FOUND"})
+            continue
+        issues = install_blockers(m, vid, ctx)
+        if issues:
+            denied.append({"variant": key, "code": issues[0]["code"]})
+            continue
+        view = _variant_view(m, vid, ctx)
+        if issue := _safety_blocker(view):
+            denied.append({"variant": key, "code": issue["code"]})
+            continue
+        if (view["installation"] or {}).get("status") == "installed":
+            installed.append(key)
+            continue
+        if key in pending:
+            running.append(key)
+            ops.append(pending[key])
+            continue
+        pre = run_preflight(c, st, "model.download", {"worker_id": worker_id, "variant": key})
+        if pre["blockers"]:
+            denied.append({"variant": key, "code": pre["blockers"][0]["code"]})
+            continue
+        size = int(view["size_bytes"])
+        if ctx["free"] is not None and (reserved + total + size) * 1.05 > ctx["free"]:
+            denied.append({"variant": key, "code": "DISK_INSUFFICIENT_MODELS"})
+            continue
+        total += size
+        estimated |= view["size_estimated"]
+        if enqueue:
+            ops.append(_queue_download(c, st, worker_id, m, vid))
+    return {
+        "order": order,
+        "operations": ops,
+        "blocked": denied,
+        "installed": installed,
+        "in_progress": running,
+        "download_bytes": total,
+        "estimated": estimated,
+    }
+
+
 @router.post("/onboarding/install", status_code=202)
 def onboarding_install(body: OnboardIn, req: Request) -> dict[str, Any]:
     """The recommended combination in one go; the embedding model first so search works before the VLM (DL-020)."""
     st = _st(req)
     with st.engine.begin() as c:
+        # Serialize submissions from two tabs on this worker before reading the active download set.
+        c.execute(select(worker.c.id).where(worker.c.id == body.worker_id).with_for_update())
         ctx = _ctx(c, st, body.worker_id)
-        reg: Registry = ctx["reg"]
-
-        def rank(key: str) -> int:
-            m = reg.models.get(key.split("@")[0])
-            return 0 if m and m.spec.kind == "embedding" else 1
-
-        order = sorted(body.variants, key=rank)
-        ops, skipped = [], []
-        for key in order:
-            mid, _, vid = key.partition("@")
-            m = reg.models.get(mid)
-            if m is None:
-                skipped.append({"variant": key, "code": "NOT_FOUND"})
-                continue
-            bl = install_blockers(m, vid, ctx)
-            if bl:
-                skipped.append({"variant": key, "code": bl[0]["code"]})
-                continue
-            ops.append(_queue_download(c, st, body.worker_id, m, vid))
-    return {"order": order, "operations": ops, "blocked": skipped}
+        plan = _setup_plan(c, st, body.worker_id, ctx, body.variants, enqueue=True)
+    return {key: plan[key] for key in ("order", "operations", "blocked", "installed", "in_progress")}
 
 
 class ObservationIn(BaseModel):
@@ -431,18 +568,19 @@ def onboarding_recommendation(req: Request, worker_id: str) -> dict[str, Any]:
     """One sentence about the hardware + one recommended combination (04 §8.2 W3–W5, 08 §3.3): embed first,
     download size/time, the licences shown as a single line (no checkbox unless a model requires acceptance), and
     each warning with its fixes (driver page, continue with Vulkan…)."""
-    from opagent_registry.recommend import recommend
+    from opagent_registry.recommend import DEFAULT_BANDWIDTH_BPS, recommend
 
     st = _st(req)
     with st.engine.begin() as c:
         ctx = _ctx(c, st, worker_id)
-    reg: Registry = ctx["reg"]
-    hw = ctx["hw"]
-    r = recommend(reg, hw)
-    variants = [k for k in (r.embed, None if r.fast_mode else r.vlm) if k]
+        reg: Registry = ctx["reg"]
+        hw = ctx["hw"]
+        r = recommend(reg, hw)
+        variants = [k for k in (r.embed, None if r.fast_mode else r.vlm) if k]
+        plan = _setup_plan(c, st, worker_id, ctx, variants)
     mids = [k.split("@")[0] for k in variants]
     licences = sorted({reg.models[m].spec.license.spdx for m in mids if m in reg.models})
-    accept = any(reg.models[m].spec.license.requires_acceptance for m in mids if m in reg.models)
+    accept = any(issue["code"] == "LICENSE_CONSENT_REQUIRED" for issue in plan["blocked"])
     gpu = hw.primary_gpu
     mode = "unsupported" if r.unsupported else ("fast" if r.fast_mode or r.vlm is None else "standard")
     # minutes per 1,000 photos from the perf prior of the model that does the work (VLM, or SigLIP in fast mode)
@@ -455,9 +593,8 @@ def onboarding_recommendation(req: Request, worker_id: str) -> dict[str, Any]:
         rate = rates.get("fused") or rates.get("classify") or rates.get("embed")
         if rate:
             per_1000 = [round(1000 / max(rate) / 60, 2), round(1000 / min(rate) / 60, 2)]
-    have = [k for k in variants if k in ctx["inst"] and ctx["inst"][k].status == "installed"]
-    left = 0 if len(have) == len(variants) else max(0, r.download_bytes - sum(_size_of(reg, k) for k in have))
-    minutes = round(r.download_minutes * left / r.download_bytes, 1) if r.download_bytes else 0.0
+    left = plan["download_bytes"]
+    minutes = round(left / DEFAULT_BANDWIDTH_BPS / 60, 1)
     return {
         "mode": mode,
         "hardware": {
@@ -472,7 +609,10 @@ def onboarding_recommendation(req: Request, worker_id: str) -> dict[str, Any]:
             "runtime": _runtime(hw),
             "download_bytes": left,
             "download_minutes": minutes,
-            "estimated": r.download_estimated,
+            "estimated": plan["estimated"],
+            "installed": plan["installed"],
+            "in_progress": plan["in_progress"],
+            "blocked": plan["blocked"],
         },
         "per_1000_minutes": per_1000,
         "licenses": licences,
@@ -494,11 +634,6 @@ def _runtime(hw: HwSummary) -> str:
     return {"windows": "vulkan", "macos": "metal"}.get(hw.os, "cpu")
 
 
-def _size_of(reg: Registry, key: str) -> int:
-    mid, _, vid = key.partition("@")
-    return sum(f.size or 0 for f in reg.models[mid].pinned_files(vid))
-
-
 def _catalog_params(code: str, p: dict[str, Any]) -> dict[str, Any]:
     """The error catalog's placeholders for an advice (06 §4.7 uses {v}/{min} for the driver versions)."""
     if code == "GPU_DRIVER_TOO_OLD":
@@ -518,24 +653,30 @@ def compat_for(c: Any, st: AppState, worker_id: str, key: str) -> dict[str, Any]
 
 
 def job_vlm_key(c: Any, st: AppState, worker_id: str) -> str | None:
-    """The VLM a content job on this worker uses: the installed (or downloading) one, else the recommendation."""
+    """Prefer the Worker's reported VLM, then mirror the largest-first order used by Worker backends._installed."""
     from opagent_registry.recommend import recommend
 
     ctx = _ctx(c, st, worker_id)
     reg: Registry = ctx["reg"]
-    keys = [
-        k for k in ctx["inst"] if reg.models.get(k.split("@")[0]) and reg.models[k.split("@")[0]].spec.kind == "vlm"
-    ]
-    if keys:
-        return str(sorted(keys)[0])
-    for (k,) in c.execute(
-        select(operation.c.subject["id"].astext)
-        .where(operation.c.type == "model.download", operation.c.worker_id == worker_id)
-        .order_by(operation.c.created_at.desc())
-    ):
-        m = reg.models.get(str(k).split("@")[0])
-        if m is not None and m.spec.kind == "vlm":
-            return str(k)
+    weights = {
+        f"{m.spec.id}@{v.id}": v.vram_gb.weights if v.vram_gb else 0
+        for m in reg.models.values()
+        if m.status == "valid" and m.spec.kind == "vlm"
+        for v in m.spec.variants
+        if ctx["model_state"].get(f"{m.spec.id}@{v.id}", {}).get("verification") != "corrupt"
+    }
+    # classify may contain a cascade hash. caption and tag report the underlying model fingerprint.
+    for task in ("caption", "tag", "classify"):
+        key = str(ctx["models"].get(task, "")).partition(":")[0]
+        if key in weights and (key not in ctx["inst"] or ctx["inst"][key].status == "installed"):
+            return key
+    installed = {k for k, row in ctx["inst"].items() if row.status == "installed"}
+    ranking = sorted(weights, key=weights.__getitem__, reverse=True)
+    if active := next((k for k in ranking if k in installed), None):
+        return active
+    pending, _ = pending_downloads(c, worker_id)
+    if downloading := next((k for k in ranking if k in pending), None):
+        return downloading
     vlm = recommend(reg, ctx["hw"]).vlm
     return str(vlm) if vlm else None
 

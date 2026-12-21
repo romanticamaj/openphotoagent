@@ -41,11 +41,30 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, insert, select, update
 
 from .approvals import ui_only
+from .db import write_setting
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
-NEVER_OFFERED = {"apply_organize", "undo_organize"}  # 10 §8.3: the assistant can only propose
-ACTION = re.compile(r"整理|移到|移動到|複製到|搬到|加到|標上|copy|move", re.IGNORECASE)
+# Explicit allowlist: adding a new tool to MCP never gives a model another capability.
+MODEL_TOOLS = frozenset(
+    {
+        "search_photos",
+        "count_photos",
+        "list_facets",
+        "list_tags",
+        "list_categories",
+        "get_photo",
+        "describe_photo",
+        "verify_photos",
+        "find_photos_of_person",
+        "find_similar",
+        "find_duplicates",
+    }
+)
+ACTION = re.compile(
+    r"整理|移到|移動|複製|搬到|加到|加入相簿|標上|加標籤|刪除|\b(?:copy|move|remove|delete|organize|label)\b",
+    re.IGNORECASE,
+)
 COMPLEX = re.compile(r"比較|每月|每年|誰|趨勢|哪一年|which year|compare", re.IGNORECASE)
 SINGLE = re.compile(r"這張|this photo")
 YES_NO = re.compile(r"有沒有|有嗎|是否有|any\b|are there|is there", re.IGNORECASE)
@@ -120,13 +139,13 @@ class AssistantToken:
     id = "builtin-assistant"
     name = client = "builtin-assistant"
     folders: ClassVar[list[dict[str, str]]] = []
+    outputs = None
     media_policy = "none"
     scope_key = "*"
 
     def __init__(self, faces: bool) -> None:
         self.scopes = frozenset(
-            {"photos:read", "photos:describe", "collections:write", "organize:propose"}
-            | ({"faces:read"} if faces else set())
+            {"photos:read", "photos:describe", "organize:propose"} | ({"faces:read"} if faces else set())
         )
 
 
@@ -164,7 +183,7 @@ def configured_llm(st: AppState, s: dict[str, Any]) -> Any:
             from opagent_mcp import credstore
 
             key = credstore.load(_home(st), kind="assistant-key") if s.get("has_api_key") else None
-            tools = [BY_NAME[n].definition() for n in BY_NAME if n not in NEVER_OFFERED]
+            tools = [BY_NAME[n].definition() for n in BY_NAME if n in MODEL_TOOLS]
             cache[k] = OpenAICompatLLM(
                 k, api_key=key, tools=tools, transport=getattr(st, "llm_transport", None), name="external"
             )
@@ -232,9 +251,7 @@ def patch_settings(body: SettingsIn, req: Request) -> dict[str, Any]:
         patch["has_api_key"] = bool(key)
         st.llm_cache = {}
     with st.engine.begin() as c:
-        cur = c.execute(select(workspace.c.settings).where(workspace.c.id == DEFAULT_WS)).scalar() or {}
-        a = {**(cur.get("assistant") or {}), **patch}
-        c.execute(update(workspace).where(workspace.c.id == DEFAULT_WS).values(settings={**cur, "assistant": a}))
+        write_setting(c, DEFAULT_WS, "assistant", patch, merge=True)
     return _settings(st)
 
 
@@ -248,7 +265,74 @@ class AskIn(BaseModel):
     person_names: dict[str, str] = Field(default_factory=dict)  # name → person id known to the UI
 
 
+def _selected_request(ctx: Any, body: AskIn) -> dict[str, Any] | None:
+    """Only a concrete selection and an explicit copy to a single named folder can make a draft."""
+    from opagent_core.path_template import sanitize_segment
+
+    from .labels import tokenizer
+
+    ids = body.context.get("photo_ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 1_000 or not all(isinstance(i, str) and i for i in ids):
+        return None
+    if body.filters is not None or body.text is not None:
+        return None
+    q = body.message.strip()
+    zh = re.fullmatch(
+        r"(?:請)?(?:幫我)?(?:把|將)?(?:這些|這張|這幾張|選取的|已選的|勾選的)"
+        r"([\u4e00-\u9fff]{0,8})(複製到|移到|移動到)(?:「([^「」]+)」(?:資料夾)?|([^\s「」]+)資料夾)[。！]?",
+        q,
+    )
+    if zh:
+        subject, operation, quoted, plain = zh.groups()
+        # A familiar noun can describe the explicit selection. Never parse extra restrictions into a wider scope.
+        subject = re.sub(r"(?:照片|相片|圖片)$", "", subject)
+        if subject and not tokenizer().tag_key(subject):
+            return None
+        folder = quoted or plain
+    else:
+        en = re.fullmatch(
+            r"(?:please )?copy (?:this|these|(?:the )?selected) (?:photos?|pictures?) "
+            r"(?:into|to) (?:the )?folder (?:\"([^\"\n]+)\"|([\w-]+))[.!]?",
+            q,
+            re.I,
+        )
+        if not en:
+            return None
+        quoted, plain = en.groups()
+        folder = quoted or plain
+    if not folder or not re.fullmatch(r"[\w -]+", folder) or sanitize_segment(folder) != folder:
+        return None
+    # A quoted name is data from the single-field folder picker, never a second command.
+    if not quoted and ACTION.search(folder):
+        return None
+    if zh and operation != "複製到":
+        # A named move only asks for a count of matching tags among the visible selection. No plan or target binding.
+        from opagent_db.schema import search_doc
+
+        from .mcp_tools import visible_locations
+
+        tag = tokenizer().tag_key(subject) if subject else None
+        if not tag:
+            return None
+        with ctx.st.engine.begin() as c:
+            if set(visible_locations(ctx, c, ids)) != set(ids):
+                return None
+            rows = c.execute(select(search_doc.c.tags).where(search_doc.c.asset_id.in_(ids))).scalars()
+            count = sum(tag in (tags or []) for tags in rows)
+        if count:
+            return {"action": "move", "count": count, "target": folder, "needs_approval": True, "subject": subject}
+        return None
+    return {
+        "scope": {"photo_ids": ids},
+        "action": "copy",
+        "target": {"source": "sorted", "path": folder},
+        "path_template": "{stem}{ext}",
+    }
+
+
 def route(q: str, context: dict[str, Any]) -> str:
+    if context.get("scope") == "selection":
+        return "action"  # a single picked photo is still a selection, never the lightbox's "ask this photo"
     one = len(context.get("photo_ids") or []) == 1
     if one and context.get("scope") == "photo" and not ACTION.search(q):
         return "single"  # asked from the photo itself (「問這張」): about it, whatever the words (ASK-ONE-004)
@@ -352,7 +436,16 @@ def delete_conversation(cid: str, req: Request) -> dict[str, Any]:
     return {"deleted": True}
 
 
-def _tool(st: AppState, ctx: Any, turn: str, conv: str | None, name: str, args: dict[str, Any]) -> dict[str, Any]:
+def _tool(
+    st: AppState,
+    ctx: Any,
+    turn: str,
+    conv: str | None,
+    name: str,
+    args: dict[str, Any],
+    *,
+    explicit_draft: bool = False,
+) -> dict[str, Any]:
     """One tool call through the shared registry and scope gate; logged as the built-in assistant."""
     import jsonschema
 
@@ -360,9 +453,8 @@ def _tool(st: AppState, ctx: Any, turn: str, conv: str | None, name: str, args: 
     from .mcp_server import ToolError
 
     tool = BY_NAME.get(name)
-    ok, reason = (
-        allowed(tool, ctx.tok.scopes, ctx.settings) if tool and name not in NEVER_OFFERED else (False, "not_offered")
-    )
+    callable_here = name in MODEL_TOOLS or (explicit_draft and name == "propose_organize")
+    ok, reason = allowed(tool, ctx.tok.scopes, ctx.settings) if tool and callable_here else (False, "not_offered")
     status, code, out = "ok", None, {}
     if not ok:
         status, code = "denied", reason
@@ -466,6 +558,55 @@ def _metadata_answer(q: str, info: dict[str, Any]) -> str | None:
     return None
 
 
+def _cloud_evidence(name: str, content: str, *, counting: bool) -> str:
+    """Project local tool results for an external model. A new tool/field is private by default."""
+    try:
+        data = json.loads(content)
+    except (ValueError, TypeError):
+        return "{}"  # a truncated local result cannot safely be forwarded
+    if not isinstance(data, dict):
+        return "{}"
+    evidence: dict[str, Any] = {}
+    if "error" in data:
+        evidence["error"] = "unavailable"
+    elif name in {"search_photos", "find_photos_of_person"}:
+        # The local UI receives candidates independently. A count needs no photo evidence.
+        evidence["total"] = data.get("total")
+        if not counting:
+            evidence.update(ids=data.get("ids", [])[:12], photos=data.get("photos", ""))
+    elif name == "count_photos":
+        evidence["count"] = data.get("count")
+    elif name == "get_photo":
+        photo = data.get("photo") or {}
+        evidence["photo"] = {"id": photo.get("id"), "date": (photo.get("taken_at") or "")[:10]}
+    elif name == "list_facets":
+        facets = data.get("facets") or {}
+        evidence["total"] = data.get("total")
+        evidence["facets"] = {
+            field: [
+                {"value": item["value"], "count": item["count"]}
+                for item in facets[field]
+                if re.fullmatch(r"[0-9]{4}(?:-[0-9]{2})?", str(item.get("value")))
+            ]
+            for field in ("year", "month")
+            if field in facets
+        }
+    elif name == "verify_photos":
+        evidence["results"] = [
+            {"id": item["id"], "verdict": item["verdict"]}
+            for item in data.get("results") or []
+            if item.get("verdict") in {"yes", "no", "unsure"}
+        ]
+    elif name == "describe_photo":
+        evidence["photo"] = G.photo_block({"id": data.get("id", ""), "caption": data.get("answer")})
+    elif name == "find_similar":
+        evidence["ids"] = [item["id"] for item in (data.get("results") or [])[:12]]
+    elif name in {"list_tags", "list_categories", "find_duplicates"}:
+        key = {"list_tags": "tags", "list_categories": "categories", "find_duplicates": "groups"}[name]
+        evidence["returned"] = len(data.get(key) or [])
+    return json.dumps(evidence, ensure_ascii=False)
+
+
 def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str, Any]]]:
     from opagent_search.planner import plan
 
@@ -476,8 +617,10 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     t_start = time.perf_counter()
     s = _settings(st)
     keep = int(s.get("retention_days", 90)) > 0
-    cloud = s.get("provider") == "openai_compat"
-    llm = getattr(st, "llm", None) or configured_llm(st, s)
+    intent = route(body.message, body.context)
+    local_action = intent == "action"
+    cloud = not local_action and s.get("provider") == "openai_compat"
+    llm = None if local_action else (getattr(st, "llm", None) or configured_llm(st, s))
     sent_before = int(getattr(llm, "bytes_out", 0) or 0)
     if cloud and isinstance(llm, FakeLLM):
         llm.cloud = True  # type: ignore[attr-defined]
@@ -492,10 +635,12 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     ctx = H.Ctx(st=st, tok=AssistantToken(faces_on), settings=settings, proto="2026-07-28", client="builtin-assistant")
     # every message to a cloud model carries 人物A, not a name, from the server's own named people (ASK-PRV-009);
     # only this machine turns them back
-    with st.engine.begin() as c:
+    own: list[str] = []
+    if cloud:
         from .faces import person_aliases
 
-        own = list(person_aliases(c)) + list(body.person_names)
+        with st.engine.begin() as c:
+            own = list(person_aliases(c)) + list(body.person_names)
     alias = {n: f"人物{chr(65 + i)}" for i, n in enumerate(sorted(set(own), key=len, reverse=True))} if cloud else {}
     # every form a name takes on the way out (ASK-PRV-010/011): text bound for a cloud model is normalised (NFKC,
     # format characters such as zero-width marks removed), then each name, as stored, NFKC and as the UntrustedText
@@ -528,11 +673,13 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
         return c
 
     def to_cloud(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not alias:
+        if not cloud:
             return msgs
         out = []
         for m in msgs:
             c = m.get("content")
+            if m.get("role") == "tool" and isinstance(c, str):
+                c = _cloud_evidence(str(m.get("name")), c, counting=intent == "count")
             out.append({**m, "content": cloud_text(c) if isinstance(c, str) else c})
         blob = _norm(json.dumps(out, ensure_ascii=False)).casefold()
         if any(n in blob for n in needles):
@@ -555,6 +702,8 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             sent = to_cloud(msgs)
         except _NameLeak:
             return Reply(text="這次的內容含有無法安全替換的人名，所以沒有送到雲端模型。可以改用本機模型再問一次。")
+        if llm is None:  # a selection/action turn never invokes a model
+            return Reply(text="")
         r = llm.next(sent)
         if alias and r.text:
             r = _dc.replace(r, text=from_cloud(r.text))
@@ -562,11 +711,12 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             r = _dc.replace(r, args=json.loads(from_cloud(json.dumps(r.args, ensure_ascii=False))))
         return r
 
-    intent = route(body.message, body.context)
-    vram = float(machine(st)["vram_gb"])
+    vram = float(machine(st)["vram_gb"]) if intent == "complex" else 0.0
     path = (
         "loop"
-        if intent == "complex" and loop_enabled(vram_gb=vram, model_params_b=8, tool_calling_ok=llm.tool_calling_ok)
+        if intent == "complex"
+        and llm is not None
+        and loop_enabled(vram_gb=vram, model_params_b=8, tool_calling_ok=llm.tool_calling_ok)
         else "fast"
     )
     conv = body.conversation_id or (uuid7(st.clock) if keep else None)
@@ -604,7 +754,7 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
         {
             "turn_id": turn,
             "conversation_id": conv,
-            "model": llm.name,
+            "model": "local-rules" if llm is None else llm.name,
             "mode": "cloud" if cloud else "local",
             "intent": intent,
             "path": path,
@@ -655,8 +805,10 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     today = date.fromisoformat(body.today) if body.today else st.clock.now().astimezone(ZoneInfo(LOCAL_TZ)).date()
     filters: dict[str, Any] = {}
     names_seen = False  # a person named while faces are not open to AI assistants (MCP-SCOPE-010)
-    if body.filters is not None:  # the user edited the chips: run exactly those (ASK-SSE-004)
-        p: dict[str, Any] = {"text": body.text or "", "filters": dict(body.filters), "planner": {"explain": [EDITED]}}
+    if local_action:
+        p: dict[str, Any] = {"text": "", "filters": {}, "planner": {"explain": []}}
+    elif body.filters is not None:  # the user edited the chips: run exactly those (ASK-SSE-004)
+        p = {"text": body.text or "", "filters": dict(body.filters), "planner": {"explain": [EDITED]}}
         filters = {k: v for k, v in body.filters.items() if k in ("taken_at", "tags_any", "tags_all")}
     else:
         from .faces import person_aliases
@@ -752,7 +904,17 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
                 },
             )
             blocks = "\n".join(
-                G.photo_block({"id": r["id"], "caption": r.get("caption"), "tags": r.get("tags")})
+                G.photo_block(
+                    {
+                        "id": r["id"],
+                        "caption": r.get("caption"),
+                        "tags": [
+                            t
+                            for t in r.get("tags") or []
+                            if not cloud or (t and t.casefold() in body.message.casefold())
+                        ],
+                    }
+                )
                 for r in (out.get("results") or [])[:12]
             )
             tool_msgs.append(
@@ -833,28 +995,35 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
         if counts and counts[-1]:  # what was counted, shown next to the number (the panel draws a "photos" event)
             yield from run("search_photos", {**cargs, "limit": COUNT_SHOWN})
     elif intent == "action":
-        target = re.search(r"(?:到|into )\s*「?([^「」\s，。]+?)(?:資料夾|folder|」|$)", body.message)
-        ids = body.context.get("photo_ids") or []
-        scope = {"photo_ids": ids} if ids else {"filters": filters}
-        act = "move" if re.search(r"移到|移動|搬到|move", body.message, re.IGNORECASE) else "copy"
-        args: dict[str, Any] = {
-            "scope": scope,
-            "action": act,
-            "target": {"source": "sorted", "path": target.group(1) if target else ""},
-            "path_template": "{stem}{ext}",
-        }
-        sid, d, t0 = started("tool", LABELS["propose_organize"], "propose_organize")
-        yield "step.started", d
-        out = _tool(st, ctx, turn, conv, "propose_organize", args)
-        if "error" in out:
-            yield "step.completed", completed(sid, t0, "error", str(out["error"]), "propose_organize")
-        else:
-            card = G.plan_card(out)
-            yield "step.completed", completed(sid, t0, "ok", f"計畫 {card['count']} 個動作", "propose_organize")
-            yield "card", {"kind": "plan", "payload": card}
+        selected = _selected_request(ctx, body)
+        if selected and selected["action"] == "copy":
+            sid, d, t0 = started("tool", LABELS["propose_organize"], "propose_organize")
+            yield "step.started", d
+            out = _tool(st, ctx, turn, conv, "propose_organize", selected, explicit_draft=True)
+            if "error" in out:
+                yield "step.completed", completed(sid, t0, "error", str(out["error"]), "propose_organize")
+            else:
+                card = G.plan_card(out)
+                yield "step.completed", completed(sid, t0, "ok", f"計畫 {card['count']} 個動作", "propose_organize")
+                yield "card", {"kind": "plan", "payload": card}
+        if card is None:
+            final = (
+                "沒有建立計畫。請到整理精靈確認來源、整理方式和可寫入的目的地。"
+                if selected
+                else "沒有建立計畫。請選取照片，再指定要複製到哪個子資料夾。其他整理方式請在整理精靈確認。"
+            )
+            if selected and selected["action"] == "move":
+                final = (
+                    f"選取範圍內有 {selected['count']} 張標記為「{selected['subject']}」。"
+                    f"尚未移動檔案。請到整理精靈重新確認來源及「{selected['target']}」資料夾。"
+                )
+                yield "card", {"kind": "organize_clarify", "payload": selected}
+            yield "notice", {"level": "info", "code": "organize_clarify", "text": final}
     elif path == "loop":
         budget = Budget(started=time.perf_counter())
-        offered = sorted(n for n in BY_NAME if n not in NEVER_OFFERED)
+        offered = sorted(
+            n for n, tool in BY_NAME.items() if n in MODEL_TOOLS and allowed(tool, ctx.tok.scopes, ctx.settings)[0]
+        )
         msgs: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM, "tools": offered},
             {"role": "user", "content": body.message},
@@ -992,8 +1161,13 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
                 if n:
                     tried.append({"q": w, "n": n})
             if tried:
+                # another, looser search, said as one: 「找不到…可以試試「貓」（20 張以上）」 read as 0 and 20+ at
+                # once (UX audit 152, ASK-RET-010). Never 「找到」: the strict question found nothing
                 answer = (
-                    answer.rstrip() + "可以試試" + "、".join(f"「{x['q']}」（{x['n']:,} 張以上）" for x in tried) + "。"
+                    answer.rstrip()
+                    + "改用關鍵字搜尋的話："
+                    + "、".join(f"「{x['q']}」有 {x['n']:,} 張以上可能相關" for x in tried)
+                    + "。"
                 )
         for chunk in re.findall(r".{1,24}", answer, re.S):
             yield "token", {"text": chunk}

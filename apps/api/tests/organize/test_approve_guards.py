@@ -1,15 +1,23 @@
 import pytest
 from fastapi.testclient import TestClient
 from opagent_api.app import create_app
-from opagent_db.schema import asset, engine_for, job, output_action, output_plan
+from opagent_db.schema import asset, engine_for, job, output_action, output_plan, worker
 from sqlalchemy import insert
 
 
 def _plan_with_moves(dsn: str, n_moves: int) -> str:
     eng = engine_for(dsn)
     with eng.begin() as c:
+        roots = [{"alias": "photos", "mode": "rw"}, {"alias": "sorted", "mode": "rw"}]
+        c.execute(insert(worker).values(id="fixture", name="synthetic", roots=roots))
         c.execute(
-            insert(job).values(id="j1", workspace_id="default", kind="organize", status="awaiting_approval", params={})
+            insert(job).values(
+                id="j1",
+                workspace_id="default",
+                kind="organize",
+                status="awaiting_approval",
+                params={"worker_id": "fixture"},
+            )
         )
         c.execute(insert(output_plan).values(id="p1", job_id="j1", status="draft", summary={"move": n_moves}))
         c.execute(insert(asset).values(id="as1", workspace_id="default", content_hash="h", size_bytes=1))
@@ -33,6 +41,21 @@ def _plan_with_moves(dsn: str, n_moves: int) -> str:
         )
     eng.dispose()
     return "p1"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-OWNER-002")
+def test_confirmed_move_without_a_worker_cannot_dispatch(embedded_pg):
+    from sqlalchemy import text
+
+    client = TestClient(create_app(dsn=embedded_pg.dsn))
+    pid = _plan_with_moves(embedded_pg.dsn, 1)
+    with client.app.state.opa.engine.begin() as c:
+        c.execute(text("UPDATE job SET params='{}' WHERE id='j1'"))
+    r = client.post(f"/api/v1/output-plans/{pid}/approve", json={"move_confirmed": True})
+    assert r.status_code == 409 and r.json()["code"] == "PLAN_WORKER_UNAVAILABLE"
+    with client.app.state.opa.engine.begin() as c:
+        assert c.scalar(text("SELECT count(*) FROM worker_task WHERE kind='apply'")) == 0
 
 
 @pytest.mark.integration

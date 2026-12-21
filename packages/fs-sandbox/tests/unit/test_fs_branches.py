@@ -158,6 +158,28 @@ def test_check_overwrite_single_link_ok(sandbox_tree, sb):
     sb.check_overwrite(sb.open_write("sorted", "absent.jpg"))
 
 
+@pytest.mark.unit
+@pytest.mark.tc("OUT-CRASH-013")
+def test_crash_requires_test_mode_and_named_point(monkeypatch):
+    calls = []
+    monkeypatch.setattr(crash.os, "_exit", calls.append)
+    monkeypatch.setattr(crash, "_counts", {})
+    monkeypatch.delenv("OPAGENT_CRASH_NTH", raising=False)
+    monkeypatch.setenv("OPAGENT_CRASH_AT", "here")
+    monkeypatch.delenv("OPAGENT_TEST_MODE", raising=False)
+    crash.crash_point("here")
+    monkeypatch.setenv("OPAGENT_TEST_MODE", "0")
+    crash.crash_point("here")
+    monkeypatch.setenv("OPAGENT_TEST_MODE", "1")
+    monkeypatch.delenv("OPAGENT_CRASH_AT")
+    crash.crash_point("here")
+    monkeypatch.setenv("OPAGENT_CRASH_AT", "here")
+    crash.crash_point("elsewhere")
+    assert calls == [] and crash._counts == {}
+    crash.crash_point("here")
+    assert calls == [137] and crash._counts == {"here": 1}
+
+
 def test_crash_point_in_process(monkeypatch):
     calls = []
     monkeypatch.setenv("OPAGENT_TEST_MODE", "1")

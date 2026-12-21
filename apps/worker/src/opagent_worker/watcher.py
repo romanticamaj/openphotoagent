@@ -201,6 +201,14 @@ class WatchManager:
                     f"/worker-api/v1/watches/{wt.source_id}/batch",
                     json={"files": b.count, "priority": b.priority, "sample": list(b.paths[:20])},
                 )
+                if r.status_code == 409 and any(
+                    block.get("code") == "JOB_CONFLICT_RUNNING" for block in r.json().get("blockers", [])
+                ):
+                    # An approval can start while this batch waits on the draft. Retry after debounce, never
+                    # override preflight or silently consume files that ready() already took out of the queue.
+                    for rel in b.paths:
+                        wt.debounce.event(rel, now=t)
+                    continue
                 r.raise_for_status()
                 sent += b.count
         return sent

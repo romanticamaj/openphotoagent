@@ -377,3 +377,14 @@ def test_pf_060_disabled_mcp_also_closes_the_oauth_endpoint(cp_app, hosts, as_ro
     assert call(cp_app, None).json()["code"] == "MCP_DISABLED"
     admin.put("/api/v1/mcp/settings", json={"enabled": True}, headers={"x-opa-ui": "1"})
     assert call(cp_app, t["access_token"]).status_code == 200
+
+
+@pytest.mark.security
+@pytest.mark.tc("MCP-FOLD-010")
+def test_oauth_grant_does_not_need_a_desktop_output_profile(cp_app, hosts, as_role):
+    client = as_role("ws_editor")
+    access = tokens(cp_app, client)["access_token"]
+    res = call(cp_app, access, "list_folders", {"kind": "both"})
+    assert res.status_code == 200, res.text
+    assert res.json()["result"].get("isError") is not True, res.text
+    assert isinstance(res.json()["result"]["structuredContent"]["folders"], list)

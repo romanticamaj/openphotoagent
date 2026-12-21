@@ -13,9 +13,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from opagent_core.ids import uuid7
-from opagent_db.schema import asset, job, job_item, result, source, worker_task
+from opagent_db.schema import asset, asset_location, job, job_item, result, source, worker_task
 from pydantic import BaseModel, Field
-from sqlalchemy import func, insert, select, text, true
+from sqlalchemy import and_, func, insert, select, text, true
 
 from .state import DEFAULT_WS, AppState
 
@@ -47,30 +47,115 @@ def scan_task(st: AppState, s: Any, job_id: str | None, exclude_subtrees: list[s
     }
 
 
+def _library_scan(source_id: str, worker_id: Any) -> Any:
+    return and_(
+        worker_task.c.kind == "scan",
+        worker_task.c.job_id.is_(None),
+        worker_task.c.worker_id == worker_id,
+        worker_task.c.payload["source_id"].astext == source_id,
+    )
+
+
+def _can_count_videos(req: Request, c: Any, source_id: str) -> bool:
+    """Apply the same local UI and registered desktop root checks as GET /videos."""
+    from .video_index import local_sources, local_ui
+
+    try:
+        local_ui(req)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return False  # a photo-only request can still proceed
+    return bool(c.execute(select(local_sources().where(source.c.id == source_id).exists())).scalar())
+
+
 @router.post("/sources/{source_id}/scan", status_code=202)
 def scan_source(source_id: str, req: Request) -> dict[str, Any]:
     """Index a library folder for the viewer and search without organizing anything (onboarding step 3)."""
     st = _st(req)
     with st.engine.begin() as c:
-        s = c.execute(select(source).where(source.c.id == source_id)).first()
+        # A second click on this source must see the task inserted by the first transaction.
+        s = c.execute(
+            select(source).where(source.c.id == source_id, source.c.workspace_id == DEFAULT_WS).with_for_update()
+        ).first()
         if s is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
         from .preflight import enforce
 
         enforce(c, st, "scan", {"source_id": source_id})
         running = c.execute(
-            select(worker_task.c.id).where(
-                worker_task.c.kind == "scan",
-                worker_task.c.job_id.is_(None),
-                worker_task.c.payload["source_id"].astext == source_id,
-                worker_task.c.status.in_(("queued", "leased")),
-            )
+            select(worker_task.c.id)
+            .where(_library_scan(source_id, s.worker_id), worker_task.c.status.in_(("pending", "queued", "leased")))
+            .order_by(worker_task.c.created_at, worker_task.c.id)
+            .limit(1)
         ).scalar()
         if running is not None:  # idempotent: one library scan per source at a time
             return {"task_id": running, "operation_id": running}
         t = scan_task(st, s, None, [])
+        if _can_count_videos(req, c, source_id):
+            from .routes_public import DEFAULT_INCLUDE
+
+            t["payload"].update(count_videos=True, include_default_videos=s.include == DEFAULT_INCLUDE)
         c.execute(insert(worker_task).values(**t))
     return {"task_id": t["id"], "operation_id": t["id"]}
+
+
+class ScanTile(BaseModel):
+    id: str
+    ch: str | None
+
+
+class ScanPreview(BaseModel):
+    status: Literal["running", "done", "error"]
+    photo_count: int
+    video_count: int
+    assets: list[ScanTile]
+
+
+@router.get("/sources/{source_id}/scan-preview")
+def scan_preview(source_id: str, req: Request, task_id: str = Query(min_length=1, max_length=128)) -> ScanPreview:
+    """Only the current library records for this source. No directory walk, raw task result or filesystem path."""
+    from opagent_db.schema import duplicate_member
+
+    from .approvals import ui_only
+
+    ui_only(req)
+    t = worker_task.c
+    with _st(req).engine.connect() as c:
+        current = c.execute(
+            select(t.status, t.payload["count_videos"].label("counted"), t.result["video_count"].label("videos"))
+            .select_from(source.join(worker_task, _library_scan(source_id, source.c.worker_id)))
+            .where(source.c.id == source_id, source.c.workspace_id == DEFAULT_WS, t.id == task_id)
+        ).first()
+        if current is None:
+            raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        if current.status not in ("pending", "queued", "leased", "done"):
+            return ScanPreview(status="error", photo_count=0, video_count=0, assets=[])
+        done = current.status == "done"
+        videos = 0
+        if (
+            done
+            and current.counted is True
+            and type(current.videos) is int
+            and 0 < current.videos < 2**53
+            and _can_count_videos(req, c, source_id)
+        ):
+            videos = current.videos
+        loc = asset_location.c
+        present = select(loc.asset_id).where(loc.source_id == source_id, loc.missing.is_(False))
+        hidden = select(duplicate_member.c.asset_id).where(duplicate_member.c.is_representative.is_(False))
+        rows = c.execute(
+            select(asset.c.id, asset.c.content_hash, func.count().over().label("total"))
+            .where(asset.c.workspace_id == DEFAULT_WS, asset.c.id.in_(present), asset.c.id.not_in(hidden))
+            .order_by(func.coalesce(asset.c.local_at, asset.c.taken_at).desc().nulls_last(), asset.c.id)
+            .limit(60)
+        ).all()
+    return ScanPreview(
+        status="done" if done else "running",
+        photo_count=rows[0].total if rows else 0,
+        video_count=videos,
+        assets=[ScanTile(id=r.id, ch=r.content_hash) for r in rows],
+    )
 
 
 @router.post("/sources/{source_id}/analyze", status_code=202)

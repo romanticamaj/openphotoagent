@@ -70,6 +70,30 @@ def test_fold_001_004_only_inside_the_folder(m):
 
 
 @pytest.mark.security
+@pytest.mark.tc("MCP-SCOPE-013")
+def test_scoped_folder_list_counts_only_the_granted_subfolder(m):
+    rows = m.ok(_narrow(m), "list_folders", {"kind": "source"})["folders"]
+    assert [r["asset_count"] for r in rows] == [2]
+    assert [(r["source"], r["path"]["text"], r["asset_count"]) for r in rows] == [("photos", "2025", 2)]
+
+
+@pytest.mark.security
+@pytest.mark.tc("MCP-SCOPE-013")
+def test_proposals_cannot_silently_normalise_absolute_or_empty_paths(m):
+    pat = m.token(["organize:propose"])
+    for sub in ("/", "/Reports", "a//b", "NUL.txt", "a/./b"):
+        body = {
+            "scope": {"filters": {}},
+            "action": "copy",
+            "path_template": "{stem}{ext}",
+            "target": {"source": "sorted", "path": sub},
+        }
+        result = m.call(pat, "propose_organize", body)["result"]
+        assert result["isError"] and result["structuredContent"]["code"] == "PATH_INVALID", sub
+    assert m.sql("select count(*) from output_plan").scalar() == 0
+
+
+@pytest.mark.security
 @pytest.mark.tc("MCP-FOLD-002")
 def test_fold_002_selection_from_a_wide_token_is_refused(m):
     wide = m.token(["photos:read", "labels:write"])

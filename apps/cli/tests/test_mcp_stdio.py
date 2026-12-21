@@ -87,6 +87,65 @@ LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
 
 
 @pytest.mark.integration
+@pytest.mark.tc("MCP-TRN-009")
+def test_codex_real_stdio_reads_its_own_scoped_profile_only(live, monkeypatch):
+    import tomllib
+
+    from opagent_api import mcp_clients
+    from opagent_mcp import credstore
+
+    lv, _ = live
+    monkeypatch.setattr(credstore, "_keyring", lambda: None)
+    monkeypatch.setattr(mcp_clients.shutil, "which", lambda _: None)
+    monkeypatch.delenv("OPAGENT_CLI_PATH", raising=False)
+    monkeypatch.setenv("OPAGENT_CLIENT_CONFIG_HOME", str(lv.home / "clients"))
+    agent = create_app(dsn=lv.dsn, home=lv.home)
+    from fastapi.testclient import TestClient
+
+    test = TestClient(agent, base_url="http://127.0.0.1:8080")
+    ui = {"X-OPA-UI": "1"}
+    token = test.post("/api/v1/mcp/clients/codex/connect", headers=ui, json={"scopes": ["videos:read"]})
+    assert token.status_code == 201
+    tid = token.json()["id"]
+    p = test.get("/api/v1/mcp/clients/codex/proposal", headers=ui, params={"connection_id": tid})
+    entry = tomllib.loads(p.json()["snippet"])["mcp_servers"]["openphotoagent"]
+    env = {
+        **os.environ,
+        "OPAGENT_TOKEN": "unrelated-test-token",
+        "OPAGENT_SERVER": "http://127.0.0.1:1",
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring",
+    }
+    call = {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {"name": "search_videos", "arguments": {"query": "海邊"}},
+        "id": 3,
+    }
+
+    def invoke(messages):
+        proc = subprocess.run(
+            [entry["command"], *entry["args"]],
+            env=env,
+            cwd=lv.home,
+            input="".join(json.dumps(msg) + "\n" for msg in messages),
+            capture_output=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "opagent_pat_" not in proc.stdout + proc.stderr
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    init, tools, results = invoke([INIT, LIST, call])
+    assert init["result"]["serverInfo"]["name"] == "openphotoagent"
+    assert [t["name"] for t in tools["result"]["tools"]] == ["search_videos"]
+    assert results["result"]["structuredContent"]["total"] == 0
+    assert test.delete("/api/v1/mcp/tokens/" + tid, headers=ui).status_code == 200
+    assert invoke([LIST])[0]["error"]["code"] == -32001
+    agent.state.opa.engine.dispose()
+
+
+@pytest.mark.integration
 @pytest.mark.tc("MCP-TRN-001")
 def test_trn_001_finds_the_new_port_after_a_restart(live):
     lv, pat = live
@@ -243,3 +302,99 @@ def test_trn_008_stdio_is_utf8_whatever_the_code_page():
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "貓\n".encode()
+
+
+@pytest.mark.integration
+@pytest.mark.security
+@pytest.mark.tc("MCP-TRN-010")
+def test_localized_mcp_client_can_go_from_video_search_to_a_scoped_photo_draft(embedded_pg, tmp_path, monkeypatch):
+    """Launch the exact generated command. No real client config, credentials or files are involved."""
+    import tomllib
+
+    from opagent_api import mcp_clients
+    from opagent_mcp import credstore
+
+    home = tmp_path / "示範"
+    monkeypatch.setenv("OPAGENT_CLIENT_CONFIG_HOME", str(tmp_path / "clients"))
+    monkeypatch.delenv("OPAGENT_CLI_PATH", raising=False)
+    monkeypatch.setattr(credstore, "_keyring", lambda: None)
+    monkeypatch.setattr(mcp_clients.shutil, "which", lambda _: None)
+    m = M(embedded_pg.dsn, tmp_path)
+    m.client.app.state.opa.home = home
+    lv = Live(embedded_pg.dsn, home)
+    lv.start()
+    try:
+        included = m.add("春遊/sea.jpg", caption="海邊")
+        excluded = m.add("夏天/sea.jpg", caption="海邊")
+        m.index()
+        for vid, rel in (("v1", "春遊/海邊.mp4"), ("v2", "夏天/海邊旅行.mp4")):
+            m.sql(
+                "insert into video(id,source_id,rel_path,name,size_bytes,modified_at,frames_ms,generation)"
+                " values(:v,:s,:p,:n,1000,'2025-04-19T10:15:00Z',ARRAY[]::integer[],'demo')",
+                v=vid,
+                s=m.src,
+                p=rel,
+                n=rel.split("/")[-1],
+            )
+        api = "/api/v1/mcp"
+        target = {"source": "sorted", "path": "旅行"}
+        request = {
+            "scopes": ["photos:read", "videos:read", "organize:propose"],
+            "folders": [{"source": "photos", "path": "春遊"}],
+            "outputs": [target],
+        }
+        grant = m.client.post(api + "/clients/codex/connect", json=request, headers=m.ui)
+        assert grant.status_code == 201
+        tid = grant.json()["id"]
+        cfg = m.client.get(api + "/clients/codex/proposal", params={"connection_id": tid}, headers=m.ui).json()
+        entry = tomllib.loads(cfg["snippet"])["mcp_servers"]["openphotoagent"]
+        command = [entry["command"], *entry["args"]]
+
+        def call(rid, name, **args):
+            params = {"name": name, "arguments": args}
+            return {"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": params}
+
+        def invoke(*messages, readonly=False):
+            client = {"name": "相簿小助手", "version": "1.0"}
+            init = {**INIT, "params": {**INIT["params"], "clientInfo": client}}
+            result = subprocess.run(
+                command + (["--readonly"] if readonly else []),
+                input="".join(json.dumps(m) + "\n" for m in (init, LIST, *messages)),
+                cwd=home,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+                env={**os.environ, "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring"},
+            )
+            assert result.returncode == 0, result.stderr
+            assert "opagent_pat_" not in result.stdout + result.stderr
+            return [json.loads(line) for line in result.stdout.splitlines() if line]
+
+        query = call(3, "search_videos", query="海邊", visual=False)
+        search = call(4, "search_photos", query="海邊", parse_query=False)
+        _, methods, videos, photos = invoke(query, search)
+        names = {tool["name"] for tool in methods["result"]["tools"]}
+        assert "propose_organize" in names and "apply_organize" not in names
+        assert [v["id"] for v in videos["result"]["structuredContent"]["videos"]] == ["v1"]
+        ids = [p["id"] for p in photos["result"]["structuredContent"]["results"]]
+        assert ids == [included] and excluded not in ids
+        draft = call(
+            5, "propose_organize", action="copy", scope={"photo_ids": ids}, target=target, path_template="{stem}{ext}"
+        )
+        assert invoke(draft, readonly=True)[-1]["error"]["code"] == -32601
+        assert m.sql("select count(*) from output_plan").scalar() == 0
+        plan = invoke(draft)[-1]["result"]["structuredContent"]
+        assert plan["approval_required"] is True
+        check = call(6, "get_organize_plan", plan_id=plan["plan_id"])
+        [action] = invoke(check)[-1]["result"]["structuredContent"]["actions"]
+        assert action["to"]["path"]["text"] == "旅行/sea.jpg"
+        [item] = m.client.get(api + "/proposals", headers=m.ui).json()
+        assert item["id"] == plan["plan_id"] and item["state"] == "draft"
+        assert m.sql("select count(*) from approval").scalar() == 0
+        assert m.client.delete(api + "/tokens/" + tid, headers=m.ui).status_code == 200
+        assert invoke(query)[-1]["error"]["code"] == -32001
+    finally:
+        lv.stop()
+        m.client.close()
+        m.eng.dispose()
+        m.client.app.state.opa.engine.dispose()

@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Literal
 
 DateSource = Literal["exif_offset", "exif_gps_tz", "exif_local_assumed", "mtime"]
-_TOKEN = re.compile(r"\{([a-z_]+)(?::([^}]*))?\}")
+_TOKEN = re.compile(r"\{([a-z_][a-z_0-9]*)(?::([^}]*))?\}")
 _DATE_ALIASES = {"YYYY": "%Y", "YYYY-MM": "%Y-%m", "MM": "%m", "DD": "%d", "YYYY-MM-DD": "%Y-%m-%d"}
 MAX_SEGMENT_BYTES = 255
 

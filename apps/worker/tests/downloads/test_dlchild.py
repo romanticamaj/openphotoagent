@@ -1,12 +1,54 @@
 """Download child process (ADR-0007): progress over a pipe, and no orphan when the worker dies (DESK-006)."""
 
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from opagent_testing.hfserver import HfFile, HfServer
 from opagent_worker.dlchild import ChildDownload
 
 REPO = "org/model"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-029")
+def test_close_waits_for_a_slow_download_to_release_its_part_and_keeps_resume_state(tmp_path):
+    from opagent_worker.agent import WorkerAgent
+
+    item = HfFile("download.bin", 4 * 1024 * 1024)
+    server = HfServer(REPO, [item], rate_bps=300_000).start()
+    posted = []
+
+    class Client:
+        def post(self, path, json=None):
+            posted.append(path)
+            return SimpleNamespace(status_code=200, json=lambda: {})
+
+    w = WorkerAgent(Client(), roots=[], home=tmp_path / "w", download_sources=[server.url])
+    w.download_reserve_floor = 0
+    files = [{"repo": REPO, "revision": "main", "path": item.path, "size": item.size, "sha256": item.sha256}]
+    task = {"id": "slow", "kind": "download", "payload": {"op_id": "op1", "files": files}}
+    w._dl_thread = supervisor = threading.Thread(target=w._run_task, args=(task, True), daemon=True)
+    supervisor.start()
+    try:
+        part = w.models_root / ".downloads" / "op1" / f"{item.sha256}.part"
+        deadline = time.monotonic() + 30  # noqa: TID251 - wait for our test child to open the file
+        while (not part.exists() or not server.gets()) and time.monotonic() < deadline:  # noqa: TID251
+            time.sleep(0.03)  # noqa: TID251
+        child = w._active_child
+        assert child is not None and child.proc.is_alive() and part.exists()
+        w.close()
+        assert not supervisor.is_alive() and not child.proc.is_alive() and w._active_child is None
+        assert not any(path.endswith("/complete") for path in posted)
+        assert part.with_suffix(".part.json").exists()
+        part.rename(part.with_suffix(".closed"))
+    finally:
+        if supervisor.is_alive() and w._active_child:
+            w._active_child.send("pause")
+        supervisor.join(10)
+        server.stop()
+        w.close()
 
 
 @pytest.mark.integration

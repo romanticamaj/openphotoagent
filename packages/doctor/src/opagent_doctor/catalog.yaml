@@ -67,6 +67,11 @@ DISK_INSUFFICIENT_MODELS:
     type: open_settings
   severity: blocker
   transient: false
+DISK_INSUFFICIENT_OUTPUT:
+  fixes:
+  - type: retry
+  severity: blocker
+  transient: false
 DISK_INSUFFICIENT_THUMBS:
   fixes:
   - target: thumbs-storage

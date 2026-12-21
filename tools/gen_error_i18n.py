@@ -83,6 +83,7 @@ EN = {
     "DATA_LAYOUT_TOO_NEW": "This data folder was created by a newer version of the app (layout {found}); this version cannot use it and nothing was changed",
     "DISK_INSUFFICIENT_DB": "The disk holding the database is full ({free} left); startup stopped and no data was deleted",
     "DISK_INSUFFICIENT_MODELS": "Not enough space for models: {req} needed, {free} left",
+    "DISK_INSUFFICIENT_OUTPUT": "Not enough output space: {req} needed including queued files, {free} left",
     "DISK_INSUFFICIENT_THUMBS": "Not enough space for thumbnails: about {req} needed, {free} left",
     "DISK_LOW_THUMBS": "The thumbnail folder has {free} left and will drop below {pct}% after processing",
     "FS_PERMISSION_DENIED": "No permission to read “{path}”",

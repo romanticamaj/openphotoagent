@@ -50,7 +50,14 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
     if not ids:
         return
     rows = c.execute(
-        select(job.c.id, job.c.status, job.c.params, job.c.plan_id, output_plan.c.summary)
+        select(
+            job.c.id,
+            job.c.status,
+            job.c.params,
+            job.c.plan_id,
+            output_plan.c.summary,
+            output_plan.c.status.label("plan_status"),
+        )
         .select_from(job.outerjoin(output_plan, output_plan.c.id == job.c.plan_id))
         .where(job.c.id.in_(ids))
     ).all()
@@ -65,7 +72,9 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
             # what kind of plan (ACT-026): a 複製到資料夾 plan and a 依日期 plan read alike in 活動
             kind = "trash" if sm.get("trash") else p.get("preset")
             extra |= {"plan_id": r.plan_id, "photos": sm.get("total") or sm.get("trash"), "target": where or None}
-            extra |= {"plan_kind": kind}
+            # where the plan itself is (ACT-027): an approved, undone or discarded plan no longer waits for anyone
+            discarded = r.plan_status == "draft" and p.get("outcome") == "discarded"
+            extra |= {"plan_kind": kind, "plan_status": "discarded" if discarded else r.plan_status}
         state[r.id] = (r.status, {k: v for k, v in extra.items() if v is not None})
     for o in ops:
         sub = o.get("subject") or {}
@@ -114,7 +123,16 @@ def _leased(c: Any, op_id: str) -> bool:
 
 
 # heavy work the tray's "pause all / resume all" acts on (06 §5; downloads keep going)
-HEAVY_TYPES = ("job.label", "scan", "thumbnail", "reindex", "face.reembed", "model.load", "benchmark.run")
+HEAVY_TYPES = (
+    "job.label",
+    "scan",
+    "thumbnail",
+    "reindex",
+    "face.reembed",
+    "model.load",
+    "benchmark.run",
+    "video.index",
+)
 
 
 @router.post("/operations/pause-all")
@@ -123,9 +141,27 @@ def pause_all(req: Request) -> dict[str, Any]:
     st = _st(req)
     done: list[str] = []
     with st.engine.begin() as c:
+        from . import video_index
+
+        for oid in (
+            c.execute(
+                select(operation.c.id).where(
+                    operation.c.type == "video.index", operation.c.status.in_(("queued", "running", "waiting"))
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            video_index.local_ui(req, tray=True)
+            video_index.control(c, st, oid, "pause")
+            done.append(oid)
         rows = c.execute(
             select(operation.c.id, operation.c.status)
-            .where(operation.c.type.in_(HEAVY_TYPES), operation.c.status.in_(("queued", "running", "waiting")))
+            .where(
+                operation.c.type.in_(HEAVY_TYPES),
+                operation.c.type != "video.index",
+                operation.c.status.in_(("queued", "running", "waiting")),
+            )
             .with_for_update()
         ).all()
         for oid, status in rows:
@@ -172,6 +208,18 @@ def resume_all(req: Request) -> dict[str, Any]:
 def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
     st = _st(req)
     with st.engine.begin() as c:
+        if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.index":
+            from . import video_index
+
+            video_index.local_ui(req, tray=req.url.path.endswith("/operations/resume-all"))
+            video_index.control(c, st, op_id, action)
+            return op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())
+        if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.copy.prepare":
+            from . import video_copy, video_index
+
+            video_index.local_ui(req)
+            video_copy.control(c, st, op_id, action)
+            return op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})

@@ -29,7 +29,7 @@ from opagent_db.schema import (
     worker,
     worker_task,
 )
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import ARRAY, Text, any_, cast, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from . import queue as q
@@ -408,13 +408,33 @@ def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, d
     return _labels_for(c, job_id, policy)
 
 
+def lock_draft(c: Any, job_id: str) -> Any:
+    """Lock the current draft, then its job, in the same order as approval and discard (ADR-0066).
+
+    At READ COMMITTED a preceding reviewer may have replaced the plan while we waited. Only lock the job if
+    it still refers to the locked row. On a mismatch follow the pointer again without holding a stale job lock.
+    """
+    waiting = select(job).where(job.c.id == job_id, job.c.status == "awaiting_approval")
+    while True:
+        pid = c.execute(waiting.with_only_columns(job.c.plan_id)).scalar()
+        if not pid:
+            return None
+        status = c.execute(
+            select(output_plan.c.status)
+            .where(output_plan.c.id == pid, output_plan.c.job_id == job_id)
+            .with_for_update()
+        ).scalar()
+        if status is None:
+            return None
+        current = c.execute(waiting.where(job.c.plan_id == pid).with_for_update()).first()
+        if current is not None:
+            return current if status == "draft" else None
+
+
 def rebuild_draft_plan(st: Any, c: Any, job_id: str) -> str | None:
     """Review changes re-render the draft plan (no inference). Approved/applied plans are never touched."""
-    j = c.execute(select(job).where(job.c.id == job_id)).first()
-    if j is None or j.status != "awaiting_approval" or not j.plan_id:
-        return None
-    p = c.execute(select(output_plan.c.status).where(output_plan.c.id == j.plan_id)).scalar()
-    if p != "draft":
+    j = lock_draft(c, job_id)
+    if j is None:
         return None
     c.execute(output_action.delete().where(output_action.c.plan_id == j.plan_id))
     c.execute(update(output_plan).where(output_plan.c.id == j.plan_id).values(status="superseded"))
@@ -535,7 +555,7 @@ def _known_ids(c: Any, j: Any, ids: list[str]) -> set[str]:
         r[0]
         for r in c.execute(
             select(result.c.asset_id).where(
-                result.c.asset_id.in_(ids),
+                result.c.asset_id == any_(cast(ids, ARRAY(Text))),
                 result.c.task_config_hash == config_hash(tc),
                 result.c.model_fingerprint == fp,
             )
@@ -554,7 +574,7 @@ def _known_categories(c: Any, j: Any) -> dict[str, int]:
     rows = c.execute(
         select(cat, func.count())
         .where(
-            result.c.asset_id.in_(ids or ["-"]),
+            result.c.asset_id == any_(cast(ids, ARRAY(Text))),
             result.c.task_config_hash == config_hash(tc),
             result.c.model_fingerprint == fp,
         )
@@ -637,14 +657,19 @@ def start_label_job_in(
             source.c.worker_id,
         )
         .join(source, source.c.id == asset_location.c.source_id)
-        .where(asset_location.c.asset_id.in_(asset_ids or ["-"]), asset_location.c.missing.is_(False))
+        .where(asset_location.c.asset_id == any_(cast(asset_ids, ARRAY(Text))), asset_location.c.missing.is_(False))
         .order_by(asset_location.c.asset_id, asset_location.c.rel_path)
     ).all()
     first: dict[str, Any] = {}
     for r in rows:
         first.setdefault(r.asset_id, r)
     if only_unlabeled:
-        done = {a for (a,) in c.execute(select(result.c.asset_id).where(result.c.asset_id.in_(list(first))))}
+        done = {
+            a
+            for (a,) in c.execute(
+                select(result.c.asset_id).where(result.c.asset_id == any_(cast(list(first), ARRAY(Text))))
+            )
+        }
         first = {a: r for a, r in first.items() if a not in done}
     picked = [first[a] for a in asset_ids if a in first]
     wid = picked[0].worker_id if picked else None

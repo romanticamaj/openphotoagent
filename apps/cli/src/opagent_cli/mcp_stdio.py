@@ -22,10 +22,10 @@ import httpx
 READONLY_OK = None  # filled from tools/list annotations
 
 
-def _server(home: Path, explicit: str | None) -> str | None:
-    if explicit:
+def _server(home: Path, explicit: str | None, local_only: bool = False) -> str | None:
+    if explicit and not local_only:
         return explicit.rstrip("/")
-    env = os.environ.get("OPAGENT_SERVER")
+    env = None if local_only else os.environ.get("OPAGENT_SERVER")
     if env:
         return env.rstrip("/")
     run = home / "run" / "api.json"
@@ -41,18 +41,27 @@ def _err(rid: Any, code: int, msg: str) -> dict[str, Any]:
 
 
 class Relay:
-    def __init__(self, home: Path, token: str | None, server: str | None = None, readonly: bool = False) -> None:
+    def __init__(
+        self,
+        home: Path,
+        token: str | None,
+        server: str | None = None,
+        readonly: bool = False,
+        *,
+        local_only: bool = False,
+    ) -> None:
+        self.local_only = local_only
         self.home, self.token, self.explicit, self.readonly = home, token, server, readonly
         self.client_info: dict[str, Any] | None = None
         self.readonly_tools: set[str] = set()
-        self.http = httpx.Client(timeout=120)
+        self.http = httpx.Client(timeout=120, trust_env=not local_only)
 
     def _post(self, msg: dict[str, Any]) -> httpx.Response | None:
         headers = {"Authorization": f"Bearer {self.token}", "X-OPA-Transport": "stdio"}
-        if self.client_info and self.client_info.get("name"):
-            headers["X-OPA-Client-Name"] = str(self.client_info["name"])[:100]
+        # handle() forwards clientInfo in UTF-8 JSON. A second copy in an HTTP header would
+        # break clients with non-ASCII names and interpret their text as header syntax.
         for _attempt in range(2):  # a restarted app has a new port: look it up again once
-            base = _server(self.home, self.explicit)
+            base = _server(self.home, self.explicit, self.local_only)
             if base is None:
                 return None
             try:

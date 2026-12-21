@@ -8,7 +8,7 @@ from typing import Any
 from opagent_core.config_hash import config_hash
 from opagent_core.ids import uuid7
 from opagent_db.schema import job, job_item, metric, result
-from sqlalchemy import and_, func, select, text, update
+from sqlalchemy import ARRAY, Text, and_, any_, case, cast, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 LEASE_S = 120
@@ -41,7 +41,9 @@ def create_label_items(
         r[0]: r[1]
         for r in conn.execute(
             select(result.c.asset_id, result.c.id).where(
-                result.c.asset_id.in_(ids), result.c.task_config_hash == h, result.c.model_fingerprint == fingerprint
+                result.c.asset_id == any_(cast(ids, ARRAY(Text))),
+                result.c.task_config_hash == h,
+                result.c.model_fingerprint == fingerprint,
             )
         )
     }
@@ -153,10 +155,24 @@ def sweep(conn: Any, clock: Any) -> int:
     keep their payload, so a re-leased scan resumes from its cursor (SCAN-019)."""
     from opagent_db.schema import worker_task
 
+    from . import video_index
+
+    video_index.recover(conn, clock)
     conn.execute(
         update(worker_task)
-        .where(worker_task.c.status == "leased", worker_task.c.lease_expires_at < clock.now())
-        .values(status="pending", worker_id=None)
+        .where(
+            worker_task.c.status == "leased",
+            worker_task.c.lease_expires_at < clock.now(),
+            worker_task.c.kind != "video_index",
+        )
+        .values(
+            status="pending",
+            worker_id=case(
+                (worker_task.c.kind.in_(("video_estimate", "scan", "apply", "undo")), worker_task.c.worker_id),
+                (worker_task.c.payload["local_only"].astext == "true", worker_task.c.worker_id),
+                else_=None,
+            ),
+        )
     )
     res = conn.execute(
         update(job_item)

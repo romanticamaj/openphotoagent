@@ -213,7 +213,7 @@
             "type": "string"
           },
           "target": {
-            "$ref": "#/components/schemas/Target"
+            "$ref": "#/components/schemas/opagent_api__routes_selection__Target"
           }
         },
         "required": [
@@ -305,6 +305,50 @@
         "title": "CancelIn",
         "type": "object"
       },
+      "CatalogSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "query": {
+            "default": "",
+            "maxLength": 96,
+            "pattern": "^([a-zA-Z0-9_][a-zA-Z0-9 _.-]*(/[a-zA-Z0-9_][a-zA-Z0-9 _.-]*)?)?$",
+            "title": "Query",
+            "type": "string"
+          },
+          "sort": {
+            "default": "recommended",
+            "enum": [
+              "recommended",
+              "newest",
+              "downloads"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "task": {
+            "default": "all",
+            "enum": [
+              "all",
+              "vision",
+              "classify",
+              "retrieve",
+              "video",
+              "video_qa"
+            ],
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "online"
+        ],
+        "title": "CatalogSearch",
+        "type": "object"
+      },
       "CleanupIn": {
         "properties": {
           "group_ids": {
@@ -374,6 +418,20 @@
             },
             "title": "Folders",
             "type": "array"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Folder"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputs"
           },
           "scopes": {
             "items": {
@@ -471,6 +529,38 @@
           }
         },
         "title": "DisableIn",
+        "type": "object"
+      },
+      "DraftIn": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "layout": {
+            "enum": [
+              "by-date",
+              "flat"
+            ],
+            "title": "Layout",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/opagent_api__video_copy__Target"
+          }
+        },
+        "required": [
+          "items",
+          "target",
+          "layout"
+        ],
+        "title": "DraftIn",
         "type": "object"
       },
       "EditIn": {
@@ -1300,6 +1390,20 @@
             "title": "Lease Ids",
             "type": "array"
           },
+          "output_volumes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Volumes"
+          },
           "worker_id": {
             "title": "Worker Id",
             "type": "string"
@@ -1405,6 +1509,36 @@
         "title": "InstallIn",
         "type": "object"
       },
+      "Item": {
+        "additionalProperties": false,
+        "properties": {
+          "at_ms": {
+            "exclusiveMaximum": 604800000.0,
+            "minimum": 0.0,
+            "title": "At Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Generation",
+            "type": "string"
+          },
+          "video_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Video Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "video_id",
+          "generation",
+          "at_ms"
+        ],
+        "title": "Item",
+        "type": "object"
+      },
       "JobIn": {
         "properties": {
           "action": {
@@ -1485,7 +1619,7 @@
             "type": "string"
           },
           "target": {
-            "$ref": "#/components/schemas/Target"
+            "$ref": "#/components/schemas/opagent_api__routes_public__Target"
           }
         },
         "required": [
@@ -1750,6 +1884,44 @@
           "fingerprint"
         ],
         "title": "MigrationIn",
+        "type": "object"
+      },
+      "ModelState": {
+        "properties": {
+          "device": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "mode": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "cpu"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "verification": {
+            "enum": [
+              "verified",
+              "corrupt"
+            ],
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verification"
+        ],
+        "title": "ModelState",
         "type": "object"
       },
       "NameIn": {
@@ -2061,7 +2233,7 @@
           "target": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Target"
+                "$ref": "#/components/schemas/opagent_api__routes_public__Target"
               },
               {
                 "type": "null"
@@ -2144,6 +2316,34 @@
           "confirm"
         ],
         "title": "PurgeIn",
+        "type": "object"
+      },
+      "QuickRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 24,
+            "minItems": 1,
+            "title": "Asset Ids",
+            "type": "array"
+          },
+          "lang": {
+            "default": "zh-TW",
+            "enum": [
+              "zh-TW",
+              "en"
+            ],
+            "title": "Lang",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_ids"
+        ],
+        "title": "QuickRequest",
         "type": "object"
       },
       "ReapplyIn": {
@@ -2266,6 +2466,20 @@
             ],
             "title": "Hw"
           },
+          "model_state": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ModelState"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model State"
+          },
           "models": {
             "additionalProperties": {
               "type": "string"
@@ -2279,6 +2493,25 @@
             "title": "Name",
             "type": "string"
           },
+          "output_replay": {
+            "default": false,
+            "title": "Output Replay",
+            "type": "boolean"
+          },
+          "output_volumes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Volumes"
+          },
           "packs_status": {
             "additionalProperties": true,
             "default": {},
@@ -2289,6 +2522,11 @@
             "default": "1.0",
             "title": "Protocol Version",
             "type": "string"
+          },
+          "quick_suggest": {
+            "default": false,
+            "title": "Quick Suggest",
+            "type": "boolean"
           },
           "roots": {
             "items": {
@@ -2307,6 +2545,32 @@
             "default": {},
             "title": "Roots Status",
             "type": "object"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelectionReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selection_request": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Request"
+          },
+          "video_copy_v1": {
+            "default": false,
+            "title": "Video Copy V1",
+            "type": "boolean"
           },
           "worker_id": {
             "title": "Worker Id",
@@ -2503,6 +2767,67 @@
         "title": "RotationIn",
         "type": "object"
       },
+      "ScanPreview": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/ScanTile"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "photo_count": {
+            "title": "Photo Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "video_count": {
+            "title": "Video Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "photo_count",
+          "video_count",
+          "assets"
+        ],
+        "title": "ScanPreview",
+        "type": "object"
+      },
+      "ScanTile": {
+        "properties": {
+          "ch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ch"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ch"
+        ],
+        "title": "ScanTile",
+        "type": "object"
+      },
       "Scope": {
         "properties": {
           "path": {
@@ -2597,6 +2922,38 @@
         "title": "SearchIn",
         "type": "object"
       },
+      "SelectModel": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Expected",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "cpu"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "variant": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "variant",
+          "expected"
+        ],
+        "title": "SelectModel",
+        "type": "object"
+      },
       "SelectionIn": {
         "properties": {
           "asset_ids": {
@@ -2635,6 +2992,41 @@
           }
         },
         "title": "SelectionIn",
+        "type": "object"
+      },
+      "SelectionReport": {
+        "properties": {
+          "checking": {
+            "default": false,
+            "title": "Checking",
+            "type": "boolean"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "enum": [
+                  "MODEL_VERIFICATION_FAILED",
+                  "RUNTIME_NOT_INSTALLED",
+                  "MODEL_PREFERENCE_FAILED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "revision": {
+            "pattern": "^[a-zA-Z0-9-]{1,64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "SelectionReport",
         "type": "object"
       },
       "SourceIn": {
@@ -2728,24 +3120,6 @@
         "title": "StatusIn",
         "type": "object"
       },
-      "Target": {
-        "properties": {
-          "root_alias": {
-            "title": "Root Alias",
-            "type": "string"
-          },
-          "sub_path": {
-            "default": "",
-            "title": "Sub Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "root_alias"
-        ],
-        "title": "Target",
-        "type": "object"
-      },
       "ToAlbum": {
         "properties": {
           "album_id": {
@@ -2823,6 +3197,220 @@
           "report_id"
         ],
         "title": "VerifyIn",
+        "type": "object"
+      },
+      "VisualFilters": {
+        "additionalProperties": false,
+        "description": "An unknown filter must never silently broaden an exploratory search.",
+        "properties": {
+          "categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categories"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "date_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Source"
+          },
+          "month_day": {
+            "anyOf": [
+              {
+                "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month Day"
+          },
+          "persons_all": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persons All"
+          },
+          "persons_any": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persons Any"
+          },
+          "persons_none": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persons None"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Scope"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "tags_all": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags All"
+          },
+          "tags_any": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags Any"
+          },
+          "tags_none": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags None"
+          },
+          "taken_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken From"
+          },
+          "taken_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken To"
+          },
+          "within": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Scope"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Within"
+          }
+        },
+        "title": "VisualFilters",
+        "type": "object"
+      },
+      "VisualSuggestionsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "collapse_duplicates": {
+            "default": true,
+            "title": "Collapse Duplicates",
+            "type": "boolean"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/VisualFilters"
+          },
+          "q": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Q",
+            "type": "string"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "title": "VisualSuggestionsIn",
         "type": "object"
       },
       "WatchIn": {
@@ -3161,6 +3749,20 @@
             "title": "Name",
             "type": "string"
           },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Folder"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputs"
+          },
           "scopes": {
             "items": {
               "type": "string"
@@ -3210,6 +3812,64 @@
           "text"
         ],
         "title": "ImportIn",
+        "type": "object"
+      },
+      "opagent_api__routes_public__Target": {
+        "properties": {
+          "root_alias": {
+            "title": "Root Alias",
+            "type": "string"
+          },
+          "sub_path": {
+            "default": "",
+            "title": "Sub Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_alias"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
+      "opagent_api__routes_selection__Target": {
+        "properties": {
+          "root_alias": {
+            "title": "Root Alias",
+            "type": "string"
+          },
+          "sub_path": {
+            "default": "",
+            "title": "Sub Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_alias"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
+      "opagent_api__video_copy__Target": {
+        "additionalProperties": false,
+        "properties": {
+          "root_alias": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Root Alias",
+            "type": "string"
+          },
+          "sub_path": {
+            "maxLength": 512,
+            "title": "Sub Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_alias",
+          "sub_path"
+        ],
+        "title": "Target",
         "type": "object"
       }
     }
@@ -6849,6 +7509,22 @@
               "title": "Client",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "connection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Connection Id"
+            }
           }
         ],
         "responses": {
@@ -6890,6 +7566,22 @@
               "title": "Client",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "connection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Connection Id"
+            }
           }
         ],
         "responses": {
@@ -6917,6 +7609,30 @@
           }
         },
         "summary": "Client Proposal"
+      }
+    },
+    "/api/v1/mcp/proposals": {
+      "get": {
+        "description": "A read-only inbox. A pending decision always keeps its original approval ID and expiry.",
+        "operationId": "list_proposals_api_v1_mcp_proposals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Proposals Api V1 Mcp Proposals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Proposals"
       }
     },
     "/api/v1/mcp/settings": {
@@ -7481,6 +8197,47 @@
           }
         },
         "summary": "List Models"
+      }
+    },
+    "/api/v1/models/discover": {
+      "post": {
+        "description": "Browse public model metadata only after explicit consent in the app (ADR-0060).",
+        "operationId": "discover_models_api_v1_models_discover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogSearch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Discover Models Api V1 Models Discover Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Models"
       }
     },
     "/api/v1/models/import": {
@@ -8343,6 +9100,48 @@
           }
         },
         "summary": "Undo"
+      }
+    },
+    "/api/v1/output-plans/{plan_id}/undo/retry": {
+      "post": {
+        "description": "A new, explicit UI decision. Only the blocked actions of the last direct undo are eligible.",
+        "operationId": "retry_undo_api_v1_output_plans__plan_id__undo_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retry Undo Api V1 Output Plans  Plan Id  Undo Retry Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Undo"
       }
     },
     "/api/v1/people": {
@@ -9320,6 +10119,66 @@
         "summary": "Get Try"
       }
     },
+    "/api/v1/quick-suggestions": {
+      "get": {
+        "operationId": "available_api_v1_quick_suggestions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Available Api V1 Quick Suggestions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Available"
+      },
+      "post": {
+        "operationId": "suggest_api_v1_quick_suggestions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Suggest Api V1 Quick Suggestions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Suggest"
+      }
+    },
     "/api/v1/reviews": {
       "get": {
         "operationId": "list_reviews_api_v1_reviews_get",
@@ -9660,6 +10519,47 @@
           }
         },
         "summary": "Topup Index"
+      }
+    },
+    "/api/v1/search/visual-suggestions": {
+      "post": {
+        "description": "A person's explicit raw-text similarity request. Never an exact result, count or selection (ADR-0065).",
+        "operationId": "visual_suggestions_api_v1_search_visual_suggestions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualSuggestionsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Visual Suggestions Api V1 Search Visual Suggestions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Visual Suggestions"
       }
     },
     "/api/v1/selections": {
@@ -10066,6 +10966,141 @@
         "summary": "Scan Source"
       }
     },
+    "/api/v1/sources/{source_id}/scan-preview": {
+      "get": {
+        "description": "Only the current library records for this source. No directory walk, raw task result or filesystem path.",
+        "operationId": "scan_preview_api_v1_sources__source_id__scan_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan Preview"
+      }
+    },
+    "/api/v1/sources/{source_id}/videos/estimate": {
+      "get": {
+        "operationId": "estimate_api_v1_sources__source_id__videos_estimate_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Estimate Api V1 Sources  Source Id  Videos Estimate Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimate"
+      }
+    },
+    "/api/v1/sources/{source_id}/videos/index": {
+      "post": {
+        "operationId": "index_api_v1_sources__source_id__videos_index_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Index Api V1 Sources  Source Id  Videos Index Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Index"
+      }
+    },
     "/api/v1/sources/{source_id}/watch": {
       "get": {
         "operationId": "get_watch_api_v1_sources__source_id__watch_get",
@@ -10464,6 +11499,310 @@
         "summary": "Trash Summary"
       }
     },
+    "/api/v1/videos": {
+      "get": {
+        "operationId": "videos_api_v1_videos_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "visual",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Visual",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "suggest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Suggest",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_basis",
+            "required": false,
+            "schema": {
+              "default": "modified",
+              "enum": [
+                "modified",
+                "created",
+                "best"
+              ],
+              "title": "Date Basis",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Videos Api V1 Videos Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Videos"
+      }
+    },
+    "/api/v1/videos/copy-drafts": {
+      "post": {
+        "operationId": "prepare_api_v1_videos_copy_drafts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Prepare Api V1 Videos Copy Drafts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare"
+      }
+    },
+    "/api/v1/videos/copy-drafts/{op_id}": {
+      "get": {
+        "operationId": "draft_status_api_v1_videos_copy_drafts__op_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op_id",
+            "required": true,
+            "schema": {
+              "title": "Op Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Draft Status Api V1 Videos Copy Drafts  Op Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft Status"
+      }
+    },
+    "/api/v1/videos/{video_id}/frames/{at_ms}": {
+      "get": {
+        "operationId": "frame_api_v1_videos__video_id__frames__at_ms__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "video_id",
+            "required": true,
+            "schema": {
+              "title": "Video Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "at_ms",
+            "required": true,
+            "schema": {
+              "title": "At Ms",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Generation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "frame_hash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Frame Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Frame"
+      }
+    },
     "/api/v1/workers": {
       "get": {
         "description": "Workers serving this workspace (Settings → Workers): status and root aliases, never paths.",
@@ -10712,6 +12051,114 @@
           }
         },
         "summary": "Install"
+      }
+    },
+    "/api/v1/workers/{worker_id}/model-selection": {
+      "get": {
+        "operationId": "selection_status_api_v1_workers__worker_id__model_selection_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Selection Status Api V1 Workers  Worker Id  Model Selection Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Selection Status"
+      },
+      "post": {
+        "operationId": "select_model_api_v1_workers__worker_id__model_selection_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Select Model Api V1 Workers  Worker Id  Model Selection Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Model"
       }
     },
     "/api/v1/workspace/egress-policy": {

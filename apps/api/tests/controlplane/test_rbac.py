@@ -49,7 +49,10 @@ def test_rbac_001_viewer_cannot_write(cp_app, as_role):
     r = v.post("/api/v1/mcp/tokens", json={"name": "x", "scopes": ["photos:read", "labels:write"]})
     assert r.status_code == 403 and r.json()["code"] == "FORBIDDEN_ROLE"
     e = as_role("ws_editor")
-    every = sorted({t.scope for t in TOOLS} - {"organize:apply", "faces:read", "faces:media"})
+    # The local-only video permission must be rejected before checking all remote editor scopes.
+    local = e.post("/api/v1/mcp/tokens", json={"name": "x", "scopes": ["photos:read", "videos:read"]})
+    assert local.status_code == 403 and local.json()["code"] == "LOCAL_ONLY"
+    every = sorted({t.scope for t in TOOLS} - {"organize:apply", "faces:read", "faces:media", "videos:read"})
     r = e.post("/api/v1/mcp/tokens", json={"name": "x", "scopes": every})
     assert r.status_code == 201, r.text
     pat = r.json()["token"]

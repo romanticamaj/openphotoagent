@@ -51,6 +51,17 @@ def _files(spec: list[tuple[str, int]], seed0: int) -> list[HfFile]:
 HOST_FACTS: dict[str, Any] = {"disk": {"models_free": 500 * 1024**3}}
 
 
+def ready_models(photos: str, registry: Path, vlm_p: float) -> tuple[Any, Any]:
+    """Construct the same deterministic pair in the Playwright and disposable API stacks."""
+    from opagent_inference.fake import FakeBackend
+
+    if photos == "library":
+        from .e2e_scenes import models
+
+        return models(FIX, registry, vlm_p)
+    return FakeBackend(vlm_p=vlm_p, vectors="semantic"), FakeBackend(scores="mixed", vectors="semantic")
+
+
 def pin_host_facts(worker: Any) -> None:
     worker.doctor_env = {**worker.doctor_env, **HOST_FACTS}
 
@@ -496,12 +507,21 @@ class Stack:
             {"alias": "photos", "path": str(self.photos), "mode": "ro"},
             {"alias": "sorted", "path": str(self.sorted), "mode": "rw"},
         ]
+        scene_library = photos == "library" and organize == "by-content-12" and models == "ready"
+        registry = self.registry
+        if scene_library:
+            registry = self.registry.with_name("scene-registry")
+            shutil.copytree(self.registry, registry, dirs_exist_ok=True)
+        self.app.state.opa.registry_dir = registry
+        backend, embedder = (
+            ready_models("library" if scene_library else "trip", registry, vlm_p) if models == "ready" else (None, None)
+        )
         self.worker = WorkerAgent(
             client,
             roots=roots,
             home=wh,
-            backend=FakeBackend(vlm_p=vlm_p, vectors="semantic") if models == "ready" else None,
-            embedder=FakeBackend(scores="mixed", vectors="semantic") if models == "ready" else None,
+            backend=backend,
+            embedder=embedder,
             worker_id="local",
             hw_profile=hw,
             models_root=wh / "models",

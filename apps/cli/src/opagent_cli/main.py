@@ -448,9 +448,9 @@ def cmd_worker(a: argparse.Namespace) -> None:
         models_root=models_root,
     )
     if a.backend == "auto":
-        from opagent_worker.backends import load_local
+        from opagent_worker.desktop_models import DesktopModels
 
-        agent.backend_factory = lambda: load_local(agent.models_root)
+        agent.backend_factory = DesktopModels(agent.models_root, agent.home)
     if a.token_stdin:  # desktop: pause heavy labelling on battery (06 §5, DESK-023)
         from opagent_worker.policy import ResourcePolicy
         from opagent_worker.power import system_power
@@ -460,7 +460,9 @@ def cmd_worker(a: argparse.Namespace) -> None:
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     while not stop.is_set():
         try:
-            agent.refresh_backends()
+            if a.backend == "auto" and agent.backend_factory.checking:
+                agent.register()  # show verification progress while cold-start hashes are being checked
+            agent.refresh_backends(notify=False)
             agent.register()
             break
         except httpx.HTTPError:
@@ -493,14 +495,15 @@ def cmd_dev(a: argparse.Namespace) -> None:
 
 def cmd_mcp(a: argparse.Namespace) -> None:
     """stdio MCP server for AI clients (05 §3.1): a thin relay to the running app; no DB, no photos, no worker."""
-    from opagent_mcp.credstore import load
+    from opagent_mcp.credstore import CLIENT_PROFILE, load
 
     from opagent_cli.mcp_stdio import Relay, serve, utf8_stdio
 
     home = Path(a.home) if a.home else _home()
     readonly = a.readonly or os.environ.get("OPAGENT_MCP_READONLY") == "1"
     utf8_stdio()
-    serve(Relay(home, load(home, a.profile), server=a.server, readonly=readonly))
+    local_only = a.profile.startswith(CLIENT_PROFILE)
+    serve(Relay(home, load(home, a.profile), server=a.server, readonly=readonly, local_only=local_only))
 
 
 def cmd_login(a: argparse.Namespace) -> None:
@@ -610,7 +613,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--home", help="worker state directory (default <OPAGENT_HOME>/worker)")
     p.add_argument("--token-stdin", action="store_true", help="desktop: read the launch token from stdin")
     p.set_defaults(fn=cmd_worker)
-    p = sub.add_parser("mcp", help="MCP server over stdio for AI assistants (Claude Desktop, Claude Code, Cursor)")
+    p = sub.add_parser("mcp", help="MCP over stdio for Codex, Claude Desktop, Claude Code and Cursor")
     p.add_argument("--server", help="app address (default: read <data dir>/run/api.json)")
     p.add_argument("--readonly", action="store_true", help="only offer read-only tools")
     p.add_argument("--profile", default="default")

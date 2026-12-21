@@ -25,7 +25,7 @@ from opagent_core.planner import suffixed
 from .crash import crash_point
 from .fsops import TMP_PREFIX, FsOps
 from .journal import Journal
-from .safepath import RootUnavailable, SafePath, Sandbox
+from .safepath import PathViolation, RootNotAllowed, RootUnavailable, SafePath, Sandbox
 
 TRASH_DIR = ".opagent-trash"
 
@@ -187,7 +187,7 @@ class Executor:
                         "post": {"dirs": [self._rel(dst.alias, d) for d in created]},
                     }
                 )
-            tmp = self.fs.write_tmp_copy(src.real, dst.real.parent)
+            tmp = self.fs.write_tmp_copy(src.real, dst.real.parent, on_create=self.journal.scratch_created(seq))
             steps.append({"op": "copy", "pre": src_state, "post": {"tmp": tmp.name}})
             crash_point("after_tmp")
         except OSError as e:
@@ -225,6 +225,17 @@ class Executor:
             "created_dirs": [self._rel(dst.alias, d) for d in created],
         }
         if op == "move":
+            # A background editor can replace either file between copy and trash. Preserve both
+            # paths on any uncertainty. A valid output stays journalled even if the move stops here.
+            if not self._owns_output(seq, dst) or self.fs.read_hash(dst.real) != a.src_hash:
+                self.journal.record(plan_id, a.action_id, op, "rolled_back", {"error": "PLAN_STALE"})
+                return ActionResult(a.action_id, "failed", dst.rel, "PLAN_STALE")
+            if not self.fs.exists(src.real) or self.fs.read_hash(src.real) != a.src_hash:
+                post["trash_rel"] = posixpath.join(TRASH_DIR, plan_id, src.rel)
+                post["restore_conflict"] = "UNDO_SOURCE_CHANGED"
+                post["steps"] = steps
+                self.journal.done(seq, post)
+                return ActionResult(a.action_id, "done", dst.rel, "PLAN_STALE", conflict, downgraded=True)
             post["trash_rel"] = self._trash(plan_id, src)
             post["trashed_at"] = self.clock.now().isoformat() if self.clock is not None else None
             steps.append({"op": "trash_move", "pre": {"src_rel": src.rel}, "post": {"trash_rel": post["trash_rel"]}})
@@ -270,6 +281,7 @@ class Executor:
         """Write ``<stem>.opagent.json``, a batch CSV or an XMP sidecar atomically (tmp + rename); the photo is never
         touched (XMP-004)."""
         dst = self.sb.open_write(a.dst_alias, a.dst_rel)
+        old = _state(self.fs, dst.real)
         if a.op == "sidecar_csv":
             data = str((a.payload or {}).get("text", "")).encode()
         elif a.op == "sidecar_xmp":  # merged into an existing XMP, which is backed up below (XMP-003)
@@ -280,34 +292,56 @@ class Executor:
         else:
             data = (json.dumps(a.payload or {}, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
         digest = blake3.blake3(data).hexdigest()
-        if self.fs.exists(dst.real) and self.fs.read_hash(dst.real) == digest:
+        if old["hash"] == digest:
             return ActionResult(a.action_id, "skipped", dst.rel, conflict="exists_same")
+        args: dict[str, Any] = {
+            "dst": [a.dst_alias, dst.rel],
+            "digest": digest,
+            "planned_dirs": self._missing_dirs(dst),
+        }
         backup_rel = None
-        if self.fs.exists(dst.real):  # keep the user's sidecar: back it up so undo can restore it (OUT-UNDO-009)
+        if old["exists"]:
             backup_rel = posixpath.join(TRASH_DIR, plan_id, "sidecar-backup", dst.rel)
-            b = self.sb.open_write(dst.alias, backup_rel)
-            self.fs.makedirs(b.real.parent)
-            self.fs.rename_noreplace(dst.real, b.real)
-        seq = self.journal.intent(
-            plan_id,
-            a.action_id,
-            "write_sidecar",
-            {"dst": [a.dst_alias, dst.rel], "digest": digest, "planned_dirs": self._missing_dirs(dst)},
-            {"dst": _state(self.fs, dst.real)},
-        )
+            args.update(backup_rel=backup_rel, sidecar_type=a.op)
+        seq = self.journal.intent(plan_id, a.action_id, "write_sidecar", args, {"dst": old})
         created = self.fs.makedirs(dst.real.parent)
         steps: list[dict[str, Any]] = []
         if created:
             steps.append(
                 {"op": "mkdir", "pre": {"exists": False}, "post": {"dirs": [self._rel(dst.alias, d) for d in created]}}
             )
-        tmp = self.fs.write_tmp_bytes(data, dst.real.parent)
+        tmp = self.fs.write_tmp_bytes(data, dst.real.parent, on_create=self.journal.scratch_created(seq))
         steps.append({"op": "write_sidecar", "pre": {"exists": False}, "post": {"tmp": tmp.name, "hash": digest}})
         crash_point("sidecar_partial")
         self.fs.fsync_file(tmp)
         self.fs.fsync_dir(dst.real.parent)
         steps.append({"op": "fsync", "pre": {}, "post": {"file": True, "dir": True}})
-        self.fs.rename_noreplace(tmp, dst.real)
+        try:
+            if backup_rel:
+                b = self.sb.open_write(dst.alias, backup_rel)
+                self.fs.makedirs(b.real.parent)
+                if _state(self.fs, dst.real) != old:
+                    self.fs.unlink(tmp)
+                    self.journal.record(plan_id, a.action_id, "write_sidecar", "rolled_back", {"error": "PLAN_STALE"})
+                    return ActionResult(a.action_id, "failed", dst.rel, "PLAN_STALE")
+                self.fs.rename_noreplace(dst.real, b.real)
+                self.fs.fsync_dir(b.real.parent)
+                self.fs.fsync_dir(dst.real.parent)
+                if self.fs.read_hash(b.real) != old["hash"]:
+                    self.fs.rename_noreplace(b.real, dst.real)
+                    raise FileExistsError("sidecar replaced during backup")
+            self.fs.rename_noreplace(tmp, dst.real)
+        except OSError as exc:
+            # Keep both files if another program claimed the path in between. Never overwrite.
+            if backup_rel:
+                self._restore_sidecar_backup(dst, backup_rel, old["hash"])
+            if self.fs.exists(tmp):
+                self.fs.unlink(tmp)
+            code = "PLAN_STALE" if isinstance(exc, FileExistsError) else "COPY_FAILED"
+            self.journal.record(plan_id, a.action_id, "write_sidecar", "rolled_back", {"error": code})
+            self._raise_if_waiting(exc, dst.alias)
+            return ActionResult(a.action_id, "failed", dst.rel, code)
+        self.fs.fsync_dir(dst.real.parent)
         steps.append({"op": "rename", "pre": {"exists": False}, "post": {"dst_rel": dst.rel, "exists": True}})
         self.journal.done(
             seq,
@@ -320,6 +354,16 @@ class Executor:
             },
         )
         return ActionResult(a.action_id, "done", dst.rel)
+
+    def _restore_sidecar_backup(self, dst: SafePath, backup_rel: str, digest: str | None) -> None:
+        if not digest or self.fs.exists(dst.real):
+            return
+        b = self.sb.open_write(dst.alias, backup_rel)
+        if self.fs.exists(b.real) and self.fs.read_hash(b.real) == digest:
+            with contextlib.suppress(FileExistsError):
+                self.fs.rename_noreplace(b.real, dst.real)
+                self.fs.fsync_dir(dst.real.parent)
+                self.fs.fsync_dir(b.real.parent)
 
     def _trash_action(self, plan_id: str, a: Action) -> ActionResult:
         """`trash` (09b TRASH-*): into ``<root>/.opagent-trash/<plan>/<rel>`` by one atomic rename on the same root.
@@ -356,20 +400,56 @@ class Executor:
         self.journal.done(seq, post)
         return ActionResult(a.action_id, "done", trash_rel)
 
+    def _restore_original(self, src: SafePath, trash: SafePath, digest: str) -> str | None:
+        """The original must be verifiably back before any copy can be removed. A crash just
+        after rename leaves no trash entry, and can only be resumed with the original hash."""
+        if self.fs.exists(trash.real):
+            if self.fs.exists(src.real):
+                return "UNDO_SOURCE_OCCUPIED"
+            if self.fs.read_hash(trash.real) != digest:
+                return "UNDO_BACKUP_CHANGED"
+            self.fs.makedirs(src.real.parent)
+            crash_point("undo_before_restore")
+            try:
+                self.fs.rename_noreplace(trash.real, src.real)
+            except FileExistsError:
+                return "UNDO_SOURCE_OCCUPIED"
+            except FileNotFoundError:
+                return "UNDO_TRASH_EXPIRED"
+            self.fs.fsync_dir(src.real.parent)
+            self.fs.fsync_dir(trash.real.parent)
+        elif not self.fs.exists(src.real):
+            return "UNDO_TRASH_EXPIRED"
+        if self.fs.read_hash(src.real) != digest:
+            return "UNDO_SOURCE_OCCUPIED"
+        return None
+
     def _undo_trash(self, plan_id: str, e: dict[str, Any], it: dict[str, Any]) -> ActionResult:
         src_alias, src_rel = it["args"]["src"]
         src = self.sb.open_write(src_alias, src_rel)
         trash = self.sb.open_write(src_alias, e["post_state"]["trash_rel"])
-        if self.fs.exists(trash.real):
-            if self.fs.exists(src.real):
-                return ActionResult(e["action_id"], "conflict", src.rel, "UNDO_SOURCE_OCCUPIED")
-            self.fs.makedirs(src.real.parent)
-            crash_point("undo_before_restore")
-            self.fs.rename_noreplace(trash.real, src.real)
-        elif not self.fs.exists(src.real):
-            return ActionResult(e["action_id"], "conflict", src.rel, "UNDO_TRASH_EXPIRED")
+        if error := self._restore_original(src, trash, it["args"]["src_hash"]):
+            return ActionResult(e["action_id"], "conflict", src.rel, error)
         self.journal.record(plan_id, e["action_id"], "trash_move", "undone", {}, ref=e["seq"])
         return ActionResult(e["action_id"], "undone", src.rel)
+
+    def _check_original(self, it: dict[str, Any], dst: SafePath, post: dict[str, Any]) -> str | None:
+        src_alias, src_rel = it["args"]["src"]
+        digest = it["args"]["src_hash"]
+        if digest != post["dst_hash"]:
+            return "UNDO_SOURCE_CHANGED"
+        if it["op"] == "move":
+            src = self.sb.open_write(src_alias, src_rel)
+            trash = self.sb.open_write(src_alias, post["trash_rel"])
+            if error := self._restore_original(src, trash, digest):
+                return error
+        else:
+            src = self.sb.resolve(src_alias, src_rel)
+            if not self.fs.exists(src.real) or self.fs.read_hash(src.real) != digest:
+                return "UNDO_SOURCE_CHANGED"
+        if self.fs.exists(dst.real) and src.real.samefile(dst.real):
+            return "UNDO_SOURCE_CHANGED"
+        return None
 
     def _trash(self, plan_id: str, src: SafePath) -> str:
         """Move the source into ``<root>/.opagent-trash/<plan_id>/<rel>`` (same filesystem, so a rename)."""
@@ -378,7 +458,10 @@ class Executor:
         self.fs.makedirs(t.real.parent)
         crash_point("during_trash")
         self.fs.rename_noreplace(src.real, t.real)  # same filesystem: atomic, the file is always in one place
-        self.fs.fsync_dir(t.real.parent)
+        # The file is in the trash now. Reporting a sync failure would journal "rolled back" and undo would never
+        # offer it again (TRASH-021). Undo verifies both places by hash, whichever one survives a crash.
+        with contextlib.suppress(OSError):
+            self.fs.fsync_dir(t.real.parent)
         crash_point("after_trash")
         return trash_rel
 
@@ -391,28 +474,79 @@ class Executor:
                 self.fs.rmdir(d)
         self.journal.record(plan_id, a.action_id, op, "rolled_back", {"error": error})
 
-    # ---- undo ------------------------------------------------------------
-    def recover(self) -> dict[str, Any]:
+    def _owns_output(self, seq: int, dst: SafePath) -> bool:
+        """A no-replace rename preserves the file ID. Equal contents alone do not prove ownership."""
+        scratch = self.journal.scratch(seq)
+        if not scratch or not scratch[2] or not self.fs.exists(dst.real):
+            return False
+        info = dst.real.lstat()
+        return (info.st_dev, info.st_ino) == scratch[1:]
+
+    # ---- recovery --------------------------------------------------------
+    def _recover_temp(self, dst: SafePath, intent: dict[str, Any], full: bool, plan_id: str) -> int:
+        scratch = self.journal.scratch(intent["seq"])
+        parent = posixpath.dirname(dst.rel)
+        if scratch:
+            name, dev, ino = scratch
+            if not name.startswith(TMP_PREFIX) or posixpath.basename(name) != name or not ino:
+                return 0
+            entry = self.sb.open_write(dst.alias, posixpath.join(parent, name))
+            if self.fs.exists(entry.real):
+                stat = entry.real.lstat()
+                if stat.st_ino == ino and stat.st_dev == dev:
+                    self.fs.unlink(entry.real)
+                    return 1
+            return 0
+        if not full or parent not in intent["args"].get("planned_dirs", []) or not self.fs.exists(dst.real.parent):
+            return 0
+        # A legacy journal has no file IDs. During offline recovery of the whole queue, move
+        # reserved scratch names in a plan-created directory out of view without deleting bytes.
+        # Never do this when resuming a single task, or in an existing user directory.
+        removed = 0
+        for name in os.listdir(dst.real.parent):
+            if not name.startswith(TMP_PREFIX):
+                continue
+            source = self.sb.open_write(dst.alias, posixpath.join(parent, name))
+            if not source.real.is_file():
+                continue
+            held = self.sb.open_write(dst.alias, posixpath.join(TRASH_DIR, "recovered-temps", plan_id, parent, name))
+            self.fs.makedirs(held.real.parent)
+            try:
+                self.fs.rename_noreplace(source.real, held.real)
+            except FileExistsError:
+                continue
+            removed += 1
+        return removed
+
+    def recover(self, plan_id: str | None = None) -> dict[str, Any]:
         """Crash recovery (02 §6.2): every intent without done/rolled_back is rolled forward if its dst was
         committed with the expected hash, otherwise rolled back; stray temp files are removed. Idempotent."""
         completed: list[str] = []
         rolled: list[str] = []
         tmp_removed = 0
+        requested = plan_id
         for plan_id, aid, intent, redirect_rel in self.journal.open_intents():
+            if requested is not None and plan_id != requested:
+                continue
             crash_point("recovery_mid")
             op = intent["op"]
             args = intent["args"]
             dst_alias, dst_rel = args["dst"]
             dst_rel = redirect_rel or dst_rel
             dst = self.sb.open_write(dst_alias, dst_rel)
-            if self.fs.exists(dst.real.parent):
-                for name in os.listdir(dst.real.parent):
-                    if name.startswith(TMP_PREFIX):
-                        self.fs.unlink(dst.real.parent / name)
-                        tmp_removed += 1
+            tmp_removed += self._recover_temp(dst, intent, requested is None, plan_id)
             expected = args.get("digest") if op == "write_sidecar" else args.get("src_hash")
             planned = list(args.get("planned_dirs", []))
-            if self.fs.exists(dst.real) and self.fs.read_hash(dst.real) == expected:
+            matches = self.fs.exists(dst.real) and self.fs.read_hash(dst.real) == expected
+            # The commit can be followed by an external edit while the original is already
+            # in trash. Keep a reversible record in this case, even if the output disappeared.
+            moved = False
+            if op == "move":
+                src = self.sb.open_write(*args["src"])
+                trash_rel = posixpath.join(TRASH_DIR, plan_id, src.rel)
+                trash = self.sb.open_write(src.alias, trash_rel)
+                moved = self.fs.exists(trash.real) and not self.fs.exists(src.real)
+            if matches or moved:
                 post: dict[str, Any] = {
                     "dst_rel": dst.rel,
                     "dst_hash": expected,
@@ -420,17 +554,31 @@ class Executor:
                     "recovered": True,
                     "steps": [],
                 }
+                if op == "write_sidecar" and args.get("backup_rel"):
+                    post["backup_rel"] = args["backup_rel"]
                 if op == "trash_move":
                     post["trash_rel"] = dst.rel
                 if op == "move":
-                    src = self.sb.resolve(*args["src"])
-                    trash_rel = posixpath.join(TRASH_DIR, plan_id, src.rel)
-                    if self.fs.exists(src.real):
-                        self._trash(plan_id, src)
+                    if not matches or not self._owns_output(intent["seq"], dst):
+                        post["restore_conflict"] = "UNDO_TARGET_MODIFIED"
+                    elif self.fs.exists(src.real):
+                        if (
+                            self.fs.exists(trash.real)
+                            or self.fs.read_hash(src.real) != expected
+                            or src.real.samefile(dst.real)
+                        ):
+                            post["restore_conflict"] = "UNDO_SOURCE_OCCUPIED"
+                        else:
+                            self._trash(plan_id, src)
+                    elif not self.fs.exists(trash.real) or self.fs.read_hash(trash.real) != expected:
+                        post["restore_conflict"] = "UNDO_TRASH_EXPIRED"
                     post["trash_rel"] = trash_rel
                 self.journal.done(intent["seq"], post)
                 completed.append(aid)
             else:
+                if op == "write_sidecar" and args.get("backup_rel"):
+                    previous = intent["pre_state"].get("dst", {})
+                    self._restore_sidecar_backup(dst, args["backup_rel"], previous.get("hash"))
                 for d in reversed(planned):
                     p = self.sb.open_write(dst_alias, d).real
                     if self.fs.is_empty_dir(p):
@@ -481,9 +629,11 @@ class Executor:
             reporter.start("output.undo", len(todo))
             reporter.phase("verify")
             for e in todo:  # verify phase: read-only hash checks
-                dst = self.sb.open_write(intents[e["ref_seq"]]["args"]["dst"][0], e["post_state"]["dst_rel"])
-                if self.fs.exists(dst.real):
-                    self.fs.read_hash(dst.real)
+                # Per-action verification below returns the precise conflict even for unavailable roots.
+                with contextlib.suppress(OSError, RootUnavailable, RootNotAllowed, PathViolation):
+                    dst = self.sb.open_write(intents[e["ref_seq"]]["args"]["dst"][0], e["post_state"]["dst_rel"])
+                    if self.fs.exists(dst.real):
+                        self.fs.read_hash(dst.real)
             reporter.phase("revert")
         for n, e in enumerate(todo):
             if control is not None and control() == "pause":
@@ -493,44 +643,83 @@ class Executor:
             if reporter is not None:
                 reporter.progress(n, len(todo))
             it = intents[e["ref_seq"]]
-            if it["op"] == "trash_move":
-                results.append(self._undo_trash(plan_id, e, it))
-                continue
-            dst_alias, _ = it["args"]["dst"]
-            post = e["post_state"]
-            dst = self.sb.open_write(dst_alias, post["dst_rel"])
-            crash_point("undo_before_unlink")
-            if self.fs.exists(dst.real):
-                if self.fs.read_hash(dst.real) != post["dst_hash"]:
-                    results.append(ActionResult(e["action_id"], "conflict", dst.rel, "UNDO_TARGET_MODIFIED"))
-                    continue
-                self.fs.unlink(dst.real)
-            crash_point("undo_after_unlink")
-            if it["op"] == "move":
-                src_alias, src_rel = it["args"]["src"]
-                src = self.sb.open_write(src_alias, src_rel)
-                trash = self.sb.open_write(src_alias, post["trash_rel"])
-                crash_point("undo_before_restore")
-                if self.fs.exists(trash.real):
-                    if self.fs.exists(src.real):
-                        results.append(ActionResult(e["action_id"], "conflict", dst.rel, "UNDO_SOURCE_OCCUPIED"))
-                        continue
-                    self.fs.makedirs(src.real.parent)
-                    self.fs.rename_noreplace(trash.real, src.real)
-                elif not self.fs.exists(src.real):
-                    results.append(ActionResult(e["action_id"], "conflict", dst.rel, "UNDO_TRASH_EXPIRED"))
-                    continue
-            if post.get("backup_rel"):
-                b = self.sb.open_write(dst_alias, post["backup_rel"])
-                if self.fs.exists(b.real) and not self.fs.exists(dst.real):
-                    self.fs.rename_noreplace(b.real, dst.real)
-            for d in reversed(post.get("created_dirs", [])):
-                p = self.sb.open_write(dst_alias, d).real
-                if self.fs.is_empty_dir(p):
-                    self.fs.rmdir(p)
-            crash_point("undo_after_rmdir")
-            self.journal.record(plan_id, e["action_id"], it["op"], "undone", {}, ref=e["seq"])
-            results.append(ActionResult(e["action_id"], "undone", dst.rel))
+            try:
+                results.append(self._undo_one(plan_id, e, it))
+            except InterruptedError:
+                raise
+            except (RootUnavailable, RootNotAllowed, PathViolation, OSError, KeyError) as exc:
+                alias = (
+                    exc.args[0] if isinstance(exc, (RootUnavailable, RootNotAllowed, KeyError)) and exc.args else None
+                )
+                source = it["args"].get("src")
+                error = "UNDO_SOURCE_UNAVAILABLE" if source and alias == source[0] else "UNDO_TARGET_UNAVAILABLE"
+                results.append(ActionResult(e["action_id"], "conflict", e["post_state"]["dst_rel"], error))
         if reporter is not None:
-            reporter.finish("succeeded")
+            reporter.finish("failed" if any(r.status == "conflict" for r in results) else "succeeded")
         return list(reversed(results))
+
+    def _undo_one(self, plan_id: str, e: dict[str, Any], it: dict[str, Any]) -> ActionResult:
+        if it["op"] == "trash_move":
+            return self._undo_trash(plan_id, e, it)
+        dst_alias, _ = it["args"]["dst"]
+        post = e["post_state"]
+        dst = self.sb.open_write(dst_alias, post["dst_rel"])
+        if it["op"] == "write_sidecar" and post.get("backup_rel"):
+            return self._undo_replaced_sidecar(plan_id, e, it, dst)
+        if it["op"] in ("copy", "move") and (error := self._check_original(it, dst, post)):
+            return ActionResult(e["action_id"], "conflict", dst.rel, error)
+        # Recheck after restoration or a long read of the source. Someone may have edited the output.
+        crash_point("undo_before_unlink")
+        if self.fs.exists(dst.real):
+            if self.fs.read_hash(dst.real) != post["dst_hash"] or not self._owns_output(it["seq"], dst):
+                return ActionResult(e["action_id"], "conflict", dst.rel, "UNDO_TARGET_MODIFIED")
+            self.fs.unlink(dst.real)
+            self.fs.fsync_dir(dst.real.parent)
+        crash_point("undo_after_unlink")
+        for d in reversed(post.get("created_dirs", [])):
+            p = self.sb.open_write(dst_alias, d).real
+            if self.fs.is_empty_dir(p):
+                self.fs.rmdir(p)
+        crash_point("undo_after_rmdir")
+        self.journal.record(plan_id, e["action_id"], it["op"], "undone", {}, ref=e["seq"])
+        return ActionResult(e["action_id"], "undone", dst.rel)
+
+    def _undo_replaced_sidecar(
+        self, plan_id: str, e: dict[str, Any], it: dict[str, Any], dst: SafePath
+    ) -> ActionResult:
+        post, args = e["post_state"], it["args"]
+        digest = it["pre_state"].get("dst", {}).get("hash")
+        aid = e["action_id"]
+        if not digest or args.get("backup_rel") != post["backup_rel"]:
+            return ActionResult(aid, "conflict", dst.rel, "UNDO_BACKUP_CHANGED")
+        backup = self.sb.open_write(dst.alias, post["backup_rel"])
+        current = self.fs.read_hash(dst.real) if self.fs.exists(dst.real) else None
+        old_there = self.fs.exists(backup.real)
+        if current == digest and not old_there:  # interrupted after restoring the old file
+            self.journal.record(plan_id, aid, it["op"], "undone", {}, ref=e["seq"])
+            return ActionResult(aid, "undone", dst.rel)
+        if current is not None and (current != post["dst_hash"] or not self._owns_output(it["seq"], dst)):
+            return ActionResult(aid, "conflict", dst.rel, "UNDO_TARGET_MODIFIED")
+        if old_there and self.fs.read_hash(backup.real) != digest:
+            return ActionResult(aid, "conflict", dst.rel, "UNDO_BACKUP_CHANGED")
+        if not old_there and args.get("sidecar_type") != "sidecar_json":
+            return ActionResult(aid, "conflict", dst.rel, "UNDO_BACKUP_MISSING")
+        # A generated JSON file can be withdrawn even if the previous file was purged (OUT-UNDO-009).
+        # Retain the generated bytes and report the missing original to the person reviewing the undo.
+        staged = self.sb.open_write(dst.alias, posixpath.join(TRASH_DIR, plan_id, "undo-sidecar", dst.rel))
+        if current is not None:
+            if self.fs.exists(staged.real):
+                return ActionResult(aid, "conflict", dst.rel, "UNDO_TARGET_MODIFIED")
+            self.fs.makedirs(staged.real.parent)
+            self.fs.rename_noreplace(dst.real, staged.real)
+            self.fs.fsync_dir(staged.real.parent)
+            if self.fs.read_hash(staged.real) != post["dst_hash"]:
+                self.fs.rename_noreplace(staged.real, dst.real)
+                return ActionResult(aid, "conflict", dst.rel, "UNDO_TARGET_MODIFIED")
+        if old_there:
+            self._restore_sidecar_backup(dst, backup.rel, digest)
+            if not self.fs.exists(dst.real) or self.fs.read_hash(dst.real) != digest:
+                return ActionResult(aid, "conflict", dst.rel, "UNDO_TARGET_MODIFIED")
+        warning = {} if old_there else {"error": "UNDO_BACKUP_MISSING"}
+        self.journal.record(plan_id, aid, it["op"], "undone", warning, ref=e["seq"])
+        return ActionResult(aid, "undone", dst.rel, warning.get("error"))

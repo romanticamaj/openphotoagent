@@ -1,0 +1,528 @@
+"""Local video index (ADR-0059). The decoder receives only a sandbox-opened, seekable input fd.
+
+Video indexing never sends movies to the photo scanner, face pipeline, remote worker or output executor.
+A separate local action prepares selected copies for human review (ADR-0079).
+A decoder or embedding failure costs only the corresponding layer of search.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO
+
+import blake3
+from opagent_core.config_hash import cache_key, config_hash
+from opagent_core.video import FORMATS, PAGE_SIZE, creation_time
+from opagent_fs.safepath import PathViolation, SafePath
+from opagent_inference.types import BatchRequest, ImageInput, LoadOptions
+from PIL import Image
+
+from .remote import EgressDenied
+from .scanner import _walk
+
+if TYPE_CHECKING:
+    from .agent import WorkerAgent
+
+MAX_PIXELS = 16_777_216
+SIDE = 512
+EMBED_CONFIG = config_hash({"task_type": "embed", "preprocess": {"video_frame": 1, "side": SIDE}})
+FRAME_LIMIT = 48
+MAX_DECODE_SECONDS = 40.0
+
+
+class VideoWaiting(Exception):
+    pass
+
+
+def _capture(
+    cmd: list[str], *, stdin: BinaryIO | int, timeout: float, limit: int
+) -> subprocess.CompletedProcess[bytes]:
+    """Drain only limit+1 bytes, then stop this child. A stalled writer also has a hard deadline."""
+    with subprocess.Popen(
+        cmd,
+        stdin=stdin,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG") if k in os.environ},
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ) as process:
+        assert process.stdout is not None
+        expired = threading.Event()
+
+        def deadline() -> None:
+            if process.poll() is None:
+                expired.set()
+                process.kill()
+
+        watchdog = threading.Timer(timeout, deadline)
+        watchdog.start()
+        try:
+            output = process.stdout.read(limit + 1)
+            if len(output) > limit:
+                process.kill()
+                output = b""
+            code = process.wait()
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+            if process.poll() is None:
+                process.kill()
+        if expired.is_set():
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, code, output)
+
+
+def _run(cmd: list[str], stream: BinaryIO | None = None, timeout: float = 10) -> bytes:
+    # The program and all arguments are ours. No shell, path, embedded title or user-provided filter.
+    if stream is not None:
+        stream.seek(0)
+    limit = 16_384 if "-show_entries" in cmd else 65_536 if "-protocols" in cmd else 2_000_000
+    process = _capture(
+        cmd,
+        stdin=stream if stream is not None else subprocess.DEVNULL,
+        timeout=timeout if stream is not None else 3,
+        limit=limit,
+    )
+    if process.returncode or len(process.stdout) > limit:
+        return b""
+    return process.stdout
+
+
+def _tools() -> tuple[tuple[str, str] | None, str | None]:
+    # Never resolve a binary relative to the working directory. GUI apps may lack a login shell's PATH.
+    directories = [d for d in os.get_exec_path() if os.path.isabs(d) and Path(d) != Path.cwd()]
+    if sys.platform == "darwin":
+        directories.extend(("/opt/homebrew/bin", "/usr/local/bin"))
+    path = os.pathsep.join(directories)
+    ext = ".exe" if sys.platform == "win32" else ""
+    probe = shutil.which("ffprobe" + ext, path=path)
+    ffmpeg = shutil.which("ffmpeg" + ext, path=path)
+    if not probe or not ffmpeg:
+        return None, "decoder_missing"
+    try:
+        for tool, name in ((probe, "ffprobe"), (ffmpeg, "ffmpeg")):
+            if not os.path.isabs(tool) or Path(tool).name.lower() != name + ext or Path(tool).parent == Path.cwd():
+                return None, "decoder_unsupported"
+            protocols = _run([tool, "-hide_banner", "-protocols"]).split(b"Output:")[0].split()
+            if b"fd" not in protocols:
+                return None, "decoder_unsupported"  # no fallback to the unrestricted file: protocol
+    except (OSError, subprocess.SubprocessError):
+        return None, "decoder_unsupported"
+    return (probe, ffmpeg), None
+
+
+def _decoder() -> tuple[str, str] | None:
+    return _tools()[0]
+
+
+def _candidates(
+    agent: WorkerAgent, p: dict[str, Any], limited: bool = False
+) -> tuple[list[tuple[str, os.stat_result]], bool]:
+    if agent.remote:
+        raise EgressDenied("local video index")
+    files, skipped = _walk(
+        agent.sb,
+        p["root_alias"],
+        p.get("sub_path", ""),
+        p["include"],
+        p["exclude"],
+        [],
+        videos_only=True,
+        visit_limit=20_000 if limited else None,
+    )
+    if any(s.reason == "FS_PERMISSION_DENIED" for s in skipped):
+        raise PermissionError("cannot enumerate video source")
+    return [(rel, st) for rel, st in files if stat.S_ISREG(st.st_mode)], any(s.reason == "truncated" for s in skipped)
+
+
+def _local_embedder(agent: WorkerAgent) -> Any:
+    emb = agent.embedder
+    return emb if emb is not None and emb.describe().adapter_key == "onnx" else None
+
+
+def estimate(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
+    files, truncated = _candidates(agent, p, limited=True)
+    tools, issue = _tools()
+    ffmpeg = tools is not None
+    embedding = ffmpeg and _local_embedder(agent) is not None
+    # Cold scan priors. An incomplete directory listing must never be reported as the full count.
+    per_file = 2.0 if embedding else 1.0 if ffmpeg else 0.02
+    return {
+        "expected_files": None if truncated else len(files),
+        "estimated_seconds": None if truncated else math.ceil(len(files) * per_file),
+        "ffmpeg": ffmpeg,
+        "decoder_issue": issue,
+        "embedding": embedding,
+    }
+
+
+def _input(path: SafePath) -> list[str]:
+    # Force a movie demuxer. In particular an .m3u8/.ffconcat renamed to .mp4 never gets a playlist parser.
+    fmt = FORMATS[path.real.suffix.lower()]
+    args = [
+        "-v",
+        "error",
+        "-threads",
+        "1",
+        "-max_alloc",
+        "67108864",
+        "-max_pixels",
+        str(MAX_PIXELS),
+        "-probesize",
+        "8388608",
+        "-analyzeduration",
+        "5000000",
+        "-max_streams",
+        "64",
+        "-protocol_whitelist",
+        "fd",
+        "-f",
+        fmt,
+    ]
+    if fmt == "mov":
+        args += ["-enable_drefs", "0", "-use_absolute_path", "0"]
+    return args
+
+
+def _creation_metadata(info: dict[str, Any], track: dict[str, Any], now: datetime) -> dict[str, str]:
+    # The container normally describes the whole clip. A conflicting track is not a safe date to guess.
+    found = {}
+    for source, record in (("container", info.get("format")), ("stream", track)):
+        tags = record.get("tags") if isinstance(record, dict) else None
+        if isinstance(tags, dict) and "creation_time" in tags:
+            instant = creation_time(tags["creation_time"], now)
+            if instant is None:
+                return {}
+            found[source] = instant.astimezone(UTC)
+    if not found or (len(found) == 2 and abs(found["container"] - found["stream"]) > timedelta(seconds=1)):
+        return {}
+    chosen = next(iter(found))
+    return {"created_at": found[chosen].isoformat(), "created_source": chosen}
+
+
+def _duration(
+    stream: BinaryIO, probe: str, args: list[str], metadata: dict[str, str] | None = None, now: datetime | None = None
+) -> int | None:
+    data = _run(
+        [
+            probe,
+            *args,
+            "-select_streams",
+            "V:0",
+            "-show_entries",
+            "stream=width,height,duration:format=duration:stream_tags=creation_time:format_tags=creation_time",
+            "-of",
+            "json",
+            "fd:",
+        ],
+        stream,
+    )
+    if not data:
+        return None
+    info = json.loads(data)
+    tracks = info.get("streams")
+    if not tracks:
+        return None
+    track = tracks[0]
+    pixels = int(track.get("width", 0)) * int(track.get("height", 0))
+    if not 0 < pixels <= MAX_PIXELS:
+        return None
+    if metadata is not None and now is not None:
+        metadata.update(_creation_metadata(info, track, now))
+    for val in (track.get("duration"), info.get("format", {}).get("duration")):
+        if val not in (None, "N/A") and 0 < float(val) <= 7 * 86400:
+            return max(1, round(1000 * float(val)))
+    return None
+
+
+def _still(stream: BinaryIO, tool: str, args: list[str], at: int, timeout: float = 10) -> bytes:
+    scale = f"scale='min({SIDE},iw)':'min({SIDE},ih)':force_original_aspect_ratio=decrease"
+    jpeg = _run(
+        [
+            tool,
+            "-nostdin",
+            *args,
+            "-ss",
+            f"{at / 1000:.3f}",
+            "-i",
+            "fd:",
+            "-map",
+            "0:V:0",
+            "-map_metadata",
+            "-1",
+            "-an",
+            "-sn",
+            "-dn",
+            "-frames:v",
+            "1",
+            "-vf",
+            scale,
+            "-threads",
+            "1",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "3",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ],
+        stream,
+        timeout,
+    )
+    if not jpeg:
+        return b""
+    buf = io.BytesIO()
+    with Image.open(io.BytesIO(jpeg), formats=["JPEG"]) as im:
+        if max(im.size) > SIDE:
+            return b""
+        im.convert("RGB").save(buf, "WEBP", quality=84)
+    return buf.getvalue()
+
+
+def _thumb(agent: WorkerAgent, h: str) -> Path:
+    if not re.fullmatch("[0-9a-f]{64}", h):
+        raise ValueError("invalid derivative key")
+    target = agent.home.resolve() / "thumbs" / h[:2] / f"{h}.video.webp"
+    if target.resolve() != target:
+        raise OSError("unsafe derivative path")
+    return target
+
+
+def _valid_thumb(agent: WorkerAgent, h: str) -> bool:
+    target = _thumb(agent, h)
+    if not target.is_file() or target.stat().st_size > 2_000_000:
+        return False
+    return blake3.blake3(target.read_bytes()).hexdigest() == h
+
+
+def _put_thumb(agent: WorkerAgent, h: str, data: bytes) -> None:
+    if _valid_thumb(agent, h):
+        return
+    target = _thumb(agent, h)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(data)
+            f.close()
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _sample_times(duration: int | None) -> tuple[int, ...]:
+    if duration is None or duration < 1000:
+        return (0,)
+    # The first three seeks cover the middle and both ends even when a very slow disk exhausts its budget.
+    count = 3 + 2 * sum(duration > cutoff for cutoff in (60_000, 300_000, 1_800_000))
+    base = (duration // 2, duration // 10, duration * 9 // 10)
+    extra = (duration * (count - 1 + 8 * i) // (10 * (count - 1)) for i in range(1, count - 1))
+    return (*base, *(at for at in extra if at not in base))
+
+
+def file_identity(st: os.stat_result) -> str:
+    """Opaque change detector, not the full hash that binds a reviewed copy to the selected bytes."""
+    # On Windows, path stat and fstat can disagree about whether ctime is creation or change time.
+    # The explicit birth time and file index are stable across both views of the same file.
+    stamp = getattr(st, "st_birthtime_ns", st.st_ctime_ns) if sys.platform == "win32" else st.st_ctime_ns
+    fields = (st.st_dev, st.st_ino, stamp, st.st_mtime_ns, st.st_size)
+    return blake3.blake3(("video-v1:" + ":".join(map(str, fields))).encode("ascii")).hexdigest()
+
+
+def _extract(
+    agent: WorkerAgent,
+    path: SafePath,
+    st: os.stat_result,
+    tools: tuple[str, str] | None,
+    issue: str | None = None,
+) -> dict[str, Any]:
+    key = f"video-v4:{file_identity(st)}:{agent.cache.key(path.real, st)}"
+    saved = agent.cache.get(key)
+    if saved and all(_valid_thumb(agent, frame["hash"]) for frame in saved["frames"]):
+        return saved
+    if not tools:
+        return {"preview_issue": issue}
+    args = _input(path)
+    frames: list[dict[str, Any]] = []
+    deadline = agent.clock.monotonic() + MAX_DECODE_SECONDS
+    failure = "decode_failed"
+    metadata: dict[str, str] = {}
+    with agent.sb.open_read(path) as stream:
+        duration = _duration(stream, tools[0], args, metadata, agent.clock.now())
+        points = _sample_times(duration)
+        for at in points:
+            remaining = deadline - agent.clock.monotonic()
+            if remaining <= 0:
+                failure = "decode_timeout"
+                break
+            try:
+                data = _still(stream, tools[1], args, at, min(remaining, 10))
+            except subprocess.TimeoutExpired:
+                failure = "decode_timeout"
+                break
+            if not data:
+                continue
+            digest = blake3.blake3(data).hexdigest()
+            try:
+                _put_thumb(agent, digest, data)
+            except OSError:
+                failure = "cache_unavailable"
+                break
+            frames.append({"at_ms": at, "hash": digest})
+    frames.sort(key=lambda f: f["at_ms"])
+    complete = len(frames) == len(points)
+    result = {
+        **metadata,
+        "frames": frames,
+        "duration_ms": duration,
+        "sample_target": len(points),
+        "preview_issue": None if complete else "partial" if frames else failure,
+    }
+    if complete:
+        agent.cache.put(key, result)
+    return result
+
+
+async def _encode(agent: WorkerAgent, emb: Any, frames: list[dict[str, Any]]) -> None:
+    fp = emb.describe().model_fingerprint
+    keys = {f["hash"]: "video-vec:" + cache_key(f["hash"], EMBED_CONFIG, fp) for f in frames}
+    cached = {h: agent.cache.get(key) for h, key in keys.items()}
+    missing = [ImageInput(h, h, _thumb(agent, h).read_bytes()) for h in keys if not cached[h]]
+    if missing:
+        await emb.load(LoadOptions())
+        batch = max(1, emb.describe().max_batch)
+        for pos in range(0, len(missing), batch):
+            request = BatchRequest(task_type="embed", items=missing[pos : pos + batch], deadline_s=15)
+            for item in await emb.run_batch(request):
+                vec = [float(x) for x in item.embedding or []]
+                if not vec or not all(map(math.isfinite, vec)) or not any(vec):
+                    continue
+                cached[item.item_id] = {"vec": vec}
+                agent.cache.put(keys[item.item_id], {"vec": vec})
+    for f in frames:
+        stored = cached[f["hash"]]
+        if stored:
+            f["vec"] = stored["vec"]
+
+
+def _entry(
+    agent: WorkerAgent, path: SafePath, st: os.stat_result, tools: tuple[str, str] | None, emb: Any, issue: str | None
+) -> dict[str, Any]:
+    # Windows DirEntry.stat can omit the file index. Use a fresh non-following stat for the
+    # snapshot; a filesystem with no stable file ID can still be searched, but never copied.
+    identity = None
+    try:
+        current = path.real.stat(follow_symlinks=False)
+        if stat.S_ISREG(current.st_mode):
+            st = current
+            if st.st_ino:
+                identity = file_identity(st)
+    except OSError:
+        pass
+    entry: dict[str, Any] = {
+        "rel": path.rel,
+        "file_identity": identity,
+        "size_bytes": st.st_size,
+        "modified_at": datetime.fromtimestamp(st.st_mtime, tz=agent.tz).isoformat(),
+        "duration_ms": None,
+        "frames": [],
+        "sample_target": 0,
+        "preview_issue": None,
+        "visual_issue": None,
+    }
+    try:
+        entry.update(_extract(agent, path, st, tools, issue))
+        if "created_at" in entry:
+            # Cache the UTC instant, but emit dates in the same source calendar as modified_at on every scan.
+            created = creation_time(entry["created_at"], agent.clock.now())
+            if created is None:
+                entry.pop("created_at", None)
+                entry.pop("created_source", None)
+            else:
+                entry["created_at"] = created.astimezone(agent.tz).isoformat()
+    except subprocess.TimeoutExpired:
+        entry["preview_issue"] = "decode_timeout"
+        return entry
+    except (OSError, ValueError, subprocess.SubprocessError, OverflowError):
+        entry["preview_issue"] = "decode_failed"
+        return entry
+    if emb is None and entry["frames"]:
+        entry["visual_issue"] = "model_unavailable"
+    if emb is not None and entry["frames"]:
+        try:
+            asyncio.run(_encode(agent, emb, entry["frames"]))
+            if any(f.get("vec") for f in entry["frames"]):
+                entry["fingerprint"] = emb.describe().model_fingerprint
+            if not all(f.get("vec") for f in entry["frames"]):
+                entry["visual_issue"] = "model_failed"
+        except Exception:  # a local model failure must not hide filenames, durations or previews
+            entry["visual_issue"] = "model_failed"
+            for f in entry["frames"]:
+                f.pop("vec", None)
+    return entry
+
+
+def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]:
+    files, _ = _candidates(agent, p)
+    tools, issue = _tools()
+    emb = _local_embedder(agent)
+    total = len(files)
+    page: list[dict[str, Any]] = []
+
+    def send(done: int) -> str | None:
+        body = {
+            "entries": page[:],
+            "progress": {"done": done, "total": total, "unit": "files"},
+            "cursor": p.get("generation"),
+        }
+        r = agent.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json=body)
+        r.raise_for_status()
+        page.clear()
+        response = r.json()
+        if response.get("status") == "ignored":
+            return "cancelled"
+        control = response.get("control")
+        if control in ("cancel", "pause"):
+            return "cancelled" if control == "cancel" else "paused"
+        if agent.policy is not None and (reason := agent.policy.paused_reason()):
+            raise VideoWaiting(reason)
+        return None
+
+    if stopped := send(0):
+        return {"status": stopped}
+    last = agent.clock.monotonic()
+    count = 0
+    try:
+        for done, (rel, st) in enumerate(files, 1):
+            try:
+                path = agent.sb.resolve(p["root_alias"], rel)
+                page.append(_entry(agent, path, st, tools, emb, issue))
+                count += 1
+            except PathViolation:
+                pass  # invalid names or a symlink swapped into the tree
+            if (
+                done == total
+                or len(page) >= PAGE_SIZE
+                or sum(len(e["frames"]) for e in page) >= FRAME_LIMIT
+                or agent.clock.monotonic() - last >= 1
+            ):
+                if stopped := send(done):
+                    return {"status": stopped}
+                last = agent.clock.monotonic()
+    finally:
+        agent.cache.flush()
+    return {"indexed": count}

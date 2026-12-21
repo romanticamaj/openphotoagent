@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import time
@@ -101,22 +102,27 @@ def _qhash(body: SearchIn) -> str:
 
 
 # ---- query vector over the worker RPC ----
-def _worker_online(c: Any, st: AppState) -> Any:
+def _worker_online(c: Any, st: AppState, local_worker_id: str | None = None) -> Any:
     from datetime import UTC, timedelta
 
-    w = c.execute(select(worker).order_by(worker.c.last_heartbeat_at.desc().nulls_last()).limit(1)).first()
+    stmt = select(worker)
+    if local_worker_id is not None:
+        stmt = stmt.where(worker.c.id == local_worker_id, worker.c.capabilities["deployment"].astext == "desktop")
+    w = c.execute(stmt.order_by(worker.c.last_heartbeat_at.desc().nulls_last()).limit(1)).first()
     if w is None or w.last_heartbeat_at is None:
         return None
     hb = w.last_heartbeat_at if w.last_heartbeat_at.tzinfo else w.last_heartbeat_at.replace(tzinfo=UTC)
     return w if st.clock.now() - hb <= timedelta(seconds=90) else None
 
 
-def query_vector(st: AppState, text_q: str, space: Any, modality: str = "image") -> list[float] | None:
+def query_vector(
+    st: AppState, text_q: str, space: Any, modality: str = "image", *, local_worker_id: str | None = None
+) -> list[float] | None:
     """``embed.text`` RPC on the interactive lane; ``None`` when no worker answers within 2 s (SRCH-SEM-002)."""
     import uuid
 
     with st.engine.begin() as c:
-        w = _worker_online(c, st)
+        w = _worker_online(c, st, local_worker_id)
         if w is None or space is None:
             return None
         tid = "rpc-" + uuid.uuid4().hex[:12]
@@ -131,6 +137,7 @@ def query_vector(st: AppState, text_q: str, space: Any, modality: str = "image")
                     "fingerprint": space.fingerprint,
                     "modality": modality,
                     "model": space.model_key,
+                    **({"local_only": True} if local_worker_id is not None else {}),
                 },
             )
         )
@@ -429,7 +436,11 @@ def _caption_meaning(st: AppState, c: Any, where: list[Any], cspace: Any, concep
 
 
 def _all_concepts(
-    c: Any, where: list[Any], concepts: list[Any], by_meaning: dict[str, list[str]] | None = None
+    c: Any,
+    where: list[Any],
+    concepts: list[Any],
+    by_meaning: dict[str, list[str]] | None = None,
+    required_words: frozenset[str] = frozenset(),
 ) -> tuple[list[Any], list[str]]:
     """The match set of a query with several concepts (ADR-0032): every concept must show. A word the vocabulary does
     not know and no photo shows is set aside and reported, so 「小朋友 量子」 still answers with the children."""
@@ -438,10 +449,10 @@ def _all_concepts(
     conds = [(cpt, _concept_cond(i, cpt, by_meaning.get(cpt.word))) for i, cpt in enumerate(concepts)]
     # a vocabulary term is required; so is a part of a compound the tokenizer cut: 蘿蔔糕 is not answered by its 蘿蔔
     # nor 雞蛋糕 by its 蛋糕 (ADR-0052)
-    required = [cond for cpt, cond in conds if cpt.key or cpt.bound]
+    required = [cond for cpt, cond in conds if cpt.key or cpt.bound or cpt.word in required_words]
     relaxed: list[str] = []
     for cpt, cond in conds:
-        if cpt.key or cpt.bound:
+        if cpt.key or cpt.bound or cpt.word in required_words:
             continue
         n = c.execute(select(func.count()).select_from(search_doc).where(and_(*where, *required, cond))).scalar_one()
         if n:
@@ -738,7 +749,11 @@ def run_search(st: AppState, body: SearchIn) -> dict[str, Any]:
                 else {}
             )
             if len(concepts) > 1 or soft:  # every concept must show (ADR-0032): one tag or one vector hit is not enough
-                member, relaxed = _all_concepts(c, where, concepts, by_meaning)
+                # A fully translated visual phrase must not relax away its new words (rainy night market → market).
+                phrase = tokenizer().image_phrase(vq_q)
+                member, relaxed = _all_concepts(
+                    c, where, concepts, by_meaning, phrase.required_words if phrase else frozenset()
+                )
             from opagent_search.fusion import fuse, route_weights
 
             fused = fuse(routes, route_weights(q))
@@ -771,6 +786,11 @@ def run_search(st: AppState, body: SearchIn) -> dict[str, Any]:
                     is not None
                     for cpt in concepts
                 )
+                if not whole and phrase and not tagged_library and alone is not None:
+                    # ADR-0065: no tags to rely on. Only *individual* strong image hits for a complete
+                    # translation qualify. No caption-only expansion and no bypass of the described-photo check.
+                    vec_ids = [a for a in routes.get("image_vector", []) if image_cos[a] >= alone]
+                    whole = bool(vec_ids)
                 if whole and vec_ids and alone is not None and routes.get("image_vector"):
                     # no photo shows every concept in words: the phrase rests on the image model, which then needs a
                     # strong best, as one word does (SRCH-SEM-015, ADR-0042 addendum): 「城市夜景」 found collages
@@ -1110,6 +1130,91 @@ def _facets(c: Any, ids: list[str] | None, where: list[Any], fields: list[str]) 
 def search(body: SearchIn, req: Request) -> dict[str, Any]:
     # the app's own search: names resolve, behind the same faces gate as a persons_* filter (07 §3.3)
     return run_search(_st(req), body.model_copy(update={"plan_persons": True}))
+
+
+class VisualFilters(Filters, extra="forbid"):
+    """An unknown filter must never silently broaden an exploratory search."""
+
+
+class VisualSuggestionsIn(BaseModel, extra="forbid"):
+    q: str = Field(min_length=1, max_length=128)
+    filters: VisualFilters = Field(default_factory=VisualFilters)
+    collapse_duplicates: bool = True
+
+
+@router.post("/search/visual-suggestions")
+def visual_suggestions(body: VisualSuggestionsIn, req: Request) -> dict[str, Any]:
+    """A person's explicit raw-text similarity request. Never an exact result, count or selection (ADR-0065)."""
+    from opagent_db.schema import duplicate_member
+
+    from .faces import person_aliases
+    from .labels import tokenizer
+    from .video_index import local_ui
+
+    st = local_ui(req)  # same loopback-only UI and PAT protections as local video searches
+    if st.control is not None:
+        raise HTTPException(403, detail={"code": "LOCAL_ONLY"})
+    f = body.filters
+    if f.persons_all or f.persons_any or f.persons_none:
+        return {"possible": [], "reason": "not_visual"}
+    try:
+        where, _ = _where(f, None)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_ARGUMENT"}) from exc
+    if body.collapse_duplicates:
+        hidden = select(duplicate_member.c.asset_id).where(duplicate_member.c.is_representative.is_(False))
+        where.append(search_doc.c.asset_id.notin_(hidden))
+
+    unavailable = {"possible": [], "reason": "unavailable"}
+    with st.engine.begin() as c:
+        raw = tokenizer().raw_visual_text(body.q, person_names=person_aliases(c))
+        if not raw:
+            return {"possible": [], "reason": "not_visual"}
+        space = active_space(c)
+        if not space or not space.fingerprint.startswith("siglip2-so400m-384@"):
+            return unavailable
+        floor, alone = vector_floor(st, space), vector_alone(st, space)
+        if floor is None or alone is None:
+            return unavailable
+        wid = c.execute(
+            select(worker.c.id)
+            .where(
+                worker.c.capabilities["deployment"].astext == "desktop",
+                worker.c.capabilities["models"]["embed"].astext == space.fingerprint,
+            )
+            .order_by(worker.c.last_heartbeat_at.desc().nulls_last())
+            .limit(1)
+        ).scalar()
+        if not wid or not _worker_online(c, st, wid):
+            return unavailable
+    vec = query_vector(st, raw, space, local_worker_id=wid)
+    if not vec or len(vec) != space.dim or not all(map(math.isfinite, vec)) or not any(vec):
+        return unavailable
+
+    score = "1 - (asset_embedding.vec <=> CAST(:qv AS vector))"
+    stmt = (
+        select(search_doc.c.asset_id, asset.c.content_hash, search_doc.c.caption, search_doc.c.taken_at)
+        .join(asset_embedding, asset_embedding.c.asset_id == search_doc.c.asset_id)
+        .join(asset, asset.c.id == search_doc.c.asset_id)
+        .where(*where, asset_embedding.c.space_id == space.id, text(f"{score} >= :threshold"))
+        .order_by(text("asset_embedding.vec <=> CAST(:qv AS vector)"), search_doc.c.asset_id)
+        .limit(12)
+    )
+    with st.engine.begin() as c:
+        rows = c.execute(stmt, {"qv": str(vec), "threshold": max(floor, alone)}).all()
+    return {
+        "reason": "ok" if rows else "no_match",
+        "possible": [
+            {
+                "asset_id": row.asset_id,
+                "ch": row.content_hash,
+                "caption": row.caption,
+                "taken_at": row.taken_at.isoformat() if row.taken_at else None,
+                "matched_by": ["image_vector"],
+            }
+            for row in rows
+        ],
+    }
 
 
 MAX_UPLOAD = 30 * 1024 * 1024

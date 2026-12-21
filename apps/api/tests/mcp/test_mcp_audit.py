@@ -97,7 +97,8 @@ def test_aud_001_every_call_is_logged(m):
             x_opa_transport="stdio",
         )
     rows = m.calls()
-    assert len(rows) == 27
+    assert len([r for r in rows if r.tool != "search_videos"]) == 27
+    assert len(rows) == 28 and sorted(r.tool for r in rows) == sorted(t.name for t in TOOLS)
     for r in rows:
         assert r.client_name == "Claude Desktop" and r.client_version == "1.2.3" and r.transport == "stdio"
         assert r.args_redacted == {} and r.args_hash and r.status in ("ok", "error", "denied")

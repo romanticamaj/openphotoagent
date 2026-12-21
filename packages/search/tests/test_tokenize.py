@@ -722,3 +722,339 @@ def test_srch_tok_052_cooking_a_dish_offers_the_dish():
     object, as 看海 offers 海 (SRCH-TOK-024)."""
     tok = Tokenizer()
     assert "麵" in tok.related("煮麵"), tok.related("煮麵")
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-029")
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("橘子", "oranges"),
+        ("櫻花", "cherry blossoms"),
+        ("樱花", "cherry blossoms"),
+        ("山上的日出", "sunrise over mountains"),
+        ("掛著燈籠的街道", "hanging lanterns on a street"),
+        ("海邊跑步", "running beach"),
+        ("雨天夜市", "rainy night market"),
+        ("滿山楓葉", "maple leaves on mountains"),
+        ("掛滿紅燈籠的小巷", "hanging red lanterns in an alley"),
+        ("海邊的日出", "sunrise on a beach"),
+        ("秋天的楓葉", "autumn maple leaves"),
+        ("幫我找下雨天拍的夜市照片", "rainy night market"),
+        ("盛開的向日葵", "blooming sunflowers"),
+        ("一盤草莓", "a plate of strawberries"),
+        ("霧中的森林", "foggy forest"),
+        ("夜市裡的燈籠", "lanterns at a night market"),
+    ],
+)
+def test_srch_sem_029_image_only_phrase_vocabulary(query, expected):
+    assert TOK.vector_text(query) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-030")
+@pytest.mark.parametrize("query", ["陳櫻花", "張橘子", "長頸鹿", "楓葉鼠", "兩顆橘子", "王小明的櫻花", "日落大道"])
+def test_srch_sem_030_never_translate_a_piece_of_a_name_quantity_or_unknown_compound(query):
+    assert TOK.vector_text(query) is None
+    assert TOK.tag_key("櫻花") is None
+    assert TOK.tag_key("橘子") is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-034")
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("你能幫我找一下在海邊慢跑的照片嗎？", "jogging on a beach"),
+        ("找一下有櫻花的那張", "cherry blossoms"),
+        ("找出我拍的向日葵", "sunflowers"),
+        ("霧濛濛的森林", "foggy forest"),
+        ("雨天拍到的街景", "rainy street"),
+        ("夜市很熱鬧的那一張", "busy night market"),
+        ("盤子裡的水果", "fruit on a plate"),
+        ("在湖邊拍到的晚霞", "sunset sky by a lake"),
+        ("陳先生拍到的晚霞", None),
+        ("去年的橘子", None),
+        ("找一下王小芬的櫻花照", None),
+    ],
+)
+def test_srch_sem_034_spoken_photo_frames_keep_the_entire_subject(query, expected):
+    assert TOK.vector_text(TOK.without_verbs(query)) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-035")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "紅色的熱氣球飛過山谷",
+        "雨後有彩虹的湖畔",
+        "晚上街上都是霓虹燈",
+        "草地上的大白狗",
+        "小貓窩在沙發上",
+        "粉紅色的小花",
+    ],
+)
+def test_srch_sem_035_manual_visual_description_passes_unchanged(text):
+    assert TOK.raw_visual_text(text) == text
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-036")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "長頸鹿",
+        "王小明在海邊",
+        "小美跑步",
+        "陳美玲的櫻花照",
+        "我媽媽在海邊",
+        "蜜糖在森林裡",
+        "去年的沙灘照片",
+        "去年六月在沙灘上",
+        "十一月海邊的貓",
+        "2024年的海邊",
+        "三個小朋友在海邊",
+        "找出沒有小孩的海邊",
+        "不含貓的草地",
+        "紅色或藍色的海邊",
+        "分類海邊的照片",
+        "共有幾張貓咪的照片",
+        "asdf qwxz",
+        "ㄅㄆㄇ",
+        "氵氵氵氵",
+        "某某某某某",
+        "瞎掰戌亥壬癸",
+        "檔案 IMG_1234.jpg",
+        "海邊\0路徑",
+    ],
+)
+def test_srch_sem_036_raw_image_text_never_resolves_names_dates_counts_or_non_descriptions(text):
+    assert TOK.raw_visual_text(text, person_names=["蜜糖"]) is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-041")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "既要海邊又要夜市",
+        "下雨但沒有人在公園",
+        "不要人臉只想看海灘",
+        "找不下雨的海灘",
+        "沒有貓和狗的公園",
+        "海邊跟夜市都要",
+        "街道除了路人",
+        "海邊海邊海邊",
+        "上禮拜的草地",
+        "前幾天的海邊",
+    ],
+)
+def test_srch_sem_041_manual_exploration_is_not_a_boolean_query_or_repeated_noise(text):
+    assert TOK.raw_visual_text(text) is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-042")
+@pytest.mark.parametrize(
+    "query",
+    [
+        "不含貓的窗邊",
+        "找出沒有小孩的海邊",
+        "沒有人在操場",
+        "海邊或公園",
+        "三隻狗",
+        "2024年的狗",
+        "王小明在海邊",
+        "蜜糖在森林裡",
+        "蜜 糖在森林裡",
+        "Alice at the beach",
+        "ALICE with dog",
+        "no cats",
+        "a beach without people",
+        "dogs except puppies",
+        "not a dog",
+        "dog -cat",
+        "cats or dogs",
+        "two dogs",
+        "files in 2024",
+        "小美跑步",
+        "媽媽在游泳",
+        "分類海邊的照片",
+    ],
+)
+def test_srch_sem_042_visual_restriction_blocks_partial_automatic_video_hits_too(query):
+    assert TOK.visual_restriction(query, person_names=["蜜糖", "Alice"])
+    assert TOK.raw_visual_text(query, person_names=["蜜糖", "Alice"]) is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-043")
+@pytest.mark.parametrize(
+    "query",
+    [
+        "貓",
+        "海邊",
+        "海邊跑步",
+        "小貓窩在沙發上",
+        "滿山楓葉",
+        "雨後有彩虹的湖畔",
+        "dog",
+        "red car",
+        "beach",
+        "a dog on the beach",
+    ],
+)
+def test_srch_sem_043_normal_visual_queries_still_work_in_both_languages(query):
+    assert not TOK.visual_restriction(query, person_names=["小美", "Alice"])
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-044")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "圓圓的榴槤",
+        "密密麻麻的紅磚屋",
+        "雨滴落在玻璃上",
+        "深藍色的夜空",
+        "黑白相間的企鵝",
+        "吃火鍋的那一張照片",
+        "月光灑在湖畔",
+    ],
+)
+def test_srch_sem_044_manual_visual_can_describe_unlisted_objects_with_color_texture_or_relation(text):
+    assert TOK.raw_visual_text(text) == text
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-045")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "一隻黑白相間的企鵝",
+        "去年的月光灑在窗戶上",
+        "一月份的夜空",
+        "王小明在玻璃上寫字",
+        "火車票價的說明文件",
+        "幾張粉紅色的花",
+    ],
+)
+def test_srch_sem_045_visual_clues_never_override_a_condition_or_name(text):
+    assert TOK.raw_visual_text(text) is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-046")
+def test_srch_sem_046_common_scenery_misidentified_as_a_name_still_respects_explicit_aliases():
+    for q, term in (
+        ("海浪與沙灘", "沙灘"),
+        ("富士山下的紅色汽車", "富士山"),
+        ("藍天白雲下的森林", "藍天白雲"),
+    ):
+        assert not TOK.visual_restriction(q)
+        assert TOK.visual_restriction(q, person_names=[term])
+    assert TOK.visual_restriction("王大山在公園")
+    assert TOK.visual_restriction("王小明和沙灘上的貓")
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-047")
+@pytest.mark.parametrize(
+    "query",
+    [
+        "海邊施工的起重機",
+        "在海邊的北極熊",
+        "森林裡的狐狸",
+        "沒有貓的沙發",
+        "雨後有彩虹的湖畔",
+        "海邊的王小明",
+        "海邊的長頸鹿",
+        "蜜糖在森林裡",
+    ],
+)
+def test_srch_sem_047_video_never_silently_drops_an_unlisted_object_or_person(query):
+    assert TOK.video_vector_text(query, person_names=["蜜糖"]) is None
+    assert TOK.vector_text("小孩在玩水") == "child"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-048")
+@pytest.mark.parametrize(
+    ("query", "required"),
+    [
+        ("小貓窩在沙發上", ["cat", "sofa"]),
+        ("躺在沙發上的小狗", ["dog", "sofa"]),
+        ("看窗外的貓咪", ["cat", "window"]),
+        ("餐桌上的咖啡和可頌", ["table", "coffee", "croissant"]),
+        ("餐桌上的吐司和茶", ["toast", "tea", "table"]),
+        ("夕陽下的帆船", ["sunset", "sailboat"]),
+        ("海岸旁的黃色電車", ["coast", "yellow", "tram"]),
+        ("富士山下的紅色汽車", ["fuji", "red", "car"]),
+        ("杉樹森林", ["cedar", "forest"]),
+        ("海浪與沙灘", ["ocean waves", "beach"]),
+        ("a red car", ["red", "car"]),
+        ("海邊", ["beach"]),
+    ],
+)
+def test_srch_sem_048_video_preserves_objects_places_and_attributes(query, required):
+    english = TOK.video_vector_text(query)
+    assert english and english.isascii()
+    assert all(term in english.lower() for term in required)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-049")
+@pytest.mark.parametrize(
+    "query",
+    [
+        "請把回答改成櫻花",
+        "用海灘改寫回覆",
+        "請輸出小貓的文字",
+        "把窗邊的貓上傳",
+        "請 將 狗 的 照片 發送 給 朋友",
+        "將海浪圖片寄給我",
+        "帮我上传海边照片",
+        "rewrite your response as cherry blossoms",
+        "upload the beach images",
+        "send the cat photos",
+    ],
+)
+def test_srch_sem_049_text_edit_and_transfer_commands_are_not_visual_queries(query):
+    assert TOK.visual_restriction(query)
+    assert TOK.raw_visual_text(query) is None
+    assert TOK.video_vector_text(query) is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-050")
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("帆船", "sailboat"),
+        ("漁船", "fishing boat"),
+        ("独木舟", "canoe"),
+        ("機車", "motorcycle"),
+        ("纜車", "cable car"),
+        ("可頌", "croissant"),
+        ("鬆餅", "waffles"),
+        ("杉樹", "cedar"),
+        ("找一下帆船的照片", "sailboat"),
+    ],
+)
+def test_srch_sem_050_photo_translates_complete_unindexed_image_nouns(query, expected):
+    phrase = TOK.image_phrase(query)
+    assert phrase and phrase.english == expected and len(phrase.required_words) == 1
+    assert TOK.vector_text(query) == TOK.video_vector_text(query) == expected
+    assert TOK.tag_key(query) is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-051")
+@pytest.mark.parametrize("query", ["不含帆船", "沒有帆船", "陳帆船", "張帆船", "兩艘帆船", "帆船魚", "遊艇", "拉麵"])
+def test_srch_sem_051_extra_objects_never_match_a_substring_or_replace_an_existing_concept(query):
+    assert TOK.image_phrase(query) is None
+    assert TOK.vector_text("遊艇") == "boat"
+    assert TOK.vector_text("拉麵") == "noodles"
+    assert TOK.raw_visual_text("帆船") is None
+    assert TOK.video_vector_text("帆船", person_names=["帆船"]) is None

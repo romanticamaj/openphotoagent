@@ -27,8 +27,7 @@ def sh(*args: str, **kw: object) -> None:
 STDLIB_DROP = ("tkinter", "idlelib", "turtledemo", "ensurepip", "lib2to3", "pydoc_data")
 SITE_DROP = (
     "jieba/lac_small",
-    "jieba/posseg",
-    "jieba/analyse",  # only Tokenizer().cut / add_word are used
+    "jieba/analyse",  # posseg guards names in opt-in visual descriptions (ADR-0065)
     "huggingface_hub",  # a dependency of tokenizers for from_pretrained; the app loads tokenizer.json from a file
     "hf_xet",
 )
@@ -129,6 +128,9 @@ def main(out: Path) -> int:
         shutil.rmtree(lib / name, ignore_errors=True)
     for name in SITE_DROP:
         shutil.rmtree(site / name, ignore_errors=True)
+    # jieba.posseg loads Python tables on CPython. The duplicate pickle tables are only read by Jython.
+    for table in (site / "jieba" / "posseg").glob("*.p"):
+        table.unlink()
     for p in site.glob("pip*"):  # the app installs nothing at runtime; packs ship as signed archives (ADR-0022)
         if p.name == "pip" or p.name.startswith("pip-"):
             shutil.rmtree(p, ignore_errors=True)

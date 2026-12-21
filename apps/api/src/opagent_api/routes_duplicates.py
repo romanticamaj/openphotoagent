@@ -294,7 +294,12 @@ def trash_plan(
     )
     if blocked:  # plan-time blocker, never quietly turned into another action (TRASH-004)
         raise HTTPException(409, detail={"code": "FS_NOT_WRITABLE", "roots": blocked})
-    wid = next((srcs[sid].worker_id for _a, sid, _r, _h in drops), None)
+    owners = {srcs[sid].worker_id for _a, sid, _r, _h in drops}
+    if len(owners) > 1:
+        raise HTTPException(409, detail={"code": "MULTIPLE_WORKERS"})
+    wid = next(iter(owners), None)
+    if not wid:
+        raise HTTPException(409, detail={"code": "PLAN_WORKER_UNAVAILABLE"})
     jid, pid = uuid7(st.clock), uuid7(st.clock)
     c.execute(
         insert(job).values(

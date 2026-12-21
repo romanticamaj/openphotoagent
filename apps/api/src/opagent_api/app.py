@@ -28,13 +28,16 @@ from . import (
     routes_ops,
     routes_presets,
     routes_public,
+    routes_quick_suggest,
     routes_review,
     routes_selection,
     routes_system,
+    routes_videos,
     routes_viewer,
     routes_watch,
     routes_worker,
     search,
+    video_copy,
 )
 from .problems import install_problem_handlers
 from .state import AppState
@@ -121,6 +124,8 @@ def create_app(
     st.engine.dispose()
     faces.api_role_hook(st.engine)
     st.ensure_workspace()
+    if not st.multi_user:
+        routes_quick_suggest.discard_interrupted(st)
     if multi_user and tenant_of is None:
         from .multiuser import bootstrap_owner
 
@@ -173,9 +178,12 @@ def create_app(
     app.include_router(routes_models.router, prefix="/api/v1")
     app.include_router(routes_doctor.router, prefix="/api/v1")
     app.include_router(routes_viewer.router, prefix="/api/v1")
+    app.include_router(video_copy.router, prefix="/api/v1")
+    app.include_router(routes_videos.router, prefix="/api/v1")
     app.include_router(routes_basemap.router, prefix="/api/v1")
     app.include_router(routes_albums.router, prefix="/api/v1")
     app.include_router(routes_selection.router, prefix="/api/v1")
+    app.include_router(routes_quick_suggest.router, prefix="/api/v1")
     app.include_router(search.router, prefix="/api/v1")
     app.include_router(search.worker_router, prefix="/worker-api/v1")
     app.include_router(routes_models.worker_router, prefix="/worker-api/v1")

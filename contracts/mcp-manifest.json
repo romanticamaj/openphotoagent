@@ -2055,6 +2055,47 @@
       "x-available-from": "0.2.0",
       "x-scope": "photos:read"
     },
+    "search_videos": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "format": "date",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "query": {
+          "maxLength": 200,
+          "type": "string"
+        },
+        "to": {
+          "format": "date",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "visual": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-available-from": "0.4.0",
+      "x-scope": "videos:read"
+    },
     "undo_organize": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2160,35 +2201,6 @@
       "x-scope": "photos:describe"
     }
   },
-  "required": [
-    "add_to_collection",
-    "apply_organize",
-    "cancel_job",
-    "compare_photos",
-    "count_photos",
-    "create_collection",
-    "describe_photo",
-    "find_duplicates",
-    "find_photos_of_person",
-    "find_similar",
-    "get_job_status",
-    "get_organize_plan",
-    "get_person",
-    "get_photo",
-    "list_categories",
-    "list_collections",
-    "list_facets",
-    "list_folders",
-    "list_people",
-    "list_tags",
-    "propose_organize",
-    "remove_from_collection",
-    "run_labeling_job",
-    "search_photos",
-    "undo_organize",
-    "update_labels",
-    "verify_photos"
-  ],
   "type": "object",
   "x-manifest-version": "1.0.0"
 }

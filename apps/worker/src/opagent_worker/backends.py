@@ -48,13 +48,17 @@ def _files(root: Path, m: LoadedModel, variant: str) -> dict[str, Path] | None:
     return out
 
 
-def _installed(root: Path, reg: Registry, kind: str) -> list[tuple[LoadedModel, str, dict[str, Path]]]:
+def _installed(
+    root: Path, reg: Registry, kind: str, allowed: set[str] | None
+) -> list[tuple[LoadedModel, str, dict[str, Path]]]:
     """Largest first: the recommender only downloads what fits, so the biggest one present is the one chosen."""
     found = []
     for m in reg.models.values():
         if m.status != "valid" or m.spec.kind != kind:
             continue
         for v in m.spec.variants:
+            if allowed is not None and f"{m.key}@{v.id}" not in allowed:
+                continue
             files = _files(root, m, v.id)
             if files:
                 found.append((v.vram_gb.weights if v.vram_gb else 0, m, v.id, files))
@@ -129,11 +133,14 @@ def load_local(
     registry: Registry | None = None,
     embed_dim: int | None = None,
     packs_root: Path | None = None,
+    *,
+    allowed: set[str] | None = None,
+    vlm_mode: str = "auto",
 ) -> LocalBackends:
     env = os.environ if env is None else env
     reg = registry or load_registry()
     out = LocalBackends()
-    vlms = _installed(models_root, reg, "vlm")
+    vlms = _installed(models_root, reg, "vlm", allowed)
     if vlms:
         exe = find_llama_server(env, packs_root or models_root.parent / "packs")
         if exe is None:
@@ -143,16 +150,20 @@ def load_local(
 
             m, variant, files = vlms[0]
             v = m.spec.variant(variant)
+            cpu = vlm_mode == "cpu" or bool(env.get("OPAGENT_LLAMA_CPU"))
             out.vlm = LlamaCppServerAdapter(
                 [str(exe)],
                 str(files["weights"]),
                 str(files["mmproj"]) if "mmproj" in files else None,
-                parallel=v.recommended_batch or 2,
+                parallel=1 if cpu else v.recommended_batch or 2,
                 fingerprint=_fingerprint(m, variant),
-                has_gpu=True,
-                extra_args=device_args(exe, env),
+                has_gpu=not cpu,
+                n_gpu_layers=0 if cpu else 99,
+                extra_args=["--device", "none", "--no-mmproj-offload", "--no-kv-offload"]
+                if cpu
+                else device_args(exe, env),
             )
-    embedders = _installed(models_root, reg, "embedding")
+    embedders = _installed(models_root, reg, "embedding", allowed)
     if embedders:
         from opagent_adapters.ort_embed import OrtEmbedAdapter
 
@@ -167,7 +178,7 @@ def load_local(
             fingerprint=_fingerprint(m, variant),
             max_batch=m.spec.variant(variant).recommended_batch or 8,
         )
-    for m, variant, files in _installed(models_root, reg, "text_embedder"):
+    for m, variant, files in _installed(models_root, reg, "text_embedder", allowed):
         exe = find_llama_server(env, packs_root or models_root.parent / "packs")
         if exe is None or m.spec.id in out.text_embedders:
             continue
@@ -181,8 +192,8 @@ def load_local(
             has_gpu=True,
             extra_args=device_args(exe, env),
         )
-    detectors = _installed(models_root, reg, "face_detector")
-    face_embedders = _installed(models_root, reg, "face_embedder")
+    detectors = _installed(models_root, reg, "face_detector", allowed)
+    face_embedders = _installed(models_root, reg, "face_embedder", allowed)
     if detectors and face_embedders:
         from opagent_adapters.ort_face import OrtFaceBackend
 

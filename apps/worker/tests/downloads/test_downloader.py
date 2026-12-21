@@ -78,6 +78,66 @@ def test_dl_002_complete_download_verified_and_finalized(server, tmp_path):
     assert res.installed and {i["path"] for i in res.installed} == {"a.onnx", "b.json"}
 
 
+def seed_cache(d, file, blob, snapshot):
+    paths = d._blob(file), d._snapshot(file)
+    for path, data in zip(paths, (blob, snapshot), strict=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return paths
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-027")
+@pytest.mark.parametrize("corruption", ["same-length", "truncated", "copy", "none"])
+def test_cached_content_is_verified_before_reuse_and_repaired_atomically(server, tmp_path, corruption):
+    item = HfFile("onnx/vision.onnx", 32_000)
+    srv = server([item])
+    files = files_for(srv)
+    d = mk(srv, tmp_path)
+    good = item.content()
+    bad = b"x" * item.size
+    blob_bytes = {"same-length": bad, "truncated": bad[:100]}.get(corruption, good)
+    source, snapshot = seed_cache(d, files[0], blob_bytes, good if corruption == "none" else bad)
+    before = d.installed_state(files)
+    result = run(d.download("repair", files, CancelToken()))
+    assert result.status == "done" and len(result.installed) == 1
+    assert source.read_bytes() == snapshot.read_bytes() == good
+    assert before == ("installed" if corruption == "none" else "not_installed")
+    assert d.installed_state(files) == "installed"
+    assert srv.bytes_served() == (item.size if corruption in ("same-length", "truncated") else 0)
+    assert run(d.download("again", files, CancelToken())).status == "done"
+    assert srv.bytes_served() == (item.size if corruption in ("same-length", "truncated") else 0)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-028")
+def test_failed_repair_does_not_accept_or_destroy_the_previous_cache(server, tmp_path):
+    item = HfFile("weights.gguf", 10_000)
+    srv = server([item], scenario="bad-sha")
+    files = files_for(srv)
+    d = mk(srv, tmp_path)
+    source, snapshot = seed_cache(d, files[0], b"old", b"old")
+    result = run(d.download("broken", files, CancelToken()))
+    assert result.status == "failed" and result.error_code == "DL_CHECKSUM_MISMATCH"
+    assert not result.installed and d.installed_state(files) == "not_installed"
+    assert source.read_bytes() == snapshot.read_bytes() == b"old"
+    assert len([r for r in srv.gets() if r["path"].startswith("/cdn/")]) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-028")
+def test_corrupt_cache_repair_requires_room_for_verified_replacement(server, tmp_path):
+    item = HfFile("weights.gguf", 10_000)
+    srv = server([item])
+    files = files_for(srv)
+    d = mk(srv, tmp_path, disk_free=Disk(item.size - 1))
+    paths = seed_cache(d, files[0], b"broken", b"broken")
+    with pytest.raises(DownloadError) as exc:
+        run(d.download("no-space", files, CancelToken()))
+    assert exc.value.code == "DISK_INSUFFICIENT_MODELS" and not srv.gets()
+    assert all(path.read_bytes() == b"broken" for path in paths)
+
+
 @pytest.mark.integration
 @pytest.mark.tc("DL-024")
 def test_dl_024_download_works_without_os_pwrite(server, tmp_path, monkeypatch):

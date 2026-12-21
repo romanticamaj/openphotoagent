@@ -25,6 +25,7 @@ from typing import Any
 
 import blake3
 from opagent_core.path_template import DateSource
+from opagent_core.video import FORMATS
 from opagent_fs.safepath import Sandbox
 from PIL import Image
 
@@ -58,7 +59,7 @@ ALWAYS_EXCLUDE = [
     "Thumbs.db",
     "desktop.ini",
 ]
-VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".mts", ".3gp"}
+VIDEO_EXT = set(FORMATS)
 PACKAGE_DIR_SUFFIXES = {".photoslibrary": "photos_library_package"}
 # Windows cloud-file placeholders (OneDrive): RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE
 PLACEHOLDER_ATTRS = 0x400000 | 0x40000 | 0x1000
@@ -141,7 +142,15 @@ def list_files(sb: Sandbox, alias: str, sub: str, include: list[str], exclude: l
 
 
 def _walk(
-    sb: Sandbox, alias: str, sub: str, include: list[str], exclude: list[str], exclude_subtrees: list[str]
+    sb: Sandbox,
+    alias: str,
+    sub: str,
+    include: list[str],
+    exclude: list[str],
+    exclude_subtrees: list[str],
+    *,
+    videos_only: bool = False,
+    visit_limit: int | None = None,
 ) -> tuple[list[tuple[str, os.stat_result]], list[Skipped]]:
     base = sb.resolve(alias, sub)
     root_real = sb.resolve(alias, "").real
@@ -149,6 +158,7 @@ def _walk(
     skipped: list[Skipped] = []
     excl = ALWAYS_EXCLUDE + list(exclude)
     stack = [base.real]
+    visited = 0
     while stack:
         d = stack.pop()
         try:
@@ -160,6 +170,10 @@ def _walk(
             skipped.append(Skipped(Path(d).relative_to(root_real).as_posix(), "FS_PERMISSION_DENIED", fix))
             continue
         for e in reversed(ents):
+            if visit_limit is not None:
+                if visited >= visit_limit:
+                    return files, [*skipped, Skipped("", "truncated")]
+                visited += 1
             rel = unicodedata.normalize("NFC", Path(e.path).relative_to(root_real).as_posix())
             if e.is_symlink() or e.is_junction():  # a junction is not a symlink to DirEntry, and needs no privilege
                 skipped.append(Skipped(rel, "symlink"))
@@ -175,13 +189,16 @@ def _walk(
                     continue
                 stack.append(Path(e.path))
                 continue
+            is_video = Path(rel).suffix.lower() in VIDEO_EXT
+            if videos_only and not is_video:
+                continue
             if _matches(rel, excl) or not _matches(rel, include):
                 continue
             st = e.stat(follow_symlinks=False)
             if _is_placeholder(st, e.path):
                 skipped.append(Skipped(rel, "cloud_placeholder"))  # never open: would trigger a download (SCAN-016)
                 continue
-            if Path(rel).suffix.lower() in VIDEO_EXT:
+            if is_video and not videos_only:
                 skipped.append(Skipped(rel, "video_unsupported_v0_1"))
                 continue
             files.append((rel, st))

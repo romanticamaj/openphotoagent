@@ -120,10 +120,8 @@ def apply_correction(
         )
     )
     if category is not None:
-        for p in c.execute(
-            select(review.c.id).where(review.c.asset_id == asset_id, review.c.status == "pending")
-        ).all():
-            labels.resolve(st, c, p.id, "correct", category, source=reason)
+        for pending_id in labels.pending_in_scope(c, asset_id):
+            labels.resolve(st, c, pending_id, "correct", category, source=reason)
     labels.emit(c, "asset.labels_changed", {"asset_id": asset_id, "category": category})
     c.execute(insert(index_outbox).values(asset_id=asset_id))
     return rid

@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import Response
 from opagent_db.schema import worker, worker_task
 from pydantic import BaseModel
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 
 from .state import AppState
 
@@ -230,8 +230,7 @@ class EgressIn(BaseModel):
 
 @router.put("/workspace/egress-policy")
 def set_egress(body: EgressIn, req: Request) -> dict[str, Any]:
-    from opagent_db.schema import workspace
-
+    from .db import write_setting
     from .state import DEFAULT_WS
 
     st = _st(req)
@@ -240,9 +239,7 @@ def set_egress(body: EgressIn, req: Request) -> dict[str, Any]:
     if body.mode not in MODES:
         raise HTTPException(422, detail={"code": "VALIDATION", "field": "mode"})
     with st.engine.begin() as c:
-        s = st.workspace_settings(c)
-        s["egress_policy"] = body.model_dump()
-        c.execute(update(workspace).where(workspace.c.id == DEFAULT_WS).values(settings=s))
+        write_setting(c, DEFAULT_WS, "egress_policy", body.model_dump())
     return body.model_dump()
 
 

@@ -12,7 +12,7 @@ import copy
 from dataclasses import dataclass
 from typing import Any
 
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 MANIFEST_VERSION = "1.0.0"  # the tool manifest (VERSIONING §4): a removed/renamed tool or new required param = major
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
@@ -191,7 +191,50 @@ def _t(*a: Any, **k: Any) -> Tool:
     return Tool(*a, **k)
 
 
+_DAY = {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10}
+_VIDEO = _in(
+    {
+        "id": {"type": "string"},
+        "name": {"$ref": "#/$defs/UntrustedText"},
+        "modified_date": _DAY,
+        "duration_ms": {"type": ["integer", "null"]},
+        "match": {"enum": ["name", "folder", "date", "visual", "all"]},
+        "at_ms": {"type": ["integer", "null"], "description": "只有相似畫面命中時才回傳取樣時間點。"},
+    },
+    ["id", "name", "modified_date", "duration_ms", "match", "at_ms"],
+)
+
 TOOLS: list[Tool] = [
+    _t(
+        "search_videos",
+        "搜尋本機影片",
+        "在授權資料夾搜尋已建立索引的影片。query 放檔名、資料夾名稱或畫面描述。"
+        "日期是檔案修改日，from 含當日，to 不含當日。visual 比對抽樣畫面，可能漏掉未取樣的場景。"
+        "indexed 為 0 時請使用者到 app 的影片頁建立索引。此工具不回傳檔案、路徑、連結或預覽。" + UNTRUSTED_NOTE,
+        _in(
+            {
+                "query": {"type": "string", "maxLength": 200},
+                "from": _DAY,
+                "to": _DAY,
+                "visual": {"type": "boolean", "default": True},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 2**31 - 1, "default": 0},
+            }
+        ),
+        _in(
+            {
+                "videos": {"type": "array", "items": _VIDEO, "maxItems": 50},
+                "total": {"type": "integer"},
+                "indexed": {"type": "integer"},
+                "visual_status": {"enum": ["available", "unavailable", "unused"]},
+                "next_offset": {"type": ["integer", "null"]},
+            },
+            ["videos", "total", "indexed", "visual_status", "next_offset"],
+        ),
+        _RO,
+        "videos:read",
+        available_from="0.4.0",
+    ),
     _t(
         "search_photos",
         "搜尋照片",
@@ -598,8 +641,9 @@ TOOLS: list[Tool] = [
     _t(
         "propose_organize",
         "產生整理計畫（dry-run）",
-        "依條件把照片 copy/move/symlink/trash 到輸出資料夾，或寫 XMP sidecar。只會產生預覽計畫，不會改動任何檔案。"
-        "套用需另呼叫 apply_organize，並由使用者在 app 內核准。建議優先使用 copy。",
+        "優先使用 copy。支援 copy、move 與各來源內的可復原 trash，衝突政策只支援 rename。"
+        "唯讀來源的 move 只會複製。只會產生預覽計畫，不會改動任何檔案。"
+        "請使用者在 app 內檢查計畫並親自核准。",
         _in(
             {
                 "scope": {

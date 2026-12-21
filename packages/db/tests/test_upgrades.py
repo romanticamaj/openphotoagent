@@ -261,3 +261,54 @@ def test_r2_007_a_build_left_running_by_an_older_version_is_closed(fresh_db, tmp
     with psycopg.connect(dsn) as c:
         st = dict(c.execute("select id, status from operation").fetchall())
     assert st == {"reindex:caption:152": "cancelled", "reindex:caption:153": "running"}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-COPY-002")
+@pytest.mark.parametrize(
+    "corrupt", ["missing-guard", "wrong-column", "pre-video", "wrong-check", "not-valid", "bad-type"]
+)
+def test_validating_unstamped_video_schema_does_not_accept_other_nullable_drift(fresh_db, tmp_path, corrupt):
+    from opagent_db.schema import create_all
+
+    dev = fresh_db("media_dev")
+    create_all(dev)
+    with psycopg.connect(dev) as c:
+        if corrupt == "missing-guard":
+            c.execute("ALTER TABLE output_action DROP CONSTRAINT output_media_kind")
+        elif corrupt in {"wrong-check", "not-valid"}:
+            guard = c.execute(
+                "select pg_get_constraintdef(oid) from pg_constraint "
+                "where conrelid = 'output_action'::regclass and conname = 'output_media_kind'"
+            ).fetchone()[0]
+            c.execute("ALTER TABLE output_action DROP CONSTRAINT output_media_kind")
+            definition = "CHECK (true)" if corrupt == "wrong-check" else f"{guard} NOT VALID"
+            c.execute(f"ALTER TABLE output_action ADD CONSTRAINT output_media_kind {definition}")
+        elif corrupt == "bad-type":
+            c.execute("ALTER TABLE video ALTER COLUMN file_identity TYPE varchar(64)")
+        elif corrupt == "wrong-column":
+            c.execute("ALTER TABLE output_action ALTER COLUMN src_hash DROP NOT NULL")
+        else:
+            c.execute("ALTER TABLE output_action DROP COLUMN video_ref")
+    with pytest.raises(RuntimeError, match="cannot catch up automatically"):
+        migrate(dev, Backups(tmp_path, find_pg_bin(), FakeClock()))
+    assert schema_revision(dev) is None
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-COPY-002")
+@pytest.mark.parametrize("issue", ["wrong-check", "bad-type"])
+def test_upgrade_rejects_an_incompatible_partial_video_migration(fresh_db, tmp_path, issue):
+    dev = fresh_db("media_existing")
+    head.create_all(dev)
+    with psycopg.connect(dev) as c:
+        c.execute("CREATE TABLE alembic_version (version_num varchar(32) NOT NULL PRIMARY KEY)")
+        c.execute("INSERT INTO alembic_version VALUES ('0013')")
+        if issue == "wrong-check":
+            c.execute("ALTER TABLE output_action DROP CONSTRAINT output_media_kind")
+            c.execute("ALTER TABLE output_action ADD CONSTRAINT output_media_kind CHECK (true)")
+        else:
+            c.execute("ALTER TABLE video ALTER COLUMN file_identity TYPE varchar(64)")
+    with pytest.raises(RuntimeError, match="video snapshot schema"):
+        migrate(dev, Backups(tmp_path, find_pg_bin(), FakeClock()))
+    assert schema_revision(dev) == "0013"

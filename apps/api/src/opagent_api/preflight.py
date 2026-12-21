@@ -29,6 +29,8 @@ from opagent_db.schema import (
 from opagent_doctor.codes import problem
 from sqlalchemy import func, select
 
+from .output_space import output_space, space_params
+
 PROTOCOL_MAJOR = 1
 OFFLINE_AFTER_S = 90
 THUMB_BYTES_PER_PHOTO = 60_000  # t256 + t1024 webp, rough average (06 §3.3 disk.thumbs)
@@ -476,6 +478,8 @@ class Pre:
             self.gates.append({"id": "source_readable", "status": "ok"})
 
     def model_download(self) -> None:
+        from .routes_models import pending_downloads
+
         key = str(self.p.get("variant") or "")
         mid, _, vid = key.partition("@")
         m = self.reg.models.get(mid)
@@ -489,6 +493,9 @@ class Pre:
         size = sum(f.size or 0 for f in files)
         disk = self.caps.get("disk_free") or (self.w.disk_free or {})
         free = disk.get("models")
+        if free is not None:
+            _, reserved = pending_downloads(self.c, self.w.id)
+            size += reserved
         if free is not None and size * 1.05 > free:
             self.add("DISK_INSUFFICIENT_MODELS", {"req": int(size * 1.05), "free": free}, "disk")
         last = self.c.execute(
@@ -574,6 +581,9 @@ class Pre:
             self.add("FS_NOT_WRITABLE", {"path": tgt}, "target")
         pid = self.p.get("plan_id")
         if pid:
+            for row in output_space(self.c, pid, self.w.id):
+                if row["insufficient"]:
+                    self.add("DISK_INSUFFICIENT_OUTPUT", space_params(row), "disk", details=row)
             summ = self.c.execute(select(output_plan.c.summary).where(output_plan.c.id == pid)).scalar() or {}
             if summ.get("stale"):
                 self.add("PLAN_STALE", {"n": summ["stale"]}, "plan")
@@ -735,7 +745,16 @@ class Pre:
             and self.st.clock.now() - (hb if hb.tzinfo else hb.replace(tzinfo=__import__("datetime").UTC))
             <= timedelta(seconds=OFFLINE_AFTER_S)
         )
-        return f"{ev}|{ins}|{ops}|{online}"
+        state = f"{ev}|{ins}|{ops}|{online}"
+        if self.action == "model.download":
+            worker_row = self._worker_row()
+            if worker_row is not None:
+                state += f"|{worker_row.id}|{worker_row.disk_free}"
+        if self.action == "output.apply" and (pid := self.p.get("plan_id")):
+            worker_row = self._worker_row()
+            if worker_row is not None:
+                state += f"|{worker_row.id}|{output_space(self.c, pid, worker_row.id)}"
+        return state
 
     def _response(self) -> dict[str, Any]:
         fp = hashlib.sha256(

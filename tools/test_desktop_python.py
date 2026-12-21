@@ -95,7 +95,10 @@ assert _catalog(), "zh-TW labels missing"
 from opagent_inference.tags import load_vocabulary
 assert load_vocabulary().terms, "tag vocabulary missing"
 from opagent_search.tokenize import Tokenizer
-assert Tokenizer()._index, "search vocabulary missing"
+tok = Tokenizer()
+assert tok._index, "search vocabulary missing"
+assert tok.raw_visual_text("雨後有彩虹的湖畔"), "visual query unavailable"
+assert tok.raw_visual_text("王小明在海邊") is None, "visual query did not protect person names"
 import tempfile
 tmp = os.path.realpath(tempfile.gettempdir())  # runtime scratch (jieba's dictionary cache), not shipped data
 outside = sorted({f for f in opened if not f.startswith((home + os.sep, tmp + os.sep))} - {"/dev/null", "/dev/urandom"})
@@ -241,3 +244,35 @@ def test_desk_051_tar_keeps_one_copy_of_each_library_under_its_soname():
     ]
     # ggml's backend loader finds macOS libraries by their bare name: there every name stays
     assert ("libllama.dylib", "libllama.0.9.0.dylib") in mod.from_tar(tree, aliases=True)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-SEM-039")
+def test_srch_sem_039_desktop_keeps_the_person_name_guard_in_the_pruned_package(tmp_path):
+    """Only copy jieba. The complete relocated bundle is covered separately by DESK-040."""
+    import runpy
+
+    import jieba
+
+    drops = runpy.run_path(str(ROOT / "tools/build_desktop_python.py"))["SITE_DROP"]
+    ignore = [path.split("/", 1)[1] for path in drops if path.startswith("jieba/")]
+    shutil.copytree(
+        Path(jieba.__file__).parent,
+        tmp_path / "jieba",
+        ignore=shutil.ignore_patterns(*ignore, "*.p", "__pycache__"),
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; sys.path.insert(0,sys.argv[1]); from opagent_search.tokenize import Tokenizer; "
+            "tok=Tokenizer(); assert tok.raw_visual_text('雨後有彩虹的湖畔'); "
+            "assert tok.raw_visual_text('王小明在海邊') is None",
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
