@@ -57,6 +57,8 @@ class BackendInfo:
     est_vram_mb: int
     supports_structured_output: bool
     embedding_dim: int | None = None
+    # softmax temperature for text-only (zero-shot) class scores, from the model's catalog entry (ADR-0083)
+    zero_shot_temperature: float | None = None
 
 
 @dataclass

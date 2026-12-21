@@ -61,8 +61,10 @@ class OrtEmbedAdapter:
         mean: float = 0.5,
         std: float = 0.5,
         max_batch: int = 32,
+        zero_shot_temperature: float | None = None,
     ) -> None:
         self.vision_model, self.text_model = vision_model, text_model
+        self.zero_shot_temperature = zero_shot_temperature  # catalog value; not part of the fingerprint (ADR-0083)
         self.dim = dim
         self.input_size = input_size
         self.providers = list(providers)
@@ -86,6 +88,7 @@ class OrtEmbedAdapter:
             est_vram_mb=0,
             supports_structured_output=False,
             embedding_dim=self.dim,
+            zero_shot_temperature=self.zero_shot_temperature,
         )
 
     async def load(self, opts: LoadOptions, reporter: OperationReporter | None = None) -> None:

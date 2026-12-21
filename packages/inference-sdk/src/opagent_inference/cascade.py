@@ -9,6 +9,7 @@ candidate list contains that class (Q-025).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import inspect
 import json
@@ -76,7 +77,7 @@ class Estimate:
     vlm_calls: int = 0
 
 
-def _scores(vec: np.ndarray, tax: Taxonomy, text_vecs: dict[str, np.ndarray]) -> dict[str, float]:
+def _similarities(vec: np.ndarray, tax: Taxonomy, text_vecs: dict[str, np.ndarray]) -> dict[str, float]:
     classes = [c for c in tax.classes if c.id != "other"]
     raw = class_scores(
         vec,
@@ -85,9 +86,16 @@ def _scores(vec: np.ndarray, tax: Taxonomy, text_vecs: dict[str, np.ndarray]) ->
         {c.id: len(c.examples) for c in classes},
         negatives={c.id: np.asarray(c.negatives) for c in classes if c.negatives},
     )
-    ids = list(raw)
-    probs = temperature_softmax([raw[i] for i in ids], tax.temperature)
-    return dict(zip(ids, probs, strict=True))
+    return {k: float(v) for k, v in raw.items()}
+
+
+def _probabilities(sims: dict[str, float], temperature: float) -> dict[str, float]:
+    ids = list(sims)
+    return dict(zip(ids, temperature_softmax([sims[i] for i in ids], temperature), strict=True))
+
+
+def _scores(vec: np.ndarray, tax: Taxonomy, text_vecs: dict[str, np.ndarray]) -> dict[str, float]:
+    return _probabilities(_similarities(vec, tax, text_vecs), tax.temperature)
 
 
 def estimate_distribution(
@@ -152,6 +160,14 @@ class Cascade:
         self.text_cache: dict[str, np.ndarray] = {}
         self.vlm_cache: dict[tuple[str, str], tuple[str, float, str | None, list[str] | None, str | None]] = {}
 
+    def calibrated(self, tax: Taxonomy) -> Taxonomy:
+        """The taxonomy on the embedding model's own zero-shot temperature (ADR-0083, INF-CAS-020). Only when every
+        class is described by text alone: prototype scores are image-to-image cosines on another scale, unmeasured."""
+        t = getattr(self.embedder.describe(), "zero_shot_temperature", None)
+        if not t or any(c.examples for c in tax.classes):
+            return tax
+        return dataclasses.replace(tax, temperature=float(t))
+
     def _ev(self, kind: str, what: str) -> None:
         self.events.append((kind, what))
         if self.on_event:
@@ -182,6 +198,7 @@ class Cascade:
 
     async def estimate(self, images: list[ImageInput], tax: Taxonomy) -> Estimate:
         """Embedding fast path only (no VLM): forecast for ORG-007 / INF-CAS-010."""
+        tax = self.calibrated(tax)
         await self.embedder.load(LoadOptions())
         text_vecs = await self._text_vectors(tax)
         await self._embed([Item(i) for i in images])
@@ -205,6 +222,7 @@ class Cascade:
         return hashlib.sha256(json.dumps([[h, *defs.get(h, ("", ""))] for h in hints]).encode()).hexdigest()[:16]
 
     async def run(self, items: list[Item], tax: Taxonomy) -> list[ClassifyResult]:
+        tax = self.calibrated(tax)
         results: dict[str, ClassifyResult] = {}
         pending: list[Item] = []
         for it in items:  # 0. rules: no inference at all
@@ -232,7 +250,8 @@ class Cascade:
         n_examples = sum(len(c.examples) for c in tax.classes)
         routes: dict[str, Any] = {}
         for it in pending:
-            sc = _scores(self.image_cache[it.image.content_hash], tax, text_vecs)
+            sims = _similarities(self.image_cache[it.image.content_hash], tax, text_vecs)
+            sc = _probabilities(sims, tax.temperature)
             r = route_embedding(Stage(sc), n_examples, self.policy)
             k = max(3, min(5, tax.top_k))
             ranked = [c for c, _ in sorted(sc.items(), key=lambda kv: (-kv[1], kv[0]))]
@@ -243,7 +262,7 @@ class Cascade:
             keep = {c for c in ranked if c != "other"}
             if cut:
                 keep = set([c for c in ranked if c != "other"][: tax.vlm_max_candidates])
-            routes[it.image.item_id] = (sc, r, hints, [c for c in real if c in keep], cut)
+            routes[it.image.item_id] = (sc, r, hints, [c for c in real if c in keep], cut, sims)
 
         # 2. VLM review for low-confidence items only
         to_vlm = [it for it in pending if routes[it.image.item_id][1].route == "vlm"] if self.vlm else []
@@ -258,7 +277,7 @@ class Cascade:
             await self.vlm.load(LoadOptions())
             need: dict[str, list[Item]] = {}
             for it in to_vlm:
-                _, _, hints, cand, _ = routes[it.image.item_id]
+                _, _, hints, cand, _, _ = routes[it.image.item_id]
                 key = (it.image.content_hash, self._prompt_key(tax, cand))
                 if key in self.vlm_cache:
                     vlm_out[it.image.item_id] = self.vlm_cache[key]
@@ -309,10 +328,13 @@ class Cascade:
         # 3. decision (stages are stored so thresholds can be re-applied without inference)
         for it in pending:
             iid = it.image.item_id
-            sc, r, hints, cand, cut = routes[iid]
+            sc, r, hints, cand, cut, sims = routes[iid]
             v = vlm_out.get(iid)
             stages: dict[str, Any] = {
                 "emb": sc,
+                # emb = softmax(sim / temperature): kept apart so a later calibration needs no image (INF-CAS-020)
+                "sim": sims,
+                "temperature": tax.temperature,
                 "margin": r.margin,
                 "n_examples": n_examples,
                 "route": r.route,

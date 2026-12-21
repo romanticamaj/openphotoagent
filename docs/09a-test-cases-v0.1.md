@@ -120,6 +120,7 @@
 | CORE-THR-019 | conflict 低於 floor 仍交人工（ADR-0001） | E=food 0.9、V=pets 0.6 → p=0.48 | `needs_review`、reason=`conflict`、category=pets（不是 other） | U | #45、#49 |
 | CORE-THR-020 | 接近均勻的 embedding 不算意見（ADR-0030） | E=pets 0.17、V=food 0.97；V=people 0.6 | 前者 `accepted`（vlm）；後者 `needs_review` | U | — |
 | CORE-THR-021 | 候選被截斷時 other 不是定論（ADR-0030） | 截斷、V=other | `needs_review`、reason=`shortlist`；重算結果相同 | U | — |
+| CORE-THR-022 | 沒有 VLM 時，只有路由判定可採用的才自動採用（回歸，ADR-0001 的表、ADR-0083） | 無範例、無 VLM：E=food 0.85（低於 τ 0.90）；0.91；3 張範例時的 0.85；0.40 | `needs_review`（low_confidence、category=food）；`accepted`；`accepted`；`other` | U | #45 |
 
 ### 1.4 CORE-SM：狀態機（02 §4.2 Job、06 §5.3 Operation、02 §3.2 output_plan）
 
@@ -379,6 +380,7 @@
 | INF-REG-006 | 預設組合授權 | 檔位預設組合的所有 variant | `license.weights` 皆為 Apache-2.0 或同等寬鬆，`redistributable=true`；否則 CI 失敗 | C | #21 |
 | INF-REG-013 | 發版前全部釘選 | release gate：所有內建 variant 與 runtime pack | 每個內建 variant 都是 `pinned`；每個 runtime pack 都有 sha256；否則 release gate 失敗（與 INF-REG-001 合起來等價於原本的「全部有 sha256」，ADR-0002） | G | #15 |
 | INF-REG-014 | 空的 catalog 不會讓 recommend 當掉（回歸） | 沒有任何 model 與 runtime 的 registry | 回傳建議並列為未釘選，不丟 KeyError（曾讓 job.start 回 500） | U | #24 |
+| INF-REG-015 | 新的 VLM 可選用、已釘選、不是預設（ADR-0083） | 內建 catalog 的 `qwen3.5-9b`、`qwen3.5-4b`、`gemma-4-12b-it`；`launch.reasoning` 為 `false`、`none`、0、清單 | 三個模型皆 `valid`、Apache-2.0、可散布、`pinned`（檔案大小與 sha256 來自 lock），`launch.reasoning` 為 `"off"`，沒有 `tiers` 與 `tasks_default_rank`，不在任何檔位的預設組合；classify 的預設仍是 `qwen3-vl-8b-instruct`；`launch.reasoning` 只接受字串 `on`／`off`／`auto`，其他值是 schema 錯誤 | C／U | #15、#24 |
 
 ### 6.2 INF-CONF：InferenceBackend／Adapter 一致性套件（`packages/inference-sdk/conformance`）
 
@@ -410,6 +412,10 @@
 | INF-LOCAL-009 | 失敗不啟用（回歸） | 下載暫停、取消、失敗 | 不重建推論介面，不指派部分下載的模型 | U | #17 |
 | INF-LOCAL-010 | 桌面真實啟動路徑核驗（回歸） | 以內建測試釘選和等長損壞快照啟動桌面 Worker，再重掃與替換檔案 | 僅建構完整核驗過的 adapter。同程序重掃沿用未變更檔案的核驗結果，檔案一變即重新核驗 | U | ADR-0068 |
 | INF-LOCAL-011 | 分開核驗、安裝與指派狀態（回歸） | 已安裝但損壞的搜尋模型和已指派 CPU 的視覺語言模型 | 清單能區分狀態，分類的組合指紋映射至實際視覺語言模型，推薦排除損壞項並允許重裝 | I | ADR-0068 |
+| INF-LOCAL-012 | SigLIP2 文字先轉小寫再斷詞（回歸，classifier-eval-2026-12） | `Cat BEACH` 與 `cat beach`；tokenizer 檔自帶空白 normalizer，輸入 `A,  B. c` | 兩者 token 相同，不落到 `<unk>`；檔案原有的 normalizer 保留；標點與連續空白不動（上游 `Siglip2Tokenizer` 只在前面加 Lowercase） | U | #45、#64 |
+| INF-LOCAL-013 | 性質：大小寫不改變 token | Hypothesis：ASCII、Latin-1、Latin Extended-A、希臘（不含 Σ）、西里爾、CJK 的任意字串 | `encode(text) == encode(text.lower())`；沒有字因為大小寫落到 `<unk>` | P | #45、#64 |
+| INF-LOCAL-014 | 類別文字與搜尋查詢走同一個轉小寫的地方 | `load_local` 建出的 embedder：`embed_texts`、Cascade 的類別文字、`embed_text` RPC | `Cat Beach` 與 `cat beach` 的向量相同；`CAT` 與 `cat` 的查詢向量相同，與 `beach` 不同 | U | #45、#64 |
+| INF-LOCAL-015 | 需要關閉思考的模型以 `--reasoning off` 啟動（回歸，classifier-eval-2026-12 §5） | variant 宣告 `launch.reasoning: "off"`；預設模型；CPU 模式；catalog 的 `qwen3.5-9b` | 有宣告的才帶 `--reasoning off`（CPU 模式也帶）；預設模型的命令列不變 | U | #15 |
 
 ### 6.3 INF-JSON：fused 結構化輸出驗證與修復（03 §3.0、§2.3）
 
@@ -428,6 +434,8 @@
 | INF-JSON-011 | 新詞上限 | 受控詞彙外的新 tag 12 個，上限 5 | 只保留分數最高 5 個，其餘丟棄並計數 | U | #44 |
 | INF-JSON-012 | 圖中文字標記 | 模型回傳 `contains_image_text=true` | 寫入結果欄位，供搜尋與 05 §3.9 injection 偵測使用 | U | #43 |
 | INF-JSON-013 | confidence 是必填且 prompt 有要求（回歸） | `fused_schema`、`render_fused_prompt` | 必填欄位含 confidence；關閉時不含；prompt 有說明 | U | M0-S3 |
+| INF-JSON-014 | 沒有內容的回答是解析失敗（回歸，classifier-eval-2026-12 §5） | runtime 回 `content` 為 null、空字串或空白，`finish_reason=length`、有 `reasoning_content`；第二次回合法 JSON | 以 temperature 0 重問一次；仍為空 → `OutputParseError`（`BAD_INPUT`、不可重試），訊息說明 token 用在思考、要關閉 reasoning，不出現字串 `None`；第二次合法時照常採用並標 `retried` | U | #43 |
+| INF-JSON-015 | 類別值被截斷時要重問，不當成 other（回歸） | `…"category":"pe` 被修復成 enum 外的值；重問後合法；兩次都截斷；完整 JSON 但類別在 enum 外 | 重問後採用合法答案；兩次都截斷 → `OutputParseError`；完整的 JSON 仍依 INF-JSON-004 對應為 `other` 並標 `enum_violation` | U | #43 |
 
 ### 6.4 INF-CAS：cascade 路由（03 §3.3）
 
@@ -451,6 +459,10 @@
 | INF-CAS-016 | 沒有 logprobs 時退回自評（ADR-0030） | runtime 不支援 | 回 None，由呼叫端改用自評 | U | #45 |
 | INF-CAS-017 | 開頭相同的類別（回歸，驗證第 1 輪） | people 與 pets 都以 token `pe` 開頭，模型產生 `pe`+`ople` | P(people) 取整條路徑（≈0.96），不是第一個 token 平分（0.49） | U | #— |
 | INF-CAS-018 | VLM 逾時要重試，不留猜測（回歸，參考機） | VLM 一律 TIMEOUT；之後恢復 | 不寫入 result（快取鍵下沒有東西可重用），job_item 記 RUNTIME_TIMEOUT 並依退避重試；恢復後再分析得到 VLM 的類別，沒有「其他」；升級時 migration 0004 移除舊安裝留下的這類猜測（job_item 記錯誤碼、待確認移除、照片重新索引為未分析） | I | #— |
+| INF-CAS-019 | VLM 的回答讀不出來時照片失敗，不留猜測（回歸，classifier-eval-2026-12 §5） | VLM 一律 `BAD_INPUT`（adapter 對 `OutputParseError` 的回報）；之後恢復 | 不寫入 result，job_item 為 `failed`、`DECODE_FAILED`（INF-JSON-003「item failed」）；恢復後再分析得到 VLM 的類別，沒有「其他」 | I | #43、#45 |
+| INF-CAS-020 | zero-shot 分數用 embedding 模型自己的溫度（ADR-0083） | embedder 的 `describe().zero_shot_temperature=0.02` 與沒有這個值的 embedder；某一類有範例圖；全庫預估 | `stages.temperature` 分別為 0.02 與 0.05，`stages.sim` 相同，`softmax(sim/T)` 等於 `stages.emb`；有範例圖時維持 0.05；預估的送審張數與實際路由一致 | I | #45、不變量 7 |
+| INF-CAS-021 | SigLIP2 的溫度來自模型目錄（ADR-0083） | 內建 `siglip2-so400m-384`；`load_local` 建出的 embedder；目錄沒有這個值的模型 | 目錄值 0.02，embedder 回報 0.02；不在 fingerprint 與 `INFERENCE_FIELDS` 內；沒有值時為 None（沿用 0.05） | U | 不變量 7 |
+| INF-CAS-022 | 只靠文字分數決定的結果不沿用（ADR-0083） | 只有 embedder 的 Worker；embedder 加 VLM 的 Worker | 沒有 VLM 的 cascade fingerprint 與修正前不同（舊結果不是快取命中）；有 VLM 的不變；embedder 的 fingerprint 不變（影像向量照用） | U | 不變量 7 |
 
 ### 6.5 INF-CAL、INF-VRAM、INF-OOM、INF-RT：校準、資源、降級、runtime 選擇
 

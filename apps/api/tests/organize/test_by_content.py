@@ -340,6 +340,33 @@ def test_inf_cas_018_a_vlm_timeout_is_retried_not_kept_as_other(embedded_pg, san
 
 
 @pytest.mark.integration
+@pytest.mark.tc("INF-CAS-019")
+def test_inf_cas_019_a_vlm_answer_that_cannot_be_read_fails_the_photo(embedded_pg, sandbox_tree, tmp_path):
+    """回歸 (classifier-eval-2026-12 §5): a model that only thinks returns no JSON for any photo. Each photo was then
+    stored as the embedding's guess (other) with the error tucked into provenance: a whole library of 其他, no failure
+    anywhere. INF-JSON-003 says the item fails; nothing is stored under the cache key."""
+    _photos(sandbox_tree.photos, "u", 3)
+    vlm = FakeBackend(vlm_p=0.9)
+    vlm.inject("BAD_INPUT")  # what the adapter raises for an OutputParseError; not retryable
+    client, w = _setup(embedded_pg.dsn, sandbox_tree.roots, tmp_path / "w", FakeBackend(scores="low"), vlm)
+    src = _src(client)
+    client.post(f"/api/v1/sources/{src}/analyze")
+    _drain(w)
+    eng = engine_for(embedded_pg.dsn)
+    with eng.begin() as c:
+        assert c.execute(text("select count(*) from result")).scalar_one() == 0
+        rows = {(r[0], r[1]) for r in c.execute(text("select status, error_code from job_item"))}
+    assert rows == {("failed", "DECODE_FAILED")}
+    vlm._faults.clear()
+    client.post(f"/api/v1/sources/{src}/analyze")
+    _drain(w)
+    with eng.begin() as c:
+        cats = [r[0] for r in c.execute(text("select category from search_doc"))]
+    eng.dispose()
+    assert len(cats) == 3 and "other" not in cats
+
+
+@pytest.mark.integration
 @pytest.mark.tc("ORG-012")
 def test_org_012_the_estimate_counts_what_is_already_known(embedded_pg, sandbox_tree, tmp_path):
     """回歸 (audit round 16): every sample read 「人物 100%」 while the library estimate said 「其他 73，人物 0」: the

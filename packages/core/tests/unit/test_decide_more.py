@@ -13,6 +13,7 @@ from opagent_core.decide import (
     decide,
     normalize_logprobs,
     redecide,
+    route_embedding,
     temperature_softmax,
 )
 
@@ -142,3 +143,19 @@ def test_core_thr_021_other_from_a_shortened_list_is_not_final():
 def test_core_thr_021_stored_stages_give_the_same_answer():
     st = {"emb": {"food": 0.2, "pets": 0.1}, "vlm": {"category": "other", "p": 0.9}, "truncated": True}
     assert redecide(st, Policy()).reason == "shortlist"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-022")
+def test_core_thr_022_without_a_vlm_only_a_routed_accept_is_accepted():
+    """回歸 (classifier-eval-2026-12): ADR-0001's table says "embedding only: route=accept and p >= accept -> accepted;
+    otherwise p >= floor -> needs_review". The code accepted anything at p >= accept, so in fast mode a photo the
+    router had judged too uncertain (0.85 < tau 0.90 with no example photos) was filed without anyone looking."""
+    emb = Stage({"food": 0.85, "pets": 0.10, "art": 0.05})
+    assert route_embedding(emb, 0).route == "vlm"
+    o = decide(emb=emb, n_examples=0)
+    assert (o.decision, o.category, o.source, o.reason) == ("needs_review", "food", "embedding", "low_confidence")
+    assert o.confidence == pytest.approx(0.85)
+    assert decide(emb=Stage({"food": 0.91, "pets": 0.09}), n_examples=0).decision == "accepted"
+    assert decide(emb=emb, n_examples=3).decision == "accepted"  # with examples tau is 0.80: routed accept
+    assert decide(emb=Stage({"food": 0.40, "pets": 0.35, "art": 0.25}), n_examples=0).decision == "other"

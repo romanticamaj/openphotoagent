@@ -44,6 +44,7 @@ async def _rank(cascade: Cascade, vectors: dict[str, Any], tc: dict[str, Any]) -
             if c["id"] != "other"
         ]
     )
+    tax = cascade.calibrated(tax)  # the same scale as the organize cascade (INF-CAS-020)
     texts = await cascade._text_vectors(tax) if len(tax.classes) >= 2 else {}
     fp = f"quick-v1-{cascade.embedder.describe().model_fingerprint}-{config_hash(tc)}"
     rows = []

@@ -208,3 +208,45 @@ def test_mdl_019_every_kind_has_a_name_people_read():
     for lang in ("zh-TW", "en"):
         names = json.loads((root / f"packages/i18n/locales/{lang}.json").read_text(encoding="utf-8"))["models"]["kinds"]
         assert kinds <= set(names), (lang, sorted(kinds - set(names)))
+
+
+THINKING = {
+    "qwen3.5-9b": ("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", 5680522464),
+    "qwen3.5-4b": ("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", 2740937888),
+    "gemma-4-12b-it": ("google/gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf", 6975879296),
+}
+
+
+@pytest.mark.contract
+@pytest.mark.tc("INF-REG-015")
+def test_inf_reg_015_newer_vlms_are_selectable_pinned_and_never_a_default():
+    """classifier-eval-2026-12 §5: measured, not better than the default by more than the error margin."""
+    from opagent_registry.recommend import default_combo_variants
+
+    reg = load_registry()
+    defaults = {k.split("@")[0] for k in default_combo_variants(reg)}
+    for mid, (repo, weights, size) in THINKING.items():
+        m = reg.models[mid]
+        assert m.status == "valid" and m.spec.kind == "vlm" and mid not in defaults
+        assert m.spec.tasks_default_rank == {} and m.spec.tiers == []
+        lic = m.spec.license
+        assert lic.weights == "Apache-2.0" and lic.redistributable and not lic.requires_acceptance
+        [v] = m.spec.variants
+        assert m.pin_state[v.id] == "pinned" and v.launch == {"reasoning": "off"}
+        files = {f.role: f for f in m.pinned_files(v.id)}
+        assert files["weights"].repo == repo and files["weights"].path == weights and files["weights"].size == size
+        assert files["mmproj"].size and HEX64.match(files["mmproj"].sha256 or "")
+    assert resolve_task_defaults(reg)["classify"].model == "qwen3-vl-8b-instruct"  # the default did not move
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-REG-015")
+@pytest.mark.parametrize("value", [False, "none", 0, ["off"]])
+def test_inf_reg_015_launch_reasoning_takes_only_the_runtime_s_words(value):
+    """An unquoted ``off`` in YAML is the boolean false: that must be an error, not a flag that is silently dropped."""
+    from opagent_registry.schema import Variant
+    from pydantic import ValidationError
+
+    assert Variant(id="q", runtime="llama.cpp", launch={"reasoning": "off"}).launch == {"reasoning": "off"}
+    with pytest.raises(ValidationError):
+        Variant(id="q", runtime="llama.cpp", launch={"reasoning": value})

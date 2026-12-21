@@ -227,8 +227,12 @@ def sha256(p: Path) -> str:
 
 def embedder() -> OrtEmbedAdapter:
     snap = _snap("onnx-community/siglip2-so400m-patch14-384-ONNX")
+    from opagent_registry.loader import load_registry  # as load_local does since 2026-12-22 (ADR-0083)
+
+    t = (load_registry().models["siglip2-so400m-384"].spec.embedding or {}).get("zero_shot_temperature")
     return OrtEmbedAdapter(str(snap / "onnx/vision_model_fp16.onnx"), str(snap / "onnx/text_model_fp16.onnx"), 1152,
-                           providers=_providers(), tokenizer=siglip_tokenizer(snap / "tokenizer.json"), max_batch=32)
+                           providers=_providers(), tokenizer=siglip_tokenizer(snap / "tokenizer.json"), max_batch=32,
+                           zero_shot_temperature=t)
 
 
 def make_vlm(work: Path, key: str, server: Path, parallel: int, log: Path, extra: list[str]) -> EvalAdapter:
@@ -267,6 +271,30 @@ async def cmd_embed(a: argparse.Namespace) -> None:
         "latency_ms": lat, "image_vecs": vecs, "text_vecs": {t: [float(x) for x in v] for t, v in zip(texts, tv, strict=True)},
         "variants": variants, "temperature": tax.temperature}), encoding="utf-8")
     print("embed done", len(items), "median ms", float(np.median(list(lat.values()))), vram)
+
+
+async def cmd_embed_text(a: argparse.Namespace) -> None:
+    """Text side only, with the tokenizer as the app has it now (added 2026-12-22 after the lowercase fix): the image
+    vectors, latencies and variants of the earlier ``embed.json`` are reused and that file is left as it was."""
+    out = Path(a.work) / "out"
+    before = json.loads((out / "embed.json").read_text(encoding="utf-8"))
+    emb = embedder()
+    await emb.load(LoadOptions())
+    texts = sorted(before["text_vecs"])
+    tv = await emb.embed_texts(texts)
+    after = {t: [float(x) for x in v] for t, v in zip(texts, tv, strict=True)}
+    cos = lambda x, y: float(np.dot(x, y) / (np.linalg.norm(x) * np.linalg.norm(y)))  # noqa: E731
+    same_as_lower = {t: cos(after[t], before["text_vecs"][t.lower()]) for t in texts if t.lower() in before["text_vecs"]}
+    moved = {t: cos(after[t], before["text_vecs"][t]) for t in texts if t != t.lower()}
+    tag = a.tag or "after"
+    (out / f"embed-{tag}.json").write_text(json.dumps({
+        **{k: before[k] for k in ("providers", "onnxruntime", "latency_ms", "image_vecs", "variants", "temperature")},
+        "text_vecs": after, "reused_images_from": "embed.json",
+        "check": {"min_cos_vs_old_vector_of_lowercased_text": min(same_as_lower.values()),
+                  "n_compared": len(same_as_lower), "mixed_case_texts": len(moved),
+                  "median_cos_mixed_case_new_vs_old": float(np.median(list(moved.values())))}}), encoding="utf-8")
+    print("embed-text done", len(texts), "min cos vs old lower-cased vector", min(same_as_lower.values()),
+          "| mixed-case texts", len(moved), "median cos new vs old", float(np.median(list(moved.values()))))
 
 
 async def cmd_vlm(a: argparse.Namespace) -> None:
@@ -341,10 +369,11 @@ async def cmd_cascade(a: argparse.Namespace) -> None:
     server = Path(a.server) if a.server else BUNDLED_LLAMA
     probe = VramProbe()
     emb = embedder()
-    vlm = make_vlm(work, a.model, server, a.parallel, out / f"cascade-{a.model}.server.log", a.extra or [])
+    name = f"cascade-{'fast' if a.no_vlm else a.model}{'-' + a.tag if a.tag else ''}"  # untagged = the first run
+    vlm = None if a.no_vlm else make_vlm(work, a.model, server, a.parallel, out / f"{name}.server.log", a.extra or [])
     rows = {}
     try:
-        cas = Cascade(emb, vlm)
+        cas = Cascade(emb, vlm, mode=a.mode)
         t0 = time.monotonic()
         res = await cas.run([Item(img, {}) for _, img in items], tax)
         total = time.monotonic() - t0
@@ -353,16 +382,17 @@ async def cmd_cascade(a: argparse.Namespace) -> None:
                                  "source": r.outcome.source, "reason": r.outcome.reason, "stages": r.stages, "error": r.error}
     finally:
         vram = probe.done()
-        vlm.close()
-    (out / f"cascade-{a.model}.json").write_text(json.dumps(
-        {"model": a.model, "total_s": total, "n": len(items), "vram": vram, "events": cas.events, "rows": rows},
+        if vlm is not None:
+            vlm.close()
+    (out / f"{name}.json").write_text(json.dumps(
+        {"model": None if a.no_vlm else a.model, "mode": a.mode, "total_s": total, "n": len(items), "vram": vram, "events": cas.events, "rows": rows},
         ensure_ascii=False), encoding="utf-8")
     print("cascade done", total, vram, cas.events)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["embed", "vlm", "cascade"])
+    ap.add_argument("cmd", choices=["embed", "embed-text", "vlm", "cascade"])
     ap.add_argument("--work", default="C:/t/clf-eval")
     ap.add_argument("--manifest", default=str(Path(__file__).with_name("manifest.csv")))
     ap.add_argument("--model", default="qwen3-vl-8b")
@@ -370,9 +400,11 @@ def main() -> None:
     ap.add_argument("--server", default="")
     ap.add_argument("--parallel", type=int, default=1)
     ap.add_argument("--tag", default="")
+    ap.add_argument("--mode", default="concurrent", choices=["concurrent", "sequential"], help="cascade: sequential unloads SigLIP2 before the VLM loads (the app's VRAM_SEQUENTIAL mode)")
+    ap.add_argument("--no-vlm", action="store_true", help="cascade: embedding stage only (fast mode); writes cascade-fast[-tag].json")
     ap.add_argument("--extra", action="append", default=[], help="extra llama-server arg, repeatable: --extra=--reasoning --extra=off")
     a = ap.parse_args()
-    asyncio.run({"embed": cmd_embed, "vlm": cmd_vlm, "cascade": cmd_cascade}[a.cmd](a))
+    asyncio.run({"embed": cmd_embed, "embed-text": cmd_embed_text, "vlm": cmd_vlm, "cascade": cmd_cascade}[a.cmd](a))
 
 
 if __name__ == "__main__":

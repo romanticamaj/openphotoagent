@@ -50,6 +50,7 @@ class _InvalidVideoCopy(Exception):
     """Reject a malformed or non-local video copy before writing anything."""
 
 
+TEXT_EPOCH = "text-2"  # 2: SigLIP2 text is lowercased as upstream does (2026-12-22)
 VIDEO_HEARTBEAT_S = 20.0
 WATCH_SYNC_S = 15.0
 CLUSTER_CHECK_S = 60.0
@@ -191,11 +192,18 @@ class WorkerAgent:
 
     @property
     def cascade_fingerprint(self) -> str:
-        """Cache-key fingerprint of the whole cascade (invariant 7): embedder + VLM fingerprints."""
+        """Cache-key fingerprint of the whole cascade (invariant 7): embedder + VLM fingerprints.
+
+        Without a VLM the text scores alone decide, so how text is encoded is part of the key: ``TEXT_EPOCH`` went in
+        when SigLIP2 text began to be lowercased (INF-LOCAL-012, INF-CAS-022). The embedder's own fingerprint did not
+        change — it names the image vectors, which are as they were — and neither did a cascade with a VLM: its
+        answers do not depend on the text vectors (ADR-0083)."""
         import hashlib
 
         parts = [self.embedder.describe().model_fingerprint if self.embedder else "-"]
         parts.append(self.backend.describe().model_fingerprint if self.backend else "-")
+        if self.backend is None and self.embedder is not None:
+            parts.append(TEXT_EPOCH)
         return "cascade-" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
     def doctor_report(self) -> dict[str, Any]:
@@ -860,8 +868,10 @@ class WorkerAgent:
         fp = self.cascade_fingerprint
         reports = []
         for (it, _), r in zip(prepared, results, strict=True):
-            if r.retryable and r.error:  # no guess under the real cache key: the item is asked again (INF-CAS-018)
-                reports.append(self._fail(it, r.error, retryable=True))
+            # the VLM was asked and gave nothing usable: no guess under the real cache key. A passing failure is
+            # asked again (INF-CAS-018); an answer that cannot be read fails the photo (INF-CAS-019, INF-JSON-003)
+            if r.error and r.stages.get("vlm") is None:
+                reports.append(self._fail(it, r.error, retryable=r.retryable))
                 continue
             o = r.outcome
             reports.append(

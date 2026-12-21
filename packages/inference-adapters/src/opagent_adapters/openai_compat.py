@@ -54,6 +54,8 @@ class OpenAICompatAdapter:
     # the model's high/medium/low said "high" for 135 photos out of 135: the fallback when a runtime has no logprobs
     confidence_source = "self_report"
 
+    last_empty: dict[str, Any] | None = None  # the newest answer with no content, for the error text
+
     def __init__(
         self,
         base_url: str,
@@ -164,7 +166,24 @@ class OpenAICompatAdapter:
                 msg = r.text
             raise map_http_error(r.status_code, msg)
         choice = r.json()["choices"][0]
-        return str(choice["message"]["content"]), (choice.get("logprobs") or {}).get("content")
+        message = choice.get("message") or {}
+        content = message.get("content")
+        text = content if isinstance(content, str) else ""  # null when a thinking model never reached its answer
+        if not text.strip():
+            self.last_empty = {
+                "finish_reason": choice.get("finish_reason"),
+                "reasoning": bool(message.get("reasoning_content")),
+            }
+        return text, (choice.get("logprobs") or {}).get("content")
+
+    def _empty_hint(self, *answers: str) -> str:
+        """Why an answer with nothing in it may have happened (INF-JSON-014), for the person reading the error."""
+        if any(a.strip() for a in answers) or self.last_empty is None:
+            return ""
+        why = f"finish_reason={self.last_empty['finish_reason']}"
+        if self.last_empty["reasoning"] or self.last_empty["finish_reason"] == "length":
+            why += "; the tokens went to reasoning, this model needs reasoning turned off (registry launch.reasoning)"
+        return f" (empty answer: {why})"
 
     def _on_connection_lost(self) -> None:
         return None
@@ -221,14 +240,19 @@ class OpenAICompatAdapter:
 
                     try:
                         res = parse_fused(raw, cats, retry=retry)
+                        if _cut_category(res):
+                            raise _NeedRetry()
                     except _NeedRetry:
                         again, logprobs = await self._post(client, self._payload(req, it, cats, retry=True))
                         retry_raw.append(again)
                         try:
                             res = parse_fused(retry_raw[0], cats)
+                            if _cut_category(res):
+                                raise OutputParseError(again, "the answer stopped inside the category")
                             res.retried = True
                         except OutputParseError as e:
-                            raise InferenceError("BAD_INPUT", False, f"OutputParseError: {e}") from None
+                            hint = self._empty_hint(raw, again)
+                            raise InferenceError("BAD_INPUT", False, f"OutputParseError: {e}{hint}") from None
                     measured = category_probability(logprobs, res.category or "", cats.keys)
                     return ItemOutput(
                         item_id=it.item_id,
@@ -264,3 +288,9 @@ class OpenAICompatAdapter:
 
 class _NeedRetry(Exception):
     pass
+
+
+def _cut_category(res: Any) -> bool:
+    """Repaired JSON whose category is outside the enum was cut off inside that value (``"category":"pe``): the
+    fallback "other" would be a guess nobody made (INF-JSON-015). A whole answer keeps INF-JSON-004's mapping."""
+    return bool(res.repaired and "enum_violation" in res.flags)

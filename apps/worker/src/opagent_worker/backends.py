@@ -100,9 +100,19 @@ def device_args(exe: Path, env: Mapping[str, str]) -> list[str]:
 
 
 def siglip_tokenizer(path: Path, length: int = TEXT_LENGTH) -> Callable[[Sequence[str]], np.ndarray]:
-    from tokenizers import Tokenizer
+    """Every SigLIP2 text goes through here: class prompts, search queries, vocabulary terms (INF-LOCAL-012/014).
+
+    SigLIP2 was trained on lowercased text, and ``tokenizer.json`` alone does not say so: the model card's
+    ``tokenizer_config.json`` has ``do_lower_case: true``, which transformers applies in
+    ``models/siglip2/tokenization_siglip2.py`` (``Siglip2Tokenizer``: "Gemma tokenizer + SigLIP2 training default:
+    lowercase normalization") by putting ``normalizers.Lowercase()`` in front of the file's own normalizer. That is
+    all it does: unlike SigLIP 1's ``canonicalize_text`` it strips no punctuation and collapses no whitespace, so
+    neither does this. Padding to 64 on the right is ``Siglip2Processor``'s ``padding="max_length", max_length=64``."""
+    from tokenizers import Tokenizer, normalizers
 
     tok = Tokenizer.from_file(str(path))
+    lower = normalizers.Lowercase()
+    tok.normalizer = lower if tok.normalizer is None else normalizers.Sequence([lower, tok.normalizer])
     pad = tok.token_to_id("<pad>") or 0
     tok.enable_truncation(max_length=length)
     tok.enable_padding(length=length, pad_id=pad, pad_token="<pad>")  # noqa: S106 - a vocabulary token
@@ -151,6 +161,9 @@ def load_local(
             m, variant, files = vlms[0]
             v = m.spec.variant(variant)
             cpu = vlm_mode == "cpu" or bool(env.get("OPAGENT_LLAMA_CPU"))
+            # a thinking model spends max_tokens before its JSON unless told not to think (INF-LOCAL-015)
+            reasoning = (v.launch or {}).get("reasoning")
+            think = ["--reasoning", str(reasoning)] if reasoning in ("on", "off") else []
             out.vlm = LlamaCppServerAdapter(
                 [str(exe)],
                 str(files["weights"]),
@@ -159,9 +172,10 @@ def load_local(
                 fingerprint=_fingerprint(m, variant),
                 has_gpu=not cpu,
                 n_gpu_layers=0 if cpu else 99,
-                extra_args=["--device", "none", "--no-mmproj-offload", "--no-kv-offload"]
-                if cpu
-                else device_args(exe, env),
+                extra_args=[
+                    *(["--device", "none", "--no-mmproj-offload", "--no-kv-offload"] if cpu else device_args(exe, env)),
+                    *think,
+                ],
             )
     embedders = _installed(models_root, reg, "embedding", allowed)
     if embedders:
@@ -177,6 +191,7 @@ def load_local(
             tokenizer=siglip_tokenizer(files["tokenizer"]),
             fingerprint=_fingerprint(m, variant),
             max_batch=m.spec.variant(variant).recommended_batch or 8,
+            zero_shot_temperature=(spec or {}).get("zero_shot_temperature"),
         )
     for m, variant, files in _installed(models_root, reg, "text_embedder", allowed):
         exe = find_llama_server(env, packs_root or models_root.parent / "packs")

@@ -194,6 +194,7 @@ VRAM 皆為**【估算】**（權重 + mmproj + 約 1–2GB runtime/KV，以 8k 
 | 高品質（慢） | Qwen3.6-35B-A3B Q4 + mmproj | llama.cpp（`--n-cpu-moe`） | GPU ~12–14 + RAM ~12 | 難例複核、cascade 第二段；需 ≥32GB 系統 RAM |
 | 替代 | Gemma 4 26B-A4B Q4 | llama.cpp | ~15（很緊） | 建議只跑 VLM 不並載 embedding；需授權同意 |
 | 替代 | Qwen3.5-9B（原生多模態） | vLLM / llama.cpp | ~10–12（FP8）| 多語 caption 備選 |
+| 可選用（不是預設，ADR-0083、INF-REG-015） | Qwen3.5-9B Q4_K_M、Qwen3.5-4B Q4_K_M（unsloth 轉檔）、Gemma 4 12B QAT q4_0 | llama.cpp，variant 宣告 `launch.reasoning: "off"`（否則 token 全用在思考、回答是空的，INF-LOCAL-015） | 實測整卡增量 6.4／3.9／7.0 GB（`--parallel 1`） | 已釘選；120 張實測的正確率與預設模型的差距在誤差範圍內（`docs/research/classifier-eval-2026-12.md` §5），不列入任何檔位的推薦 |
 | 替代 | InternVL3.5-8B | vLLM / transformers | ~10–12 | 細節辨識備選 |
 | 詳細 caption | JoyCaption Beta One（Q8/NF4） | transformers / vLLM | ~9–10（NF4 ~6）| 長描述、訓練資料 caption；英文為主；Llama 3.1 授權 |
 | **預設 embedding** | SigLIP2 so400m-patch14-384 | **ONNX Runtime**（審查補充，08 C-12；transformers 為 torch pack 選項） | ~1.5 | zero-shot、prototype、去重、以文搜圖 |
@@ -629,7 +630,7 @@ taxonomy:
    └────────────────────┘
 ```
 
-預設門檻（可在 benchmark 後自動調整）：`τ_high=0.80`、`m=0.15`；若使用者沒有任何範例圖，`τ_high` 提高到 0.90（純文字 zero-shot 校準較差）。
+預設門檻（可在 benchmark 後自動調整）：`τ_high=0.80`、`m=0.15`；若使用者沒有任何範例圖，`τ_high` 提高到 0.90（純文字 zero-shot 校準較差）。沒有 VLM（快速模式）時，只有路由判定可採用（`p ≥ τ_high` 且 margin 足夠）的照片才自動採用，其餘到 floor 為止進待確認（ADR-0001 的表，CORE-THR-022）。VLM 的回答讀不出來（空的、被截斷）時該張照片失敗，不以 embedding 的猜測存檔（INF-CAS-019、INF-JSON-014／015）。
 
 #### 3.3.1 Prototype（few-shot）
 
@@ -707,7 +708,9 @@ def class_scores(img_vec, txt_vecs, protos, alpha):
 | **口述信心** | schema 加 `confidence: high/medium/low` | 僅作輔助，校準差，不單獨使用 |
 | **一致性加成** | E 與 V 同意 → `p = 1 - (1-p_E)(1-p_V)`；不同意 → 採 V，信心 `p_V × 0.8` | Cascade |
 
-**校準**：有 golden set（§6）時對 E 段擬合溫度 `T`、對 V 段擬合 Platt scaling，存在 taxonomy 的 `calibration` 欄位；無 golden set 時用預設 `T=0.05`（SigLIP 原始 logit 尺度）【需實測】。
+**校準**：有 golden set（§6）時對 E 段擬合溫度 `T`、對 V 段擬合 Platt scaling，存在 taxonomy 的 `calibration` 欄位。無 golden set 時，`T` 取 embedding 模型目錄的 `embedding.zero_shot_temperature`（ADR-0083，實測；SigLIP2 so400m 為 0.02，暫定），只在所有類別都沒有範例圖時套用；目錄沒有這個值、或有任何範例圖時用 0.05。`T` 不在 config hash 也不在 fingerprint 裡；每筆結果存 `stages.sim`（softmax 前的分數）與 `stages.temperature`，重新校準不需要照片（INF-CAS-020／021）。
+
+**文字前處理（ADR-0083）**：SigLIP2 的文字一律先轉小寫再斷詞，和上游 `Siglip2Tokenizer` 相同（`tokenizer_config.json` 的 `do_lower_case: true`；`tokenizer.json` 本身不含這一步）；不去標點、不合併空白。類別文字與搜尋查詢都經過 Worker 的 `siglip_tokenizer`（INF-LOCAL-012～014）。
 
 **（ADR-0001）門檻分工**：`τ_high`、margin `m` 只決定**路由**（是否送 VLM，屬於 config_hash）；`task_config.thresholds.accept` 是所有有分數之判定的**最終閘門**（embedding 快速路徑也要 p ≥ accept 才 accepted）；VLM-only 以 `min_confidence` 判定；conflict 低於 accept 一律 needs_review（reason=conflict）。下文的 `τ_review` 即 `thresholds.accept`；`floor = max(review, min_confidence)`。只改 accept／review／min_confidence 時是純重算，不需推論。完整表格見 [DECISIONS.md ADR-0001](DECISIONS.md)。
 

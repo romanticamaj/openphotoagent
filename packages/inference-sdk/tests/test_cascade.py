@@ -220,3 +220,57 @@ def test_inf_cas_014_the_vlm_is_told_what_each_class_means():
     run(Cascade(emb, vlm), items(1), _many(2))
     d = vlm.requests("classify")[0].variables["descriptions"]
     assert d["c01"] == "Class 1. about 1"
+
+
+class _Scaled(FakeBackend):
+    """An embedding model whose catalog entry carries its own zero-shot temperature."""
+
+    def __init__(self, t, **kw):
+        super().__init__(**kw)
+        self.t = t
+
+    def describe(self):
+        import dataclasses
+
+        return dataclasses.replace(super().describe(), zero_shot_temperature=self.t)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("INF-CAS-020")
+def test_inf_cas_020_zero_shot_scores_use_the_embedding_model_s_temperature():
+    """classifier-eval-2026-12 (ADR-0083): at T=0.05 SigLIP2's best probability had a median of 0.20, so the first
+    stage accepted nothing and fast mode filed 119 of 120 photos under other. T belongs to the model, not the code."""
+    from opagent_core.decide import temperature_softmax
+
+    plain = run(Cascade(FakeBackend(scores="mixed"), None), items(6), tax())
+    sharp = run(Cascade(_Scaled(0.02, scores="mixed"), None), items(6), tax())
+    for a, b in zip(plain, sharp, strict=True):
+        assert a.stages["temperature"] == 0.05 and b.stages["temperature"] == 0.02
+        assert a.stages["sim"] == pytest.approx(b.stages["sim"])  # the similarities themselves did not move
+        ids = list(b.stages["sim"])
+        again = temperature_softmax([b.stages["sim"][i] for i in ids], 0.02)
+        assert [b.stages["emb"][i] for i in ids] == pytest.approx(again)  # T can be re-applied without the image
+        assert max(b.stages["emb"].values()) >= max(a.stages["emb"].values())
+
+
+@pytest.mark.integration
+@pytest.mark.tc("INF-CAS-020")
+def test_inf_cas_020_example_photos_keep_the_default_scale():
+    """Prototype scores are image-to-image cosines: nothing was measured for them, so they stay on 0.05."""
+    classes = [ClassDef(c.id, c.name, c.description) for c in CLASSES]
+    classes[0].examples = [list(np.eye(16)[0])]
+    emb = _Scaled(0.02, scores="mixed")
+    [r] = run(Cascade(emb, None), items(1), tax(classes=classes))
+    assert r.stages["temperature"] == 0.05
+
+
+@pytest.mark.integration
+@pytest.mark.tc("INF-CAS-020")
+def test_inf_cas_020_the_library_estimate_uses_the_same_temperature():
+    its = items(40)
+    emb = _Scaled(0.02, scores="mixed")
+    cas = Cascade(emb, None)
+    res = run(cas, its, tax())
+    est = asyncio.run(cas.estimate([i.image for i in its], tax()))
+    accepted = sum(1 for r in res if r.stages["route"] == "accept")
+    assert est.routed_to_vlm == len(its) - accepted

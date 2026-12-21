@@ -16,6 +16,25 @@
       ]
     },
     {
+      "model": "gemma-4-12b-it",
+      "variant": "q4_0",
+      "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+      "files": [
+        {
+          "path": "gemma-4-12b-it-qat-q4_0.gguf",
+          "size": 6975879296,
+          "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+          "lfs_oid": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"
+        },
+        {
+          "path": "mmproj-gemma-4-12b-it-qat-q4_0.gguf",
+          "size": 175115616,
+          "sha256": "cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7",
+          "lfs_oid": "cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7"
+        }
+      ]
+    },
+    {
       "model": "qwen3-embedding-0.6b",
       "variant": "q8_0",
       "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
@@ -101,6 +120,44 @@
           "size": 1159029824,
           "sha256": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
           "lfs_oid": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38"
+        }
+      ]
+    },
+    {
+      "model": "qwen3.5-4b",
+      "variant": "q4_k_m",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "files": [
+        {
+          "path": "Qwen3.5-4B-Q4_K_M.gguf",
+          "size": 2740937888,
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+          "lfs_oid": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "size": 672423616,
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "lfs_oid": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+        }
+      ]
+    },
+    {
+      "model": "qwen3.5-9b",
+      "variant": "q4_k_m",
+      "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+      "files": [
+        {
+          "path": "Qwen3.5-9B-Q4_K_M.gguf",
+          "size": 5680522464,
+          "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+          "lfs_oid": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "size": 918166080,
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+          "lfs_oid": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
         }
       ]
     },

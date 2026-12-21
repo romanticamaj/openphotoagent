@@ -106,6 +106,36 @@ def test_inf_local_001_installed_vlm_with_a_runtime_becomes_the_llama_adapter(tm
 
 
 @pytest.mark.unit
+@pytest.mark.tc("INF-LOCAL-015")
+def test_inf_local_015_a_model_that_must_not_think_is_started_with_reasoning_off(tmp_path):
+    """回歸 (classifier-eval-2026-12 §5): Qwen3.5 on the shipped flags spent all 384 tokens thinking and answered
+    nothing. The catalog says which variants need it; the default model's command line does not change."""
+    import copy
+
+    install(tmp_path, VLM, VLM_VARIANT)
+    exe = tmp_path / "llama-server.exe"
+    exe.write_bytes(b"")
+    env = {"OPAGENT_LLAMA_SERVER": str(exe)}
+    assert "--reasoning" not in load_local(tmp_path, env=env).vlm.args()
+    reg = copy.deepcopy(load_registry())
+    reg.models[VLM].spec.variant(VLM_VARIANT).launch = {"reasoning": "off"}
+    argv = load_local(tmp_path, env=env, registry=reg).vlm.args()
+    assert argv[argv.index("--reasoning") + 1] == "off"
+    cpu = load_local(tmp_path, env=env, registry=reg, vlm_mode="cpu").vlm.args()
+    assert cpu[cpu.index("--reasoning") + 1] == "off" and "--no-kv-offload" in cpu
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-LOCAL-015")
+def test_inf_local_015_the_catalog_s_thinking_models_get_the_flag(tmp_path):
+    exe = tmp_path / "llama-server.exe"
+    exe.write_bytes(b"")
+    install(tmp_path, "qwen3.5-9b", "q4_k_m")
+    argv = load_local(tmp_path, env={"OPAGENT_LLAMA_SERVER": str(exe)}).vlm.args()
+    assert argv[argv.index("--reasoning") + 1] == "off" and any("Qwen3.5-9B" in a for a in argv)
+
+
+@pytest.mark.unit
 @pytest.mark.tc("INF-LOCAL-002")
 def test_inf_local_002_vlm_without_a_runtime_is_reported_not_faked(tmp_path):
     install(tmp_path, VLM, VLM_VARIANT)
@@ -140,6 +170,134 @@ def test_inf_local_003_siglip_tokenizer_pads_to_the_fixed_length_and_truncates(t
     ids = tok(["cat beach", "cat cat cat cat cat cat"])
     assert ids.dtype == np.int64 and ids.shape == (2, 4)
     assert ids[0].tolist() == [2, 3, 0, 0]
+
+
+def char_tokenizer(path: Path, alphabet: str) -> None:
+    """One token per character, only lowercase forms in the vocabulary, and the real file's space normalizer."""
+    from tokenizers import Regex, Tokenizer, normalizers
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Split
+
+    chars = sorted({c for ch in alphabet for c in ch.lower()} | {"\u2581"})
+    vocab = {"<pad>": 0, "<unk>": 1, **{c: i + 2 for i, c in enumerate(chars)}}
+    t = Tokenizer(WordLevel(vocab, unk_token="<unk>"))
+    t.normalizer = normalizers.Replace(" ", "\u2581")  # as in SigLIP2's tokenizer.json
+    t.pre_tokenizer = Split(Regex("."), "isolated")
+    t.save(str(path))
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-LOCAL-012")
+def test_inf_local_012_siglip_text_is_lowercased_before_tokenizing(tmp_path):
+    """回歸 (classifier-eval-2026-12): upstream lowercases (tokenizer_config.json `do_lower_case: true`); the app encoded
+    tokenizer.json as it was, so "People. Photos where ..." got other tokens than the text the model was trained on."""
+    tiny_tokenizer(tmp_path / "tokenizer.json")
+    tok = siglip_tokenizer(tmp_path / "tokenizer.json", length=4)
+    assert tok(["Cat BEACH"]).tolist() == [[2, 3, 0, 0]]  # not <unk> <unk>
+    assert tok(["Cat BEACH"]).tolist() == tok(["cat beach"]).tolist()
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-LOCAL-012")
+def test_inf_local_012_lowercasing_keeps_the_normalizer_of_the_file_and_nothing_else(tmp_path):
+    """Upstream's Siglip2Tokenizer only prepends Lowercase: punctuation and spacing are left as they are."""
+    char_tokenizer(tmp_path / "tokenizer.json", "abc .,")
+    tok = siglip_tokenizer(tmp_path / "tokenizer.json", length=8)
+    a, b, c, space, comma, dot = (tok([ch])[0][0] for ch in ("a", "b", "c", " ", ",", "."))
+    assert tok(["A,  B. c"])[0].tolist() == [a, comma, space, space, b, dot, space, c]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-LOCAL-013")
+def test_inf_local_013_property_case_never_changes_the_tokens(tmp_path):
+    """Per character, as the tokenizers Lowercase normalizer works: Σ is left out because ``str.lower`` alone turns a
+    word-final Σ into ς and the normalizer does not."""
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    alphabet = "".join(
+        chr(c)
+        for lo, hi in ((0x20, 0x7E), (0xC0, 0x17F), (0x391, 0x3C9), (0x410, 0x44F), (0x4E00, 0x4E20))
+        for c in range(lo, hi + 1)
+        if chr(c) not in "Σ" and len(chr(c).lower()) == 1
+    )
+    char_tokenizer(tmp_path / "tokenizer.json", alphabet)
+    tok = siglip_tokenizer(tmp_path / "tokenizer.json", length=16)
+
+    @settings(max_examples=300, deadline=None)
+    @given(st.text(alphabet=alphabet, max_size=24))
+    def check(text: str) -> None:
+        got = tok([text]).tolist()
+        assert got == tok([text.lower()]).tolist()
+        assert 1 not in got[0]  # nothing fell out of the vocabulary because of its case
+
+    check()
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-LOCAL-014")
+def test_inf_local_014_class_prompts_and_search_queries_share_the_lowercasing(tmp_path):
+    """One place: the tokenizer the embedder is built with. Cascade prompts and the ``embed_text`` RPC both use it."""
+    from opagent_inference.cascade import Cascade, ClassDef, Taxonomy
+
+    files = install(tmp_path, EMB, EMB_VARIANT)
+    tiny_dual_encoder(files["vision"], files["text"])
+    tiny_tokenizer(files["tokenizer"])
+    emb = load_local(tmp_path, env={}, embed_dim=4).embedder
+
+    async def go():
+        await emb.load(LoadOptions())
+        direct = await emb.embed_texts(["Cat Beach", "cat beach", "<unk> <unk>"])
+        tv = await Cascade(emb, None)._text_vectors(Taxonomy([ClassDef("a", "Cat", "Beach"), ClassDef("b", "beach")]))
+        return direct, tv
+
+    direct, tv = asyncio.run(go())
+    assert np.allclose(direct[0], direct[1]) and not np.allclose(direct[0], direct[2])
+    agent = _agent(tmp_path, emb)
+    upper = agent._do_embed_text({"text": "CAT", "modality": "image"})["vec"]
+    assert np.allclose(upper, agent._do_embed_text({"text": "cat", "modality": "image"})["vec"])
+    assert not np.allclose(upper, agent._do_embed_text({"text": "beach", "modality": "image"})["vec"])
+    assert not np.allclose(tv["a"], tv["b"])
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-CAS-021")
+def test_inf_cas_021_siglip2_brings_its_zero_shot_temperature_from_the_catalog(tmp_path):
+    """ADR-0083: 0.02 was chosen on the tune half of classifier-eval-2026-12; it lives beside min_cosine, outside the
+    config hash, so changing it never re-embeds an image (invariant 7)."""
+    from opagent_core.config_hash import INFERENCE_FIELDS
+
+    assert load_registry().models[EMB].spec.embedding["zero_shot_temperature"] == 0.02
+    files = install(tmp_path, EMB, EMB_VARIANT)
+    tiny_dual_encoder(files["vision"], files["text"])
+    tiny_tokenizer(files["tokenizer"])
+    emb = load_local(tmp_path, env={}, embed_dim=4).embedder
+    assert emb.describe().zero_shot_temperature == 0.02
+    assert "0.02" not in emb.describe().model_fingerprint and "temperature" not in INFERENCE_FIELDS
+    assert OrtEmbedAdapter(b"x", None, 4).describe().zero_shot_temperature is None  # a model with no entry: 0.05
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-CAS-022")
+def test_inf_cas_022_results_decided_by_text_scores_alone_are_not_reused(tmp_path):
+    """The lowercase fix changed every text vector. A cascade with a VLM keeps its fingerprint (the VLM's answers do
+    not depend on those vectors, and asking again costs about a second a photo); one without a VLM decided from the
+    text scores alone, mostly "other", and must not hand those back as cache hits."""
+    import hashlib
+
+    from opagent_inference.fake import FakeBackend
+
+    def old(emb, vlm):
+        parts = [emb.describe().model_fingerprint, vlm.describe().model_fingerprint if vlm else "-"]
+        return "cascade-" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+    emb, vlm = FakeBackend(seed=1), FakeBackend(seed=2)
+    fast = _agent(tmp_path / "a", emb)
+    assert fast.backend is None and fast.cascade_fingerprint != old(emb, None)
+    assert fast.cascade_fingerprint.startswith("cascade-")
+    full = _agent(tmp_path / "b", emb, backend=vlm)
+    assert full.cascade_fingerprint == old(emb, vlm)
+    assert emb.describe().model_fingerprint == FakeBackend(seed=1).describe().model_fingerprint  # image vectors stay
 
 
 @pytest.mark.unit
@@ -358,7 +516,7 @@ class _LazyEmbedder:
         return [[1.0, 0.0] for _ in texts]
 
 
-def _agent(tmp_path):
+def _agent(tmp_path, embedder=None, backend=None):
     from types import SimpleNamespace
 
     from opagent_worker.agent import WorkerAgent
@@ -370,7 +528,9 @@ def _agent(tmp_path):
         def get(self, url, params=None):
             return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"items": [], "next": ""})
 
-    return WorkerAgent(Client(), roots=[], home=tmp_path / "w", worker_id="w1", embedder=_LazyEmbedder())
+    return WorkerAgent(
+        Client(), roots=[], home=tmp_path / "w", worker_id="w1", embedder=embedder or _LazyEmbedder(), backend=backend
+    )
 
 
 @pytest.mark.unit

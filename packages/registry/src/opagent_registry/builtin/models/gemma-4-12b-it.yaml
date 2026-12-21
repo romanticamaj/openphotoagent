@@ -1,0 +1,26 @@
+# Added after docs/research/classifier-eval-2026-12.md §5: selectable, never a default (no tiers, no task rank).
+# VRAM is the measured whole-card increase on the reference machine at --parallel 1, split by file size.
+schema_version: 1
+id: gemma-4-12b-it
+display_name: "Gemma 4 12B (QAT)"
+family: gemma-4
+kind: vlm
+capabilities: [caption, tag, classify]
+languages: [en, zh-Hant, zh-Hans, ja]
+license: { spdx: Apache-2.0, weights: Apache-2.0, commercial_use: true, redistributable: true, requires_acceptance: false, url: "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf" }
+source: { hf_repo: google/gemma-4-12B-it, revision: main }
+structured_output: json_schema
+supports_logprobs: true
+variants:
+  - id: q4_0
+    runtime: llama.cpp
+    quant: Q4_0
+    revision: 29d097773436b69ff9feafd636ab4cf873786537
+    files:
+      - { repo: google/gemma-4-12B-it-qat-q4_0-gguf, path: "gemma-4-12b-it-qat-q4_0.gguf", role: weights }
+      - { repo: google/gemma-4-12B-it-qat-q4_0-gguf, path: "mmproj-gemma-4-12b-it-qat-q4_0.gguf", role: mmproj }
+    vram_gb: { weights: 6.5, mmproj: 0.2, runtime_overhead: 0.3 }   # 7.0 GB measured
+    recommended_batch: 1   # only --parallel 1 was measured
+    launch: { reasoning: "off" }   # on the default flags the answer is empty: all max_tokens go to thinking
+    requires: { runtime_pack: ["llamacpp-*"], os: [windows, macos, linux], min_ram_gb: 8, accel_any: [cuda, metal, vulkan, rocm, cpu] }
+notes: "可選用，不是預設。實測（120 張）：正確率與預設模型的差距在誤差範圍內，每張約慢 4.1 倍；物品照片幾乎都被歸進某一類。"

@@ -130,7 +130,8 @@ def _decide(
       agreement -> consensus ``1-(1-pE)(1-pV)``; disagreement with an embedding that has an opinion (``pE >= review``)
       -> VLM category at ``0.8·pV``, and with one that has none -> the VLM alone; all judged by task thresholds;
       VLM alone is accepted at ``min_confidence`` (it is the final judge of the cascade);
-    * embedding only: route accept -> accepted, else task thresholds.
+    * embedding only: route accept and ``p >= accept`` -> accepted; else ``needs_review`` down to the floor, then
+      ``other`` (ADR-0001's table: only a routed accept is taken without review).
     """
     if rule_category is not None:
         return Outcome("accepted", rule_category, 1.0, "rule")
@@ -158,7 +159,10 @@ def _decide(
     r = route_embedding(emb, n_examples, policy)
     if r.route == "accept" and r.p + EPS >= policy.accept:  # accept is the final gate (ADR-0001)
         return Outcome("accepted", r.category, r.p, "embedding")
-    return _by_thresholds(r.category, r.p, "embedding", policy)
+    out = _by_thresholds(r.category, r.p, "embedding", policy)
+    if out.decision == "accepted":  # not routed to accept and nobody reviewed it: a person does (CORE-THR-022)
+        return Outcome("needs_review", out.category, out.confidence, "embedding", "low_confidence")
+    return out
 
 
 @dataclass(frozen=True)

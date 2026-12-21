@@ -24,6 +24,7 @@ Kind = Literal[
 ]
 Runtime = Literal["vllm", "llama.cpp", "ollama", "transformers", "onnx", "openai-compatible", "mlx"]
 WEIGHT_EXT = (".gguf", ".onnx", ".safetensors")  # invariant 10: no pickle weights
+REASONING = ("on", "off", "auto")
 
 
 class _M(BaseModel):
@@ -104,6 +105,16 @@ class Variant(_M):
     launch: dict[str, Any] | None = None
     cpu_moe_layers: int | None = None
     trust_remote_code: bool = False
+
+    @field_validator("launch")
+    @classmethod
+    def _reasoning(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        """``launch.reasoning`` becomes llama-server's ``--reasoning [on|off|auto]`` (INF-LOCAL-015). YAML reads an
+        unquoted ``off`` as false: that is refused here instead of being ignored at start-up."""
+        r = (v or {}).get("reasoning", "auto")
+        if not isinstance(r, str) or r not in REASONING:
+            raise ValueError(f"launch.reasoning must be one of {REASONING} as a quoted string, got {r!r}")
+        return v
 
 
 class ModelSpec(_M):
