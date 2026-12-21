@@ -166,7 +166,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .studio-settings h2 { margin-bottom: 12px; }
 .studio-pref { display: flex; flex-wrap: wrap; gap: 16px; }
 .studio-pref label { flex: 1 1 200px; font-weight: 550; }
-.studio-pref select { width: 100%; padding: 0 12px; margin-top: 4px; background: var(--surface); }
+.studio-pref select { width: 100%; padding-block: 0; padding-inline-start: 12px; margin-top: 4px; background-color: var(--surface); }
 .settings-links, .studio-settings ul:not(:empty) { border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); }
 .settings-links a, .studio-settings li { display: flex; align-items: center; gap: 16px; padding: 14px 18px; color: var(--text); }
 .settings-links a:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
@@ -276,6 +276,9 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 :where(input[type="radio"]):checked { border-color: var(--accent); }
 :where(input[type="checkbox"], input[type="radio"], select):is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: not-allowed; }
 :where(select:not([multiple], [size])) { appearance: none; padding-inline-end: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat; }
+/* the arrow follows the end of the line (SHELL-022). A page that styles its selects sets background-color and
+   padding-inline-start, never the shorthands: those took the arrow and its room away */
+:where(select:not([multiple], [size])):dir(rtl) { background-position: left 9px center, left 14px center; }
 @media (forced-colors: active) { /* native controls */
   :where(input[type="checkbox"], input[type="radio"]), :where(select:not([multiple], [size])) { appearance: auto; background-image: none; }
   :where(input[type="checkbox"], input[type="radio"])::before { display: none; }
@@ -393,4 +396,16 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
     /* the selection bar's buttons are measured for wrapped text (ASK-COPY-005): they are 44 px themselves, no overlay */
     .shell .timeline-batch :where(button, a) { min-height: var(--control-lg); }
   }
+}
+/* …and five that are 44 px themselves (UX audit 156-9, SHELL-023). The applied filters' × sits in a row that scrolls
+   sideways, which clips an overlay; the others had one, and were still measured at the size they are drawn: the menu
+   button 34 × 34, 清除搜尋 24 × 19, and two links that stand alone, 18 and 20 px tall. Not layered: the bar's own
+   rules (its padding, min-width: 24px) would win over the base layer. */
+@media (max-width: 720px), (pointer: coarse) { /* real sizes */
+  .topbar .nav-toggle { box-sizing: border-box; align-items: center; justify-content: center; min-width: var(--control-lg); min-height: var(--control-lg); }
+  .search-field button:not(#search-why) { display: inline-grid; place-items: center; min-width: var(--control-lg); min-height: var(--control-lg); }
+  .active-chips > li { min-height: var(--control-lg); }
+  .active-chips .chip-remove { width: var(--control-lg); height: var(--control-lg); margin-right: -12px; }
+  /* a link that stands alone, not in a sentence */
+  .touch-row { display: inline-flex; align-items: center; min-height: var(--control-lg); }
 }

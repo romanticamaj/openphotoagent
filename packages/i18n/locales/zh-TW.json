@@ -1226,6 +1226,7 @@
     "tags": "標籤",
     "years": "年份",
     "chips": "篩選條件",
+    "facetChoice": "{name}，{n} 張",
     "remove": "移除 {what}",
     "matched": {
       "image_vector": "以文搜圖",

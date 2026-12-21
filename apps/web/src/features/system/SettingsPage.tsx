@@ -83,7 +83,7 @@ export function SettingsPage() {
         <h2 id="engine-h" className="font-semibold">{t("settings.engine")}</h2>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm text-[var(--text-muted)]">{t("settings.folders")}</h3>
-          <Link to="/import" className="inline-flex items-center gap-1 text-sm underline">{t("studio.manage")}<StudioIcon name="arrow" size={15} /></Link>
+          <Link to="/import" className="touch-row inline-flex items-center gap-1 text-sm underline">{t("studio.manage")}<StudioIcon name="arrow" size={15} /></Link>
         </div>
         {roots.isError && <p role="alert">{t("studio.foldersError")} <button type="button" className="underline" onClick={() => void roots.refetch()}>{t("studio.retryLoad")}</button></p>}
         {roots.isSuccess && !roots.data.length && <p>{t("studio.none")}</p>}

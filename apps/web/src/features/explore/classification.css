@@ -10,7 +10,8 @@
 .classify-tags, .classify-line, .classify-actions, .classify-actions > div:not([role]) { display:flex; align-items:center; flex-wrap:wrap; gap:.55rem; min-width:0; }
 .classify-actions { align-items:flex-start; gap:1rem; margin-block-start:.8rem; }
 .classify-actions > div:not([role]) { align-items:flex-start; }
-.classify-tags input, .classify-actions :is(input,select) { width:min(11rem,100%); padding:0 .7rem; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text); font:inherit; }
+.classify-tags input, .classify-actions :is(input,select) { width:min(11rem,100%); padding-block: 0; padding-inline-start: .7rem; border:1px solid var(--border); border-radius:var(--radius-sm); background-color:var(--surface); color:var(--text); font:inherit; }
+.classify-tags input, .classify-actions input { padding-inline-end: .7rem; }
 .classify-actions :is(input,select) { min-height:var(--control-md); }
 .classify-tags { font-size:.875rem; }
 .classify-tools [role=alert], .classify-tools [role=status] { margin-block-start:.4rem; font-weight:500; }

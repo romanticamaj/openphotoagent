@@ -1112,7 +1112,7 @@ body {
 .active-chips > li { box-sizing: border-box; min-height: var(--control-sm); white-space: nowrap; }
 .facet-row::-webkit-scrollbar { display: none; } /* a grey bar under the chips (audit round 27); wheel, touch and Tab still scroll */
 /* a chip is pressed like a small button: the scale's small size, not 24 px (SHELL-018) */
-.facet-chip { display: inline-flex; align-items: center; min-height: var(--control-sm); white-space: nowrap; border-radius: 9999px; background: var(--surface-2); padding: 0 0.6rem; transition: background-color 120ms ease; }
+.facet-chip { display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-sm); white-space: nowrap; border-radius: 9999px; background: var(--surface-2); padding: 0 0.6rem; transition: background-color 120ms ease; }
 .facet-chip:hover { background: var(--border); }
 .facet-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -1599,6 +1599,20 @@ body {
   @keyframes lb-slide-next { from { opacity: 0; translate: 32px 0; } }
   @keyframes lb-slide-prev { from { opacity: 0; translate: -32px 0; } }
 }
+/* the photo beside this one, coming in with a sideways swipe (VIEW-138): a stage wide, 16 px from this one */
+.lb-neighbour {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: center / contain no-repeat;
+  pointer-events: none;
+}
+.lb-neighbour[data-side="next"] { transform: translateX(calc(100% + 16px + var(--lb-shift, 0px))); }
+.lb-neighbour[data-side="prev"] { transform: translateX(calc(-100% - 16px + var(--lb-shift, 0px))); }
+/* pulled down to close, the page behind shows through (VIEW-139) */
+.lightbox[data-pull] { background: color-mix(in srgb, var(--canvas) calc(var(--lb-backdrop, 1) * 100%), transparent); }
 /* how far in, at the foot of the photo (VIEW-134); nothing at 1× */
 .lb-zoom-level {
   position: absolute;
@@ -1617,6 +1631,8 @@ body {
   /* a step by button, key or double click, and a swipe let go short of its mark, ease into place (VIEW-135); the
      wheel, a pinch and a drag never carry the attribute */
   .lightbox .stage[data-ease] img:not(.story-prev), .lightbox .stage[data-ease] .lb-crop { transition: transform 140ms var(--ease); }
+  /* let go short of closing, the backdrop comes back; under the finger it follows at once (VIEW-139) */
+  .lightbox:not([data-pull]) { transition: background-color 140ms var(--ease); }
   /* the readout stays 1.2 s after the last change, then fades; two names so each change restarts it */
   .lb-zoom-level[data-flip="0"] { animation: lb-zoom-level-a 1400ms linear forwards; }
   .lb-zoom-level[data-flip="1"] { animation: lb-zoom-level-b 1400ms linear forwards; }

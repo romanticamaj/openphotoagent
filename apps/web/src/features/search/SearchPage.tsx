@@ -586,6 +586,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
 }
 
 export function Facet({ label, values, names, chosen, onPick }: { label: string; values?: Record<string, number>; names?: Record<string, string>; chosen?: string[]; onPick: (v: string) => void }) {
+  const { t, i18n } = useTranslation();
   if (!values) return null;
   // a value already applied is the chip at the start of the row, not a choice again (SRCH-UI-092)
   const top = Object.entries(values)
@@ -597,8 +598,11 @@ export function Facet({ label, values, names, chosen, onPick }: { label: string;
     <div role="group" aria-label={label} className="flex shrink-0 items-center gap-1 text-sm">
       <span className="text-[var(--text-muted)]">{label}</span>
       {top.map(([v, n]) => (
-        <button key={v} type="button" data-value={v} onClick={() => onPick(v)} className="facet-chip">
-          {names?.[v] ?? v} <span className="tnum text-[var(--text-muted)]">{n}</span>
+        // the name and the count are two things (SRCH-UI-093): a space between them is dropped by the flex row, and
+        // 「2024」 beside 10 read as 202410
+        <button key={v} type="button" data-value={v} onClick={() => onPick(v)} className="facet-chip" aria-label={t("search.facetChoice", { name: names?.[v] ?? v, n: n.toLocaleString(i18n.language) })}>
+          {names?.[v] ?? v}
+          <span className="tnum chip-count">{n.toLocaleString(i18n.language)}</span>
         </button>
       ))}
     </div>

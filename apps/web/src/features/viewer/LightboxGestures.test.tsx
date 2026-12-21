@@ -271,3 +271,135 @@ describe("Lightbox gestures", () => {
     expect(css().replace(rules, "")).not.toContain("[data-ease]");
   });
 });
+
+// UX round 156-9, on a phone: the blurred placeholder stood still behind a photo that followed the finger, so a swipe
+// showed a second, blurred copy of the same photo where the next one belongs, and a swipe down two overlapping ones
+// on a backdrop that stayed opaque.
+describe("Lightbox swipes, as one moving layer", () => {
+  const lightbox = () => screen.getByTestId("lightbox");
+  const neighbour = (stage: HTMLElement) => stage.querySelector<HTMLElement>('[data-testid="lightbox-neighbour"]');
+
+  it("[VIEW-137] 滑動中不另外畫模糊佔位圖（照片已載入時）：它留在原地，照片移開後露出同一張的模糊影像；靜止在 1× 時仍在（VIEW-008），放開後恢復", async () => {
+    const { stage } = open(grid(4000, 3000, "abc"));
+    const img = await photo(stage);
+    // nothing else to show yet: under a photo that has not loaded, the placeholder stays even under a finger
+    swipe(stage, -40, 0);
+    expect(stage.style.backgroundImage).toContain("data:image/");
+    lift(stage);
+    fireEvent.load(img);
+    expect(stage.style.backgroundImage).toContain("data:image/"); // at rest, loaded, 1×
+    swipe(stage, -40, 0);
+    expect(stage.style.backgroundImage).toBe("");
+    lift(stage);
+    expect(stage.style.backgroundImage).toContain("data:image/");
+    swipe(stage, 0, 120);
+    expect(stage.style.backgroundImage).toBe("");
+    lift(stage);
+    expect(stage.style.backgroundImage).toContain("data:image/");
+  });
+
+  it("[VIEW-138] 左右滑動時旁邊那一張跟著滑進來（它的 512 px 縮圖，底下是它自己的佔位圖），在目前這張的旁邊隔 16 px；下滑、靜止與沒有下一張時不畫", async () => {
+    const { stage } = open(grid(4000, 3000, "abc"), 1);
+    await photo(stage);
+    expect(neighbour(stage)).toBeNull();
+    swipe(stage, -60, 0);
+    const next = await waitFor(() => {
+      expect(neighbour(stage)).toBeTruthy();
+      return neighbour(stage)!;
+    });
+    expect(next.dataset.side).toBe("next");
+    expect(next.style.getPropertyValue("--lb-shift")).toBe("-60px");
+    expect(next.getAttribute("aria-hidden")).toBe("true");
+    expect(next.style.backgroundImage).toContain("data:image/");
+    const shot = next.querySelector("img")!;
+    expect(shot.getAttribute("src")).toBe("/m/p2/t512");
+    expect(shot.getAttribute("alt")).toBe("");
+    expect(shot.hasAttribute("data-variant")).toBe(false); // not the photo on show
+    fireEvent.pointerMove(stage, { ...finger, clientX: 540, clientY: 350 }); // back across the middle: the one before
+    expect(neighbour(stage)!.dataset.side).toBe("prev");
+    expect(neighbour(stage)!.style.getPropertyValue("--lb-shift")).toBe("40px");
+    expect(neighbour(stage)!.querySelector("img")!.getAttribute("src")).toBe("/m/p0/t512");
+    lift(stage); // under 48 px: everything back
+    expect(neighbour(stage)).toBeNull();
+    expect(position()).toBe("第 2 張，共 3 張");
+    swipe(stage, 0, 120);
+    expect(neighbour(stage)).toBeNull();
+    lift(stage);
+
+    const sheet = css();
+    expect(sheet).toMatch(/\.lb-neighbour \{[^}]*position: absolute;[^}]*inset: 0;[^}]*pointer-events: none;[^}]*\}/);
+    expect(sheet).toContain('.lb-neighbour[data-side="next"] { transform: translateX(calc(100% + 16px + var(--lb-shift, 0px))); }');
+    expect(sheet).toContain('.lb-neighbour[data-side="prev"] { transform: translateX(calc(-100% - 16px + var(--lb-shift, 0px))); }');
+  });
+
+  it("[VIEW-139] 下滑時背景跟著變淡：不透明度由 1 降到關閉門檻（舞台高度的 25%）時的 0.4，之後不再更淡；沒過門檻放開就恢復（只在不減少動態時有過渡）", async () => {
+    const { stage, onClose } = open();
+    await photo(stage);
+    const dim = () => lightbox().style.getPropertyValue("--lb-backdrop");
+    expect(dim()).toBe("");
+    expect(lightbox().hasAttribute("data-pull")).toBe(false);
+    swipe(stage, 0, 75); // half way to the mark
+    expect(Number(dim())).toBeCloseTo(0.7);
+    expect(lightbox().hasAttribute("data-pull")).toBe(true);
+    fireEvent.pointerMove(stage, { ...finger, clientX: 500, clientY: 350 + 150 });
+    expect(Number(dim())).toBeCloseTo(0.4);
+    fireEvent.pointerMove(stage, { ...finger, clientX: 500, clientY: 350 + 400 });
+    expect(Number(dim())).toBeCloseTo(0.4);
+    fireEvent.pointerMove(stage, { ...finger, clientX: 500, clientY: 350 + 100 });
+    lift(stage);
+    expect(dim()).toBe("");
+    expect(lightbox().hasAttribute("data-pull")).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    swipe(stage, -40, 0); // sideways the backdrop stays
+    expect(dim()).toBe("");
+    lift(stage);
+    expect(css()).toContain(".lightbox[data-pull] { background: color-mix(in srgb, var(--canvas) calc(var(--lb-backdrop, 1) * 100%), transparent); }");
+    expect(moving()).toContain(".lightbox:not([data-pull]) { transition: background-color 140ms var(--ease); }");
+    expect(css().replace(moving(), "")).not.toMatch(/\.lightbox:not\(\[data-pull\]\)/);
+  });
+
+  it("[VIEW-140] 第一張往右、最後一張往左滑時有阻力：照片只移動手指距離的三分之一，放開就回到原位，不換張", async () => {
+    const first = open();
+    const img = await photo(first.stage);
+    swipe(first.stage, 90, 0);
+    expect(placed(img)).toEqual({ x: 30, y: 0, s: 1 });
+    expect(neighbour(first.stage)).toBeNull();
+    fireEvent.pointerMove(first.stage, { ...finger, clientX: 500 - 90, clientY: 350 }); // the other way there is a photo
+    expect(placed(img).x).toBe(-90);
+    fireEvent.pointerMove(first.stage, { ...finger, clientX: 500 + 90, clientY: 350 });
+    lift(first.stage);
+    expect(placed(img)).toEqual({ x: 0, y: 0, s: 1 });
+    expect(first.stage.hasAttribute("data-ease")).toBe(true);
+    expect(position()).toBe("第 1 張，共 3 張");
+  });
+
+  it("[VIEW-140] 最後一張往左滑也一樣", async () => {
+    const last = open(grid(), 2);
+    const img = await photo(last.stage);
+    swipe(last.stage, -120, 0);
+    expect(placed(img)).toEqual({ x: -40, y: 0, s: 1 });
+    lift(last.stage);
+    expect(placed(img)).toEqual({ x: 0, y: 0, s: 1 });
+    expect(position()).toBe("第 3 張，共 3 張");
+  });
+
+  it("[VIEW-141] 放大後照片在某一軸已經比舞台大時，那一軸的邊界就是超出的一半，不再多給 48 px（150% 時 1432 px 的照片在 1392 px 的舞台上露出 28 px 空白）；仍比舞台小的那一軸才有 48 px", async () => {
+    // 14:15 in 800×600 is 560×600; at 1.5× it is 840×900: 40 px wider than the stage → ±20, and ±150
+    const a = open(grid(2800, 3000));
+    const img = await photo(a.stage);
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
+    drag(a.stage, 5000, 5000);
+    expect(placed(img)).toEqual({ x: 20, y: 150, s: 1.5 });
+    drag(a.stage, -9000, -9000);
+    expect(placed(img)).toEqual({ x: -20, y: -150, s: 1.5 });
+  });
+
+  it("[VIEW-141] 仍比舞台窄的那一軸有 48 px 的餘裕（E2E-L-001 在 1.5× 平移 40 px）", async () => {
+    // 3:4 is 450×600; at 1.5× it is 675×900: narrower than the stage → ±48, and ±150
+    const b = open(grid(3000, 4000));
+    const img = await photo(b.stage);
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
+    drag(b.stage, 5000, 5000);
+    expect(placed(img)).toEqual({ x: 48, y: 150, s: 1.5 });
+  });
+});

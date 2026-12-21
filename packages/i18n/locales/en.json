@@ -1226,6 +1226,7 @@
     "tags": "Tags",
     "years": "Years",
     "chips": "Filters",
+    "facetChoice": "{name}, {n} photos",
     "remove": "Remove {what}",
     "matched": {
       "image_vector": "Text-to-image",

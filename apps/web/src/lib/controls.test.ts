@@ -307,4 +307,47 @@ describe("the last controls off the scale", () => {
     const drawn = studio.slice(studio.indexOf(`${BOX} { appearance: none;`), studio.indexOf("@media (forced-colors: active) { /* native controls */"));
     expect(drawn).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|oklch\(/i);
   });
+
+  it("[SHELL-022] 下拉選單的箭頭真的畫得出來：功能頁的樣式不用 background／padding 簡寫蓋掉它（簡寫會清掉箭頭的 background-image 與留給箭頭的 padding-inline-end，「語言」「外觀」「輸出位置」看起來像文字欄位）；由右至左的語言箭頭在另一邊（UX 稽核 156-9）", () => {
+    const offenders: string[] = [];
+    for (const file of sheets) {
+      for (const m of read(file).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selector = m[1].trim().replace(/\s+/g, " ");
+        if (!/(^|[\s>+~(,])select(?![\w-])/.test(selector)) continue;
+        for (const d of m[2].matchAll(/(?<![-\w])(background|padding)\s*:\s*([^;]+)/g)) offenders.push(`${file}: ${selector} { ${d[1]}: ${d[2].trim()} }`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // the arrow follows the end of the line: on the left where text runs right to left
+    expect(studio).toContain(":where(select:not([multiple], [size])):dir(rtl) { background-position: left 9px center, left 14px center; }");
+    // …and forced colours still hand the whole control back (SHELL-020)
+    expect(studio.indexOf(":dir(rtl) { background-position")).toBeLessThan(studio.indexOf("@media (forced-colors: active) { /* native controls */"));
+  });
+
+  it("[SHELL-023] 觸控或窄螢幕時，這五個控制項本身就有 44 px（不靠疊上去的可按範圍；篩選條件那一列會把它裁掉，其餘四個量到的仍是畫出來的大小）：清除搜尋 24×19、篩選條件的 × 24×24、「了解並設定」18 px、「管理資料夾」20 px、選單按鈕 34×34（UX 稽核 156-9）", () => {
+    const at = studio.indexOf("@media (max-width: 720px), (pointer: coarse) { /* real sizes */");
+    expect(at).toBeGreaterThan(-1);
+    const real = studio.slice(at, studio.indexOf("} }", at) + 3);
+    expect(real).not.toContain("@layer"); // unlayered: the bar's own rules (padding, min-width: 24px) do not win
+    expect(real).toContain(".topbar .nav-toggle { box-sizing: border-box; align-items: center; justify-content: center; min-width: var(--control-lg); min-height: var(--control-lg); }");
+    expect(real).toContain(".search-field button:not(#search-why) { display: inline-grid; place-items: center; min-width: var(--control-lg); min-height: var(--control-lg); }");
+    // the applied filters: the chip is as tall as the choices beside it (SHELL-019), and its × is a 44 px square
+    expect(real).toContain(".active-chips > li { min-height: var(--control-lg); }");
+    expect(real).toContain(".active-chips .chip-remove { width: var(--control-lg); height: var(--control-lg); margin-right: -12px; }");
+    // a link that stands alone (not in a sentence) is a row 44 px tall
+    expect(real).toContain(".touch-row { display: inline-flex; align-items: center; min-height: var(--control-lg); }");
+    expect(read("features/people/FaceOptInCard.tsx")).toMatch(/<Link to="\/settings\/faces" className="underline touch-row">\{t\("faces\.learnMore"\)\}/);
+    expect(read("features/system/SettingsPage.tsx")).toMatch(/<Link to="\/import" className="touch-row inline-flex items-center gap-1 text-sm underline">\{t\("studio\.manage"\)\}/);
+    // drawn no bigger on a desktop: the class does nothing outside the query
+    expect(studio.replace(real, "")).not.toContain(".touch-row");
+  });
+
+  it("[SHELL-024] 歡迎頁的按鈕也在同一組高度上（實測 46／44／42／37／34 px 五種）：主要動作與範例搜尋列是 lg，切換範例是 md，分類是 sm，不用上下留白另外撐高（UX 稽核 156-9）", () => {
+    const first = flat(read("features/onboarding/first-look.css"));
+    expect(rule(first, ".first-steps .first-start")).toContain("min-height: var(--control-lg);");
+    expect(rule(first, ".sample-query")).toContain("min-height: var(--control-lg); padding: 4px 14px;");
+    expect(rule(first, ".sample-switch")).toContain("min-height: var(--control-md); padding: 0 12px;");
+    expect(rule(first, ".sample-filters button")).toContain("padding: 0 clamp(9px, 1.3cqi, 15px); min-height: var(--control-sm);");
+    expect(first).not.toMatch(/min-height: ?\d+px/);
+  });
 });

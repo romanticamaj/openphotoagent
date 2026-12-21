@@ -49,7 +49,7 @@ export function FaceOptInCard() {
     <aside data-testid="faces-optin-card" data-compact="true" className="mb-3 flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-sm">
       <span title={t("faces.card")}>{t("faces.card")}</span>
       <span className="flex items-center gap-2">
-        <Link to="/settings/faces" className="underline">{t("faces.learnMore")}</Link>
+        <Link to="/settings/faces" className="underline touch-row">{t("faces.learnMore")}</Link>
         <Button variant="ghost" onClick={() => later.mutate()}>{t("faces.later")}</Button>
       </span>
     </aside>

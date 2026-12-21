@@ -279,9 +279,12 @@ export function Lightbox({
     // A little give on an axis where the picture is still smaller than the stage (never more than the stage box
     // itself allows): a zoomed photo always answers the hand (E2E-L-001 pans 40 px at 1.5×), and the band this can
     // open is at most PAN_GIVE wide, not the 218 px the stage-box bounds allowed (VIEW-131).
-    const give = (stage: number) => Math.min(PAN_GIVE, (stage * (next.scale - 1)) / 2);
-    const mx = Math.max(give(r.width), (w * next.scale - r.width) / 2);
-    const my = Math.max(give(r.height), (h * next.scale - r.height) / 2);
+    // Only there: once the picture is larger than the stage on an axis its bound is exactly what overflows, or the
+    // give opened a band beside a picture that already covered the stage (VIEW-141: 28 px at 150%).
+    const most = (picture: number, stage: number) =>
+      picture * next.scale < stage ? Math.min(PAN_GIVE, (stage * (next.scale - 1)) / 2) : (picture * next.scale - stage) / 2;
+    const mx = most(w, r.width);
+    const my = most(h, r.height);
     return { scale: next.scale, x: Math.max(-mx, Math.min(mx, next.x)) || 0, y: Math.max(-my, Math.min(my, next.y)) || 0 };
   }, []);
   /** to a scale (1–8×), keeping the point `at` (px from the stage's centre) where it is on screen; `eased` for a
@@ -663,7 +666,9 @@ export function Lightbox({
         swiping.dy = e.clientY - swiping.y;
         if (!swiping.axis && Math.hypot(swiping.dx, swiping.dy) >= 8) swiping.axis = Math.abs(swiping.dx) > Math.abs(swiping.dy) ? "x" : "y";
         // sideways it follows the finger; down it follows and shrinks (10 §3.1); up is not a gesture here
-        if (swiping.axis === "x") setSwipe({ x: swiping.dx, y: 0, k: 0 });
+        // …and past the first or the last photo it resists: a third of the finger's way (VIEW-140)
+        const beyond = gesture.current.ord + (swiping.dx < 0 ? 1 : -1);
+        if (swiping.axis === "x") setSwipe({ x: beyond < 0 || beyond >= total.current ? swiping.dx / 3 : swiping.dx, y: 0, k: 0 });
         else if (swiping.axis === "y") setSwipe({ x: 0, y: Math.max(0, swiping.dy), k: swiping.h ? Math.min(1, Math.max(0, swiping.dy) / swiping.h) : 0 });
         return;
       }
@@ -681,7 +686,7 @@ export function Lightbox({
           g.step(to); // the photo stays where the finger left it until the next one is in
           return;
         }
-        if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && s.dy >= s.h * 0.25) {
+        if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && s.dy >= s.h * CLOSE_AT) {
           g.close();
           return;
         }
@@ -721,6 +726,17 @@ export function Lightbox({
   }, [zoomTo, panTo]);
   // in the photo's own shape (VIEW-098); turned here, the stored shape is no longer the one on screen
   const ph = shapedPlaceholder(placeholder(asset?.thumbhash), rot === (asset?.rot ?? 0) ? asset?.w : asset?.h, rot === (asset?.rot ?? 0) ? asset?.h : asset?.w);
+  // Under a finger the photo and its placeholder are one thing (VIEW-137): the blur stood still while the photo
+  // followed the swipe, a second copy of it where the next photo belongs. With a photo to show it is not drawn until
+  // the finger is gone, and after a swipe that changed the photo not until the next one is here.
+  const swiped = swipe.x !== 0 || swipe.y !== 0;
+  const carried = swiped && (stage !== null || assetOrd !== ord);
+  // …and the photo beside this one comes in with a sideways swipe (VIEW-138): its 512 px thumbnail over its own blur
+  const besideOrd = swipe.x !== 0 && assetOrd !== null ? assetOrd + (swipe.x < 0 ? 1 : -1) : null;
+  const beside = besideOrd === null ? undefined : film.find((f) => f.ord === besideOrd)?.a;
+  // pulled down, the page shows through: 1 → 0.4 at the quarter of the stage that closes it (VIEW-139)
+  const besidePh = beside ? shapedPlaceholder(placeholder(beside.thumbhash), beside.w, beside.h) : undefined;
+  const backdrop = swipe.y > 0 ? 1 - 0.6 * Math.min(1, swipe.k / CLOSE_AT) : null;
   // inside a photo's copies the place says so (VIEW-055: the view never said it was a group of near-duplicates)
   const position = t(copies ? "lightbox.copiesPosition" : "lightbox.position", { n: (ord + 1).toLocaleString(i18n.language), total: grid.total.toLocaleString(i18n.language) });
 
@@ -907,6 +923,8 @@ export function Lightbox({
       onMouseMove={playing ? wake : undefined}
       data-testid="lightbox"
       data-editing={editing || undefined}
+      data-pull={backdrop !== null || undefined}
+      style={backdrop !== null ? ({ "--lb-backdrop": String(backdrop) } as React.CSSProperties) : undefined}
     >
       {playing && title && ord === start ? (
         <div className="story-title" data-testid="story-title" aria-hidden="true">
@@ -1023,7 +1041,7 @@ export function Lightbox({
         className="stage"
         // under a turned or cropped photo its box is another: there it goes once the photo is in
         // …and under any photo once the whole of it is in: zoomed, the unscaled blur stood behind it (VIEW-131)
-        style={{ backgroundImage: ph && !(scale > 1 && (stage === "p1024" || stage === "p2048")) && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
+        style={{ backgroundImage: ph && !carried && !(scale > 1 && (stage === "p1024" || stage === "p2048")) && !(stage !== null && (rot || cropFrame)) ? `url("${ph}")` : undefined, backgroundSize: "contain", backgroundRepeat: "no-repeat", backgroundPosition: "center" }}
         onDoubleClick={(e) => {
           if (e.target instanceof Element && e.target.closest("button")) return;
           const r = e.currentTarget.getBoundingClientRect();
@@ -1138,6 +1156,17 @@ export function Lightbox({
               />
             ) : null}
 </>
+        ) : null}
+        {beside ? (
+          <div
+            className="lb-neighbour"
+            data-testid="lightbox-neighbour"
+            data-side={swipe.x < 0 ? "next" : "prev"}
+            aria-hidden="true"
+            style={{ "--lb-shift": `${swipe.x}px`, backgroundImage: besidePh ? `url("${besidePh}")` : undefined } as React.CSSProperties}
+          >
+            <img draggable={false} src={mediaUrl(beside.id, "t512", beside.ch)} alt="" style={beside.rot ? { transform: `rotate(${beside.rot}deg)` } : undefined} />
+          </div>
         ) : null}
         {asset && showInfo && natural && scale === 1 && !rot ? <PhotoFaces id={asset.id} photo={natural} /> : null}
         {/* how far in (VIEW-134): said to a screen reader on each change, and shown for a moment */}
@@ -1291,6 +1320,8 @@ const PAN_GIVE = 48;
 /** how far sideways a finger goes before letting go changes the photo */
 const SWIPE_PX = 48;
 const NO_SWIPE = { x: 0, y: 0, k: 0 };
+/** how far down, as a share of the stage's height, a finger goes before letting go closes the viewer */
+const CLOSE_AT = 0.25;
 
 type KeyPress = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "defaultPrevented"> & { target: EventTarget | null; currentTarget: EventTarget | null; preventDefault: () => void };
 

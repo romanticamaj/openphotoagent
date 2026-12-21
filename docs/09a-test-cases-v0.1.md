@@ -1282,6 +1282,15 @@
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |
 | SHELL-021 | 窄版頁面與寬版頁面同一個左緣 | 讀所有樣式表 | narrow 的規則只有 max-width，沒有 margin；沒有任何規則把 `.page-shell` 置中 | C | #— |
 | SRCH-UI-092 | 選了的篩選只出現一次，且不多一列 | 網址帶 `year=2024&tag=beach`，facets 含這兩個值 | 「篩選條件」清單是 `.facet-row` 的第一個子元素；2024 與 beach 不再出現在選項裡，其餘選項仍在；清單為空時 `display: none`；晶片與選項同高 | C | #— |
+| VIEW-137 | 滑動中不另外畫模糊佔位圖 | 有 thumbhash 的照片；載入前與載入後各單指左滑 40 px、下滑 120 px 再放開 | 載入前舞台的佔位圖仍在；載入後滑動中 `backgroundImage` 為空，放開後恢復；靜止在 1× 時仍在（VIEW-008） | C | #— |
+| VIEW-138 | 左右滑動時旁邊那一張跟著滑進來 | 3 張，開在第 2 張；左滑 60 px、右滑 40 px、放開；下滑 | `lightbox-neighbour` 的 `data-side` 為 next／prev、`--lb-shift` 為手指位移、縮圖是鄰張的 t512、`aria-hidden`、沒有 `data-variant`；放開、下滑與靜止時沒有；樣式為一個舞台寬再隔 16 px | C | #— |
+| VIEW-139 | 下滑時背景跟著變淡 | 舞台高 600；下滑 75、150、400 px，回到 100 px 後放開；左滑 | `--lb-backdrop` 為 0.7、0.4、0.4，放開後移除且未關閉；左右滑動不設；回復的過渡只在不減少動態的區塊 | C | #— |
+| VIEW-140 | 第一張與最後一張滑過頭有阻力 | 第 1 張右滑 90 px；最後一張左滑 120 px；放開 | 照片位移為 30 與 −40 px（三分之一），沒有鄰張；放開後回到 0 並帶 `data-ease`，不換張 | C | #— |
+| VIEW-141 | 平移的餘裕只在照片比舞台小的那一軸 | 800×600 舞台；14:15 與 3:4 的照片放大到 1.5× 後拖到底 | 14:15（840 px 寬）為 ±20、±150，沒有多的 48 px；3:4（675 px 寬）為 ±48、±150 | C | #— |
+| SRCH-UI-093 | 篩選晶片的名稱與張數分得開 | `Facet` 給 2024：10、2023：1234 | 按鈕的名稱為「2024，10 張」「2023，1,234 張」；張數在 `.chip-count.tnum`；`.facet-chip` 有 6 px 的 gap | C | #— |
+| SHELL-022 | 下拉選單的箭頭不被頁面樣式蓋掉 | 讀所有樣式表 | 選擇器指到 select 的規則都不用 `background`／`padding` 簡寫；`:dir(rtl)` 時箭頭在左邊 | C | #— |
+| SHELL-023 | 觸控時五個控制項本身 44 px | 讀 studio.css 的 real sizes 區塊、FaceOptInCard、SettingsPage | 選單按鈕、清除搜尋、篩選條件的晶片與 ×、`.touch-row`（「了解並設定」「管理資料夾」）都以 `--control-lg` 為實際大小；區塊不在 layer 裡 | C | #— |
+| SHELL-024 | 歡迎頁的按鈕在同一組高度上 | 讀 first-look.css | 主要動作與範例搜尋列 `--control-lg`、切換範例 `--control-md`、分類 `--control-sm`；沒有 px 的 min-height | C | #— |
 
 ### 12.5 PERF、A11Y、VIS、I18N
 

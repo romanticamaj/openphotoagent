@@ -49,14 +49,15 @@
 .model-studio select, .model-fields input {
   min-width: 0;
   max-width: 100%;
-  background: var(--surface);
+  background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
   min-height: var(--control-md);
-  padding: 0 10px;
+  padding-block: 0; padding-inline-start: 10px;
   font-size: 14px;
 }
+.model-fields input { padding-inline-end: 10px; }
 .model-studio select:hover, .model-fields input:hover { border-color: var(--text-muted); }
 .model-bar { justify-content: space-between; flex-wrap: wrap; }
 .model-notes { flex-wrap: wrap; gap: 3px 14px; }

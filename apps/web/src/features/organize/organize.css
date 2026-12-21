@@ -23,7 +23,8 @@
 .org-destination { display:grid; gap:.5rem; grid-template-columns: repeat(auto-fit,minmax(min(9rem,100%),1fr)); }
 .org-destination label { display:grid; gap:.4rem; min-width:0; font-size:.875rem; }
 .org-destination p { grid-column:1/-1; }
-.org-destination :is(input,select), .org-samples select { padding:0 .65rem; color:var(--text); background:var(--surface); width:100%; min-width:0; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.org-destination :is(input,select), .org-samples select { padding-block: 0; padding-inline-start: .65rem; color:var(--text); background-color:var(--surface); width:100%; min-width:0; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.org-destination input { padding-inline-end: .65rem; }
 .org-destination [aria-invalid=true] { border-color:var(--warning); }
 .org-template { border-bottom:1px solid var(--border); padding-block-end:1rem; color:var(--text-muted); font-size:.875rem; }
 .org-template bdi { color:var(--text); font-weight:600; }
