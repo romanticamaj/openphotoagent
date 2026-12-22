@@ -133,7 +133,7 @@ def test_dl_037_paused_while_the_server_is_silent_goes_on_where_it_was(x):
     client.post(f"/api/v1/operations/{op}/pause", headers=UI)
     until(lambda: w._active_child is None, 2.5)
     (meta,) = (w.models_root / ".downloads").rglob("*.part.json")
-    kept = json.loads(meta.read_text())["written"]
+    kept = json.loads(meta.read_text(encoding="utf-8"))["written"]
     assert kept > 0
     srv.rate_bps = 20_000_000
     client.post(f"/api/v1/operations/{op}/resume", headers=UI)

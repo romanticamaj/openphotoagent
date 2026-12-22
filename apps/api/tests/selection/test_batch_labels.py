@@ -192,11 +192,11 @@ def written(m, do):
         )
         out = {"docs": docs.scalars().all()}
         q = "select asset_id, job_id, result_id, status, reason, source, suggested, corrected, resolved_at, id like 'rv%' from review"
-        out["reviews"] = sorted(map(repr, c.execute(text(q)).tuples()))
-        events = c.execute(text("select kind, payload from event where id > :i"), {"i": seen}).tuples()
+        out["reviews"] = sorted(map(repr, c.execute(text(q))))
+        events = c.execute(text("select kind, payload from event where id > :i"), {"i": seen})
         out["events"] = sorted(map(repr, events))
         q = "select asset_id, processed_at is null from index_outbox where id > :i"
-        out["outbox"] = sorted(c.execute(text(q), {"i": queued}).tuples().all())
+        out["outbox"] = sorted(c.execute(text(q), {"i": queued}).all())
         q = "select asset_id from review where id not like 'rv%' order by id"
         out["order"] = c.execute(text(q)).scalars().all()  # the history has them in the order of the selection
         t.rollback()

@@ -1969,9 +1969,10 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
         about = {r.details["token"]: r.target if r.details.get("taken_from") else pid for r in logs}
         undoing = _would(c, {t: who for t, who in about.items() if t in held})
         ends = {x for r in logs if (x0 := r.details.get("taken_from")) for x in (x0, r.target)}
-        called = dict(
-            c.execute(select(person.c.id, person.c.display_name).where(_ids(person.c.id, ends))).tuples().all()
-        )
+        called = {
+            r.id: r.display_name
+            for r in c.execute(select(person.c.id, person.c.display_name).where(_ids(person.c.id, ends)))
+        }
         same = c.execute(_declined(pid)).first() is not None
         counts: dict[str, dict[str, int]] = {}  # an entry from before they were written down
         old = [r.details["token"] for r in logs if "yes" not in r.details]
@@ -2889,7 +2890,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
                 who.setdefault((by_hand, of[f].person_id), {}).setdefault(owner[f], f)
         with st.engine.begin() as c:
             q = select(person.c.id, person.c.display_name).where(_ids(person.c.id, {p for _h, p in who}))
-            called = dict(c.execute(q).tuples().all())
+            called = {r.id: r.display_name for r in c.execute(q)}
         out["left_out"] = [
             {
                 "person_id": p,
