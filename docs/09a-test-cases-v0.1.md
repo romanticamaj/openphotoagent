@@ -1422,6 +1422,7 @@
 | DESK-066 | 只限 UI 的決定拒絕跨站的瀏覽器請求 | 帶 `X-OPA-UI`，另帶 Origin 為其他網站或 `null`、`Sec-Fetch-Site: cross-site`／`same-site`；同源、`none`、Vite 代理；桌面視窗帶 launch token；系統匣開的瀏覽器 session | 跨站一律 403 `CSRF_CHECK_FAILED`（核准與建立權杖都是）；同源照常；帶 launch token 的桌面視窗不受限；cookie session 受限 | I/S | 05 §3.6 |
 | DESK-067 | 有區網密碼就強制登入，不論有沒有 launch token（回歸） | `create_app(lan_password_hash=…)`，沒有 launch token | 未登入 401；登入後 `/api/v1` 可用；`/worker-api` 永遠 401；其他來源 403 | I/S | 08 §1.3 |
 | DESK-068 | `opagent api` 不經殼啟動：`--lan` 拒絕啟動，並說明誰能核准（回歸） | 已設定區網密碼，`opagent api --lan` 不帶 `--token-stdin`；`opagent api` 不帶任何旗標 | `--lan`：exit 2、`LAN_NEEDS_LAUNCH_TOKEN` 與做法，沒有監聽、沒有 `run/api.json`；一般啟動：印出一行 `approval_trust=local-processes` 警告 | I/S | 08 §1.3、ADR-0082 |
+| DESK-069 | 回歸：`opagent dev` 要的 port 綁不到時，Worker 與 API 用同一個 port | `_dev_port` 對可綁的 port 與被別的程式佔用的 port | 可綁時回傳原本的；被佔用時回傳另一個可綁的 port，Worker 啟動前就決定 | I/S | 08 §1.3、ADR-0082 |
 | MCP-TOOL-042 | `get_capabilities` 說明核准靠什麼把關 | 沒有 launch token 的 app；桌面模式；多人與區網模式（單元） | `approval_trust` 分別為 `local-processes`、`launch-token`、`login`；`local-processes` 時訊息明說這台電腦的其他程式也送得出核准請求；符合 outputSchema | U/I | 05 §3.3.6、ADR-0082 |
 
 ### 13.2 PG：嵌入式 PostgreSQL 17 + pgvector（08 §2.3）

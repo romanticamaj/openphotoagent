@@ -127,3 +127,20 @@ def test_desk_068_lan_without_the_shell_does_not_start(embedded_pg, tmp_path, st
     assert b"LAN_NEEDS_LAUNCH_TOKEN" in out and b"--token-stdin" in out
     assert not (home / "run" / "api.json").exists() and _listening(port) == []
     assert json.loads((home / "config" / "lan.json").read_text(encoding="utf-8"))["password_hash"]
+
+
+@pytest.mark.tc("DESK-069")
+def test_dev_gives_the_worker_the_port_the_api_will_really_use():
+    """回歸：`opagent dev` 要的 port 綁不到時，API 改用別的 port，Worker 卻仍連原本那個，永遠連不上。"""
+    from opagent_cli.main import _dev_port
+
+    free = _free_port()
+    assert _dev_port(free, "127.0.0.1") == free  # bindable: the one that was asked for
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        busy = taken.getsockname()[1]
+        chosen = _dev_port(busy, "127.0.0.1")
+        assert chosen != busy  # held by something that is not this app: another port, known before the worker starts
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", chosen))  # and that port is free

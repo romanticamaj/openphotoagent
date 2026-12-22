@@ -494,19 +494,34 @@ def cmd_worker(a: argparse.Namespace) -> None:
     agent.run_forever(stop)
 
 
+def _dev_port(port: int, host: str) -> int:
+    """The port `opagent dev` starts both halves on. `cmd_api` moves to another port when the one asked for cannot
+    be bound; the worker was started first with the one asked for and never found the API (DESK-069). Decided here,
+    before either starts. A port held by this app for the same data folder is left alone: `cmd_api` reports it."""
+    sock = _bind_loopback(port, host)
+    if sock is None and _probe(port) is None:
+        sock = _bind_loopback(0, host)
+        assert sock is not None
+        port = int(sock.getsockname()[1])
+    if sock is not None:
+        sock.close()
+    return port
+
+
 def cmd_dev(a: argparse.Namespace) -> None:
     """All-in-one: embedded PG + api (serving the web build) + worker subprocess."""
     from opagent_db.embedded import EmbeddedPg
 
     pg = EmbeddedPg(_home() / "pg")
     dsn = pg.start()
+    port = _dev_port(a.port, a.host or "127.0.0.1")
+    if port != a.port:
+        print(f"port {a.port} is not available; using {port}", file=sys.stderr, flush=True)
     worker = subprocess.Popen(
-        [sys.executable, "-m", "opagent_cli", "worker", "--api", f"http://127.0.0.1:{a.port}", "--roots", a.roots]
+        [sys.executable, "-m", "opagent_cli", "worker", "--api", f"http://127.0.0.1:{port}", "--roots", a.roots]
     )
     try:
-        cmd_api(
-            argparse.Namespace(dsn=dsn, port=a.port, web_dist=a.web_dist, token_stdin=False, home=None, host=a.host)
-        )
+        cmd_api(argparse.Namespace(dsn=dsn, port=port, web_dist=a.web_dist, token_stdin=False, home=None, host=a.host))
     finally:
         worker.terminate()
         worker.wait(10)
