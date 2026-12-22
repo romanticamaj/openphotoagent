@@ -809,3 +809,26 @@ def test_find_048_which_reference_does_not_fit(f):
     assert fits(ids[1][0], ids[2][0], ids[1][1], ids[2][1]) == [True] * 4  # two and two
     assert fits(*ids[1], ids[2][0], ids[3][0]) == [True] * 3 + [False] * 2
     assert fits(ids[1][0], "gone", ids[1][1]) == [True] * 3
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-019")
+def test_mgt_019_merges_never_go_round_in_a_circle(f):
+    """回歸（安全審查）：把人併進自己會讓他消失；A 併入 B、B 又併入 A 之後，復原會永遠停不下來。"""
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    a, b, d = (owner(f, ids[p][0])[0] for p in (1, 2, 3))
+    f.post(f"/people/{a}/merge", {"into": a}, status=409)
+    f.post(f"/people/{a}/merge", {"into": "nobody"}, status=404)
+    f.post("/people/nobody/merge", {"into": a}, status=404)
+    assert len(f.get("/people")["people"]) == 3
+    f.post(f"/people/{b}/review", {"yes": [], "no": [ids[2][0]]})
+    f.post(f"/people/{a}/merge", {"into": b})
+    f.post(f"/people/{b}/merge", {"into": a}, status=409)  # a is part of b now
+    f.post(f"/people/{a}/merge", {"into": d}, status=409)
+    f.post(f"/people/{b}/merge", {"into": d})  # a chain is fine
+    assert owner(f, ids[1][0])[0] == d
+    # a circle left by an older version does not hang the undo
+    f.sql("update person set merged_into = :a where id = :b", a=a, b=b)
+    f.post(f"/people/{b}/review/undo", {})

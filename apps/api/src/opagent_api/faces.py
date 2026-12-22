@@ -1758,6 +1758,13 @@ def merge(pid: str, body: MergeIn, req: Request) -> dict[str, Any]:
     st = _st(req)
     token = _token("mg")
     with st.engine.begin() as c:
+        both = select(person.c.id, person.c.merged_into).where(person.c.id.in_([pid, body.into])).order_by(person.c.id)
+        there = {r.id: r.merged_into for r in c.execute(both.with_for_update())}
+        if not {pid, body.into} <= set(there):
+            raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        # into oneself made the person vanish, and a circle of merges never ended (FACE-MGT-019)
+        if pid == body.into or there[pid] is not None or there[body.into] is not None:
+            raise HTTPException(409, detail={"code": "ALREADY_MERGED"})
         fs = c.execute(select(face.c.id, face.c.state).where(face.c.person_id == pid).order_by(face.c.id)).all()
         for kind in ("confirmed", "auto"):
             moves = [(f.id, body.into) for f in fs if (f.state == "confirmed") == (kind == "confirmed")]
@@ -1971,15 +1978,17 @@ def _restore(c: Any, st: AppState, rows: Any) -> int:
 def _follow_merges(c: Any, st: AppState, fids: list[str]) -> None:
     """A face come back to someone merged away meanwhile goes on with the rest of their faces, as part of that merge:
     undoing it brings this one along."""
+    been: set[str] = set()  # a circle, from an older version, is followed once and left
     while lost := c.execute(
         select(face.c.id, face.c.state, person.c.id.label("pid"), person.c.merged_into)
         .join(person, person.c.id == face.c.person_id)
-        .where(_ids(face.c.id, fids), person.c.merged_into.is_not(None))
+        .where(_ids(face.c.id, fids), person.c.merged_into.is_not(None), person.c.id.not_in(been or {"-"}))
         .order_by(face.c.id)
     ).all():
         ways: dict[tuple[str, str, str], list[str]] = {}
         for r in lost:
             ways.setdefault((r.pid, r.merged_into, r.state), []).append(r.id)
+        been |= {r.pid for r in lost}
         for (pid, into, kind), ids in ways.items():
             token = c.execute(
                 select(audit_log.c.details["token"].astext)
