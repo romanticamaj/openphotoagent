@@ -283,21 +283,29 @@ def find_tiers(
 
 
 def find_faces(
-    faces: dict[str, tuple[str, float]], t: dict[str, float] = THRESHOLDS, small: set[str] | None = None
+    faces: dict[str, tuple[str, float]],
+    t: dict[str, float] = THRESHOLDS,
+    small: set[str] | None = None,
+    yes: set[str] | None = None,
+    theirs: set[str] | None = None,
 ) -> dict[str, list[tuple[str, float, str]]]:
-    """``find_tiers`` with the face that gave each photo its score: (asset, score, face) (FACE-FIND-032)."""
-    small = small or set()
+    """``find_tiers`` with the face that gave each photo its score: (asset, score, face) (FACE-FIND-032).
+    ``yes``: faces a person confirmed, 「確定」 whatever their score or size. ``theirs``: faces already assigned to
+    the person, at least 「可能」 (FACE-FIND-036, 037)."""
+    small, said, theirs = small or set(), yes or set(), theirs or set()
+    ok = {faces[f][0] for f in said if f in faces}
+    keep = {faces[f][0] for f in theirs if f in faces}
     best: dict[str, tuple[float, str]] = {}
     sure: dict[str, tuple[float, str]] = {}
     for fid, (asset, s) in faces.items():
-        for won, counts in ((best, True), (sure, fid not in small)):
+        for won, counts in ((best, True), (sure, fid not in small or fid in said)):
             if counts and (asset not in won or (-s, fid) < (-won[asset][0], won[asset][1])):
                 won[asset] = (s, fid)
-    yes = {a: w for a, w in sure.items() if w[0] >= t["find_high"]}
-    maybe = {a: w for a, w in best.items() if a not in yes and w[0] >= t["find_low"]}
+    high = {a: w for a, w in sure.items() if w[0] >= t["find_high"] or a in ok}
+    maybe = {a: w for a, w in best.items() if a not in high and (w[0] >= t["find_low"] or a in keep)}
     return {
         k: sorted(((a, s, f) for a, (s, f) in d.items()), key=lambda x: (-x[1], x[0]))
-        for k, d in (("sure", yes), ("maybe", maybe))
+        for k, d in (("sure", high), ("maybe", maybe))
     }
 
 

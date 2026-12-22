@@ -918,7 +918,7 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
 
 
 def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
-    from .face_math import density_labels, whisper_groups
+    from .face_math import close_groups, density_labels, whisper_groups
 
     with st.engine.begin() as c:
         s = fsettings(c, ws)
@@ -966,7 +966,7 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         groups = [g for g in found if len(g) >= F.MIN_GROUP]
         noise = sum(len(g) for g in found if len(g) < F.MIN_GROUP)
     elif len(ids) >= F.MIN_GROUP:
-        labels = density_labels(x)
+        labels = close_groups(x, density_labels(x))
         by: dict[int, set[str]] = {}
         for i, lab in zip(ids, labels, strict=True):
             if lab < 0:
@@ -1803,6 +1803,9 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         if space is None:  # never set up, or nothing analysed yet
             return {"sure": [], "maybe": []}
         refs: list[str] = list(body.face_ids or [])
+        said_no: set[str] = set()  # answered before, about this person: it stands (FACE-FIND-036)
+        said_yes: set[str] = set()
+        theirs: set[str] = set()
         if body.person_id:
             pairs = c.execute(
                 select(face_assignment.c.face_id, face_assignment.c.kind).where(
@@ -1812,6 +1815,18 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
             refs += F.reference_faces([(a, k) for a, k in pairs]) or [
                 r[0] for r in c.execute(select(face.c.id).where(face.c.person_id == body.person_id)).all()
             ]
+            said_no = {a for a, k in pairs if k == "rejected"}
+            for fid, pid, state in c.execute(
+                select(face.c.id, face.c.person_id, face.c.state).where(
+                    face.c.workspace_id == ws, (face.c.person_id == body.person_id) | (face.c.state == "confirmed")
+                )
+            ):
+                if pid != body.person_id:
+                    said_no.add(fid)
+                else:
+                    theirs.add(fid)
+                    if state == "confirmed":
+                        said_yes.add(fid)
         refs = [
             r for (r,) in c.execute(select(face.c.id).where(_ids(face.c.id, refs), face.c.workspace_id == ws)).all()
         ]
@@ -1825,19 +1840,36 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
             raise HTTPException(410, detail={"code": "QUERY_EXPIRED"})
         dropped = np.array([h["faces"][body.index]["vec"]], dtype=np.float32)
         qvecs = np.concatenate([qvecs, dropped]) if len(qvecs) else dropped
-    best = {r[0]: float(r[1]) for r in _alike(st, ws, space, [qvecs], F.THRESHOLDS["find_low"])}
+    best = {r[0]: float(r[1]) for r in _alike(st, ws, space, [qvecs], F.THRESHOLDS["find_low"]) if r[0] not in said_no}
+    if len(qvecs) and (rest := sorted(theirs - set(best))):  # already theirs, less alike than that: never missing
+        from .face_math import best_cosine
+
+        have, x = _load(st, ws, space, rest)
+        rows, cos = best_cosine(x, qvecs, -1.0) if have else ([], [])
+        best.update({have[i]: float(v) for i, v in zip(rows, cos, strict=True)})
     with st.engine.begin() as c:
         found = c.execute(
-            select(face.c.id, face.c.asset_id, face.c.quality, asset.c.content_hash)
+            select(face.c.id, face.c.asset_id, face.c.quality, face.c.bbox, asset.c.content_hash)
             .join(asset, asset.c.id == face.c.asset_id)
             .where(_ids(face.c.id, best), face.c.workspace_id == ws)
         ).all()
     owner = {r.id: r.asset_id for r in found}
     small = {r.id for r in found if F.small_face(_measures(r.quality)["min_side"])}
-    ch = {r.id: r.content_hash for r in found}
-    tiers = F.find_faces({f: (owner[f], sc) for f, sc in best.items() if f in owner}, small=small)
+    of = {r.id: r for r in found}
+    tiers = F.find_faces(
+        {f: (owner[f], sc) for f, sc in best.items() if f in owner}, small=small, yes=said_yes, theirs=theirs
+    )
     return {
-        k: [{"asset_id": a, "score": round(sc, 4), "ch": ch[f], "face_id": f} for a, sc, f in v]
+        k: [
+            {
+                "asset_id": a,
+                "score": round(sc, 4),
+                "ch": of[f].content_hash,
+                "face_id": f,
+                "bbox": list(of[f].bbox),  # which face it was, in a photo with several
+            }
+            for a, sc, f in v
+        ]
         for k, v in tiers.items()
     }
 

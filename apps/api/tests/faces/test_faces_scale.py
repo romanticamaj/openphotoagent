@@ -11,6 +11,7 @@ import opagent_api.faces as faces_mod
 import pytest
 import sqlalchemy
 from opagent_core import faces as F
+from opagent_inference.fake_faces import FaceSpec
 from opagent_testing.clock import FakeClock
 
 from .test_faces_api import Faces, _library, _small
@@ -431,3 +432,64 @@ def test_gate_007_a_grouping_under_way_writes_nothing_after_faces_are_off(f, mon
     assert f.sql("select count(*) from person").scalar() == 0
     assert f.sql("select count(*) from face_assignment").scalar() == 0
     assert f.sql("select count(*) from face_cluster_run").scalar() == 0
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-013")
+def test_clu_013_a_group_holds_no_face_that_is_like_nobody_in_it():
+    """回歸：HDBSCAN 只看相對密度，臉很少時會把相似度 0.2 的陌生人放進別人的群組。"""
+    from opagent_api.face_math import close_groups
+
+    axis = np.eye(8, dtype=np.float32)
+    one = [axis[0], 0.9 * axis[0] + 0.44 * axis[1], 0.9 * axis[0] + 0.44 * axis[2]]
+    stranger = 0.2 * axis[0] + 0.98 * axis[3]
+    two = [axis[4], 0.9 * axis[4] + 0.44 * axis[5], 0.9 * axis[4] + 0.44 * axis[6]]
+    pair = [axis[7], 0.95 * axis[7] + 0.3 * axis[3]]  # alike, but too few for a group of their own
+    x = np.array([*one, stranger, *two, *pair], dtype=np.float32)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    # everyone in one group: two people, a stranger and a pair
+    assert close_groups(x, np.zeros(9, dtype=int)).tolist() == [0, 0, 0, -1, 1, 1, 1, -1, -1]
+    # a chain of the same person ageing stays whole: each is like the next, the ends are not alike
+    turn = np.radians(np.arange(5) * 40)
+    chain = np.stack([np.cos(turn), np.sin(turn)], axis=1).astype(np.float32)
+    assert close_groups(chain, np.array([3] * 5)).tolist() == [0] * 5
+    assert close_groups(chain, np.array([-1] * 5)).tolist() == [-1] * 5
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-036")
+def test_find_036_what_was_answered_about_a_person_stands_in_the_next_search(f):
+    """回歸：按過「不是」的臉在下次找同一個人時又出現；確認過的小臉又變回「可能」。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = (f.sql("select person_id from face where id=:i", i=ids[p][0]).scalar() for p in (1, 2))
+    f.post(f"/faces/{ids[1][0]}/confirm", {"person_id": p1})
+    tiny = [f.photo(f"2025/s/IMG_{i}_p1.jpg", plan=[FaceSpec(person=1, min_side=28)])[1][0] for i in range(2)]
+    no = f.photo("2025/s/IMG_no_p1.jpg", plan=[FaceSpec(person=1, min_side=40)])[1][0]
+    theirs = f.photo("2025/s/IMG_other_p1.jpg", plan=[FaceSpec(person=1, min_side=40)])[1][0]
+    f.post(f"/people/{p1}/review", {"yes": tiny[:1], "no": [no]})
+    f.post(f"/faces/{theirs}/confirm", {"person_id": p2})
+    out = f.post("/faces/find", {"person_id": p1})
+    sure, maybe = ({h["face_id"] for h in out[k]} for k in ("sure", "maybe"))
+    assert no not in sure | maybe and theirs not in sure | maybe
+    assert tiny[0] in sure and tiny[1] in maybe
+    assert set(ids[1]) <= sure | maybe
+    hit = next(h for h in out["sure"] if h["face_id"] == ids[1][0])
+    assert hit["bbox"] == list(f.sql("select bbox from face where id=:i", i=ids[1][0]).scalar())
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-037")
+def test_find_037_a_photo_already_theirs_is_never_missing(f):
+    """一張已歸給這個人的照片，就算和參考臉不夠像，也要列出來。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1 = f.sql("select person_id from face where id=:i", i=ids[1][0]).scalar()
+    f.post(f"/faces/{ids[1][0]}/confirm", {"person_id": p1})
+    old = ids[2][5]  # someone else's likeness, as a child's is to the adult
+    f.sql("update face set person_id=:p, state='auto' where id=:i", p=p1, i=old)
+    out = f.post("/faces/find", {"person_id": p1})
+    hit = [h for h in out["maybe"] if h["face_id"] == old]
+    assert len(hit) == 1 and hit[0]["score"] < 0.42

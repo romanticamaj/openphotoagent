@@ -108,6 +108,31 @@ def density_labels(x: Any, min_size: int = F.MIN_GROUP) -> Any:
     return HDBSCAN(min_cluster_size=min_size, min_samples=1, metric="precomputed", copy=True).fit_predict(both)
 
 
+def close_groups(x: Any, labels: Any, floor: float = F.THRESHOLDS["find_low"], min_size: int = F.MIN_GROUP) -> Any:
+    """Groups cut where nothing at least ``floor`` alike joins them; parts under ``min_size`` become noise (-1).
+    Density is relative: with few faces it put one 0.2 alike to everybody into someone's group, and joined two people
+    (FACE-CLU-013). A chain of small changes, one person ageing, stays whole."""
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    out = np.full(len(x), -1)
+    made = 0
+    for lab in np.unique(labels[labels >= 0]):
+        rows = np.flatnonzero(labels == lab)
+        part = x[rows]
+        size = _block(len(rows))
+        near = [np.nonzero(part[at : at + size] @ part.T >= floor) for at in range(0, len(rows), size)]
+        a = np.concatenate([r + i * size for i, (r, _c) in enumerate(near)])
+        b = np.concatenate([c for _r, c in near])
+        graph = coo_array((np.ones(len(a), dtype=bool), (a, b)), shape=(len(rows), len(rows)))
+        n, piece = connected_components(graph, directed=False)
+        for k in range(n):
+            if (own := rows[piece == k]).size >= min_size:
+                out[own] = made
+                made += 1
+    return out
+
+
 def whisper_groups(x: Any, k: int = 32, floor: float = F.THRESHOLDS["suggest"]) -> list[list[int]]:
     """Chinese Whispers on the graph of each row's ``k`` closest rows. Edges under ``floor`` carry no vote, so they
     are left out before ranking and most rows have few to rank."""
