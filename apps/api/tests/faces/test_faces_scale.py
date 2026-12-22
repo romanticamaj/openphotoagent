@@ -493,3 +493,20 @@ def test_find_037_a_photo_already_theirs_is_never_missing(f):
     out = f.post("/faces/find", {"person_id": p1})
     hit = [h for h in out["maybe"] if h["face_id"] == old]
     assert len(hit) == 1 and hit[0]["score"] < 0.42
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-013")
+def test_clu_013_one_person_in_thousands_of_photos_does_not_fill_memory():
+    """回歸（安全審查）：3,000 張同一人的臉有九百萬對相似，不能全部同時留在記憶體。"""
+    import tracemalloc
+
+    from opagent_api.face_math import CELLS, close_groups
+
+    x, _who = crowd(np.random.default_rng(3), 1, 3000, 0, like=(0.8, 0.95))
+    tracemalloc.start()
+    out = close_groups(x, np.zeros(len(x), dtype=int))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert set(out.tolist()) == {0}
+    assert peak < CELLS * 4 * 1.5  # one block of similarities and its working copy; all the pairs took 465 MB

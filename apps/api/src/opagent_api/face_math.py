@@ -119,13 +119,14 @@ def close_groups(x: Any, labels: Any, floor: float = F.THRESHOLDS["find_low"], m
     made = 0
     for lab in np.unique(labels[labels >= 0]):
         rows = np.flatnonzero(labels == lab)
-        part = x[rows]
-        size = _block(len(rows))
-        near = [np.nonzero(part[at : at + size] @ part.T >= floor) for at in range(0, len(rows), size)]
-        a = np.concatenate([r + i * size for i, (r, _c) in enumerate(near)])
-        b = np.concatenate([c for _r, c in near])
-        graph = coo_array((np.ones(len(a), dtype=bool), (a, b)), shape=(len(rows), len(rows)))
-        n, piece = connected_components(graph, directed=False)
+        n, piece = 1, np.zeros(len(rows), dtype=int)
+        if len(rows) > 1:
+            # joined at ``floor`` or not is the same in the spanning tree as among all pairs, millions for one person
+            part = x[rows]
+            e, _d = spanning_tree(part)
+            e = e[np.einsum("ij,ij->i", part[e[:, 0]], part[e[:, 1]]) >= floor]
+            graph = coo_array((np.ones(len(e), dtype=bool), (e[:, 0], e[:, 1])), shape=(len(rows), len(rows)))
+            n, piece = connected_components(graph, directed=False)
         for k in range(n):
             if (own := rows[piece == k]).size >= min_size:
                 out[own] = made
