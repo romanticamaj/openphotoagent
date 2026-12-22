@@ -1423,7 +1423,7 @@
 | DESK-067 | 有區網密碼就強制登入，不論有沒有 launch token（回歸） | `create_app(lan_password_hash=…)`，沒有 launch token | 未登入 401；登入後 `/api/v1` 可用；`/worker-api` 永遠 401；其他來源 403 | I/S | 08 §1.3 |
 | DESK-068 | `opagent api` 不經殼啟動：`--lan` 拒絕啟動，並說明誰能核准（回歸） | 已設定區網密碼，`opagent api --lan` 不帶 `--token-stdin`；`opagent api` 不帶任何旗標 | `--lan`：exit 2、`LAN_NEEDS_LAUNCH_TOKEN` 與做法，沒有監聽、沒有 `run/api.json`；一般啟動：印出一行 `approval_trust=local-processes` 警告 | I/S | 08 §1.3、ADR-0082 |
 | DESK-069 | 回歸：`opagent dev` 要的 port 綁不到時，Worker 與 API 用同一個 port | `_dev_port` 對可綁的 port 與被別的程式佔用的 port | 可綁時回傳原本的；被佔用時回傳另一個可綁的 port，Worker 啟動前就決定 | I/S | 08 §1.3、ADR-0082 |
-| DESK-070 | 回歸：佔用 port 的陌生程式回應 /healthz 時，Worker 不會被交給它 | `_dev_port`；佔用者回應別的 app、或同 app 但不同資料夾、或同 app 同資料夾 | 前兩者改用別的 port；只有同 app 同資料夾才保留原 port | I/S | 08 §1.3、ADR-0082 |
+| DESK-070 | 回歸：佔用 port 的陌生程式回應 /healthz 時，Worker 不會被交給它 | `_dev_port`；佔用者回應別的 app、或同 app 但不同資料夾、或同 app 同資料夾 | 前兩者改用別的 port；同 app 同資料夾則說明已在執行並以 3 結束，不啟動 Worker | I/S | 08 §1.3、ADR-0082 |
 | MCP-TOOL-042 | `get_capabilities` 說明核准靠什麼把關 | 沒有 launch token 的 app；桌面模式；多人與區網模式（單元） | `approval_trust` 分別為 `local-processes`、`launch-token`、`login`；`local-processes` 時訊息明說這台電腦的其他程式也送得出核准請求；符合 outputSchema | U/I | 05 §3.3.6、ADR-0082 |
 
 ### 13.2 PG：嵌入式 PostgreSQL 17 + pgvector（08 §2.3）

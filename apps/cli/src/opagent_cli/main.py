@@ -497,13 +497,15 @@ def cmd_worker(a: argparse.Namespace) -> None:
 def _dev_port(port: int, host: str) -> int:
     """The port `opagent dev` starts both halves on. `cmd_api` moves to another port when the one asked for cannot
     be bound; the worker was started first with the one asked for and never found the API (DESK-069). Decided here,
-    before either starts. A port held by this app for the same data folder is left alone: `cmd_api` reports it."""
+    before either starts. When this app already runs there for the same data folder, that is said and nothing starts."""
     sock = _bind_loopback(port, host)
     if sock is None:
         other = _probe(port)
         # the same test `cmd_api` makes: anything else that answers there is a stranger, not this app (DESK-070)
         if other and other.get("app") == "openphotoagent" and other.get("data_fp") == data_fingerprint(_home()):
-            return port
+            # never a worker against a port this process did not bind: an answer there is not an identity
+            print(f"OpenPhotoAgent already runs on port {port} for this data folder", file=sys.stderr)
+            raise SystemExit(3)
         sock = _bind_loopback(0, host)
         assert sock is not None
         port = int(sock.getsockname()[1])
@@ -516,9 +518,9 @@ def cmd_dev(a: argparse.Namespace) -> None:
     """All-in-one: embedded PG + api (serving the web build) + worker subprocess."""
     from opagent_db.embedded import EmbeddedPg
 
+    port = _dev_port(a.port, a.host or "127.0.0.1")  # before the database: a second instance touches nothing
     pg = EmbeddedPg(_home() / "pg")
     dsn = pg.start()
-    port = _dev_port(a.port, a.host or "127.0.0.1")
     if port != a.port:
         print(f"port {a.port} is not available; using {port}", file=sys.stderr, flush=True)
     worker = subprocess.Popen(

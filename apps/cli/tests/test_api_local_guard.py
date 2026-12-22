@@ -148,7 +148,7 @@ def test_dev_gives_the_worker_the_port_the_api_will_really_use():
 
 @pytest.mark.tc("DESK-070")
 def test_dev_does_not_hand_the_worker_to_a_stranger_that_answers(monkeypatch, tmp_path):
-    """回歸：佔用 port 的程式只要回應 /healthz 就被當成自己人，Worker 會連到它。只有同一個 app、同一個資料夾才保留。"""
+    """回歸：佔用 port 的程式只要回應 /healthz 就被當成自己人，Worker 會連到它。同一個 app、同一個資料夾也不保留：說明已在執行並結束，不啟動 Worker。"""
     from opagent_cli import main
 
     monkeypatch.setattr(main, "_home", lambda: tmp_path)
@@ -161,4 +161,8 @@ def test_dev_does_not_hand_the_worker_to_a_stranger_that_answers(monkeypatch, tm
             monkeypatch.setattr(main, "_probe", lambda _port, answer=answer: answer)
             assert main._dev_port(busy, "127.0.0.1") != busy
         monkeypatch.setattr(main, "_probe", lambda _port: {"app": "openphotoagent", "data_fp": mine})
-        assert main._dev_port(busy, "127.0.0.1") == busy  # this app, this folder: cmd_api reports it and exits
+        # this app, this folder: said so and stopped here, before a worker is started against a port this
+        # process did not bind (a second review: an answer on a port is not an identity)
+        with pytest.raises(SystemExit) as stopped:
+            main._dev_port(busy, "127.0.0.1")
+        assert stopped.value.code == 3
