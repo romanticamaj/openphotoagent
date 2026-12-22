@@ -799,6 +799,7 @@
 | ACT-025 | 「活動」按鈕帶 aria-expanded（回歸，驗證第 132 輪） | 抽屜關／開 | false／true | U | #98 |
 | ACT-026 | 計畫那一列寫出計畫種類（回歸，驗證第 132～134 輪：複製到資料夾與依日期看起來一樣） | 選取列的複製計畫；列帶 plan_kind selection／by-date／trash | 工作的 subject.plan_kind 為 selection；列上分別寫「複製到資料夾」「依日期」「移到垃圾桶」 | I＋U | #98 |
 | ACT-027 | 計畫那一列跟著計畫本身的狀態（回歸，UX 稽核 2026-12-21：計畫已捨棄，活動仍寫「整理計畫待核准 · 等你核准」） | 選 2 張 → 複製到 sorted/picked 建立計畫；`GET /operations?status=all`；再 `POST /output-plans/{id}/discard` | 工作列的 subject.plan_status 先是 `draft`，捨棄後是 `discarded` | I | #98 |
+| ACT-028 | 沒有計畫指標的舊工作，那一列仍帶計畫的狀態（回歸，UX 稽核 2026-12-22：已完成的計畫同時列在「需要你」與「最近完成」） | 選 2 張 → 複製到 sorted/picked → 核准並套用；把 `job.plan_id` 設為 NULL，再設為不存在的計畫；`GET /operations?status=all` | NULL：subject 的 plan_id 是該工作的計畫、plan_status 為 `applied`，photos 2、target `sorted/picked`、plan_kind `selection`；計畫不存在：plan_status 為 `discarded`。計畫以一次查詢取得 | I | #98 |
 | API-UI-001 | 沒有內容的成功回應（204）不當成錯誤（回歸，驗證第 140 輪：回憶的「復原」每次都失敗，Unexpected end of JSON input） | fetch 回 204、沒有內容 | memoryFeedbackRemove 正常完成，回傳 undefined | U | #98 |
 | ACT-020 | 不使用 AI 的整理在進度卡寫「整理」（回歸，驗證第 72 輪） | job.label、uses_ai false／true／沒有 | job.organize「整理」＋準備中…；其餘 job.label | C | #— |
 

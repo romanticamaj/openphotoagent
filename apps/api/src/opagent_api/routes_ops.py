@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from opagent_db.schema import operation, result, worker
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from .events import replay
 from .operations import op_dict, set_op_status, sweep_retention
@@ -49,32 +49,42 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
     ids = [o["subject"]["id"] for o in ops if (o.get("subject") or {}).get("kind") == "job" and o["subject"].get("id")]
     if not ids:
         return
-    rows = c.execute(
-        select(
-            job.c.id,
-            job.c.status,
-            job.c.params,
-            job.c.plan_id,
-            output_plan.c.summary,
-            output_plan.c.status.label("plan_status"),
+    rows = c.execute(select(job.c.id, job.c.status, job.c.params, job.c.plan_id).where(job.c.id.in_(ids))).all()
+    # Every row of a plan says where the plan stands (ACT-028). Older jobs have no pointer: their plan is found by
+    # the job it belongs to, in the same query. Without it 活動 listed a finished plan as still waiting.
+    pointers = [r.plan_id for r in rows if r.plan_id]
+    orphans = [r.id for r in rows if not r.plan_id]
+    plans = c.execute(
+        select(output_plan.c.id, output_plan.c.job_id, output_plan.c.status, output_plan.c.summary).where(
+            or_(output_plan.c.id.in_(pointers), output_plan.c.job_id.in_(orphans))
         )
-        .select_from(job.outerjoin(output_plan, output_plan.c.id == job.c.plan_id))
-        .where(job.c.id.in_(ids))
     ).all()
+    by_id = {p.id: p for p in plans}
+    by_job: dict[str, list[Any]] = {}
+    for p in plans:
+        by_job.setdefault(p.job_id, []).append(p)
     state = {}
     for r in rows:
         p = r.params or {}
         extra: dict[str, Any] = {"outcome": p.get("outcome")}
-        if r.plan_id:  # which plan, how many and where to (ACT-022): rows read only 「建立整理計畫 · 完成」
+        plan, plan_id = by_id.get(r.plan_id), r.plan_id
+        if not plan_id:  # never guess among two plans (as `_current_plan`): the one not replaced, if there is one
+            mine = by_job.get(r.id, [])
+            live = [x for x in mine if x.status != "superseded"] or mine
+            plan = live[0] if len(live) == 1 else None
+            plan_id = plan.id if plan is not None else None
+        if plan_id:  # which plan, how many and where to (ACT-022): rows read only 「建立整理計畫 · 完成」
             tgt: dict[str, Any] = p["target"] if isinstance(p.get("target"), dict) else {}
             where = "/".join(x for x in (tgt.get("root_alias"), (tgt.get("sub_path") or "").strip("/")) if x)
-            sm = r.summary or {}
+            sm = (plan.summary if plan is not None else None) or {}
             # what kind of plan (ACT-026): a 複製到資料夾 plan and a 依日期 plan read alike in 活動
             kind = "trash" if sm.get("trash") else p.get("preset")
-            extra |= {"plan_id": r.plan_id, "photos": sm.get("total") or sm.get("trash"), "target": where or None}
-            # where the plan itself is (ACT-027): an approved, undone or discarded plan no longer waits for anyone
-            discarded = r.plan_status == "draft" and p.get("outcome") == "discarded"
-            extra |= {"plan_kind": kind, "plan_status": "discarded" if discarded else r.plan_status}
+            extra |= {"plan_id": plan_id, "photos": sm.get("total") or sm.get("trash"), "target": where or None}
+            # where the plan itself is (ACT-027): an approved, undone or discarded plan no longer waits for anyone;
+            # neither does one that is no longer there
+            status = plan.status if plan is not None else "discarded"
+            discarded = status == "draft" and p.get("outcome") == "discarded"
+            extra |= {"plan_kind": kind, "plan_status": "discarded" if discarded else status}
         state[r.id] = (r.status, {k: v for k, v in extra.items() if v is not None})
     for o in ops:
         sub = o.get("subject") or {}

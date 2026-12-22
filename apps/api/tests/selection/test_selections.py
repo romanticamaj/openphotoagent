@@ -146,6 +146,39 @@ def test_act_027_a_plan_row_follows_the_plan(lib):
 
 
 @pytest.mark.integration
+@pytest.mark.tc("ACT-028")
+def test_act_028_a_job_without_a_plan_pointer_still_says_where_its_plan_stands(lib):
+    """回歸 (UX audit 2026-12-22): a finished plan whose row came without `plan_status` was listed under both 「需要你」
+    and 「最近完成」. Older jobs have no `plan_id`, and the row was built from that pointer alone; the plan is found by
+    the job it belongs to. A pointer to a plan that is no longer there is not waiting for anyone either."""
+    from opagent_db.schema import job
+    from sqlalchemy import update
+
+    client, w, _ = lib
+    ids = [a["asset_id"] for a in client.post("/api/v1/search", json={}).json()["items"]][:2]
+    sel = client.post("/api/v1/selections", json={"asset_ids": ids}).json()
+    r = client.post(
+        f"/api/v1/selections/{sel['id']}/organize", json={"target": {"root_alias": "sorted", "sub_path": "picked"}}
+    ).json()
+    client.post(f"/api/v1/output-plans/{r['plan_id']}/approve", json={})
+    while w.run_once():
+        pass
+    assert client.get(f"/api/v1/output-plans/{r['plan_id']}").json()["status"] == "applied"
+
+    def row(pointer: str | None) -> dict:
+        with client.app.state.opa.engine.begin() as c:
+            c.execute(update(job).where(job.c.id == r["job_id"]).values(plan_id=pointer))
+        ops = client.get("/api/v1/operations", params={"status": "all"}).json()
+        return next(o["subject"] for o in ops if (o.get("subject") or {}).get("id") == r["job_id"])
+
+    legacy = row(None)
+    assert (legacy.get("plan_id"), legacy.get("plan_status")) == (r["plan_id"], "applied")
+    assert (legacy["photos"], legacy["target"], legacy["plan_kind"]) == (2, "sorted/picked", "selection")
+    gone = row("no-such-plan")
+    assert (gone["plan_id"], gone.get("plan_status")) == ("no-such-plan", "discarded")
+
+
+@pytest.mark.integration
 @pytest.mark.tc("ACT-026")
 def test_act_026_a_plan_row_says_what_kind_of_plan(lib):
     """回歸 (audit rounds 132–134): a 複製到資料夾 plan and a 依日期 plan read alike in 活動. A plan job's row says which
