@@ -1,8 +1,9 @@
 import { applyTileSize, storedTileSize } from "../../lib/tiles";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "../../lib/api";
+import { readOnlyDemo } from "../../lib/demo";
 import { withLanguage } from "../../lib/i18n";
 import { typingIn } from "../../lib/typing";
 import { memoryGrid, OnThisDay } from "../memories/OnThisDay";
@@ -13,7 +14,12 @@ import { all, chosen, NONE, pick, span, type Selection } from "./selection";
 import { tileOf, withCloseTransition, withTransition } from "./transition";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
-const FaceOptInCard = lazy(() => import("../people/FaceOptInCard").then((m) => ({ default: m.FaceOptInCard })));
+// The face hint's code, read when the hint is wanted and kept: the page knows when it is there to draw, where a
+// lazy component came a frame or more after the photos and pushed them down (VIEW-159).
+let faceCard: ComponentType | null = null;
+const loadFaceCard = () => import("../people/FaceOptInCard").then((m) => (faceCard = m.FaceOptInCard));
+/** how long the timeline waits for the banners above it to be decided before it shows without them (VIEW-160) */
+const BANNER_WAIT_MS = 300;
 const TimelineBatch = lazy(() => withLanguage(import("./TimelineBatch")));
 const Lightbox = lazy(() => withLanguage(import("./Lightbox")).then((m) => ({ default: m.Lightbox })));
 const sizes = ["compact", "standard", "comfortable"] as const;
@@ -24,6 +30,29 @@ export function PhotosPage() {
   const [picking, setPicking] = useState(false);
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
   const total = buckets.data?.buckets.reduce((n, b) => n + b.count, 0);
+  // Nothing is put above the photos once they are on screen (VIEW-159..161): the timeline's box is held, unseen,
+  // until the face hint is decided (asked with the months, not after them) or BANNER_WAIT_MS has passed; a hint
+  // decided later waits for the next visit. 那年今日 is asked late by design (MEM-032) and floats instead.
+  const demo = readOnlyDemo();
+  const face = useQuery({ queryKey: ["face-settings"], queryFn: api.faceSettings, staleTime: 30_000, enabled: !demo });
+  // (settings that could not be read: the card is given its turn and decides for itself, as it always did)
+  const hintWanted = demo || face.status === "error" || Boolean(face.data && !face.data.enabled && !face.data.prompt_dismissed);
+  const [FaceCard, setFaceCard] = useState<ComponentType | null>(() => faceCard);
+  useEffect(() => {
+    if (!hintWanted || FaceCard) return;
+    let here = true;
+    void loadFaceCard().then((c) => here && setFaceCard(() => c));
+    return () => {
+      here = false;
+    };
+  }, [hintWanted, FaceCard]);
+  const decided = (demo || face.status !== "pending") && (!hintWanted || FaceCard !== null);
+  const [gate, setGate] = useState<"held" | "banners" | "bare">(decided ? "banners" : "held");
+  if (gate === "held" && decided) setGate("banners");
+  useEffect(() => {
+    const id = window.setTimeout(() => setGate((g) => (g === "held" ? "bare" : g)), BANNER_WAIT_MS);
+    return () => window.clearTimeout(id);
+  }, []);
   const resize = (size: Density) => {
     setDensity(size);
     applyTileSize(size); // kept on this device, and the same size in search and 分類 (VIEW-124)
@@ -83,12 +112,10 @@ export function PhotosPage() {
       </header>
       {picking && !choosing && <p role="status" className="desk-hint">{t("photoDesk.hint")}</p>}
       {/* here, not above the page: a card outside the grid's box pushed its bottom past the window */}
-      <Suspense fallback={null}>
-        {!choosing && !picking && !scrolledAway && <FaceOptInCard />}
-      </Suspense>
-      <OnThisDay away={scrolledAway || choosing || picking} onOpen={(ids, start) => setOpen({ ord: start, grid: memoryGrid(ids) })} />
+      {gate === "banners" && FaceCard && !choosing && !picking && !scrolledAway && <FaceCard />}
+      <OnThisDay gridShown={gate !== "held"} away={scrolledAway || choosing || picking} onOpen={(ids, start) => setOpen({ ord: start, grid: memoryGrid(ids) })} />
       {choosing && <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} onClear={clear} /></Suspense>}
-      <div className="desk-scroll min-h-0 flex-1">
+      <div className="desk-scroll min-h-0 flex-1" data-held={gate === "held" || undefined}>
       <PhotoGrid
         density={density}
         focusAsset={back}

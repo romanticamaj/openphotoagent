@@ -336,7 +336,11 @@ export function PhotoGrid({
     const seek = (left: number) => {
       seeking.current = 0;
       const tile = document.querySelector<HTMLElement>(`[data-asset="${focusAsset}"]`);
-      if (tile) return tile.focus();
+      if (tile) {
+        // in the middle of the timeline, not flush with the edge focus alone would stop at (VIEW-158)
+        tile.focus({ preventScroll: true });
+        return tile.scrollIntoView?.({ block: "center" });
+      }
       const el = scrollRef.current;
       if (left <= 0 || !el) return el?.focus({ preventScroll: true });
       const now = drawn.current;

@@ -1304,6 +1304,15 @@
 | VIEW-151 | 那張照片在還沒掛上的月份 | 兩個月份，只掛第一個；`gridApi.at(405)` 讀過第二個月份後以 `focusAsset` 回到 b5 | 先 `scrollToIndex(1, { align: "start" })`，此時沒有格子；月份掛上後格子取得焦點 | C | #— |
 | VIEW-152 | 格子一直沒出現時有上限 | 同上，但月份始終不掛上；再給一張不在時間軸裡的照片 | 59 個影格內焦點不變，約 60 個影格後焦點落在時間軸本身，不再要求影格；不認得的照片不捲動 | C | #— |
 | VIEW-153 | 回歸：同一張照片上關第二次也會返回 | PhotosPage（PhotoGrid 與 Lightbox 為替身）：開啟、關在 p19、再開啟、再關在 p19 | 開啟時 `focusAsset` 清空，每次關閉都重新給 p19 | C | #— |
+| VIEW-154 | 回歸：甩動速度看最後一次移動之前的 100 ms | Lightbox：130 px／80 ms 後停 50 ms 才放開；140 px／185 ms 越來越慢；只有兩個取樣 | 三者都關閉（門檻 0.4 px/ms，最後一次移動到放開不超過 60 ms） | C | #— |
+| VIEW-155 | 甩動要大致垂直，慢拖與停住不算 | Lightbox：下 105 px 同時橫 80 px 的快滑；900 ms 拖 100 px；快滑後停 100 ms | 都不關閉，照片回到原位（|dy| > 1.5×|dx| 才算甩動） | C | #— |
+| VIEW-156 | 拖曳中瀏覽器不自己捲動或甩動 | Lightbox：document 的 touchmove 監聽；手指按下、移動、放開前後各送一個 touchmove | 以 `passive: false` 註冊；拖曳中 `preventDefault`，之前與之後不攔；舞台 `touch-action: none` | C | #— |
+| VIEW-157 | 橫放手機的燈箱工具列 | 樣式表與 `matchMedia`（`max-height: 479px` 成立） | 用窄版工具列；按鈕不換行；「資訊」只畫圖示、名稱仍在；觸控時 44 px | C | #— |
+| VIEW-158 | 回到已畫出的照片時置中 | PhotoGrid：`focusAsset` 是已掛上的格子 | `focus({ preventScroll: true })` 後 `scrollIntoView({ block: "center" })` | C | #— |
+| VIEW-159 | 回歸：人臉提示決定前時間軸不露出 | PhotosPage：人臉設定尚未回來，之後回來（未啟用、未略過） | 之前 `.desk-scroll` 有 `data-held`、沒有提示；之後提示出現且 `data-held` 移除 | C | #— |
+| VIEW-160 | 人臉設定太慢時不等 | PhotosPage：人臉設定超過 300 ms 才回來 | 約 300 ms 後時間軸露出；之後到的提示這次不插入 | C | #— |
+| VIEW-161 | 回歸：那年今日晚到時不推動照片 | PhotosPage：時間軸露出後那年今日才回來；另一次是快取裡已有資料 | 晚到：只有浮動按鈕「那年今日」（`aria-expanded=false`），按下才展開；已有資料：直接顯示 | C | #— |
+| VIEW-162 | 橫幅與等待狀態的樣式 | `photo-desk.css` | `.desk-scroll[data-held]` 不可見但佔位；浮動按鈕 `position: absolute`，動態只在 no-preference；高度不到 480 px 時兩個橫幅與按鈕都不顯示 | C | #— |
 | SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
 | SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 

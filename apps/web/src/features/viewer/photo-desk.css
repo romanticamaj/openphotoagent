@@ -135,3 +135,24 @@
   .photo-desk .on-this-day[data-compact] { max-height: 48px; }
   .photo-desk .on-this-day[data-compact] > div:first-child button { min-height: var(--control-lg); }
 }
+
+/* Nothing arrives above the photos once they are on screen (VIEW-159..162): the timeline keeps its box, unseen, until
+   the face hint above it is decided; 那年今日, read later, is a button over the first month's heading, in no one's way */
+.desk-scroll[data-held] { visibility: hidden; }
+.photo-desk .otd-float { position: relative; flex: none; height: 0; z-index: 3; }
+.photo-desk .otd-pill {
+  position: absolute; top: 4px; right: calc(var(--desk-padding) + 64px); min-height: var(--control-md); padding: 6px 14px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
+  font-size: 13px; font-weight: 550; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18);
+}
+.photo-desk .otd-pill:hover { background: var(--surface-2); }
+@media (pointer: coarse) { .photo-desk .otd-pill { min-height: var(--control-lg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .photo-desk .otd-pill { animation: otd-pill-in 180ms var(--ease) backwards; }
+  @keyframes otd-pill-in { from { opacity: 0; translate: 0 -4px; } }
+}
+/* a phone on its side: the two banners took 106 of 390 px; neither is shown, nor the button */
+@media (max-height: 479px) { /* desk landscape */
+  .photo-desk [data-testid="faces-optin-card"], .photo-desk .on-this-day, .photo-desk .otd-pill { display: none; }
+  /* end desk landscape */
+}

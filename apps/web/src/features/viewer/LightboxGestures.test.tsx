@@ -629,4 +629,103 @@ describe("Lightbox swipes, carried through", () => {
     expect(from).toBeGreaterThan(sheet.indexOf("grid-template-rows: 48px 1fr 88px;"));
     expect(from).toBeGreaterThan(sheet.indexOf(".lightbox .toast { bottom: 104px; }"));
   });
+  it("[VIEW-154] 回歸：甩動的速度看最後一次移動之前的 100 ms，不是放開之前：最後一次移動到放開之間停 50 ms 仍關閉；140 px、185 ms、越來越慢的甩動也關閉（原本前者只有一半機會、後者從不關閉）", async () => {
+    const { stage, onClose } = open();
+    await photo(stage);
+    // 130 px in 80 ms, then 50 ms before the finger is seen to leave
+    timed("pointerDown", stage, 1000);
+    timed("pointerMove", stage, 1020, 0, 30);
+    timed("pointerMove", stage, 1040, 0, 65);
+    timed("pointerMove", stage, 1060, 0, 100);
+    timed("pointerMove", stage, 1080, 0, 130);
+    timed("pointerUp", stage, 1130, 0, 130);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // slowing down: 1.05 px/ms at first, 0.48 at the end; 0.58 over the 100 ms before the last move
+    timed("pointerDown", stage, 2000);
+    for (const [t, y] of [[20, 21], [40, 41], [60, 59], [80, 76], [100, 91], [120, 105], [140, 117], [160, 128], [185, 140]]) timed("pointerMove", stage, 2000 + t, 0, y);
+    timed("pointerUp", stage, 2190, 0, 140);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    // two samples only, 20 ms before the lift
+    timed("pointerDown", stage, 3000);
+    timed("pointerMove", stage, 3040, 0, 60);
+    timed("pointerMove", stage, 3080, 0, 130);
+    timed("pointerUp", stage, 3100, 0, 130);
+    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("[VIEW-155] 甩動要大致垂直（|dy| > 1.5×|dx|）才關閉；斜向的快速滑動、900 ms 拖 100 px、停了 100 ms 才放開都不關", async () => {
+    const { stage, onClose } = open();
+    const img = await photo(stage);
+    // down and across: 105 px down, 80 px sideways in 60 ms
+    timed("pointerDown", stage, 1000);
+    timed("pointerMove", stage, 1020, 30, 40);
+    timed("pointerMove", stage, 1040, 60, 80);
+    timed("pointerMove", stage, 1060, 80, 105);
+    timed("pointerUp", stage, 1065, 80, 105);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(placed(img)).toEqual({ x: 0, y: 0, s: 1 });
+    // a slow drag: 100 px over 900 ms
+    timed("pointerDown", stage, 2000);
+    for (let i = 1; i <= 9; i++) timed("pointerMove", stage, 2000 + i * 100, 0, Math.round((i * 100) / 9));
+    timed("pointerUp", stage, 2910, 0, 100);
+    expect(onClose).not.toHaveBeenCalled();
+    // fast, then still for 100 ms: the finger had stopped
+    timed("pointerDown", stage, 4000);
+    timed("pointerMove", stage, 4030, 0, 50);
+    timed("pointerMove", stage, 4060, 0, 100);
+    timed("pointerUp", stage, 4160, 0, 100);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("[VIEW-156] 手指拖著照片時瀏覽器不自己捲動或甩動：touchmove 以非 passive 監聽，拖曳中 preventDefault，放開後不再攔；舞台 touch-action: none", async () => {
+    const add = vi.spyOn(document, "addEventListener");
+    const { stage } = open();
+    await photo(stage);
+    const heard = add.mock.calls.find((c) => c[0] === "touchmove");
+    add.mockRestore();
+    expect(heard, "touchmove is listened to").toBeTruthy();
+    expect(heard![2]).toMatchObject({ passive: false });
+    const touchmove = () => {
+      const ev = new Event("touchmove", { bubbles: true, cancelable: true });
+      stage.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(touchmove()).toBe(false); // no finger on the photo: the page's own
+    fireEvent.pointerDown(stage, { ...finger, clientX: 500, clientY: 350 });
+    expect(touchmove()).toBe(true);
+    fireEvent.pointerMove(stage, { ...finger, clientX: 500, clientY: 420 });
+    expect(touchmove()).toBe(true);
+    lift(stage);
+    expect(touchmove()).toBe(false);
+    expect(css()).toMatch(/\.lightbox \.stage \{[^}]*touch-action: none;/);
+  });
+
+  it("[VIEW-157] 橫放的手機（高度不到 480 px）工具列不換行、不擠掉張數：改用窄版工具列，「資訊」只畫圖示但名稱仍在，觸控時按鈕 44 px", async () => {
+    const sheet = css();
+    const from = sheet.indexOf("@media (max-height: 479px) { /* lightbox landscape bar */");
+    expect(from).toBeGreaterThan(-1);
+    const rule = sheet.slice(from, sheet.indexOf("/* end lightbox landscape bar */", from));
+    expect(rule).toMatch(/\.lb-bar > button[^{]*\{[^}]*white-space: nowrap;/);
+    expect(rule).toMatch(/\.lb-bar \.lb-info-word \{[^}]*clip-path: inset\(50%\);/);
+    expect(rule).toContain(".lb-bar .lb-info-icon { display: block; }");
+    expect(rule).toMatch(/@media \(pointer: coarse\) \{[^}]*min-width: 44px; min-height: var\(--control-lg\);/); // 44 px (SHELL-012)
+    expect(sheet).toContain(".lb-info-icon { display: none; }");
+    // the menu bar of a phone, by height too
+    const asked: string[] = [];
+    vi.stubGlobal("matchMedia", (q: string) => {
+      asked.push(q);
+      return { matches: q.includes("max-height: 479px"), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} };
+    });
+    try {
+      const { stage } = open();
+      await photo(stage);
+      expect(asked.some((q) => q.includes("max-height: 479px") && q.includes("max-width: 639px"))).toBe(true);
+      expect(document.querySelector(".lb-bar")?.getAttribute("data-narrow")).toBe("true");
+      const info = screen.getByRole("button", { name: "資訊" });
+      expect(info.querySelector("svg.lb-info-icon[aria-hidden='true']")).toBeTruthy();
+      expect(info.querySelector(".lb-info-word")?.textContent).toBe("資訊");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

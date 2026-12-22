@@ -76,7 +76,12 @@ function hiddenToday(day: string): boolean {
   }
 }
 
-export function OnThisDay({ onOpen, away = false }: { onOpen: (photos: MemoryPhoto[], start: number) => void; away?: boolean }) {
+export function OnThisDay({ onOpen, away = false, gridShown = false }: {
+  onOpen: (photos: MemoryPhoto[], start: number) => void;
+  away?: boolean;
+  /** the photos under it are already on screen: arriving now, it must not push them down (VIEW-161) */
+  gridShown?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   // asked once the page is idle, after the timeline's first photos: with the card asked at once, the first photo
   // came at 266 ms against 196 ms (round 136, MEM-032)
@@ -92,6 +97,12 @@ export function OnThisDay({ onOpen, away = false }: { onOpen: (photos: MemoryPho
   }, []);
   const q = useQuery({ queryKey: ["on-this-day"], queryFn: () => api.onThisDay(), staleTime: 60 * 60 * 1000, enabled: idle });
   const [hidden, setHidden] = useState(false);
+  // Read before the photos showed (the page again, from the cache), it is in its place from the first frame. Read
+  // after, it is a button floating over the timeline until it is pressed: in its place it pushed the photos 42 px
+  // down a quarter of a second after they came (VIEW-161)
+  const [late, setLate] = useState<boolean | null>(() => (q.data ? false : null));
+  if (q.data && late === null) setLate(gridShown);
+  const [expanded, setExpanded] = useState(false);
   // its images after the timeline's first photo: low priority did nothing against a local server, and the first
   // photo came at 253 ms against 164 (round 142, MEM-056); 1.5 s at most when the grid shows nothing
   const [imgs, setImgs] = useState(() => Boolean((window as Window & { __opaFirstPhoto?: boolean }).__opaFirstPhoto));
@@ -121,6 +132,20 @@ export function OnThisDay({ onOpen, away = false }: { onOpen: (photos: MemoryPho
   if (!q.data?.groups.length || hidden || away || hiddenToday(day)) return null;
   // one or two photos are a one-line note, not a strip above the timeline (audit round 152, VIEW-084)
   const compact = q.data.groups.reduce((n, g) => n + g.photos.length, 0) < 3;
+  if (late && !expanded) {
+    return (
+      // a box of no height where the strip would be: the button hangs from it over the timeline
+      <div className="otd-float">
+        <button type="button" className="otd-pill" aria-expanded={false}
+          onClick={() => {
+            setExpanded(true);
+            requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(".on-this-day-tile")?.focus());
+          }}>
+          {t(month ? "memories.thisMonth" : "memories.onThisDay")}
+        </button>
+      </div>
+    );
+  }
   return (
     <section ref={box} aria-labelledby="otd-h" className="on-this-day" data-years={q.data.groups.length} data-compact={compact || undefined}
       data-single={(q.data.groups.length === 1 && q.data.groups[0].photos.length === 1) || undefined}>

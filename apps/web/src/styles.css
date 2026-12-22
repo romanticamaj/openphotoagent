@@ -1667,3 +1667,16 @@ body {
   .lightbox .toast { bottom: 16px; }
   /* end lightbox landscape */
 }
+/* …and its bar stays one line (VIEW-157): at 667×375 資訊 wrapped to two lines and the count was cut short. The word
+   gives way to an icon and stays the button's name; a finger gets 44 px */
+.lb-info-icon { display: none; }
+@media (max-height: 479px) { /* lightbox landscape bar */
+  .lb-bar > button, .lb-bar .icon-button { white-space: nowrap; flex: none; }
+  .lb-bar .lb-info-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .lb-bar .lb-info-icon { display: block; }
+  .lb-bar > button:has(.lb-info-icon) { display: inline-grid; place-items: center; min-width: 36px; }
+  @media (pointer: coarse) {
+    .lb-bar .icon-button:not(.lb-more *), .lb-bar > button { width: auto; height: auto; min-width: 44px; min-height: var(--control-lg); }
+  }
+  /* end lightbox landscape bar */
+}

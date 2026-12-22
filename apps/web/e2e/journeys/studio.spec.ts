@@ -64,7 +64,12 @@ test("[STUDIO-GRID-005] 窄視窗單一回憶保有縮圖與隱藏入口", async
     ] },
   }));
   await page.goto("/");
+  // a memory that arrives after the photos are showing does not push them down: it waits behind a button;
+  // one that is known before they show is in place. Either way the card is what is checked.
   const card = page.locator(".on-this-day");
+  const pill = page.locator(".otd-pill");
+  await expect(card.or(pill)).toBeVisible();
+  if (await pill.isVisible()) await pill.click();
   await expect(card).toBeVisible();
   expect((await card.boundingBox())!.height).toBeLessThanOrEqual(96);
   await expect(card.locator(".on-this-day-tile")).toBeVisible();

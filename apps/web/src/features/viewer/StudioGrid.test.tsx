@@ -106,7 +106,9 @@ describe("photo work surface", () => {
   it("[STUDIO-GRID-004] a single anniversary uses the compact layout and leaves the timeline reachable", async () => {
     fake.onThisDay.mockResolvedValue({ today: "2026-10-08", groups: [{ year: 2025, years_ago: 1, photos: [{ asset_id: "demo" }] }] });
     open();
-    await screen.findByText("那年今日");
+    // read after the photos are on screen, 那年今日 no longer pushes them down: it is a button until pressed
+    // (VIEW-161; this test, new in 421ab3b, expected the strip to insert itself above the grid)
+    fireEvent.click(await screen.findByRole("button", { name: "那年今日" }));
     expect(document.querySelector(".on-this-day")?.getAttribute("data-years")).toBe("1");
     expect(screen.getByTestId("photo-grid")).toBeTruthy();
     expect(screen.getByTestId("faces-optin-card")).toBeTruthy();

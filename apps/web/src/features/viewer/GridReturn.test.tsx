@@ -135,4 +135,18 @@ describe("the timeline when the viewer closes on another photo", () => {
     expect(fake.scrollToIndex).not.toHaveBeenCalled();
     expect(frames).toHaveLength(0);
   });
+  it("[VIEW-158] 回到已經畫出來的那張時，把它捲到時間軸的中間（block: center），不是貼在底邊；焦點不另外捲動", async () => {
+    const qc = client();
+    const view = render(ui(qc, null));
+    await waitFor(() => expect(tile("a7")).toBeTruthy());
+    const into = vi.mocked(Element.prototype.scrollIntoView);
+    into.mockClear();
+    const focus = vi.spyOn(tile("a7")!, "focus");
+    view.rerender(ui(qc, "a7"));
+    frame(2);
+    expect(document.activeElement).toBe(tile("a7"));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(into.mock.contexts).toContain(tile("a7"));
+    expect(into).toHaveBeenCalledWith({ block: "center" });
+  });
 });

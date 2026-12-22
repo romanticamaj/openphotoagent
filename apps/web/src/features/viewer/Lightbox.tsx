@@ -33,7 +33,8 @@ const AskPhoto = lazy(() => import("../ask/AskPanel").then((m) => ({ default: m.
 
 const FILM = 7;
 
-const NARROW = "(max-width: 639px)";
+// …or a phone on its side (VIEW-157): at 667×375 the wide bar wrapped 資訊 and cut the count short
+const NARROW = "(max-width: 639px), (max-height: 479px)";
 /** A phone-width window: the bar keeps 關閉, 收藏 and 資訊 and puts the rest in one menu (VIEW-086). */
 function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => typeof matchMedia === "function" && Boolean(matchMedia(NARROW)?.matches));
@@ -630,13 +631,16 @@ export function Lightbox({
     let swiping: { id: number; x: number; y: number; w: number; h: number; axis: "x" | "y" | null; dx: number; dy: number } | null = null;
     // where that finger was and when, by the events' own clocks: how fast it was going when it let go (VIEW-147)
     let trail: Array<{ t: number; y: number }> = [];
-    /** px/ms downwards over the last FLICK_WINDOW_MS before `now`; 0 when the finger had stopped, or was not timed */
+    /** px/ms downwards over the FLICK_WINDOW_MS before the last move, not before the lift (VIEW-154): a touch screen
+     *  reports the lift a few tens of ms after the last move, and that gap halved the speed. 0 when the finger had
+     *  rested longer than FLICK_PAUSE_MS, or was not timed */
     const speedDown = (now: number) => {
-      const from = trail.find((p) => p.t >= now - FLICK_WINDOW_MS);
       const to = trail[trail.length - 1];
-      // under a frame between them is no measurement
-      if (!from || from === to || now - from.t < 16) return 0;
-      return (to.y - from.y) / (now - from.t);
+      if (!to || now - to.t > FLICK_PAUSE_MS) return 0;
+      let from = trail.find((p) => p.t >= to.t - FLICK_WINDOW_MS);
+      if (from === to) from = trail[trail.length - 2]; // one sample in the window: from the one before it
+      if (!from || to.t <= from.t) return 0;
+      return (to.y - from.y) / (to.t - from.t);
     };
     // a swipe let go and still on its way (VIEW-143); `to` is the photo it ends on, 0 when it goes back
     let settling: { timer: number; to: number } | null = null;
@@ -741,7 +745,8 @@ export function Lightbox({
         }
         // far enough, or flicked: a quarter of the stage is a long way for a thumb (VIEW-147). Sideways 48 px is
         // already less than a flick's 60, so one rule holds for both: a flick of 60 px or more always counts
-        const flicked = s.dy >= FLICK_PX && speedDown(e.timeStamp) > FLICK_SPEED;
+        // …and mostly downwards: across as much as down is not a flick down (VIEW-155)
+        const flicked = s.dy >= FLICK_PX && s.dy > FLICK_STEEP * Math.abs(s.dx) && speedDown(e.timeStamp) > FLICK_SPEED;
         if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && (s.dy >= s.h * CLOSE_AT || flicked)) {
           g.close();
           return;
@@ -772,8 +777,16 @@ export function Lightbox({
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", up);
+    // a finger that has the photo has the whole gesture (VIEW-156): where the press landed outside the stage's own
+    // touch-action (on the dialog, while the photo flies in), the browser scrolled and flung the page under it and
+    // swallowed the next tap
+    const touch = (e: TouchEvent) => {
+      if ((swiping || drag || pinch) && e.cancelable) e.preventDefault();
+    };
     document.addEventListener("wheel", wheel, { passive: false });
+    document.addEventListener("touchmove", touch, { passive: false });
     return () => {
+      document.removeEventListener("touchmove", touch);
       if (settling) window.clearTimeout(settling.timer);
       document.removeEventListener("pointerdown", down);
       document.removeEventListener("pointermove", move);
@@ -968,7 +981,14 @@ export function Lightbox({
   );
   const barInfo = demo ? null : (
     <>
-        <button type="button" aria-pressed={showInfo} onClick={() => setShowInfo((s) => !s)} className="rounded-[var(--radius-sm)] px-2 py-1 hover:bg-[var(--surface-2)]">{t("lightbox.info")}</button>
+        <button type="button" aria-pressed={showInfo} onClick={() => setShowInfo((s) => !s)} className="rounded-[var(--radius-sm)] px-2 py-1 hover:bg-[var(--surface-2)]">
+          {/* drawn only on a phone on its side, where the word is hidden but still the button's name (VIEW-157) */}
+          <svg className="lb-info-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v6M12 7.5v.01" />
+          </svg>
+          <span className="lb-info-word">{t("lightbox.info")}</span>
+        </button>
     </>
   );
 
@@ -1391,10 +1411,14 @@ const NO_SWIPE = { x: 0, y: 0, k: 0 };
 /** how far down, as a share of the stage's height, a finger goes before letting go closes the viewer */
 const CLOSE_AT = 0.25;
 
-/** a flick down closes too: faster than this (px/ms) over the last FLICK_WINDOW_MS, having gone FLICK_PX (VIEW-147) */
-const FLICK_SPEED = 0.5;
-const FLICK_WINDOW_MS = 80;
+/** a flick down closes too: faster than this (px/ms) over the FLICK_WINDOW_MS before the last move, having gone
+ *  FLICK_PX (VIEW-147), let go within FLICK_PAUSE_MS of that move and FLICK_STEEP times further down than across
+ *  (VIEW-154/155) */
+const FLICK_SPEED = 0.4;
+const FLICK_WINDOW_MS = 100;
+const FLICK_PAUSE_MS = 60;
 const FLICK_PX = 60;
+const FLICK_STEEP = 1.5;
 
 type KeyPress = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "defaultPrevented"> & { target: EventTarget | null; currentTarget: EventTarget | null; preventDefault: () => void };
 
