@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import io
 import json
 import random
 import socket
 import threading
 import time
+import zipfile
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -52,11 +54,32 @@ class HfFile:
 
 
 @dataclass
+class HfZip(HfFile):
+    members: tuple[HfFile, ...] = ()
+
+    @functools.cached_property
+    def _bytes(self) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for m in self.members:
+                z.writestr(zipfile.ZipInfo(m.path), m.content())  # no clock in it: the same bytes every time
+        return buf.getvalue()
+
+    def content(self) -> bytes:
+        return self._bytes
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self._bytes).hexdigest()
+
+
+@dataclass
 class HfServer:
     repo: str
     files: list[HfFile]
     scenario: str = "ok"
     more: dict[str, list[HfFile]] = field(default_factory=dict)  # additional repos served by the same host
+    releases: dict[str, HfFile] = field(default_factory=dict)  # GitHub release assets by path
     rate_bps: float | None = None
     requests: list[dict[str, Any]] = field(default_factory=list)
     _httpd: ThreadingHTTPServer | None = None
@@ -72,6 +95,12 @@ class HfServer:
 
     def bytes_served(self, path_prefix: str = "/cdn/") -> int:
         return sum(int(r.get("sent", 0)) for r in self.requests if str(r["path"]).startswith(path_prefix))
+
+    def release(self, asset: str, *members: HfFile) -> HfZip:
+        """Serve ``{owner}/{repo}/releases/download/{tag}/{name}.zip`` (ADR-0085), made of ``members``."""
+        self.releases[asset] = z = HfZip(asset, 0, members=members)
+        z.size = len(z.content())
+        return z
 
     def repos(self) -> dict[str, list[HfFile]]:
         return {self.repo: self.files, **self.more}
@@ -164,9 +193,19 @@ class HfServer:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return None
+                zipped = srv.releases.get(self.path[1:])
+                if zipped is not None:
+                    self.send_response(302)
+                    self.send_header("Location", f"{srv.url}/cdn/{zipped.sha256}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 if self.path.startswith("/cdn/"):
                     sha = self.path[5:]
-                    f = next((x for fs in srv.repos().values() for x in fs if x.sha256 == sha), None)
+                    f = next(
+                        (x for fs in (*srv.repos().values(), srv.releases.values()) for x in fs if x.sha256 == sha),
+                        None,
+                    )
                     if f is None:
                         return self._json(404, {})
                     data = f.content()

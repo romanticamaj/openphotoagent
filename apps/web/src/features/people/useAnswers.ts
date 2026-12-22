@@ -29,6 +29,8 @@ export type Answers = {
   undo: () => void;
   retry: () => void;
   last: { yes: number; no: number } | null;
+  /** photos said not to be them since the last 「是」 */
+  noRun: number;
   failed: boolean;
   undoFailed: boolean;
   /** photos the search with the confirmed faces added since the last answer; null until it has run */
@@ -178,6 +180,7 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
         undo,
         retry: () => state.failed && answer(state.failed.yes, state.failed.no),
         last: last ? { yes: last.yes.length, no: last.no.length } : null,
+        noRun: state.given.slice(state.given.findLastIndex((g) => g.yes.length > 0) + 1).reduce((n, g) => n + g.no.length, 0),
         failed: Boolean(state.failed),
         undoFailed: state.undoFailed,
         fresh: state.fresh,

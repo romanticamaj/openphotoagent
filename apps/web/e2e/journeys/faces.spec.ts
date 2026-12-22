@@ -376,6 +376,61 @@ test.describe("找一個人", () => {
     await expect(page.getByTestId("person-header")).toContainText("已存 1 張照片");
   });
 
+  test("[FACE-UI-093] 加強孩子辨識：同意 → 下載（可暫停）→ 換好 → 名字與回答都在、多找到孩子的照片 → 換回", async ({ page, request }) => {
+    const lib = await start(page, request);
+    await findOne(page, lib);
+    await someoneElse(page);
+    await page.getByLabel("這個人是誰？").fill("小明");
+    await page.getByRole("button", { name: "存成人物（6 張）" }).click();
+    await expect(page.getByTestId("find-saved")).toContainText("存了 6 張給小明");
+    const summary = page.getByTestId("found-summary");
+    await expect(summary).toContainText("確定 6 張");
+    const theirs = page.url();
+    await page.goto(theirs); // as they are found again: what is under test is the model, not the moment after saving
+    await expect(summary).toContainText("確定 6 張");
+    // one of theirs is said not to be them
+    const wrong = page.locator(`[data-testid=found][data-asset="${lib.assets["one_4.jpg"]}"]`);
+    await wrong.focus();
+    await page.keyboard.press("n");
+    await expect(page.getByTestId("answer-note")).toContainText("已存「不是」");
+    await expect(summary).toContainText("確定 5 張");
+
+    await request.post("/__e2e/slow-downloads", { data: { rate_bps: 80_000 } });
+    await page.goto("/settings/faces");
+    const card = page.getByTestId("face-model");
+    await axe(page, "face model offer");
+    const go = card.getByRole("button", { name: "同意並下載" });
+    await expect(go).toHaveAttribute("aria-disabled", "true");
+    await card.getByRole("checkbox").check();
+    await go.click();
+    const now = card.locator("[aria-current=step]");
+    await expect(now).toContainText("下載");
+    await card.getByRole("button", { name: "暫停" }).click();
+    await expect(card.getByRole("button", { name: "繼續" })).toBeVisible();
+    await axe(page, "face model download");
+    await page.reload(); // still right after a reload
+    await expect(now).toContainText("下載");
+    await expect(card.getByRole("button", { name: "繼續" })).toBeVisible();
+    await page.goto(theirs); // and everything is still found, with the model there was
+    await expect(page.getByTestId("face-model-note")).toContainText("目前的結果來自原本的辨識方式");
+    await expect(summary).toContainText("確定 5 張");
+    await request.post("/__e2e/slow-downloads", { data: { rate_bps: 50_000_000 } });
+    await page.getByTestId("face-model-note").getByRole("link").click();
+    await card.getByRole("button", { name: "繼續" }).click();
+    await expect(card.getByRole("button", { name: "換回原本的" })).toBeVisible({ timeout: 40_000 });
+
+    await page.goto(theirs);
+    await expect(page.getByTestId("face-model-note")).toContainText("你命名和確認過的都保留");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+    await expect.poll(() => shown(page)).toEqual(expect.arrayContaining(ids(lib, LATER)));
+    expect(await shown(page)).not.toContain(lib.assets["one_4.jpg"]); // the answer stands
+    await page.getByTestId("face-model-note").getByRole("button", { name: "換回原本的" }).click();
+    await expect(page.getByTestId("face-model-note")).toHaveCount(0);
+    await expect(summary).toContainText("確定 5 張");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+    expect(await shown(page)).not.toContain(lib.assets["one_4.jpg"]);
+  });
+
   test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {
     const lib = await start(page, request);
     await findOne(page, lib);

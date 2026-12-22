@@ -1,0 +1,11 @@
+/* 「加強孩子辨識」 in 設定 › 人臉 */
+.face-model { display: grid; gap: 14px; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.face-model:focus { outline: none; }
+.face-model-facts { display: grid; gap: 6px; margin: 0; padding-left: 20px; list-style: disc; font-size: 14px; }
+.face-model-facts li::marker { color: var(--text-muted); }
+.face-model-agree { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; }
+.face-model-steps { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--text-muted); }
+.face-model-steps li { display: flex; align-items: center; gap: 8px; }
+.face-model-steps li > span:first-child { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; }
+.face-model-steps li[data-step="now"] { color: var(--text); font-weight: 600; }
+.face-model-steps li[data-step="now"] > span:first-child { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }

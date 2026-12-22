@@ -1908,6 +1908,58 @@
           "action": "Try again"
         }
       }
+    },
+    "model": {
+      "title": "Better with children",
+      "what": "Another way to recognise faces that is better at putting one child’s photos together. Measured on real family photos: with as many wrong matches, it recognises about 11 more in every 100 photos of children taken close together. Adults stay as good.",
+      "limit": "It is not perfect: photos of the same child years apart are still hard.",
+      "size": "A download of about {size}.",
+      "cost": "After that, every face is computed again in the background. You can pause it, and your photos can still be found meanwhile.",
+      "terms": "This model is for non-commercial research only. It may not be used commercially.",
+      "termsLink": "Read the licence terms",
+      "agree": "I understand and will not use it commercially",
+      "agreeFirst": "Tick the box to accept the terms first",
+      "agreeDownload": "Accept and download",
+      "agreeStart": "Accept and start",
+      "download": "Download",
+      "start": "Start computing",
+      "no": "No thanks, keep the current one",
+      "declined": "Using the original face recognition.",
+      "lookAgain": "Look again",
+      "using": "Using the face recognition that is better with children. It may not be used commercially.",
+      "back": "Switch back",
+      "backAgain": "Switch back (computes every face again)",
+      "failed": "Nothing was changed",
+      "still": "The original face recognition keeps working. Your photos and names have not changed.",
+      "steps": "Steps",
+      "step": {
+        "download": "Download",
+        "compute": "Compute again",
+        "done": "Done"
+      },
+      "stepDone": "(done)",
+      "bytes": "{done} / {total}",
+      "faces": "{done} / {total} faces",
+      "left": ", {eta} left",
+      "eta": ", {eta}",
+      "meanwhile": "You can leave this page; it goes on in the background, and your photos can still be found.",
+      "pause": "Pause",
+      "resume": "Resume",
+      "cancel": "Cancel, keep the original",
+      "cancelBack": "Cancel",
+      "wait": {
+        "SOURCE_OFFLINE": "A folder with photos cannot be reached now. It goes on by itself once it can.",
+        "MODEL_NOT_INSTALLED": "Getting the model ready. It goes on by itself.",
+        "other": "Waiting. It goes on by itself."
+      },
+      "actFailed": "That did not work. Try again.",
+      "oldResults": "Changing the face recognition. These results are from the original one.",
+      "progress": "See progress",
+      "changed": "Now using the new face recognition. Everything you named and confirmed is kept",
+      "ok": "Got it",
+      "hint": "Often wrong about children? Try “Better with children”.",
+      "look": "Have a look",
+      "hintNo": "No thanks"
     }
   },
   "ask": {

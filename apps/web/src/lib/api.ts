@@ -89,7 +89,16 @@ export type Approval = {
   note: string | null;
   counts: Record<string, number>;
 };
-export type FaceSettings = { enabled: boolean; prompt_dismissed: boolean; workspace_name: string; worker_purge_pending: boolean; space_id: number | null; /** photos looked at for faces so far; null while faces are off (FACE-BKL-003) */ progress?: { analysed: number; total: number } | null };
+export type FaceSettings = { enabled: boolean; prompt_dismissed: boolean; workspace_name: string; worker_purge_pending: boolean; space_id: number | null; /** photos looked at for faces so far; null while faces are off (FACE-BKL-003) */ progress?: { analysed: number; total: number } | null; model?: FaceModel };
+/** what turns a face into numbers to compare (ADR-0085); PUT /faces/model downloads and switches by itself */
+export type FaceModel = {
+  id: string; name: string; license: string;
+  choices: Array<{ id: string; name: string; installed: boolean; accepted: boolean; size_bytes: number }>;
+  /** bytes while downloading, faces while re-embedding */
+  switching: { operation_id: string; phase: "downloading" | "reembedding"; done: number; total: number; paused: boolean } | null;
+  /** the one before, which can come back at once until then */
+  previous?: { id: string; until: string } | null;
+};
 export type PersonRow = { id: string; name: string | null; status: string; face_count: number; asset_count: number; cover?: { asset_id: string; ch: string | null; bbox?: number[] } | null };
 export type FaceCandidate = { face_id: string; asset_id: string; ch: string | null; bbox: number[]; score: number; tier?: number; clear?: boolean; sure?: boolean; faint?: boolean; group: string | null };
 /** one face of a photo given to 「找一個人」: `bbox` is 0..1 of the photo the right way up */
@@ -487,6 +496,7 @@ export const api = {
     req<{ suggestions: AskSuggestion[] }>("GET", `/ask/suggestions${photoId ? `?photo_id=${encodeURIComponent(photoId)}` : ""}`),
   cancelAsk: (turnId: string) => req<unknown>("POST", `/ask/turns/${encodeURIComponent(turnId)}/cancel`),
   faceSettings: () => req<FaceSettings>("GET", "/faces/settings"),
+  chooseFaceModel: (model_id: string, accept_license: boolean) => req<{ operation_id: string | null }>("PUT", "/faces/model", { model_id, accept_license }),
   enableFaces: (sources: string[] | null = null) => req<FaceSettings>("POST", "/faces/enable", { consent: true, consent_text_version: "faces-v1", sources }),
   dismissFacePrompt: () => req<FaceSettings>("POST", "/faces/prompt/dismiss"),
   disableFaces: (del: boolean, confirm: string) => req<{ purged: PurgeReport | null }>("POST", "/faces/disable", { delete: del, confirm }),
@@ -655,6 +665,7 @@ export const api = {
     req<{ operation_id: string; status: string }>("POST", `/workers/${encodeURIComponent(worker_id)}/installs`, { variant }),
   model: (id: string, worker_id: string) => req<ModelView>("GET", `/models/${encodeURIComponent(id)}?worker_id=${encodeURIComponent(worker_id)}`),
   preflightFull: (action: string, params: Record<string, unknown>) => req<Preflight>("POST", "/preflight", { action, params }),
+  pauseOp: (id: string) => req<unknown>("POST", `/operations/${encodeURIComponent(id)}/pause`),
   resumeOp: (id: string) => req<unknown>("POST", `/operations/${encodeURIComponent(id)}/resume`),
   cancelOp: (id: string) => req<unknown>("POST", `/operations/${encodeURIComponent(id)}/cancel`),
   cancelJobMode: (id: string, mode: "graceful" | "immediate", confirm = false) => req<Job>("POST", `/jobs/${id}/cancel`, { mode, confirm }),

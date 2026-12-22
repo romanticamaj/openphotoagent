@@ -9,6 +9,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { FaceCrop } from "../../components/FaceCrop";
 import { api, mediaUrl, type PersonRow, type PurgeReport } from "../../lib/api";
 
+import { FaceModelCard, FaceModelNote } from "./FaceModel";
 import { useFaceSettings } from "./FaceOptInCard";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 export { FaceOptInCard, useFaceSettings } from "./FaceOptInCard";
@@ -142,6 +143,7 @@ export function PeoplePage() {
           </Link>
         ) : null}
       </header>
+      <FaceModelNote />
       {settings.data?.enabled === false ? (
         // nothing is being grouped while faces are off (FACE-UI-049)
         <EmptyState
@@ -269,6 +271,7 @@ export function FaceSettingsPage() {
       ) : (
         <Button onClick={() => setWizard(true)}>{t("faces.enable")}</Button>
       )}
+      <FaceModelCard />
       {report && (
         <p role="status" data-testid="purge-report">
           {t("faces.purged", { faces: report.faces, persons: report.persons })}

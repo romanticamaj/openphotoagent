@@ -1,0 +1,249 @@
+// 「加強孩子辨識」: an optional face model, taken only by someone who accepts its terms (07 §1.4, ADR-0085).
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../lib/api";
+import i18n from "../../lib/i18n";
+
+const s = vi.hoisted(() => ({ settings: vi.fn(), choose: vi.fn(), ops: vi.fn(), pause: vi.fn(), resume: vi.fn(), cancel: vi.fn(), people: vi.fn() }));
+vi.mock("../../lib/api", async (orig) => ({
+  ...(await orig<typeof import("../../lib/api")>()),
+  api: { faceSettings: s.settings, chooseFaceModel: s.choose, operations: s.ops, pauseOp: s.pause, resumeOp: s.resume, cancelOp: s.cancel, people: s.people },
+}));
+vi.mock("@tanstack/react-router", async (orig) => ({
+  ...(await orig<typeof import("@tanstack/react-router")>()),
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+
+import { FaceModelHint, FaceModelNote } from "./FaceModel";
+import { FaceSettingsPage, PeoplePage } from "./PeoplePage";
+
+const KIDS = "insightface-buffalo-l";
+type Model = Record<string, unknown>;
+const settings = (model: Model = {}, kids: Model = {}) => ({
+  enabled: true, prompt_dismissed: true, workspace_name: "w", worker_purge_pending: false, space_id: 1,
+  model: {
+    id: "auraface-v1", name: "AuraFace", license: "Apache-2.0", switching: null, previous: null,
+    choices: [
+      { id: "auraface-v1", name: "AuraFace", installed: true, accepted: true, size_bytes: 260e6 },
+      { id: KIDS, name: "InsightFace buffalo_l", installed: false, accepted: false, size_bytes: 288621354, ...kids },
+    ],
+    ...model,
+  },
+});
+const op = (status: string, more: Model = {}) => ({ id: "op1", type: "face.reembed", status, subject: {}, progress: { done: 1, total: 4 }, waiting_reason: null, error: null, ...more });
+const moving = (more: Model = {}) => ({ operation_id: "op1", phase: "reembedding", done: 1, total: 9, paused: false, ...more });
+const steps = (c: HTMLElement) => within(within(c).getByRole("list", { name: "步驟" })).getAllByRole("listitem").map((x) => x.dataset.step);
+/** the operations the server lists, by type */
+let listed: ReturnType<typeof op>[] = [];
+const ui = (node: React.ReactNode) => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>);
+  return qc;
+};
+const card = () => screen.findByTestId("face-model");
+const accept = async () => {
+  const c = within(await card());
+  fireEvent.click(c.getByRole("checkbox"));
+  fireEvent.click(c.getByRole("button", { name: "同意並下載" }));
+};
+
+beforeEach(async () => {
+  await i18n.changeLanguage("zh-TW");
+  vi.resetAllMocks();
+  localStorage.clear();
+  listed = [];
+  s.ops.mockImplementation(async (q: string) => listed.filter((o) => q.includes(`type=${o.type}`)));
+  s.people.mockResolvedValue({ people: [], others: 0, merge_suggestions: [] });
+  s.settings.mockResolvedValue(settings());
+});
+
+describe("an optional face model for children", () => {
+  it("[FACE-UI-086] 說清楚好處、限制、代價與條款；沒勾選不下載，不用也一樣容易", async () => {
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    expect(within(c).getByRole("heading", { name: "加強孩子辨識" })).toBeTruthy();
+    expect(c.textContent).toMatch(/隔了幾年/); // what it does not solve
+    expect(c.textContent).toMatch(/約 27\d MB|約 28\d MB/);
+    expect(c.textContent).toMatch(/重新計算/);
+    expect(c.textContent).toMatch(/不能用於商業用途/);
+    expect(c.textContent).not.toMatch(/buffalo|onnx|w600k/i);
+    expect(within(c).getByRole("link", { name: /條款/ }).getAttribute("href")).toMatch(/^https:\/\/github\.com\/deepinsight\/insightface/);
+    const go = within(c).getByRole("button", { name: "同意並下載" });
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(go);
+    expect(s.choose).not.toHaveBeenCalled();
+    const no = within(c).getByRole("button", { name: "不用，維持原本的" });
+    expect(no.className).toContain("btn-md");
+    fireEvent.click(no);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "再看看" }));
+    expect(screen.getByRole("checkbox")).toBeTruthy();
+    expect(s.choose).not.toHaveBeenCalled();
+    });
+
+  it("[FACE-UI-086] 人臉關閉，或沒有這個選擇時，沒有這張卡", async () => {
+    s.settings.mockResolvedValue({ ...settings(), enabled: false });
+    ui(<FaceSettingsPage />);
+    await screen.findByRole("button", { name: "開啟人臉辨識" });
+    expect(screen.queryByTestId("face-model")).toBeNull();
+    cleanup();
+    s.settings.mockResolvedValue(settings({ choices: [] }));
+    ui(<FaceSettingsPage />);
+    await screen.findByRole("button", { name: "停用人臉辨識" });
+    expect(screen.queryByTestId("face-model")).toBeNull();
+  });
+
+  it("[FACE-UI-087] 同意後一次就開始：下載和重新計算都由伺服器接著做；連按不會送兩次", async () => {
+    s.choose.mockImplementation(async () => {
+      s.settings.mockResolvedValue(settings({ switching: moving({ phase: "downloading", done: 100e6, total: 288621354 }) }));
+      return { operation_id: "op1" };
+    });
+    ui(<FaceSettingsPage />);
+    await accept();
+    fireEvent.click(screen.getByRole("button", { name: "同意並下載" }));
+    const c = await card();
+    await waitFor(() => expect(steps(c)).toEqual(["now", "next", "next"]));
+    expect(s.choose).toHaveBeenCalledTimes(1);
+    expect(s.choose).toHaveBeenCalledWith(KIDS, true);
+    expect(c.textContent).toMatch(/95 MB／275 MB|100 MB／289 MB/);
+  });
+
+  it("[FACE-UI-087] 已下載也同意過：不說要下載，不再要求勾選", async () => {
+    s.settings.mockResolvedValue(settings({}, { installed: true, accepted: true }));
+    s.choose.mockResolvedValue({ operation_id: "op1" });
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    expect(c.textContent).not.toMatch(/MB/);
+    expect(within(c).queryByRole("checkbox")).toBeNull();
+    fireEvent.click(within(c).getByRole("button", { name: "開始重新計算" }));
+    await waitFor(() => expect(s.choose).toHaveBeenCalledWith(KIDS, false));
+  });
+
+  it("[FACE-UI-088] 步驟、張數、剩餘時間；可以暫停、繼續、取消", async () => {
+    const now = { phase: "reembedding", done: 12340, total: 85220 };
+    s.settings.mockResolvedValue(settings({ switching: moving(now) }));
+    listed = [op("running", { eta: { state: "rough", p50_s: 1200 } })];
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    expect(steps(c)).toEqual(["done", "now", "next"]);
+    expect(c.querySelector("[aria-current=step]")?.textContent).toContain("重新計算");
+    await waitFor(() => expect(c.textContent).toMatch(/12,340／85,220 張臉，剩約 20 分鐘/));
+    expect(within(c).queryByRole("checkbox")).toBeNull();
+    fireEvent.click(within(c).getByRole("button", { name: "暫停" }));
+    await waitFor(() => expect(s.pause).toHaveBeenCalledWith("op1"));
+    fireEvent.click(within(c).getByRole("button", { name: "取消，維持原本的" }));
+    await waitFor(() => expect(s.cancel).toHaveBeenCalledWith("op1"));
+    cleanup();
+    s.settings.mockResolvedValue(settings({ switching: moving({ ...now, paused: true }) }));
+    ui(<FaceSettingsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "繼續" }));
+    await waitFor(() => expect(s.resume).toHaveBeenCalledWith("op1"));
+  });
+
+  it("[FACE-UI-089] 失敗時說原因，並可以再試；原本的照常使用", async () => {
+    s.settings.mockResolvedValue(settings({}, { accepted: true }));
+    listed = [op("failed", { error: { code: "NET_UNREACHABLE", params: { host: "github.com" } } })];
+    s.choose.mockResolvedValue({ operation_id: "op2" });
+    ui(<FaceSettingsPage />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(i18n.t("errors.NET_UNREACHABLE.title", { host: "github.com" }));
+    expect(alert.textContent).toContain("原本的辨識方式照常使用");
+    fireEvent.click(within(alert).getByRole("button", { name: "再試一次" }));
+    await waitFor(() => expect(s.choose).toHaveBeenCalledWith(KIDS, false));
+  });
+
+  it("[FACE-UI-089] 下載是另一個工作：最後一次下載失敗也說，之後成功了就不再說", async () => {
+    s.settings.mockResolvedValue(settings({}, { accepted: true }));
+    const download = { type: "model.download", subject: { id: `${KIDS}@onnx-fp32` } };
+    listed = [op("cancelled", { id: "01" }), op("failed", { ...download, id: "02", error: { code: "NET_UNREACHABLE", params: { host: "github.com" } } }), op("failed", { ...download, id: "03", subject: { id: "other@q4" }, error: { code: "DL_NOT_FOUND" } })];
+    ui(<FaceSettingsPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain(i18n.t("errors.NET_UNREACHABLE.title", { host: "github.com" }));
+    cleanup();
+    listed = [...listed, op("succeeded", { ...download, id: "04" })];
+    ui(<FaceSettingsPage />);
+    await card();
+    await waitFor(() => expect(s.ops).toHaveBeenCalledTimes(4));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("[FACE-UI-089] 錯誤缺少內容時不露出 {host}", async () => {
+    listed = [op("failed", { error: { code: "NET_UNREACHABLE" } })];
+    ui(<FaceSettingsPage />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toContain("{");
+    expect(alert.textContent).toContain("沒有換成");
+  });
+
+  it("[FACE-UI-088] 等待時說在等什麼", async () => {
+    s.settings.mockResolvedValue(settings({ switching: moving() }));
+    listed = [op("waiting", { waiting_reason: "SOURCE_OFFLINE" })];
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    await waitFor(() => expect(c.textContent).toContain("照片所在的資料夾現在連不到"));
+  });
+
+  it("[FACE-UI-089] 不能開始時（磁碟不足）說原因與下一步", async () => {
+    s.choose.mockRejectedValue(new ApiError(409, { detail: { code: "DISK_INSUFFICIENT_MODELS", params: { req: 1, free: 0 }, fixes: [{ id: "free_space", type: "action" }] } }));
+    ui(<FaceSettingsPage />);
+    await accept();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(i18n.t("errors.DISK_INSUFFICIENT_MODELS.title"));
+    expect(within(alert).getByRole("link").getAttribute("href")).toBe("/system/doctor");
+  });
+
+  it("[FACE-UI-090] 換的期間，人物頁用一行說目前是原本的結果", async () => {
+    s.settings.mockResolvedValue(settings({ switching: moving() }));
+    ui(<PeoplePage />);
+    expect((await screen.findByTestId("face-model-note")).textContent).toMatch(/目前的結果來自原本的辨識方式/);
+  });
+
+  it("[FACE-UI-091] 換好後說一次，名字都保留；7 天內可以換回", async () => {
+    const until = new Date(Date.now() + 6 * 864e5).toISOString();
+    s.settings.mockResolvedValue(settings({ id: KIDS, previous: { id: "auraface-v1", until } }, { installed: true, accepted: true }));
+    s.choose.mockResolvedValue({});
+    ui(<FaceModelNote />);
+    const note = await screen.findByTestId("face-model-note");
+    expect(note.textContent).toContain("已換成新的辨識方式，你命名和確認過的都保留");
+    fireEvent.click(within(note).getByRole("button", { name: "換回原本的" }));
+    await waitFor(() => expect(s.choose).toHaveBeenCalledWith("auraface-v1", false));
+    fireEvent.click(within(note).getByRole("button", { name: "知道了" }));
+    expect(screen.queryByTestId("face-model-note")).toBeNull();
+    cleanup();
+    ui(<><FaceModelNote /><FaceSettingsPage /></>);
+    // said once; the way back stays in settings
+    expect(await screen.findByRole("button", { name: "換回原本的" })).toBeTruthy();
+    expect(screen.queryByTestId("face-model-note")).toBeNull();
+  });
+
+  it("[FACE-UI-091] 過了 7 天：說換回要重新計算", async () => {
+    s.settings.mockResolvedValue(settings({ id: KIDS, previous: null }, { installed: true, accepted: true }));
+    ui(<><FaceModelNote /><FaceSettingsPage /></>);
+    expect(await screen.findByRole("button", { name: "換回原本的（要重新計算）" })).toBeTruthy();
+    expect(screen.queryByTestId("face-model-note")).toBeNull();
+  });
+
+  it("[FACE-UI-092] 建議：只說一次、可以關掉；已在用、正在換或說過不用就不說", async () => {
+    ui(<FaceModelHint />);
+    const hint = await screen.findByTestId("face-model-hint");
+    expect(within(hint).getByRole("link").getAttribute("href")).toBe("/settings/faces");
+    fireEvent.click(within(hint).getByRole("button", { name: "不用" }));
+    expect(screen.queryByTestId("face-model-hint")).toBeNull();
+    const none = async (key?: string) => {
+      cleanup();
+      if (key) localStorage.setItem(key, "1");
+      ui(<FaceModelHint />);
+      await act(async () => {});
+      expect(screen.queryByTestId("face-model-hint")).toBeNull();
+    };
+    await none(); // another person: said already
+    localStorage.clear();
+    s.settings.mockResolvedValue(settings({ id: KIDS }));
+    await none();
+    s.settings.mockResolvedValue(settings({ switching: moving() }));
+    await none();
+    s.settings.mockResolvedValue(settings());
+    await none("opa.faces.model.no");
+  });
+});

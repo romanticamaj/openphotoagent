@@ -14,6 +14,7 @@ import { mergeFinds, type Found } from "./findMerge";
 import { sameVisit, waiting } from "./findVisit";
 import { AnswerNote } from "./AnswerNote";
 import { ConfirmNo } from "./ConfirmNo";
+import { FaceModelHint, FaceModelNote } from "./FaceModel";
 import { FoundPhotos } from "./FoundPhotos";
 import { shortName } from "./names";
 import { SaveAsPerson, type SaveTo } from "./SaveAsPerson";
@@ -181,6 +182,8 @@ function PersonTitle({ name }: { name: string }) {
 
 /** 「不是」 for more than this many asks first */
 const ASK_OVER = 20;
+/** so many 「不是」 in a row, and the other face model is worth a word */
+const NO_RUN = 3;
 
 type Saved = { person: string; name: string; token: string; assigned: number; skipped: number; /** this save made the page theirs */ first: boolean };
 
@@ -193,7 +196,7 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     queryFn: api.faceSettings,
     staleTime: 30_000,
     // how far the analysis is, until it is done
-    refetchInterval: (q) => (q.state.data?.progress && q.state.data.progress.analysed < q.state.data.progress.total ? 3000 : false),
+    refetchInterval: (q) => ((q.state.data?.progress && q.state.data.progress.analysed < q.state.data.progress.total) || q.state.data?.model?.switching ? 3000 : false),
   });
   const { refs, add, remove, read, find, adopt, leave, keep, refresh } = useReferences(person ? { person } : face ? { face, photo } : null);
   const [origin] = useState(() => ({ face, photo, person })); // the search this visit began with, for 「復原」
@@ -217,6 +220,17 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     before.current = analysed;
     if (had !== undefined && analysed !== undefined && analysed > had) void refresh();
   }, [analysed, refresh]);
+  // another face model finds other photos (FACE-UI-090)
+  const model = settings.data?.model?.id;
+  const had = useRef(model);
+  useEffect(() => {
+    const old = had.current;
+    had.current = model;
+    if (!old || !model || old === model) return;
+    void qc.invalidateQueries({ queryKey: ["person"] });
+    void qc.invalidateQueries({ queryKey: ["person-candidates"] });
+    void refresh();
+  }, [model, qc, refresh]);
   const progress = settings.data?.progress;
   const partial = progress && progress.analysed < progress.total ? progress : null;
 
@@ -412,6 +426,9 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   const others = who && them.data && answers && !busy ? found.sure.filter((f) => f.face_id && !theirs.has(f.face_id) && f.score < 1) : [];
   const confirmedHere = answers?.confirmed;
   const loose = doubtful || comparing ? [] : others.filter((f) => !confirmedHere?.has(f.face_id!));
+  // wrong again and again, or two people in one: said once, and it stays where it is until it is closed (FACE-UI-092)
+  const [often, setOften] = useState<string | null>(null);
+  if (who && often !== who && ((answers?.noRun ?? 0) >= NO_RUN || mixed)) setOften(who);
   const [renaming, setRenaming] = useState(false);
   const [showRefs, setShowRefs] = useState(false);
   // a person with no photos: what happened to them is all there is to show
@@ -509,6 +526,8 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
         />
       ) : null}
       {listed ? <RecentChanges history={history} /> : null}
+      <FaceModelNote />
+      {who && often === who ? <FaceModelHint /> : null}
       {off ? (
         <EmptyState
           icon="people"

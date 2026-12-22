@@ -79,6 +79,9 @@ class Stack:
         siglip, qwen = _files(SIGLIP, 0), _files(QWEN, 10)
         self.default_rate_bps = rate_bps
         self.hf = HfServer(SIGLIP_REPO, siglip, more={QWEN_REPO: qwen}, rate_bps=rate_bps).start()
+        # the optional face model comes in a release zip (ADR-0085); random bytes here, never its weights
+        kids = HfFile("w600k_r50.onnx", 1_000_000, seed=40)
+        kids_zip = self.hf.release("deepinsight/insightface/releases/download/v0.7/buffalo_l.zip", kids)
         self.registry = base / "registry"
         if self.registry.exists():
             shutil.rmtree(self.registry)
@@ -95,6 +98,12 @@ class Stack:
                 "variant": "q4_k_m",
                 "revision": REV,
                 "files": [{"path": f.path, "size": f.size, "sha256": f.sha256, "lfs_oid": f.sha256} for f in qwen],
+            },
+            {
+                "model": "insightface-buffalo-l",
+                "variant": "onnx-fp32",
+                "revision": REV,
+                "files": [{"path": kids.path, "size": kids.size, "sha256": kids.sha256, "archive_size": kids_zip.size}],
             },
         ]
         (self.registry / "pins.lock").write_text(json.dumps({"schema_version": 1, "pins": pins}), encoding="utf-8")
@@ -291,10 +300,22 @@ class Stack:
             src = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "people"}).json()["id"]
             client.post(f"/api/v1/sources/{src}/scan").raise_for_status()
             self._wait(client, lambda: self._scan_done(src), 60)
-            self.worker.face_backend = backend
+            self.worker.face_backend = self.worker._face_default = backend
+            # the other model is there to be used once it is chosen and its download is in (FACE-UI-093)
+            reg = self.app.state.opa.registry()
+            other = e2e_faces.Kids(backend)
+            for key, fake in (("auraface-v1", backend), ("insightface-buffalo-l", other)):
+                fake.fingerprint = reg.face_fingerprint(key)
+                self.worker.face_models[key] = fake
             eng = engine_for(self.dsn)
-            with eng.connect() as c:
+            with eng.begin() as c:
                 rows = c.execute(text("SELECT rel_path, asset_id FROM asset_location")).all()
+                c.execute(  # the usual face model is on the disk, as on any machine that has found faces
+                    text(
+                        "INSERT INTO installation(id, worker_id, kind, key, status)"
+                        " VALUES ('e2e-auraface', 'local', 'model', 'auraface-v1@onnx-fp32', 'installed')"
+                    )
+                )
             eng.dispose()
             return {"assets": {r.rel_path.rsplit("/", 1)[-1]: r.asset_id for r in rows}, "queries": str(queries)}
 
@@ -566,6 +587,7 @@ class Stack:
             models_root=wh / "models",
             download_sources=[self.hf.url if net == "on" else DEAD],
         )
+        self.worker.archive_base = self.hf.url if net == "on" else DEAD
         # stand-in models are a few MB: do not make the suite depend on the host's spare gigabytes (06 §2.5 reserve)
         self.worker.download_reserve_floor = 0
         pin_host_facts(self.worker)

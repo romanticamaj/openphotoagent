@@ -64,6 +64,19 @@ class ByContent(FakeFaceBackend):
         return super().detect(self.names.get(_pixels(image), rel) if image is not None else rel, image)
 
 
+class Kids(ByContent):
+    """The other face model (ADR-0085): its vectors have nothing in common with the first one's, and person 1 is the
+    same person at both ages to it."""
+
+    def __init__(self, first: ByContent) -> None:
+        super().__init__()
+        self.names = first.names
+
+    def sample(self, person: int | None, i: int | str) -> list[float]:
+        v = super().sample(1 if person == LATER else person, i)
+        return v[7:] + v[:7]
+
+
 def write(library: Path, queries: Path, backend: ByContent) -> None:
     """A plain picture for each file, no two alike, with a disc where each face is."""
     from PIL import Image, ImageDraw

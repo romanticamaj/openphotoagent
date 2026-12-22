@@ -1,7 +1,7 @@
 // A person's page, whichever way it is opened (FACE-UI-070). These are the behaviours the old page on the wall had,
 // asserted on the one page there is now; what 「送出」 and 「全部都是」 did is done by answers saved as they are given.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { ApiError } from "../../lib/api";
@@ -214,5 +214,51 @@ describe("one page for a person", () => {
     expect((await screen.findByTestId("empty-state")).textContent).toContain("找不到這個人物");
     fireEvent.click(screen.getByRole("button", { name: "回到人物" }));
     expect(s.nav).toHaveBeenCalledWith({ to: "/people", search: { person: undefined } });
+  });
+
+  const KIDS = { id: "auraface-v1", name: "a", license: "x", switching: null, previous: null, choices: [{ id: "insightface-buffalo-l", name: "b", installed: false, accepted: false, size_bytes: 1 }] };
+  it("[FACE-UI-092] 連續三次「不是」才建議加強孩子辨識；中間有「是」就重新算", async () => {
+    localStorage.clear();
+    s.settings.mockResolvedValue({ ...settings(true), model: KIDS });
+    s.person.mockResolvedValue(them());
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: ["c1", "c2", "c3", "c4", "c5"].map((x) => hit(x, 0.5)) });
+    s.review.mockResolvedValue({});
+    ui({ person: "p1" });
+    const say = async (id: string, yes: boolean) => {
+      const n = s.review.mock.calls.length;
+      await waitFor(() => expect(order()).toContain(id));
+      fireEvent.keyDown(tiles().find((x) => x.dataset.asset === id)!, { key: yes ? "y" : "n" });
+      await waitFor(() => expect(s.review).toHaveBeenCalledTimes(n + 1));
+      await waitFor(() => expect(screen.getByTestId("answer-note").textContent).toMatch(yes ? /是/ : /不是/));
+    };
+    await screen.findByTestId("found-summary");
+    await say("c1", false);
+    await say("c2", false);
+    await say("c3", true);
+    await say("c4", false);
+    expect(screen.queryByTestId("face-model-hint")).toBeNull();
+    cleanup();
+    ui({ person: "p1" });
+    await screen.findByTestId("found-summary");
+    for (const c of ["c1", "c2", "c3"]) await say(c, false);
+    expect(await screen.findByTestId("face-model-hint")).toBeTruthy();
+  });
+
+  it("[FACE-UI-090] 換的期間說目前是原本的結果；換好就重新找", async () => {
+    s.settings.mockResolvedValue({ ...settings(true), model: { ...KIDS, switching: { operation_id: "o", phase: "reembedding", done: 1, total: 2, paused: false } } });
+    s.person.mockResolvedValue(them());
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      ui({ person: "p1" });
+      expect((await screen.findByTestId("face-model-note")).textContent).toMatch(/原本的辨識方式/);
+      await screen.findByTestId("found-summary");
+      const n = s.find.mock.calls.length;
+      s.settings.mockResolvedValue({ ...settings(true), model: { ...KIDS, id: "insightface-buffalo-l" } });
+      await vi.advanceTimersByTimeAsync(3500);
+      await waitFor(() => expect(s.find.mock.calls.length).toBeGreaterThan(n));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
