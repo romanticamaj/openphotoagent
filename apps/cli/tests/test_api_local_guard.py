@@ -132,18 +132,18 @@ def test_desk_068_lan_without_the_shell_does_not_start(embedded_pg, tmp_path, st
 @pytest.mark.tc("DESK-069")
 def test_dev_gives_the_worker_the_port_the_api_will_really_use():
     """回歸：`opagent dev` 要的 port 綁不到時，API 改用別的 port，Worker 卻仍連原本那個，永遠連不上。"""
-    from opagent_cli.main import _dev_port
+    from opagent_cli.main import _dev_socket
 
     free = _free_port()
-    assert _dev_port(free, "127.0.0.1") == free  # bindable: the one that was asked for
+    with _dev_socket(free, "127.0.0.1") as held:
+        assert held.getsockname()[1] == free  # bindable: the one that was asked for
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen(1)
         busy = taken.getsockname()[1]
-        chosen = _dev_port(busy, "127.0.0.1")
-        assert chosen != busy  # held by something that is not this app: another port, known before the worker starts
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", chosen))  # and that port is free
+        with _dev_socket(busy, "127.0.0.1") as held:
+            # held by something that is not this app: another port, known before the worker starts
+            assert held.getsockname()[1] != busy
 
 
 @pytest.mark.tc("DESK-070")
@@ -159,10 +159,33 @@ def test_dev_does_not_hand_the_worker_to_a_stranger_that_answers(monkeypatch, tm
         busy = taken.getsockname()[1]
         for answer in ({"app": "something-else"}, {"app": "openphotoagent", "data_fp": "another-folder"}):
             monkeypatch.setattr(main, "_probe", lambda _port, answer=answer: answer)
-            assert main._dev_port(busy, "127.0.0.1") != busy
+            with main._dev_socket(busy, "127.0.0.1") as held:
+                assert held.getsockname()[1] != busy
         monkeypatch.setattr(main, "_probe", lambda _port: {"app": "openphotoagent", "data_fp": mine})
         # this app, this folder: said so and stopped here, before a worker is started against a port this
         # process did not bind (a second review: an answer on a port is not an identity)
         with pytest.raises(SystemExit) as stopped:
-            main._dev_port(busy, "127.0.0.1")
+            main._dev_socket(busy, "127.0.0.1")
         assert stopped.value.code == 3
+
+
+@pytest.mark.tc("DESK-071")
+def test_dev_keeps_the_port_bound_from_the_choice_until_the_api_serves_on_it():
+    """回歸：選好 port 後關掉再重綁，中間的空檔別的程式可以搶走，Worker 就連到它。選好的 socket 一直握著，API 直接用它。"""
+    import argparse
+
+    from opagent_cli.main import _dev_socket, _listening
+
+    held = _dev_socket(_free_port(), "127.0.0.1")
+    try:
+        port = held.getsockname()[1]
+        with socket.socket() as rival, pytest.raises(OSError):  # nobody else can take it while it is held
+            rival.bind(("127.0.0.1", port))
+        # the API serves on that very socket: no second bind
+        assert _listening(argparse.Namespace(port=port, sock=held), "127.0.0.1") is held
+    finally:
+        held.close()
+    # without one handed over, `opagent api` binds its own as before
+    own = _listening(argparse.Namespace(port=_free_port()), "127.0.0.1")
+    assert own is not None
+    own.close()

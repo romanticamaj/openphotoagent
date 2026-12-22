@@ -62,7 +62,7 @@ def cmd_api(a: argparse.Namespace) -> None:
     bind_host = "0.0.0.0" if lan_hash else "127.0.0.1"  # noqa: S104  # nosec B104 - LAN mode, login enforced
     if not a.token_stdin and getattr(a, "host", None):  # container all-in-one: compose publishes to 127.0.0.1 only
         bind_host = a.host
-    sock = _bind_loopback(a.port, bind_host)
+    sock = _listening(a, bind_host)
     if sock is None:
         other = _probe(a.port)
         if other and other.get("app") == "openphotoagent" and other.get("data_fp") == fp:
@@ -494,40 +494,53 @@ def cmd_worker(a: argparse.Namespace) -> None:
     agent.run_forever(stop)
 
 
-def _dev_port(port: int, host: str) -> int:
-    """The port `opagent dev` starts both halves on. `cmd_api` moves to another port when the one asked for cannot
-    be bound; the worker was started first with the one asked for and never found the API (DESK-069). Decided here,
-    before either starts. When this app already runs there for the same data folder, that is said and nothing starts."""
+def _dev_socket(port: int, host: str) -> socket.socket:
+    """The listening socket `opagent dev` starts both halves on, held from here until the API serves on it.
+    `cmd_api` moved to another port when the one asked for could not be bound, while the worker, started first, kept
+    the one asked for (DESK-069); and a port chosen, closed and bound again could be taken in between (DESK-071).
+    When this app already runs there for the same data folder, that is said and nothing starts (DESK-070)."""
     sock = _bind_loopback(port, host)
     if sock is None:
         other = _probe(port)
-        # the same test `cmd_api` makes: anything else that answers there is a stranger, not this app (DESK-070)
         if other and other.get("app") == "openphotoagent" and other.get("data_fp") == data_fingerprint(_home()):
             # never a worker against a port this process did not bind: an answer there is not an identity
             print(f"OpenPhotoAgent already runs on port {port} for this data folder", file=sys.stderr)
             raise SystemExit(3)
         sock = _bind_loopback(0, host)
         assert sock is not None
-        port = int(sock.getsockname()[1])
-    if sock is not None:
-        sock.close()
-    return port
+    return sock
+
+
+def _listening(a: argparse.Namespace, host: str) -> socket.socket | None:
+    """The socket to serve on: the one `opagent dev` already holds, else a new one on the port asked for."""
+    held = getattr(a, "sock", None)
+    return held if held is not None else _bind_loopback(a.port, host)
 
 
 def cmd_dev(a: argparse.Namespace) -> None:
     """All-in-one: embedded PG + api (serving the web build) + worker subprocess."""
     from opagent_db.embedded import EmbeddedPg
 
-    port = _dev_port(a.port, a.host or "127.0.0.1")  # before the database: a second instance touches nothing
-    pg = EmbeddedPg(_home() / "pg")
-    dsn = pg.start()
+    # before the database: a second instance touches nothing
+    sock = _dev_socket(a.port, a.host or "127.0.0.1")
+    port = int(sock.getsockname()[1])
+    try:
+        pg = EmbeddedPg(_home() / "pg")
+        dsn = pg.start()
+    except BaseException:
+        sock.close()
+        raise
     if port != a.port:
         print(f"port {a.port} is not available; using {port}", file=sys.stderr, flush=True)
     worker = subprocess.Popen(
         [sys.executable, "-m", "opagent_cli", "worker", "--api", f"http://127.0.0.1:{port}", "--roots", a.roots]
     )
     try:
-        cmd_api(argparse.Namespace(dsn=dsn, port=port, web_dist=a.web_dist, token_stdin=False, home=None, host=a.host))
+        cmd_api(
+            argparse.Namespace(
+                dsn=dsn, port=port, web_dist=a.web_dist, token_stdin=False, home=None, host=a.host, sock=sock
+            )
+        )
     finally:
         worker.terminate()
         worker.wait(10)
