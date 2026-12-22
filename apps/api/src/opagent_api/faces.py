@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import math
 import secrets
 from collections.abc import Iterator
 from datetime import timedelta
@@ -37,7 +36,7 @@ from opagent_db.schema import (
     workspace,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, delete, func, insert, select, text, true, update
+from sqlalchemy import ARRAY, Text, and_, any_, cast, delete, func, insert, select, text, true, update
 
 from .approvals import ui_only
 from .db import write_setting
@@ -51,6 +50,8 @@ QUERY_TTL_S = 600
 SPACE_RETAIN = timedelta(days=7)
 VANISHED_AFTER = timedelta(days=30)
 K = 16
+SQL_REFS = 64  # up to this many references are compared inside PostgreSQL; more go through numpy
+ANN_FROM = 20_000  # faces: from here online assignment uses an approximate index; finding a person never does
 LARGE_POOL = 50_000  # above this, HDBSCAN gives way to a k-NN graph + Chinese Whispers (07 §2.3)
 
 
@@ -266,56 +267,191 @@ def _space(c: Any, fingerprint: str) -> int:
 
 
 # ---------------------------------------------------------------- vectors
-def _vec(s: str | list[float]) -> list[float]:
-    if isinstance(s, list):
-        return [float(x) for x in s]
-    return [float(x) for x in s.strip("[]").split(",")]
+def _ids(col: Any, ids: Any) -> Any:
+    """``col`` is one of ``ids``, as one array parameter: PostgreSQL takes at most 65,535 (FACE-PERF-003)."""
+    return col == any_(cast(list(ids), ARRAY(Text)))
 
 
-def _cos(a: list[float], b: list[float]) -> float:
-    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
-    return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb) if na and nb else 0.0
+def _literal(vec: Any) -> str:
+    return "[" + ",".join(map(repr, vec)) + "]"
 
 
-def _vectors(st: AppState, ws: str, space: int, face_ids: list[str] | None = None) -> dict[str, list[float]]:
-    q = "SELECT face_id, vec::text FROM bio.face_embedding WHERE workspace_id = :ws AND space_id = :s"
+@contextlib.contextmanager
+def _scan(st: AppState) -> Iterator[Any]:
+    """``bio_session`` for a pass over every vector: the planner's costs know nothing of how dear a distance is, so
+    let it share the pass between processes. Small tables stay in one."""
+    with bio_session(st) as c:
+        for s in ("parallel_setup_cost = 0", "parallel_tuple_cost = 0", "jit = off"):
+            c.execute(text(f"SET LOCAL {s}"))
+        yield c
+
+
+STREAM_ROWS = 8192
+
+
+def _stream(st: AppState, ws: str, space: int, face_ids: list[str] | None = None) -> Iterator[tuple[list[str], Any]]:
+    """(face ids, float32 matrix) a few thousand rows at a time, in binary: nothing of the library stays in memory."""
+    import numpy as np
+
+    q = "SELECT face_id, vector_send(vec) FROM bio.face_embedding WHERE workspace_id = %(ws)s AND space_id = %(s)s"
     params: dict[str, Any] = {"ws": ws, "s": space}
     if face_ids is not None:
-        if not face_ids:
-            return {}
-        q += " AND face_id = ANY(:ids)"
+        q += " AND face_id = ANY(%(ids)s)"
         params["ids"] = face_ids
+
+    def matrix(rows: list[Any]) -> tuple[list[str], Any]:  # vector_send: two int16, then big-endian float4
+        x = np.frombuffer(b"".join(r[1] for r in rows), dtype=np.uint8).reshape(len(rows), -1)[:, 4:]
+        return [r[0] for r in rows], x.copy().view(">f4").astype(np.float32)
+
+    with (
+        bio_session(st) as c,
+        c.connection.driver_connection.cursor() as cur,
+        cur.copy(f"COPY ({q}) TO STDOUT (FORMAT BINARY)", params) as copy,
+    ):
+        copy.set_types(["text", "bytea"])
+        rows = []
+        for r in copy.rows():
+            rows.append(r)
+            if len(rows) == STREAM_ROWS:
+                yield matrix(rows)
+                rows = []
+        if rows:
+            yield matrix(rows)
+
+
+def _load(st: AppState, ws: str, space: int, face_ids: list[str]) -> tuple[list[str], Any]:
+    """The faces of ``face_ids`` that have a vector, in that order, and their vectors as the rows of a matrix."""
+    import numpy as np
+
+    at = {f: i for i, f in enumerate(face_ids)}
+    have = np.zeros(len(face_ids), dtype=bool)
+    out = None
+    for ids, x in _stream(st, ws, space, face_ids) if face_ids else ():
+        if out is None:
+            out = np.empty((len(face_ids), x.shape[1]), dtype=np.float32)
+        rows = [at[f] for f in ids]
+        out[rows], have[rows] = x, True
+    if out is None:
+        return [], np.empty((0, 0), dtype=np.float32)
+    return [f for f, h in zip(face_ids, have, strict=True) if h], out if have.all() else out[have]
+
+
+def _ann_index(ws: str, space: int) -> str:
+    return f"face_ann_{_part(ws)}_s{int(space)}"
+
+
+def _ann_build(st: AppState, ws: str, space: int) -> None:
+    """The approximate index for online assignment, once the library is large; dropped with its partition by a purge.
+    Built by a grouping run, which takes long anyway, never while a photo waits. Needs pgvector 0.7 (halfvec)."""
+    part = f"bio.face_embedding_{_part(ws)}"
     with bio_session(st) as c:
-        return {fid: _vec(v) for fid, v in c.execute(text(q), params).all()}
+        size, half, there, dim = c.execute(
+            text(
+                "SELECT (SELECT count(*) FROM bio.face_embedding WHERE workspace_id = :ws AND space_id = :s),"
+                " to_regtype('halfvec'), to_regclass(:i),"
+                " (SELECT vector_dims(vec) FROM bio.face_embedding WHERE workspace_id = :ws AND space_id = :s LIMIT 1)"
+            ),
+            {"ws": ws, "s": space, "i": f"bio.{_ann_index(ws, space)}"},
+        ).one()
+        if size < ANN_FROM or half is None or there is not None:
+            return
+        c.execute(text("SET LOCAL maintenance_work_mem = '256MB'"))
+        c.execute(
+            text(
+                f"CREATE INDEX {_ann_index(ws, space)} ON {part} USING hnsw ((vec::halfvec({int(dim)}))"
+                f" halfvec_cosine_ops) WHERE space_id = {int(space)}"
+            )
+        )
+
+
+ANN_POOL = 64  # nearest by the index, then ranked by the exact distance
+ANN_EF = 200
 
 
 def _knn(st: AppState, ws: str, space: int, vec: list[float], k: int, exclude: str | None = None) -> list[Any]:
-    with bio_session(st) as c:
-        return list(
-            c.execute(
-                text(
-                    "SELECT face_id, 1 - (vec <=> CAST(:q AS vector)) AS s FROM bio.face_embedding "
-                    "WHERE workspace_id = :ws AND space_id = :sp AND face_id <> :ex "
-                    "ORDER BY vec <=> CAST(:q AS vector), face_id LIMIT :k"
-                ),
-                {"q": str(vec), "ws": ws, "sp": space, "ex": exclude or "-", "k": k},
-            ).all()
-        )
+    """The ``k`` nearest faces, for assigning one new face. On a large library through the index: 200,000 faces read
+    for each new one made an import quadratic. When the index shows nobody close enough to suggest, every face is read
+    after all: it may name someone, but only the exact answer says there is nobody (FACE-PERF-009)."""
+    n = len(vec)
+    params = {"q": str(vec), "ws": ws, "sp": space, "ex": exclude or "-", "k": k}
+    nearest = (  # the names and numbers put in here are this module's own
+        "SELECT face_id, 1 - (vec <=> CAST(:q AS vector)) AS s FROM {}"
+        " WHERE workspace_id = :ws AND space_id = :sp AND face_id <> :ex"
+        " ORDER BY vec <=> CAST(:q AS vector), face_id LIMIT :k"
+    )
+    with _scan(st) as c:
+        if c.execute(text("SELECT to_regclass(:i)"), {"i": f"bio.{_ann_index(ws, space)}"}).scalar() is not None:
+            c.execute(text(f"SET LOCAL hnsw.ef_search = {ANN_EF}"))
+            pool = (
+                "(SELECT * FROM bio.face_embedding"  # noqa: S608
+                f" WHERE workspace_id = :ws AND space_id = {int(space)}"
+                f" ORDER BY vec::halfvec({n}) <=> CAST(:half AS halfvec({n})) LIMIT {ANN_POOL}) near"
+            )
+            # its own parameter: one shared with the exact distance is rounded to halfvec
+            near = c.execute(text(nearest.format(pool)), {**params, "half": params["q"]}).all()
+            if near and near[0].s >= F.THRESHOLDS["suggest"]:
+                return list(near)
+        return list(c.execute(text(nearest.format("bio.face_embedding")), params).all())
 
 
-def _alike(st: AppState, ws: str, space: int, vec: list[float], floor: float) -> list[Any]:
-    """Every face at least ``floor`` alike, however many. Finding someone means all of them: the nearest 500 (or 200)
-    were a cut nobody was told about, and for a person with many photos those were all theirs already."""
-    with bio_session(st) as c:
-        return list(
-            c.execute(
-                text(
-                    "SELECT face_id, 1 - (vec <=> CAST(:q AS vector)) AS s FROM bio.face_embedding "
-                    "WHERE workspace_id = :ws AND space_id = :sp AND (vec <=> CAST(:q AS vector)) <= :far"
-                ),
-                {"q": str(vec), "ws": ws, "sp": space, "far": 1 - floor},
-            ).all()
-        )
+def _alike(st: AppState, ws: str, space: int, refs: list[Any], floor: float) -> list[tuple[Any, ...]]:
+    """Every face at least ``floor`` alike to any reference, however many: (face, best cosine to ``refs[0]``, to
+    ``refs[1]``, …), one matrix of references each. Always every vector, exactly: finding someone means all of them,
+    and an index may miss some. One pass whatever the number of references (FACE-PERF-001, 002)."""
+    import numpy as np
+
+    from .face_math import best_cosine
+
+    if not sum(len(r) for r in refs):
+        return []
+    if sum(len(r) for r in refs) > SQL_REFS:
+        out = []
+        for ids, x in _stream(st, ws, space):
+            best = np.full((len(refs), len(ids)), -1.0)
+            for b, r in zip(best, refs, strict=True):
+                if len(r):
+                    rows, cos = best_cosine(x, r, floor)
+                    b[rows] = cos
+            out += [(ids[i], *best[:, i].tolist()) for i in np.flatnonzero((best >= floor).any(0))]
+        return out
+    params: dict[str, Any] = {"ws": ws, "sp": space, "far": 1 - floor}
+    cols = []
+    for g, r in enumerate(refs):
+        for i, v in enumerate(r):
+            params[f"q{g}_{i}"] = _literal(v.tolist())
+        d = ", ".join(f"vec <=> CAST(:q{g}_{i} AS vector)" for i in range(len(r)))
+        cols.append(f"{f'least({d})' if d else 'NULL::float8'} AS d{g}")
+    names = [f"d{g}" for g in range(len(refs))]
+    q = (
+        f"SELECT face_id, {', '.join(f'coalesce(1 - {d}, -1)' for d in names)} FROM (SELECT face_id, {', '.join(cols)}"  # noqa: S608
+        " FROM bio.face_embedding WHERE workspace_id = :ws AND space_id = :sp OFFSET 0) x"
+        f" WHERE least({', '.join(names)}) <= :far"
+    )
+    with _scan(st) as c:
+        return [tuple(r) for r in c.execute(text(q), params)]
+
+
+def _group_sums(
+    st: AppState, ws: str, space: int, where: str = "true", side: int = F.CLUSTER_MIN_SIDE, **params: Any
+) -> tuple[list[str], Any, Any]:
+    """(person ids, sum of their faces' vectors, how many), added up inside PostgreSQL. Faces of ``side`` pixels and
+    up (``_clusterable``); the vectors are unit length, as the worker makes them."""
+    import numpy as np
+
+    with _scan(st) as c:
+        rows = c.execute(
+            text(
+                "SELECT f.person_id, count(*), avg(e.vec)::text FROM bio.face_embedding e"  # noqa: S608
+                " JOIN face f ON f.id = e.face_id JOIN person p ON p.id = f.person_id"
+                " WHERE e.workspace_id = :ws AND e.space_id = :sp"
+                " AND f.workspace_id = :ws AND coalesce(CAST(f.quality->>'min_side_px' AS float), :side) >= :side"
+                f" AND {where} GROUP BY f.person_id"
+            ),
+            {"ws": ws, "sp": space, "side": side, **params},
+        ).all()
+    n = np.array([r[1] for r in rows], dtype=np.float64)
+    mean = np.array([np.fromstring(r[2][1:-1], sep=",") for r in rows])
+    return [r[0] for r in rows], mean * n[:, None] if rows else mean, n
 
 
 # ---------------------------------------------------------------- ingestion + online assignment
@@ -586,6 +722,37 @@ def _write(c: Any, st: AppState, fid: str, pid: str | None, kind: str, method: s
     )
 
 
+def _write_groups(c: Any, st: AppState, moves: list[tuple[str, str]], space: int) -> None:
+    """``_write`` for every (face, group) a grouping decided, in two statements instead of four a face."""
+    if not moves:
+        return
+    p = {
+        "i": [uuid7(st.clock) for _ in moves],
+        "f": [m[0] for m in moves],
+        "p": [m[1] for m in moves],
+        "now": st.clock.now(),
+        "sp": space,
+    }
+    c.execute(
+        text(
+            "WITH n AS (SELECT * FROM unnest(CAST(:i AS text[]), CAST(:f AS text[]), CAST(:p AS text[])) t(id, f, p)),"
+            " old AS (UPDATE face_assignment a SET superseded_at = :now FROM n"
+            "  WHERE a.face_id = n.f AND a.superseded_at IS NULL AND a.kind <> 'rejected' RETURNING a.face_id, a.id)"
+            " INSERT INTO face_assignment(id, face_id, person_id, kind, method, actor, created_at, replaces, space_id)"
+            " SELECT n.id, n.f, n.p, 'auto', 'cluster', 'system', :now,"
+            "  (SELECT max(o.id) FROM old o WHERE o.face_id = n.f), :sp FROM n"
+        ),
+        p,
+    )
+    c.execute(
+        text(
+            "UPDATE face SET person_id = t.p, state = 'auto', confidence = NULL"
+            " FROM unnest(CAST(:f AS text[]), CAST(:p AS text[])) t(f, p) WHERE face.id = t.f"
+        ),
+        {"f": p["f"], "p": p["p"]},
+    )
+
+
 def assign_online(
     st: AppState, ws: str, space: int, fid: str, vec: list[float], tier: int, small: bool = False
 ) -> F.Decision:
@@ -678,6 +845,14 @@ class ClusterDueIn(BaseModel):
 CLUSTER_BATCH = 200  # 07 §2.3: a batch run once the unassigned pool has grown by this much
 
 
+def enough_new(new: int, asked: int, faces: int) -> bool:
+    """A grouping reads every face, so how many new ones are worth it grows with the library: 5% of it while the
+    worker is still scanning (else 200,000 faces mean a thousand runs), 0.1% once it is idle. Until then a new face is
+    in every search for a person, and joins a known one, as always."""
+    share = faces // 20 if asked >= CLUSTER_BATCH else faces // 1000
+    return new >= max(asked, share)
+
+
 @worker_router.post("/faces/cluster-due")
 def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
     """The idle worker asks; faces found since the last run decide. A long run, so it is an Operation (invariant 9)."""
@@ -699,7 +874,8 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
                 face.c.id > since,
             )
         ).scalar_one()
-        if new < body.min_new:
+        total = c.execute(select(func.count()).select_from(face).where(face.c.workspace_id == DEFAULT_WS)).scalar_one()
+        if not enough_new(int(new), body.min_new, int(total)):
             return {"ran": False, "new": int(new)}
         oid = uuid7(st.clock)
         ensure_operation(c, st.clock, oid, "face.cluster", {"kind": "faces", "id": DEFAULT_WS})
@@ -716,8 +892,7 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
 
 
 def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
-    import numpy as np
-    from sklearn.cluster import HDBSCAN
+    from .face_math import density_labels, whisper_groups
 
     with st.engine.begin() as c:
         s = fsettings(c, ws)
@@ -751,31 +926,21 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
                 )
             ).all()
         }
-        for fid, pid in c.execute(select(face.c.id, face.c.person_id).where(face.c.person_id.in_(soft or {"-"}))):
+        for fid, pid in c.execute(select(face.c.id, face.c.person_id).where(_ids(face.c.person_id, soft))):
             soft[pid].add(fid)
         pool += [f for fs in soft.values() for f in fs]
-    vecs = _vectors(st, ws, space, sorted(set(pool)))
-    ids = [f for f in sorted(set(pool)) if f in vecs and f not in ignored_faces]
+    ids, x = _load(st, ws, space, sorted(set(pool) - ignored_faces))
     run_id = uuid7(st.clock)
     groups: list[set[str]] = []
     noise = 0
     algo = "hdbscan"
     if len(ids) > LARGE_POOL:
         algo = "knn_graph+chinese_whispers"
-        x = np.array([vecs[i] for i in ids], dtype=np.float32)
-        edges: dict[tuple[str, str], float] = {}
-        for start in range(0, len(ids), 1024):  # k-NN graph in blocks (k=32): memory stays bounded
-            sims = x[start : start + 1024] @ x.T
-            for r, row in enumerate(sims):
-                a = ids[start + r]
-                for j in np.argsort(-row)[1:33]:
-                    edges[(a, ids[int(j)])] = float(row[j])
-        found = F.chinese_whispers(ids, edges, seed=0)
+        found = [{ids[i] for i in g} for g in whisper_groups(x)]
         groups = [g for g in found if len(g) >= F.MIN_GROUP]
         noise = sum(len(g) for g in found if len(g) < F.MIN_GROUP)
     elif len(ids) >= F.MIN_GROUP:
-        x = np.array([vecs[i] for i in ids], dtype=np.float32)
-        labels = HDBSCAN(min_cluster_size=F.MIN_GROUP, min_samples=2, metric="euclidean").fit_predict(x)
+        labels = density_labels(x)
         by: dict[int, set[str]] = {}
         for i, lab in zip(ids, labels, strict=True):
             if lab < 0:
@@ -783,6 +948,7 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
             else:
                 by.setdefault(int(lab), set()).add(i)
         groups = [by[k] for k in sorted(by)]
+    del x
     # cannot-link: a face rejected for a person never joins that person's group again
     with st.engine.begin() as c:
         rejected = {
@@ -793,28 +959,52 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
                 )
             ).all()
         }
+        # that took a while: a group someone named meanwhile is theirs, and so are its faces (FACE-PERF-007)
+        still = select(person.c.id).where(
+            _ids(person.c.id, soft), person.c.is_frozen.is_(False), person.c.merged_into.is_(None)
+        )
+        now_soft = {r[0] for r in c.execute(still.with_for_update())}
+        soft = {pid: fs for pid, fs in soft.items() if pid in now_soft}
         new_ids = F.stable_ids(soft, groups, new_id=lambda: uuid7(st.clock))
-        for pid in set(soft) - set(new_ids):  # soft groups that dissolved
-            c.execute(update(face).where(face.c.person_id == pid).values(person_id=None, state="unassigned"))
-            c.execute(delete(person).where(person.c.id == pid))
-        for pid, g in zip(new_ids, groups, strict=True):
-            if pid not in soft:
-                c.execute(
-                    insert(person).values(
-                        id=pid,
-                        workspace_id=ws,
-                        origin="cluster",
-                        status="unnamed",
-                        created_by="system",
-                        created_at=st.clock.now(),
+        dissolved = set(soft) - set(new_ids)
+        # photos to index again: who is in them changed, or a suggestion for a dissolved group goes with it
+        touched = {
+            r[0]
+            for r in c.execute(
+                select(face.c.asset_id).where(
+                    _ids(face.c.person_id, dissolved)
+                    | face.c.id.in_(
+                        select(face_assignment.c.face_id).where(_ids(face_assignment.c.person_id, dissolved))
                     )
                 )
-            for fid in g:
-                if (fid, pid) in rejected:
-                    continue
-                cur = c.execute(select(face.c.person_id).where(face.c.id == fid)).scalar()
-                if cur != pid:
-                    _write(c, st, fid, pid, "auto", "cluster", "system", space_id=space)
+            )
+        }
+        c.execute(update(face).where(_ids(face.c.person_id, dissolved)).values(person_id=None, state="unassigned"))
+        c.execute(delete(person).where(_ids(person.c.id, dissolved)))
+        fresh = [pid for pid in new_ids if pid not in soft]
+        if fresh:
+            made = {"workspace_id": ws, "origin": "cluster", "status": "unnamed", "created_by": "system"}
+            c.execute(insert(person), [{"id": pid, "created_at": st.clock.now(), **made} for pid in fresh])
+        now = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.asset_id, face.c.person_id, face.c.state)
+                .where(_ids(face.c.id, [f for g in groups for f in g]))
+                .with_for_update()
+            )
+        }
+        moves = [
+            (fid, pid)
+            for pid, g in zip(new_ids, groups, strict=True)
+            for fid in sorted(g)
+            if fid in now
+            and now[fid].person_id != pid
+            and now[fid].state != "confirmed"
+            and (now[fid].person_id is None or now[fid].person_id in soft)
+            and (fid, pid) not in rejected
+        ]
+        _write_groups(c, st, moves, space)
+        touched |= {now[fid].asset_id for fid, _ in moves}
         c.execute(
             insert(face_cluster_run).values(
                 id=run_id,
@@ -829,10 +1019,11 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
                 finished_at=st.clock.now(),
             )
         )
-        for (aid,) in c.execute(select(face.c.asset_id).where(face.c.workspace_id == ws).distinct()).all():
-            c.execute(insert(index_outbox).values(asset_id=aid))
+        if touched:
+            c.execute(insert(index_outbox), [{"asset_id": aid} for aid in sorted(touched)])
         _drain(c)
     _merge_suggestions(st, ws, space)
+    _ann_build(st, ws, space)
     return {"run_id": run_id, "algo": algo, "clusters": len(groups), "noise": noise, "input_faces": len(ids)}
 
 
@@ -841,21 +1032,12 @@ def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
         # person_link has no cascade: links about groups a re-grouping deleted go here (FACE-MGT-011)
         gone = ~person_link.c.person_a.in_(select(person.c.id)) | ~person_link.c.person_b.in_(select(person.c.id))
         c.execute(delete(person_link).where(person_link.c.workspace_id == ws, gone))
-        members: dict[str, list[str]] = {}
-        clear: dict[str, bool] = {}
-        sharp: dict[str, float] = {}
-        for fid, pid, q in c.execute(
-            select(face.c.id, face.c.person_id, face.c.quality).where(
-                face.c.workspace_id == ws, face.c.person_id.is_not(None), _clusterable()
-            )
-        ):
-            members.setdefault(pid, []).append(fid)
-            clear[fid] = not F.hard_to_judge(**_measures(q))
-            sharp[fid] = _measures(q)["blur"] or 0.0
-    vecs = _vectors(st, ws, space, [f for fs in members.values() for f in fs])
-    groups = {pid: [vecs[f] for f in fs if f in vecs] for pid, fs in members.items()}
-    covers = {pid: F.typical_face({f: vecs[f] for f in fs if f in vecs}, clear, sharp) for pid, fs in members.items()}
     from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from .face_math import cohesive_pairs
+
+    pids, sums, counts = _group_sums(st, ws, space)
+    covers = _typical_faces(st, ws, space, pids, sums)
 
     with st.engine.begin() as c:
         # open cards are recomputed every time; an answered pair (dismissed) stays answered (ADR-0033)
@@ -866,10 +1048,8 @@ def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
                 person_link.c.status == "open",
             )
         )
-        for pid, cf in covers.items():  # the face that looks most like the group (FACE-UI-017)
-            if cf is not None:
-                c.execute(update(person).where(person.c.id == pid).values(cover_face_id=cf))
-        for a, b, sc in F.cohesive_merges(groups):
+        _set_covers(c, covers)
+        for a, b, sc in cohesive_pairs(pids, sums, counts):
             c.execute(
                 pg_insert(person_link)
                 .values(workspace_id=ws, person_a=a, person_b=b, kind="merge_suggestion", score=sc)
@@ -877,6 +1057,48 @@ def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
                     index_elements=["workspace_id", "person_a", "person_b", "kind"], set_={"score": sc}
                 )
             )
+
+
+def _typical_faces(
+    st: AppState, ws: str, space: int, pids: list[str], sums: Any, side: int = F.CLUSTER_MIN_SIDE
+) -> dict[str, str]:
+    """The face of each group that looks most like it (FACE-UI-017, 018), from the groups' sums and one pass."""
+    import numpy as np
+
+    from .face_math import unit_rows
+
+    if not pids:
+        return {}
+    at = {p: i for i, p in enumerate(pids)}
+    facts = {}
+    with st.engine.begin() as c:
+        for fid, pid, q in c.execute(
+            select(face.c.id, face.c.person_id, face.c.quality).where(_ids(face.c.person_id, pids), _clusterable(side))
+        ):
+            m = _measures(q)
+            facts[fid] = (at[pid], not F.hard_to_judge(**m), m["blur"] or 0.0)
+    centre = unit_rows(sums).astype(np.float32)
+    cos: list[dict[str, float]] = [{} for _ in pids]
+    for ids, x in _stream(st, ws, space, list(facts)):
+        own = [facts[f][0] for f in ids]
+        for f, g, s in zip(ids, own, np.einsum("ij,ij->i", unit_rows(x), centre[own]).tolist(), strict=True):
+            cos[g][f] = s
+    out = {}
+    for pid, near in zip(pids, cos, strict=True):
+        best = F.typical_of(near, {f: facts[f][1] for f in near}, {f: facts[f][2] for f in near})
+        if best is not None:
+            out[pid] = best
+    return out
+
+
+def _set_covers(c: Any, covers: dict[str, str]) -> None:
+    c.execute(
+        text(
+            "UPDATE person SET cover_face_id = t.f FROM unnest(CAST(:p AS text[]), CAST(:f AS text[])) t(p, f)"
+            " WHERE person.id = t.p AND person.cover_face_id IS DISTINCT FROM t.f"
+        ),
+        {"p": list(covers), "f": list(covers.values())},
+    )
 
 
 # ---------------------------------------------------------------- people
@@ -945,21 +1167,10 @@ def _fill_covers(st: AppState, ws: str) -> None:
         ]
         if space is None or not missing:
             return
-        members: dict[str, list[str]] = {}
-        clear: dict[str, bool] = {}
-        sharp: dict[str, float] = {}
-        for fid, pid, q in c.execute(
-            select(face.c.id, face.c.person_id, face.c.quality).where(face.c.person_id.in_(missing))
-        ):
-            members.setdefault(pid, []).append(fid)
-            clear[fid] = not F.hard_to_judge(**_measures(q))
-            sharp[fid] = _measures(q)["blur"] or 0.0
-    vecs = _vectors(st, ws, space, [f for fs in members.values() for f in fs])
+    pids, sums, _n = _group_sums(st, ws, space, "p.id = ANY(CAST(:missing AS text[]))", side=0, missing=missing)
+    covers = _typical_faces(st, ws, space, pids, sums, side=0)
     with st.engine.begin() as c:
-        for pid, fs in members.items():
-            cf = F.typical_face({f: vecs[f] for f in fs if f in vecs}, clear, sharp)
-            if cf is not None:
-                c.execute(update(person).where(person.c.id == pid).values(cover_face_id=cf))
+        _set_covers(c, covers)
 
 
 @router.get("/people")
@@ -1154,61 +1365,25 @@ def reject(fid: str, body: PersonIn, req: Request) -> dict[str, Any]:
     return {"ok": True}
 
 
-def _margins(
-    st: AppState, *, c_ws: str, space: int, pid: str, refs: list[list[float]], faces: list[str]
-) -> dict[str, float]:
-    """For each face: cosine to this person's reference centroid minus cosine to the closest other group's centroid,
-    a face's own group without it (ADR-0034)."""
+def _margins(st: AppState, ws: str, space: int, pid: str, refs: Any, faces: dict[str, str | None]) -> dict[str, float]:
+    """For each of ``faces`` (face → its group): cosine to this person's reference centroid minus cosine to the closest
+    other group's centroid, a face's own group without it (ADR-0034)."""
     import numpy as np
 
-    if not refs or not faces:
-        return {}
-    with st.engine.begin() as c:
-        owner = dict(
-            c.execute(
-                select(face.c.id, face.c.person_id)
-                .outerjoin(person, person.c.id == face.c.person_id)
-                .where(
-                    face.c.workspace_id == c_ws,
-                    face.c.person_id.is_not(None),
-                    face.c.person_id != pid,
-                    person.c.status.is_distinct_from("ignored"),
-                    person.c.merged_into.is_(None),
-                    _clusterable(),
-                )
-            ).all()
-        )
-    vecs = _vectors(st, c_ws, space, list({*owner, *faces}))
-    if not vecs:
-        return {}
+    from .face_math import rival_margins, unit_rows
 
-    def unit(v: Any) -> Any:
-        n = float(np.linalg.norm(v))
-        return v / n if n else v
-
-    sums: dict[str, Any] = {}
-    counts: dict[str, int] = {}
-    for fid, g in owner.items():
-        if fid in vecs:
-            sums[g] = sums.get(g, 0) + unit(np.asarray(vecs[fid], dtype=np.float64))
-            counts[g] = counts.get(g, 0) + 1
-    groups = list(sums)
-    mine = unit(np.mean([unit(np.asarray(v, dtype=np.float64)) for v in refs], axis=0))
-    out: dict[str, float] = {}
-    for fid in faces:
-        if fid not in vecs:
-            continue
-        v = unit(np.asarray(vecs[fid], dtype=np.float64))
-        rival = -1.0
-        for g in groups:
-            s, n = sums[g], counts[g]
-            if owner.get(fid) == g:  # its own group, without it
-                if n < 2:
-                    continue
-                s, n = s - v, n - 1
-            rival = max(rival, float(unit(s) @ v))
-        out[fid] = float(mine @ v) - rival if groups else 1.0
-    return out
+    if not len(refs) or not faces:
+        return {}
+    pids, sums, counts = _group_sums(
+        st, ws, space, "p.id <> :me AND p.status IS DISTINCT FROM 'ignored' AND p.merged_into IS NULL", me=pid
+    )
+    at = {p: i for i, p in enumerate(pids)}
+    with st.engine.begin() as c:  # a face too small for its group's centroid was never in it
+        inside = {r[0] for r in c.execute(select(face.c.id).where(_ids(face.c.id, faces), _clusterable()))}
+    ids, x = _load(st, ws, space, list(faces))
+    own = np.array([at.get(faces[f] or "", -1) if f in inside else -1 for f in ids], dtype=np.int64)
+    mine = unit_rows(unit_rows(refs.astype(np.float64)).mean(0))
+    return dict(zip(ids, rival_margins(x, own, mine, sums, counts).tolist(), strict=True)) if ids else {}
 
 
 def person_aliases(c: Any) -> dict[str, str]:
@@ -1227,10 +1402,10 @@ def person_aliases(c: Any) -> dict[str, str]:
     return {r.display_name: r.id for r in rows if r.display_name}
 
 
-def _clusterable() -> Any:
+def _clusterable(at_least: int = F.CLUSTER_MIN_SIDE) -> Any:
     """Faces big enough for grouping and group centroids: 32 px and up (ADR-0036)."""
     side = face.c.quality["min_side_px"].as_float()
-    return (side.is_(None)) | (side >= F.CLUSTER_MIN_SIDE)
+    return (side.is_(None)) | (side >= at_least)
 
 
 def _measures(q: dict[str, Any] | None) -> dict[str, float | None]:
@@ -1242,7 +1417,7 @@ def _measures(q: dict[str, Any] | None) -> dict[str, float | None]:
     }
 
 
-CANDIDATE_REFS = 24  # the newest confirmed faces; one pass over the faces each
+CANDIDATE_REFS = 24  # the newest confirmed faces
 
 
 @router.get("/people/{pid}/candidates")
@@ -1266,15 +1441,16 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
         confirmed = F.reference_faces([(r[0], r[1]) for r in mine])
         # the confirmed faces, then the faces the grouping gave (ADR-0038): never online auto-assignments
         refs = F.candidate_references([(r[0], r[1], r[2], r[3]) for r in mine], cap=CANDIDATE_REFS)
-    vecs = _vectors(st, DEFAULT_WS, space, refs)
-    sure_refs = set(confirmed)
+    import numpy as np
+
+    have, vecs = _load(st, DEFAULT_WS, space, refs)
+    sure_refs = np.isin(have, confirmed)
     best: dict[str, float] = {}
     via_confirmed: dict[str, float] = {}
-    for rid, v in vecs.items():
-        for n in _alike(st, DEFAULT_WS, space, v, F.CANDIDATE_MIN):
-            best[n.face_id] = max(best.get(n.face_id, -1.0), float(n.s))
-            if rid in sure_refs:
-                via_confirmed[n.face_id] = max(via_confirmed.get(n.face_id, -1.0), float(n.s))
+    for fid, by_yes, by_seed in _alike(
+        st, DEFAULT_WS, space, [vecs[sure_refs], vecs[~sure_refs]] if have else [], F.CANDIDATE_MIN
+    ):
+        best[fid], via_confirmed[fid] = max(by_yes, by_seed), by_yes
     seed_only = {f for f in best if via_confirmed.get(f, -1.0) < F.CANDIDATE_MIN}
     with st.engine.begin() as c:
         rows = c.execute(
@@ -1292,34 +1468,32 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
             .outerjoin(person, person.c.id == face.c.person_id)
             .where(
                 face.c.workspace_id == DEFAULT_WS,
-                face.c.id.in_(list(best) or ["-"]) | (face.c.person_id == pid),
+                _ids(face.c.id, best) | (face.c.person_id == pid),
                 person.c.status.is_distinct_from("ignored"),  # someone set aside never comes back this way
             )
         ).all()
     facts = {r.id: (r.asset_id, r.person_id, r.state) for r in rows}
     meta = {r.id: r for r in rows}
-    margins = _margins(st, c_ws=DEFAULT_WS, space=space, pid=pid, refs=list(vecs.values()), faces=list(best))
     with st.engine.begin() as c:
         named = c.execute(select(person.c.display_name).where(person.c.id == pid)).scalar() is not None
     small = {fid for fid, r in meta.items() if F.small_face(_measures(r.quality)["min_side"])}
-    ranked = F.person_candidates(
-        pid,
-        best,
-        facts,
-        rejected,
-        low=F.candidate_floor(confirmed=bool(confirmed)),
-        margins=margins,
-        small=small,
-        named=named,
-        seed_only=seed_only if confirmed else None,
-    )
+    rules: dict[str, Any] = {
+        "low": F.candidate_floor(confirmed=bool(confirmed)),
+        "small": small,
+        "named": named,
+        "seed_only": seed_only if confirmed else None,
+    }
+    # every other rule first: the comparison with the other groups reads vectors, and most of ``best`` is theirs already
+    ranked = F.person_candidates(pid, best, facts, rejected, **rules)
+    margins = _margins(st, DEFAULT_WS, space, pid, vecs, {fid: facts[fid][1] for fid, _ in ranked})
+    ranked = F.person_candidates(pid, dict(ranked), facts, rejected, margins=margins, **rules)
     # the clear ones first, best first within each; the hard ones last (ADR-0035)
     clear = {fid: not F.hard_to_judge(**_measures(meta[fid].quality)) for fid, _ in ranked}
     order = F.candidate_order([(fid, s, clear[fid]) for fid, s in ranked])  # likely, faint, hard (FACE-FIND-028)
     score = dict(ranked)
     ranked = [(fid, score[fid]) for fid in order][:limit]
     return {
-        "references": len(vecs),
+        "references": len(have),
         "items": [
             {
                 "face_id": fid,
@@ -1593,8 +1767,11 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
     st = _st(req)
     ws = body.workspace
     with st.engine.begin() as c:
-        space = fsettings(c, ws).get("space_id")
-        if space is None:
+        s = fsettings(c, ws)
+        if s.get("enabled") is False:  # turned off, maybe with the vectors kept: they are not searched (FACE-FIND-034)
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+        space = s.get("space_id")
+        if space is None:  # never set up, or nothing analysed yet
             return {"sure": [], "maybe": []}
         refs: list[str] = list(body.face_ids or [])
         if body.person_id:
@@ -1607,33 +1784,40 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
                 r[0] for r in c.execute(select(face.c.id).where(face.c.person_id == body.person_id)).all()
             ]
         refs = [
-            r
-            for (r,) in c.execute(
-                select(face.c.id).where(face.c.id.in_(refs or ["-"]), face.c.workspace_id == ws)
-            ).all()
+            r for (r,) in c.execute(select(face.c.id).where(_ids(face.c.id, refs), face.c.workspace_id == ws)).all()
         ]
-    qvecs = list(_vectors(st, ws, space, refs).values()) if refs else []
+    import numpy as np
+
+    _have, qvecs = _load(st, ws, space, refs)
     if body.query:
         h = st.face_queries.get(body.query)
         if h is None or st.clock.now() > h["expires"]:
             st.face_queries.pop(body.query, None)
             raise HTTPException(410, detail={"code": "QUERY_EXPIRED"})
-        qvecs.append(h["faces"][body.index]["vec"])
-    best: dict[str, tuple[str, float]] = {}
-    for q in qvecs:
-        for n in _alike(st, ws, space, q, F.THRESHOLDS["find_low"]):
-            if n.face_id not in best or n.s > best[n.face_id][1]:
-                best[n.face_id] = ("", float(n.s))
+        dropped = np.array([h["faces"][body.index]["vec"]], dtype=np.float32)
+        qvecs = np.concatenate([qvecs, dropped]) if len(qvecs) else dropped
+    best = {r[0]: float(r[1]) for r in _alike(st, ws, space, [qvecs], F.THRESHOLDS["find_low"])}
     with st.engine.begin() as c:
         found = c.execute(
-            select(face.c.id, face.c.asset_id, face.c.quality).where(
-                face.c.id.in_(list(best) or ["-"]), face.c.workspace_id == ws
-            )
+            select(face.c.id, face.c.asset_id, face.c.quality, asset.c.content_hash)
+            .join(asset, asset.c.id == face.c.asset_id)
+            .where(_ids(face.c.id, best), face.c.workspace_id == ws)
         ).all()
     owner = {r.id: r.asset_id for r in found}
     small = {r.id for r in found if F.small_face(_measures(r.quality)["min_side"])}
-    tiers = F.find_tiers({f: (owner[f], s) for f, (_x, s) in best.items() if f in owner}, small=small)
-    return {k: [{"asset_id": a, "score": round(s, 4)} for a, s in v] for k, v in tiers.items()}
+    ch = {r.id: r.content_hash for r in found}
+    tiers = F.find_faces({f: (owner[f], sc) for f, sc in best.items() if f in owner}, small=small)
+    return {
+        k: [{"asset_id": a, "score": round(sc, 4), "ch": ch[f], "face_id": f} for a, sc, f in v]
+        for k, v in tiers.items()
+    }
+
+
+class QueryFailed(Exception):
+    """The worker answered a query photo with an error code instead of faces."""
+
+
+QUERY_REASONS = {"DECODE_FAILED": "unreadable", "MODEL_UNAVAILABLE": "no_model"}
 
 
 def embed_query_via_worker(st: AppState, data: bytes) -> list[dict[str, Any]]:
@@ -1659,7 +1843,10 @@ def embed_query_via_worker(st: AppState, data: bytes) -> list[dict[str, Any]]:
                     select(worker_task.c.status, worker_task.c.result).where(worker_task.c.id == tid)
                 ).first()
             if row is not None and row.status in ("done", "failed"):
-                return list((row.result or {}).get("faces") or [])
+                got = row.result or {}
+                if row.status == "failed" or got.get("error"):
+                    raise QueryFailed(str(got.get("error") or "TASK_FAILED"))
+                return list(got.get("faces") or [])
             time.sleep(0.05)  # noqa: TID251
         raise HTTPException(503, detail={"code": "WORKER_OFFLINE"})
     finally:
@@ -1679,12 +1866,19 @@ async def query_image(req: Request) -> dict[str, Any]:
     if up is None or isinstance(up, str):
         raise HTTPException(400, detail={"code": "FILE_REQUIRED"})
     data = await up.read()
-    faces = await run_in_threadpool(embed_query_via_worker, st, data)
+    why: dict[str, Any] = {}  # no usable face: what to tell the person (FACE-FIND-033)
+    try:
+        faces = await run_in_threadpool(embed_query_via_worker, st, data)
+    except QueryFailed as e:
+        faces, why = [], {"reason": QUERY_REASONS.get(str(e), "failed")}
     del data
     handle = "fq_" + secrets.token_urlsafe(12)
     usable = [f for f in faces if f.get("vec")]
     st.face_queries[handle] = {"faces": usable, "expires": st.clock.now() + timedelta(seconds=QUERY_TTL_S)}
+    if not usable and not why:
+        why = {"reason": "too_small", "found": len(faces)} if faces else {"reason": "no_face"}
     return {
+        **why,
         "handle": handle,
         "faces": [{"index": i, "bbox": f["bbox"], "quality_tier": f["quality_tier"]} for i, f in enumerate(usable)],
     }
@@ -1994,6 +2188,8 @@ def maintenance(req: Request) -> dict[str, Any]:
     with bio_session(st) as c:
         c.execute(text("DELETE FROM bio.face_embedding WHERE face_id = ANY(:f)"), {"f": gone or ["-"]})
         c.execute(text("DELETE FROM bio.face_embedding WHERE space_id = ANY(:s)"), {"s": old or [-1]})
+        for sid in old:
+            c.execute(text(f"DROP INDEX IF EXISTS bio.{_ann_index(DEFAULT_WS, sid)}"))
     return {"deleted_faces": len(gone), "deleted_spaces": len(old)}
 
 

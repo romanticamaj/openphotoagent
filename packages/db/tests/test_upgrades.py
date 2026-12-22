@@ -312,3 +312,39 @@ def test_upgrade_rejects_an_incompatible_partial_video_migration(fresh_db, tmp_p
     with pytest.raises(RuntimeError, match="video snapshot schema"):
         migrate(dev, Backups(tmp_path, find_pg_bin(), FakeClock()))
     assert schema_revision(dev) == "0013"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-PERF-010")
+def test_face_perf_010_an_upgrade_moves_the_vectors_into_the_row(fresh_db, tmp_path):
+    from opagent_db.schema import create_all
+
+    dsn = fresh_db("vecs")
+    create_all(dsn)
+    part = "'bio.face_embedding_t'::regclass"
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("CREATE TABLE alembic_version (version_num varchar(32) NOT NULL PRIMARY KEY)")
+        c.execute("INSERT INTO alembic_version VALUES ('0014')")
+        c.execute("alter table bio.face_embedding alter column vec set storage external")  # as every release until now
+        for q in FACE_ROWS:
+            c.execute(q)
+        c.execute(
+            "insert into bio.face_embedding(workspace_id, face_id, space_id, vec) select 'default', lpad(n::text, 36, 'f'), 1,"
+            " (select array_agg(sin(n * i))::vector from generate_series(1, 512) i) from generate_series(1, 40) n"
+        )
+        values = "select face_id, vec::text, created_at from bio.face_embedding order by face_id"
+        before = c.execute(values).fetchall()
+        toast = f"select pg_relation_size(reltoastrelid) from pg_class where oid = {part}"
+        assert c.execute(toast).fetchone()[0] > 40 * 2000
+    migrate(dsn, Backups(tmp_path, find_pg_bin(), FakeClock()))
+    with psycopg.connect(dsn, autocommit=True) as c:
+        assert c.execute(values).fetchall() == before
+        assert not c.execute(toast).fetchone()[0]
+        c.execute(
+            "insert into bio.face_embedding(workspace_id, face_id, space_id, vec) select 'default', lpad('new', 36, 'f'), 1, vec"
+            " from bio.face_embedding limit 1"
+        )
+        c.execute("create table bio.face_embedding_u partition of bio.face_embedding for values in ('w2')")
+        kinds = "select distinct attstorage::text from pg_attribute where attname = 'vec' and attrelid = any(%s::regclass[])"
+        tables = ["bio.face_embedding", "bio.face_embedding_t", "bio.face_embedding_u"]
+        assert c.execute(kinds, (tables,)).fetchall() == [("p",)] and not c.execute(toast).fetchone()[0]

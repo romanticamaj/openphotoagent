@@ -1170,3 +1170,82 @@ def test_find_031_a_person_with_many_photos_still_gets_candidates(f):
             )
     got = {c["face_id"] for c in f.get(f"/people/{p1}/candidates")["items"]}
     assert set(missed) <= got
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-032")
+def test_find_032_results_carry_the_thumbnail_hash_and_the_matching_face(f):
+    f.enable()
+    both, (mine, _other) = f.photo("2025/x/IMG_p1_p2.jpg")
+    ids = _library(f, people=(1, 2), per=3)
+    out = f.post("/faces/find", {"face_ids": [ids[1][0]]})
+    hits = out["sure"] + out["maybe"]
+    assert len(hits) == 4
+    for h in hits:
+        row = f.sql(
+            "select x.asset_id, a.content_hash from face x join asset a on a.id=x.asset_id where x.id=:i",
+            i=h["face_id"],
+        ).one()
+        assert (h["asset_id"], h["ch"]) == tuple(row)
+    assert next(h["face_id"] for h in hits if h["asset_id"] == both) == mine  # person 1's face, not person 2's
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-033")
+@pytest.mark.parametrize(
+    ("answer", "extra"),
+    [
+        ({"faces": []}, {"reason": "no_face"}),
+        ({"faces": [{"bbox": [0, 0, 1, 1], "quality_tier": 0, "vec": None}] * 2}, {"reason": "too_small", "found": 2}),
+        ({"error": "DECODE_FAILED"}, {"reason": "unreadable"}),
+        ({"error": "MODEL_UNAVAILABLE"}, {"reason": "no_model"}),
+        ({"error": "BLOB_GONE"}, {"reason": "failed"}),
+    ],
+)
+def test_find_033_a_query_photo_without_a_usable_face_says_why(f, answer, extra):
+    """The worker's own answer, put where the worker puts it: in the queue row."""
+    import json
+    import threading
+
+    f.enable()
+    stop = threading.Event()
+
+    def worker():
+        while not stop.wait(0.02):
+            f.sql(
+                "update worker_task set status='done', result=cast(:r as jsonb) where kind='face_embed_query'"
+                " and status='pending'",
+                r=json.dumps(answer),
+            )
+
+    t = threading.Thread(target=worker)
+    t.start()
+    try:
+        r = f.client.post("/api/v1/faces/query-image", files={"file": ("q.jpg", b"x", "image/jpeg")}, headers=f.ui)
+    finally:
+        stop.set()
+        t.join()
+    q = r.json()
+    assert r.status_code == 200 and q["faces"] == []
+    assert {k: v for k, v in q.items() if k in ("reason", "found")} == extra
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-033")
+def test_find_033_a_usable_face_gives_no_reason(f, monkeypatch):
+    import opagent_api.faces as faces_mod
+
+    f.enable()
+    monkeypatch.setattr(faces_mod, "embed_query_via_worker", lambda st, data: f.fb.detect("q/IMG_p1.jpg"))
+    r = f.client.post("/api/v1/faces/query-image", files={"file": ("q.jpg", b"x", "image/jpeg")}, headers=f.ui)
+    assert len(r.json()["faces"]) == 1 and "reason" not in r.json()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-034")
+def test_find_034_finding_while_faces_are_off_says_so(f):
+    f.enable()
+    ids = _library(f, people=(1,), per=3)
+    f.post("/faces/disable", {"delete": False})  # the vectors are kept, and must not be searched
+    r = f.client.post("/api/v1/faces/find", json={"face_ids": [ids[1][0]]}, headers=f.ui)
+    assert r.status_code == 409 and r.json()["code"] == "FACES_DISABLED"

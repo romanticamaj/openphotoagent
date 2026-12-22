@@ -373,3 +373,49 @@ def test_mgt_014_merge_cards_only_for_groups_as_alike_as_one_group():
     assert not {p for p in pairs if "B" in p}  # alike centroids, still two people
     assert not {p for p in pairs if "tiny" in p}  # under three faces: too little to judge
     assert all(r >= F.THRESHOLDS["merge_ratio"] for _, _, r in got)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-FIND-032")
+def test_find_032_each_photo_says_which_face_matched():
+    faces = {
+        "f1": ("a1", 0.6),
+        "f2": ("a1", 0.7),
+        "tiny": ("a2", 0.9),  # the likest face of a2, but a small one is never what makes a photo sure
+        "big": ("a2", 0.6),
+        "f5": ("a3", 0.5),
+        "tiny2": ("a4", 0.8),
+        "f7": ("a5", 0.3),
+    }
+    small = {"tiny", "tiny2"}
+    out = F.find_faces(faces, small=small)
+    assert out == {
+        "sure": [("a1", 0.7, "f2"), ("a2", 0.6, "big")],
+        "maybe": [("a4", 0.8, "tiny2"), ("a3", 0.5, "f5")],
+    }
+    plain = F.find_tiers(faces, small=small)  # the same photos in the same tiers and order
+    assert plain == {k: [(a, s) for a, s, _ in v] for k, v in out.items()}
+
+
+@pytest.mark.property
+@pytest.mark.tc("FACE-PERF-012")
+@pytest.mark.parametrize("seed", range(20))
+def test_perf_012_kept_ids_do_not_depend_on_comparing_every_pair(seed):
+    """The rule spelled out: best overlap first, each old id once, at least half in common."""
+    import random
+
+    r = random.Random(seed)
+    faces = [f"f{i}" for i in range(40)]
+    old = {f"o{k}": set(r.sample(faces, r.randint(1, 12))) for k in range(6)}
+    new = [set(r.sample(faces, r.randint(1, 12))) if r.random() < 0.5 else set(old[f"o{k}"]) for k in range(6)]
+    pairs = sorted(
+        (-len(g & og) / len(g | og), i, o)
+        for i, g in enumerate(new)
+        for o, og in old.items()
+        if len(g & og) / len(g | og) >= 0.5
+    )
+    want: dict[int, str] = {}
+    for _j, i, o in pairs:
+        if i not in want and o not in want.values():
+            want[i] = o
+    assert F.stable_ids(old, new, new_id=lambda: "new") == [want.get(i, "new") for i in range(len(new))]

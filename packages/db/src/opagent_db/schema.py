@@ -113,6 +113,7 @@ asset_location = Table(
     _ts("last_seen_at", server_default=func.now()),
     UniqueConstraint("source_id", "rel_path"),
 )
+Index("asset_location_asset_idx", asset_location.c.asset_id)  # where is this photo: asked for every photo
 # near-duplicate groups from the `dedup` recluster (05 §2.2); exact duplicates are asset_location rows
 duplicate_member = Table(
     "duplicate_member",
@@ -530,6 +531,7 @@ face = Table(
 )
 Index("face_asset_idx", face.c.asset_id)
 Index("face_person_idx", face.c.workspace_id, face.c.person_id)
+Index("face_person_only_idx", face.c.person_id)  # deleting a person looks its faces up by this alone
 face_assignment = Table(  # append-only history; current = superseded_at IS NULL (07 §3.2)
     "face_assignment",
     metadata,
@@ -548,6 +550,7 @@ face_assignment = Table(  # append-only history; current = superseded_at IS NULL
     _ts("superseded_at"),
 )
 Index("fa_face_idx", face_assignment.c.face_id)
+Index("fa_person_idx", face_assignment.c.person_id)
 person_link = Table(
     "person_link",
     metadata,
@@ -595,6 +598,10 @@ CREATE TABLE IF NOT EXISTS bio.person_prototype (
   vec vector NOT NULL, member_count int, updated_at timestamptz,
   PRIMARY KEY (workspace_id, person_id, space_id, k)
 ) PARTITION BY LIST (workspace_id);
+-- 2,056 bytes is just over what is moved out of the row, and every comparison then fetches it again (0015); with the
+-- vector kept in, the ids would be moved out instead
+ALTER TABLE bio.face_embedding ALTER COLUMN vec SET STORAGE PLAIN, ALTER COLUMN face_id SET STORAGE PLAIN,
+  ALTER COLUMN workspace_id SET STORAGE PLAIN;
 """
 sa_event.listen(face_consent, "after_create", DDL(BIO_DDL))  # type: ignore[no-untyped-call]
 

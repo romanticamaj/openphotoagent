@@ -1647,13 +1647,14 @@ class WorkerAgent:
 
         from PIL import Image
 
-        from .imaging import oriented
+        from .imaging import oriented, register_heif
 
         if self.face_backend is None:
             return {"error": "MODEL_UNAVAILABLE"}
         r = self.client.get(f"/worker-api/v1/blobs/{p['blob']}")
         if r.status_code != 200:
             return {"error": "BLOB_GONE"}
+        register_heif()  # an iPhone photo, before any scan has read one (FACE-FIND-035)
         try:
             with Image.open(io.BytesIO(r.content)) as im:
                 pic = oriented(im).convert("RGB")
@@ -1713,7 +1714,7 @@ class WorkerAgent:
         from opagent_inference.types import BatchRequest, ImageInput
         from PIL import Image
 
-        from .imaging import oriented
+        from .imaging import oriented, register_heif
 
         if self.embedder is None:
             return {"error": "MODEL_UNAVAILABLE"}
@@ -1723,6 +1724,7 @@ class WorkerAgent:
         if r.status_code != 200:
             return {"error": "BLOB_GONE"}
         data = r.content
+        register_heif()  # SRCH-IMG-004
         try:
             with Image.open(io.BytesIO(data)) as im:
                 pic = oriented(im).convert("RGB")

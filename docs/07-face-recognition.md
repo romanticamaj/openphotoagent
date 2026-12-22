@@ -139,7 +139,7 @@ flowchart LR
    - **自動指派**的條件（全部都要符合）：`s_p1 ≥ τ_auto`（AuraFace 起始值 0.60）、`s_p1 − s_p2 ≥ δ_margin`（0.08）、鄰居中屬於 p1 的數量 ≥ `min_core`（2）、`quality_tier ≥ 2`、p1 沒有被標為 `age_variation` 或 `confusable`（這兩種 person 一律只建議，§2.6）。
    - 只符合 `s_p1 ≥ τ_suggest`（0.45）時，建立 `face_assignment(kind=suggested)`，送進 Review「這是 X 嗎？」。
    - 其餘的臉進入**未指派池**。
-2. **批次分群**（`face.cluster`；在 Job 完成、未指派池新增超過 200 張，或每晚觸發）：
+2. **批次分群**（`face.cluster`；掃描進行中，未指派的新臉達 200 張且達全部的 5% 時觸發；Worker 閒置時達 1 張且達全部的 0.1% 即觸發。每次分群都要讀全部的臉，所以間隔隨圖庫放大，ADR-0084）：
    - 輸入是未指派池中 `quality_tier ≥ 2` 的臉。
    - n ≤ 50k 時，直接用 HDBSCAN（`min_cluster_size=3`、`min_samples=2`、`metric=euclidean`；向量已 L2 正規化，等價於 cosine）。
    - n > 50k 時，先用 HNSW 建近似 k-NN 圖（k=32），再算 mutual reachability → MST → condensed tree（自寫，或用 `fast_hdbscan`【未驗證】）；失敗時退回 Chinese Whispers。
@@ -379,6 +379,17 @@ CREATE INDEX CONCURRENTLY face_emb_w3f9a_s12_hnsw
 | 線上指派查詢（每臉 k-NN） | HNSW | < 5 ms | 5–15 ms |
 | HDBSCAN（未指派池 2 萬，直接跑） | 8 核 | ~30–90 s | 用近似 k-NN 圖：數分鐘 |
 | 「找這個人」（3 張參考臉 × k=500） | | ~20–60 ms | ~50–150 ms |
+
+實測（2026-12-22，參考機 9900X，合成向量 512 維、300 人，ADR-0084）：
+
+| 項目 | 1 萬張臉 | 5 萬 | 20 萬 |
+|------|---------|------|-------|
+| 找人，1 張參考臉 | 55 ms | 65 ms | 113 ms |
+| 找人，24 張參考臉 | 72 ms | 95 ms | 199 ms |
+| 找人，約 2,850 張確認臉當參考 | 0.24 s | 0.76 s | 2.3 s |
+| 「可能也是他」（此人 3,000 張） | 0.13 s | 0.20 s | 0.85 s |
+| 加入一張有一張臉的照片（已知的人；陌生人要再加一次全部掃描，20 萬張約 0.1 s） | 36 ms | 19 ms（索引） | 13 ms（索引） |
+| 第一次分群／重跑 | 4.7／0.3 s | 20／5.6 s | 95 s／— |
 
 > 人物數通常遠小於臉數：10 萬張照片中，命名的 person 一般約 50–300 個，未命名群組約 500–3,000 個【估算】。
 

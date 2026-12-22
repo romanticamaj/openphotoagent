@@ -294,6 +294,7 @@
 | SRCH-IMG-001 | find_similar | asset_id、k=20、min_score 0.75 | 以 cosine 由高到低；不含自己；預設排除同 duplicate_group | I | #65 |
 | SRCH-IMG-002 | UI 上傳以圖搜圖 | `POST /search/by-image` multipart | 圖片只在記憶體（測試檢查 data dir 與 BlobStore 無新檔）；結果正確 | I/S | #65 |
 | SRCH-IMG-003 | 文 + 圖組合 | text + asset_id，α=0.5 | 向量 = normalize(0.5·t + 0.5·i)；golden 排序 | U | #64 |
+| SRCH-IMG-004 | iPhone 照片可以拿來以圖搜圖（回歸） | 還沒讀過 HEIC 的 Worker；查詢照片是 HEIC | 算得出向量，不回報讀不出來 | I | #64 |
 | SRCH-DUP-001 | 完全重複 | 同 content_hash 3 個 location | 一個 group，`reason=hash`，`reclaimable_bytes` = 2 × size | I | #66 |
 | SRCH-DUP-002 | 近似重複 | `img:near-dup`（縮放、重新壓縮、輕微裁切） | pHash Hamming ≤ 6（向量 cosine < 0.90 時否決）分到同組，以代表張為中心（ADR-0043；原為「或 cosine ≥ 0.97」）；不同照片（同場景連拍）依門檻 golden 判定 | I | #66 |
 | SRCH-DUP-003 | 代表張 | group 內不同解析度、大小、日期 | 解析度最高 → 檔案最大 → 最早 taken_at | U | #66 |
@@ -688,6 +689,23 @@
 | FACE-FIND-015 | 沒人確認過時門檻較高（回歸，驗證第 3 輪：某人 3/12） | 是否已有 confirmed 臉 | 沒有時 0.55，有了 0.5 | U | #78 |
 | FACE-FIND-030 | 「找這個人」不截斷（回歸） | 一個人 520 張照片，選一張臉 | 520 張全部回傳（原本只有最相似的 500 張，也沒有說明） | I | #78 |
 | FACE-FIND-031 | 照片多的人仍有「可能也是他」（回歸） | 260 張已歸給此人，另有 3 張較不像、尚未指派的臉 | 3 張都列入候選（原本每張參考臉只看最近 200 張，全是已歸戶的） | I | #78 |
+| FACE-FIND-032 | 結果帶縮圖雜湊與相符的臉 | 一張照片有兩個人；一張照片同時有大臉與更像的小臉 | `/faces/find` 每筆多了 `ch` 與 `face_id`（這張照片裡最像的那張臉；「確定」的不會是小臉）；分級與順序不變 | U/I | #78 |
+| FACE-FIND-033 | 查詢照片沒有可用的臉時說明原因 | 沒有臉；有 2 張臉但都沒有向量；無法解碼；沒有人臉模型；其他失敗 | 200、`faces: []`，`reason` 依序為 `no_face`、`too_small`（另帶 `found: 2`）、`unreadable`、`no_model`、`failed`；有可用的臉時沒有 `reason` | I | #78 |
+| FACE-FIND-034 | 人臉關閉時不能找人 | 停用但保留向量後呼叫 `/faces/find` | 409 `FACES_DISABLED`；從未設定過的 workspace 仍回空結果（FACE-FIND-004） | I | #78 |
+| FACE-FIND-035 | iPhone 照片可以拿來找人（回歸） | 還沒讀過 HEIC 的 Worker；查詢照片是 HEIC | 找得到臉，不回報讀不出來 | I | #78 |
+| FACE-PERF-001 | 多張參考臉只掃一次 | 24 張參考臉 | 一個查詢（原本每張一次）；結果與逐一精確比對相同 | I | #78 |
+| FACE-PERF-002 | 參考臉再多也不截斷 | 某人有數千張確認臉（超過 `SQL_REFS`） | 全部當參考；結果與逐一精確比對相同 | I | #78 |
+| FACE-PERF-003 | 相符的臉超過 65,535 張（回歸） | 70,000 張相符 | 不因參數上限失敗 | I | #78 |
+| FACE-PERF-004 | 候選不載入整個圖庫（回歸） | 5 人各 8 張；ADR-0034 的 margin | 只掃一次；只讀參考臉與可能顯示的臉；margin 與原規則相同 | U/I | #78 |
+| FACE-PERF-005 | 矩陣版 HDBSCAN | 合成資料、重複的臉、小區塊 | 分組與 scikit-learn 的 HDBSCAN 相同；生成樹總長最短 | U | #76 |
+| FACE-PERF-006 | 大池的 k-NN 圖 | 同一人超過 32 張 | 分組與逐列排序的 Chinese Whispers 相同 | U | #76 |
+| FACE-PERF-007 | 分群整批寫入，不推翻期間的決定 | 60 張；再加 3 張；分群進行中有人命名與確認 | 寫入語句數不隨臉數增加；只重新索引有變動的照片；命名與確認保留 | I | #76 |
+| FACE-PERF-008 | 合併建議與代表臉由總和計算 | 每人分成兩組；分群後的封面 | 與 `cohesive_merges`、`typical_face` 相同 | U/I | #77 |
+| FACE-PERF-009 | 近似索引只供線上指派 | 圖庫達 `ANN_FROM` | 分群後才建立，擁有者為 `opagent_bio`；鄰居與分數與精確結果相同；索引找不到夠像的臉時改讀全部，不以索引斷定「沒有人」；「找這個人」不使用；purge 後不存在 | I | #76 |
+| FACE-PERF-010 | 向量存在資料列內（ADR-0084） | 新安裝；由 0014 升級 | 沒有 TOAST 資料；升級前後的值相同；新 partition 亦同 | I | #78 |
+| FACE-PERF-011 | 分群頻率隨圖庫放大 | 掃描中與閒置時的新臉數 | 掃描中需新增 5%（至少 200），閒置時 0.1%（至少 1） | I | #76 |
+| FACE-PERF-012 | 沿用舊 ID 不必兩兩比較 | 隨機的新舊群組 | 與逐對計算 Jaccard 的結果相同 | U | #76 |
+| FACE-PERF-013 | 依照片與人物查詢走索引（回歸） | `asset_location.asset_id`、`face_assignment.person_id`、`face.person_id` | 都用索引（原本每加入一張照片要讀整張 `asset_location` 三次） | I | #76 |
 | FACE-TPL-001 | `{person}` fan-out | 照片有兩人、fanout=true | 複製到兩個人的資料夾；無人時用 fallback | I | #80 |
 | FACE-REV-001 | Review Y/N | 「這是不是 X？」 | `Y`／`N`／`1–9`／`S` 鍵盤連續處理；批次模式依分數由低到高 | E | #81 |
 | FACE-PRG-001 | 一鍵刪除 | 輸入 workspace 名稱確認 → purge | 單一交易：`bio.face_embedding_w*`、`bio.person_prototype_w*` partition 不存在；face／assignment／person／link／cluster_run 清空；`search_doc.person_*` 清空並排重建；`faces/` 縮圖目錄為空；刪除報告（筆數、位置），報告不含生物特徵 | I | #82 |

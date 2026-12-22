@@ -124,11 +124,18 @@ def stable_ids(
 ) -> list[str]:
     """An id per new group: the old group's id when they share ≥ ``min_jaccard`` of their faces (each old id used
     once, best overlap first), else a fresh one — so unnamed groups keep their id across re-clustering."""
+    was: dict[str, list[str]] = {}
+    for oid, og in old.items():
+        for f in og:
+            was.setdefault(f, []).append(oid)
     pairs = []
     for i, g in enumerate(new):
-        for oid, og in old.items():
-            u = len(g | og)
-            j = len(g & og) / u if u else 0.0
+        shared: dict[str, int] = {}  # only old groups with a face in common: groups × groups is slow with thousands
+        for f in g:
+            for oid in was.get(f, ()):
+                shared[oid] = shared.get(oid, 0) + 1
+        for oid, both in shared.items():
+            j = both / (len(g) + len(old[oid]) - both)
             if j >= min_jaccard:
                 pairs.append((j, i, oid))
     out: list[str | None] = [None] * len(new)
@@ -208,8 +215,17 @@ def typical_face(
         nv = math.sqrt(sum(x * x for x in v)) or 1.0
         return sum(a * b for a, b in zip(v, cen, strict=True)) / nv
 
-    pool = [f for f in vecs if clear.get(f)] or list(vecs)
-    near = sorted(sorted(pool), key=lambda f: -cos(vecs[f]))[:TYPICAL_SHORTLIST]
+    return typical_of({f: cos(v) for f, v in vecs.items()}, clear, sharp)
+
+
+def typical_of(
+    cos: Mapping[str, float], clear: Mapping[str, bool], sharp: Mapping[str, float] | None = None
+) -> str | None:
+    """``typical_face`` from each face's cosine to the centroid of its group."""
+    if not cos:
+        return None
+    pool = [f for f in cos if clear.get(f)] or list(cos)
+    near = sorted(sorted(pool), key=lambda f: -cos[f])[:TYPICAL_SHORTLIST]
     if not sharp:
         return near[0]
     return max(near, key=lambda f: sharp.get(f, 0.0))
@@ -263,18 +279,25 @@ def find_tiers(
 ) -> dict[str, list[tuple[str, float]]]:
     """``faces``: face → (asset, best cosine to any reference). An asset scores its best face; 「確定」 ≥ find_high,
     「可能」 ≥ find_low. A small face (ADR-0036) is never 「確定」 on its own."""
+    return {k: [(a, s) for a, s, _f in v] for k, v in find_faces(faces, t, small).items()}
+
+
+def find_faces(
+    faces: dict[str, tuple[str, float]], t: dict[str, float] = THRESHOLDS, small: set[str] | None = None
+) -> dict[str, list[tuple[str, float, str]]]:
+    """``find_tiers`` with the face that gave each photo its score: (asset, score, face) (FACE-FIND-032)."""
     small = small or set()
-    best: dict[str, float] = {}
-    sure: dict[str, float] = {}
+    best: dict[str, tuple[float, str]] = {}
+    sure: dict[str, tuple[float, str]] = {}
     for fid, (asset, s) in faces.items():
-        best[asset] = max(s, best.get(asset, -1.0))
-        if fid not in small:
-            sure[asset] = max(s, sure.get(asset, -1.0))
-    ranked = sorted(best.items(), key=lambda x: (-x[1], x[0]))
-    yes = {a for a, s in sure.items() if s >= t["find_high"]}
+        for won, counts in ((best, True), (sure, fid not in small)):
+            if counts and (asset not in won or (-s, fid) < (-won[asset][0], won[asset][1])):
+                won[asset] = (s, fid)
+    yes = {a: w for a, w in sure.items() if w[0] >= t["find_high"]}
+    maybe = {a: w for a, w in best.items() if a not in yes and w[0] >= t["find_low"]}
     return {
-        "sure": sorted(((a, sure[a]) for a in yes), key=lambda x: (-x[1], x[0])),
-        "maybe": [(a, s) for a, s in ranked if a not in yes and s >= t["find_low"]],
+        k: sorted(((a, s, f) for a, (s, f) in d.items()), key=lambda x: (-x[1], x[0]))
+        for k, d in (("sure", yes), ("maybe", maybe))
     }
 
 
@@ -310,34 +333,48 @@ def chinese_whispers(
     """Graph clustering for pools too large for HDBSCAN (07 §2.3, > 50k faces): each node repeatedly takes the
     label with the highest summed edge weight among its neighbours. Edges below ``min_weight`` are ignored so weak
     bridges do not chain two people together. Deterministic for a given ``seed``."""
-    import random
-
     nbrs: dict[str, dict[str, float]] = {n: {} for n in nodes}
     for (a, b), w in edges.items():
         if w >= min_weight and a in nbrs and b in nbrs:
             nbrs[a][b] = max(w, nbrs[a].get(b, 0.0))
             nbrs[b][a] = max(w, nbrs[b].get(a, 0.0))
-    label = {n: n for n in nodes}
-    order = sorted(nodes)
+    names = sorted(nbrs)
+    at = {n: i for i, n in enumerate(names)}
+    label = whisper(
+        len(names), lambda i: ([at[m] for m in nbrs[names[i]]], list(nbrs[names[i]].values())), seed, iterations
+    )
+    groups: dict[int, set[str]] = {}
+    for i, lab in enumerate(label):
+        groups.setdefault(lab, set()).add(names[i])
+    return sorted(groups.values(), key=lambda g: sorted(g)[0])
+
+
+def whisper(
+    n: int, neighbours: Callable[[int], tuple[list[int], list[float]]], seed: int = 0, iterations: int = 20
+) -> list[int]:
+    """The vote of ``chinese_whispers`` over nodes 0..n-1, a label for each; a tie goes to the smallest label."""
+    import random
+
+    label = list(range(n))
+    order = list(range(n))
     rnd = random.Random(seed)  # noqa: S311 - deterministic ordering, not security
     for _ in range(iterations):
         rnd.shuffle(order)
         changed = False
-        for n in order:
-            if not nbrs[n]:
+        for i in order:
+            near, weights = neighbours(i)
+            if not near:
                 continue
-            votes: dict[str, float] = {}
-            for m, w in nbrs[n].items():
+            votes: dict[int, float] = {}
+            for m, w in zip(near, weights, strict=True):
                 votes[label[m]] = votes.get(label[m], 0.0) + w
-            best = max(sorted(votes), key=lambda k: votes[k])
-            if best != label[n]:
-                label[n], changed = best, True
+            top = max(votes.values())
+            best = min(k for k, v in votes.items() if v == top)
+            if best != label[i]:
+                label[i], changed = best, True
         if not changed:
             break
-    groups: dict[str, set[str]] = {}
-    for n, lab in label.items():
-        groups.setdefault(lab, set()).add(n)
-    return sorted(groups.values(), key=lambda g: sorted(g)[0])
+    return label
 
 
 # 「可能也是他」 asks a person to look. At 0.5, two faces in one photo (always two people) pass 1.76% of the time on
