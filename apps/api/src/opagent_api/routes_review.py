@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_location, job, result, review, source
 from pydantic import BaseModel
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, select
 
 from . import labels
 from .organize import rebuild_draft_plan
@@ -95,36 +95,8 @@ def apply_correction(
     note: str | None = None,
 ) -> str:
     """A person's label for one photo: a corrected review that wins over the model and resolves pending ones."""
-    from opagent_core.ids import uuid7
-    from opagent_db.schema import index_outbox
-
-    rid = uuid7(st.clock)
-    corrected: dict[str, Any] = {}
-    if category is not None:
-        corrected["category"] = category
-    if tags is not None:
-        corrected["tags"] = tags
-    if caption is not None:
-        corrected["caption"] = caption
-    if note:
-        corrected["note"] = note[:500]
-    c.execute(
-        insert(review).values(
-            id=rid,
-            asset_id=asset_id,
-            status="corrected",
-            reason=reason,
-            source=reason,
-            corrected=corrected,
-            resolved_at=st.clock.now(),
-        )
-    )
-    if category is not None:
-        for pending_id in labels.pending_in_scope(c, asset_id):
-            labels.resolve(st, c, pending_id, "correct", category, source=reason)
-    labels.emit(c, "asset.labels_changed", {"asset_id": asset_id, "category": category})
-    c.execute(insert(index_outbox).values(asset_id=asset_id))
-    return rid
+    said = {"category": category, "tags": tags, "caption": caption, "note": note[:500] if note else None}
+    return labels.correct_many(st, c, [(asset_id, {k: v for k, v in said.items() if v is not None})], reason)[0]
 
 
 @router.get("/assets/{asset_id}")

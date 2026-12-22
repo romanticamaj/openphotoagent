@@ -230,6 +230,7 @@ review = Table(  # 02 §3.2 review; REV-*
     _ts("resolved_at"),
 )
 Index("review_job_status", review.c.job_id, review.c.status)
+Index("review_asset_idx", review.c.asset_id)  # what was said about a photo: asked whenever it is indexed
 
 
 class Vector(UserDefinedType):  # type: ignore[type-arg]

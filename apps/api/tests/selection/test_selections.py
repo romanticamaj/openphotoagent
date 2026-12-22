@@ -276,11 +276,11 @@ def test_inline_replacement_and_explicit_clear_override_model_tags(lib):
 
 @pytest.mark.integration
 @pytest.mark.tc("LABEL-004")
-def test_batch_label_failure_rolls_back_prior_rows_and_each_photo_keeps_its_own_tags(lib, monkeypatch):
+def test_batch_label_failure_rolls_back_prior_rows_and_each_photo_keeps_its_own_tags(lib, embedded_pg):
     """Two assets with different initial tags. A failure on asset two must not save anything on asset one."""
-    from opagent_api import routes_review
-    from opagent_db.schema import review
-    from sqlalchemy import func, select
+    from opagent_db.schema import engine_for, review
+    from sqlalchemy import func, select, text
+    from sqlalchemy.exc import DBAPIError
 
     client, _, _ = lib
     first, _ = _tagged_photo(client)
@@ -291,17 +291,21 @@ def test_batch_label_failure_rolls_back_prior_rows_and_each_photo_keeps_its_own_
     assert client.patch(inline, json={"category": "pets", "tags": ["animal.cat"]}).is_success
     sid = client.post("/api/v1/selections", json={"asset_ids": [first, second]}).json()["id"]
     url = f"/api/v1/selections/{sid}/labels"
-    apply = routes_review.apply_correction
-
-    def fail_second(st, c, aid, *args, **kwargs):
-        if aid == second:
-            raise RuntimeError("simulated second label failure")
-        return apply(st, c, aid, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(routes_review, "apply_correction", fail_second)
-        with pytest.raises(RuntimeError, match="second label failure"):
-            client.post(url, json={"tags": ["animal.dog"]})
+    # the database refuses the second photo's review, however the rows are sent (LABEL-021)
+    owner = engine_for(embedded_pg.dsn)
+    with owner.begin() as c:
+        c.execute(
+            text(
+                "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                f" IF NEW.asset_id = '{second}' THEN RAISE EXCEPTION 'second label failure'; END IF; RETURN NEW; END $$"
+            )
+        )
+        c.execute(text("CREATE TRIGGER refuse BEFORE INSERT ON review FOR EACH ROW EXECUTE FUNCTION refuse()"))
+    with pytest.raises(DBAPIError, match="second label failure"):
+        client.post(url, json={"tags": ["animal.dog"]})
+    with owner.begin() as c:
+        c.execute(text("DROP TRIGGER refuse ON review"))
+    owner.dispose()
     with client.app.state.opa.engine.begin() as c:
         assert c.execute(select(func.count()).select_from(review).where(review.c.reason == "batch")).scalar() == 0
     assert _indexed_photo(client, first)["tags"] == ["scene.beach"]

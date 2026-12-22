@@ -84,8 +84,6 @@ class BatchLabels(BaseModel):
 @router.post("/selections/{sid}/labels")
 def batch_labels(sid: str, body: BatchLabels, req: Request) -> dict[str, Any]:
     """Category / tags for every selected photo: corrected reviews that win over the model (ORG-010)."""
-    from .routes_review import apply_correction
-
     st = _st(req)
     if body.category is None and not body.tags:
         raise HTTPException(422, detail={"code": "NOTHING_TO_CHANGE"})
@@ -98,10 +96,7 @@ def batch_labels(sid: str, body: BatchLabels, req: Request) -> dict[str, Any]:
         ).all()
         if len(rows) != len(ids):
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
-        for aid in ids:
-            tags = labels.append_tags(c, aid, body.tags) if body.tags else None
-            apply_correction(st, c, aid, body.category, tags, reason="batch")
-        labels.drain_index_snapshot(c)
+        labels.label_many(st, c, ids, body.category, body.tags, reason="batch")
     return {"updated": len(ids)}
 
 
