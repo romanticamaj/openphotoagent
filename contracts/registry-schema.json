@@ -78,9 +78,66 @@
     },
     "model": {
       "$defs": {
+        "ArchiveRef": {
+          "additionalProperties": false,
+          "description": "One file inside a GitHub release zip, for weights published only that way. The host is always github.com and\nthe member is named exactly: nothing in the archive decides what is written where.",
+          "properties": {
+            "asset": {
+              "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.zip$",
+              "title": "Asset",
+              "type": "string"
+            },
+            "github": {
+              "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$",
+              "title": "Github",
+              "type": "string"
+            },
+            "member": {
+              "title": "Member",
+              "type": "string"
+            },
+            "size": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Size"
+            },
+            "tag": {
+              "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*$",
+              "title": "Tag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "github",
+            "tag",
+            "asset",
+            "member"
+          ],
+          "title": "ArchiveRef",
+          "type": "object"
+        },
         "FileRef": {
           "additionalProperties": false,
           "properties": {
+            "archive": {
+              "anyOf": [
+                {
+                  "$ref": "#/properties/model/$defs/ArchiveRef"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "path": {
               "title": "Path",
               "type": "string"
@@ -703,6 +760,19 @@
         "PinnedFile": {
           "additionalProperties": false,
           "properties": {
+            "archive_size": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Archive Size"
+            },
             "lfs_oid": {
               "anyOf": [
                 {

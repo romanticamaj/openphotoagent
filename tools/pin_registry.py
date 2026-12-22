@@ -38,6 +38,13 @@ def main() -> int:
             if not repos:
                 continue
             prev = old.get((spec["id"], v["id"]))
+            if any(f.get("archive") for f in v["files"]):
+                # a GitHub release zip: no API gives the hash of a file inside it, so a person pins it by hand
+                if prev:
+                    pins.append(prev)
+                else:
+                    problems.append(f"{spec['id']}@{v['id']}: comes in a release zip; add its pin by hand (ADR-0085)")
+                continue
             ref = prev["revision"] if (args.check and prev) else v.get("revision", "main")
             files, revision = [], None
             for repo in sorted(repos):

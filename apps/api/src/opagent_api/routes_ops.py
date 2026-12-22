@@ -264,6 +264,10 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             set_op_status(c, st.clock, op_id, "cancelling" if held else "cancelled")
         else:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
+    if action == "cancel" and op.type in ("face.reembed", "model.download"):
+        from .face_model import on_operation
+
+        on_operation(st, op_id)  # a face model switch ends with its download or its embedding (ADR-0085)
     return get_operation(op_id, req)
 
 

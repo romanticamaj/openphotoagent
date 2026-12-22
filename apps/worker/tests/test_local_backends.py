@@ -725,3 +725,25 @@ def test_det_013_the_worker_embeds_stored_small_faces_again(tmp_path, sandbox_tr
     sent = {u.split("/")[-2]: body for u, body in client.posted}
     assert sent["f1"]["vec"] and sent["f1"]["quality_tier"] >= 1
     assert sent["f2"] == {"vec": None} and sent["f3"] == {"vec": None}  # not found / file gone: tried once
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-MDL-001")
+def test_face_mdl_001_the_chosen_face_model_not_the_first_or_the_largest(tmp_path):
+    """回歸: ``face_embedders[0]`` was the largest one on disk: downloading a second model switched to it by itself."""
+    install(tmp_path, "yunet-2023mar", "onnx-fp32")
+    install(tmp_path, "insightface-buffalo-l", "onnx-fp32")
+    got = load_local(tmp_path, env={})
+    assert got.faces is None  # non-commercial weights are never used without being chosen
+    install(tmp_path, "auraface-v1", "onnx-fp32")
+    got = load_local(tmp_path, env={})
+    assert "auraface-v1" in got.faces.fingerprint
+    assert set(got.face_models) == {"auraface-v1", "insightface-buffalo-l"}
+    buffalo = got.face_models["insightface-buffalo-l"]
+    assert buffalo.nobody_cut == 0.25 and got.faces.nobody_cut is None
+    reg = load_registry()
+    detector = reg.models["yunet-2023mar"].fingerprint("onnx-fp32")
+    assert buffalo.fingerprint == f"{detector}+{reg.models['insightface-buffalo-l'].fingerprint('onnx-fp32')}"
+    assert reg.face_fingerprint("insightface-buffalo-l") == buffalo.fingerprint  # what the API expects of it
+    assert reg.face_fingerprint("sface-2021dec") is None and reg.face_fingerprint("nope") is None
+    assert [m.key for m in reg.face_choices()] == ["auraface-v1", "insightface-buffalo-l"]

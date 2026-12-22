@@ -13,10 +13,13 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import threading
+import zipfile
+import zlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +34,9 @@ MAX_TRIES = 5
 SWITCH_AFTER = 3  # consecutive transient failures on one source → next source (06 §2.6)
 GB = 1024**3
 PERMANENT = {401: "HF_AUTH_REQUIRED", 403: "HF_GATED_ACCESS_PENDING", 404: "DL_NOT_FOUND"}
+GITHUB = "https://github.com"
+NAME = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+RELEASE_ASSET = re.compile(rf"{NAME}/{NAME}/releases/download/{NAME}/{NAME}\.zip")
 
 
 @dataclass(frozen=True)
@@ -40,6 +46,25 @@ class DlFile:
     path: str
     size: int
     sha256: str
+    # one member of a GitHub release zip (ADR-0085); ``size`` and ``sha256`` are the member's
+    asset: str | None = None
+    member: str = ""
+    asset_size: int = 0
+
+    @classmethod
+    def of(cls, d: dict[str, Any]) -> DlFile:
+        """From a task's payload. A zip is only ever a release asset on github.com, whatever the payload says."""
+        arc = d.get("archive")
+        base = cls(d["repo"], d["revision"], d["path"], int(d["size"]), d["sha256"])
+        if not arc:
+            return base
+        if not RELEASE_ASSET.fullmatch(str(arc["asset"])):
+            raise DownloadError("DL_UNVERIFIED_SOURCE", True, source=str(arc["asset"])[:200])
+        return replace(base, asset=arc["asset"], member=arc["member"], asset_size=int(arc["size"]))
+
+    @property
+    def fetch_size(self) -> int:
+        return self.asset_size if self.asset else self.size
 
 
 class CancelToken:
@@ -159,6 +184,7 @@ class Downloader:
         disk_check_every_bytes: int = 64 * 1024 * 1024,
         rate_limit_bps: float | None = None,
         disk_margin: int = GB,
+        archive_base: str = GITHUB,
     ) -> None:
         self.root = Path(root)
         self.sources = list(sources)
@@ -174,6 +200,7 @@ class Downloader:
         self.disk_check_every_bytes = disk_check_every_bytes
         self.rate_limit_bps = rate_limit_bps
         self.disk_margin = disk_margin
+        self.archive_base = archive_base.rstrip("/")
         self._since_check = 0
         self._rl_start: float | None = None
         self._rl_bytes = 0
@@ -184,7 +211,12 @@ class Downloader:
 
     def _paths(self, op_id: str, f: DlFile) -> tuple[Path, Path]:
         d = self._opdir(op_id)
-        return d / f"{f.sha256}.part", d / f"{f.sha256}.part.json"
+        name = f"{f.sha256}.zip.part" if f.asset else f"{f.sha256}.part"
+        return d / name, d / f"{name}.json"
+
+    def _ready(self, op_id: str, f: DlFile) -> Path:
+        """The model file itself, before it moves into the cache: what was fetched, or what came out of the zip."""
+        return self._opdir(op_id) / f"{f.sha256}.part"
 
     def _blob(self, f: DlFile) -> Path:
         return _cache_dir(self.root, f.repo) / "blobs" / f.sha256
@@ -233,13 +265,13 @@ class Downloader:
         except _Stop:
             return self._stopped(op_id, token)
         metas = {f: self._load_meta(self._paths(op_id, f)[1]) for f in todo}
-        remaining = sum(f.size - int(metas[f].get("written", 0)) for f in todo)
-        total = sum(f.size for f in files)
+        remaining = sum(f.fetch_size - int(metas[f].get("written", 0)) for f in todo)
+        total = sum(f.fetch_size for f in files)
         done = total - remaining
         # precheck (06 §2.5): before any request
         free = self.disk_free(str(self.root if self.root.exists() else self.root.parent))
         available = model_disk_budget(free, self.reserve_floor)
-        required = int(remaining * 1.05)
+        required = int(remaining * 1.05) + sum(f.size for f in todo if f.asset)  # the zip and what comes out of it
         if required > available:
             raise DownloadError(
                 "DISK_INSUFFICIENT_MODELS",
@@ -259,11 +291,15 @@ class Downloader:
                 for attempt in (0, 1):
                     await self._fetch(op_id, f, token, sem, rng, prog, res)
                     part, meta = self._paths(op_id, f)
-                    if verify_model_file(part, f.size, f.sha256, token):
+                    if f.asset and not self._unpack(part, self._ready(op_id, f), f, token):
+                        ok = False
+                    else:
+                        ok = verify_model_file(self._ready(op_id, f), f.size, f.sha256, token)
+                    if ok:
                         break
-                    prog["done_bytes"] -= f.size
-                    part.unlink(missing_ok=True)
-                    meta.unlink(missing_ok=True)
+                    prog["done_bytes"] -= f.fetch_size
+                    for p in (part, meta, self._ready(op_id, f)):
+                        p.unlink(missing_ok=True)
                     if attempt == 1:
                         raise DownloadError("DL_CHECKSUM_MISMATCH", True, path=f.path, expected=f.sha256)
                 self._to_blob(op_id, f)
@@ -357,8 +393,31 @@ class Downloader:
         part, meta = self._paths(op_id, f)
         blob = self._blob(f)
         blob.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(part, blob)  # atomic on the same filesystem
+        os.replace(self._ready(op_id, f), blob)  # atomic on the same filesystem
         meta.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)  # the zip and everything else in it
+
+    @staticmethod
+    def _unpack(archive: Path, out: Path, f: DlFile, token: CancelToken) -> bool:
+        """Write the one pinned member to ``out``, a path of ours. False for anything else: not a zip, no such member
+        or two, another size than pinned (never more than that is written), damaged data."""
+        try:
+            with zipfile.ZipFile(archive) as z:
+                found = [i for i in z.infolist() if i.filename == f.member]
+                if len(found) != 1 or found[0].file_size != f.size or found[0].flag_bits & 1:
+                    return False
+                written = 0
+                with z.open(found[0]) as src, out.open("wb") as dst:
+                    while chunk := src.read(min(CHUNK, f.size - written + 1)):
+                        if token.requested:
+                            raise _Stop()
+                        written += len(chunk)
+                        if written > f.size:
+                            return False
+                        dst.write(chunk)
+                return written == f.size
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, ValueError):
+            return False
 
     def _link(self, f: DlFile, token: CancelToken) -> None:
         snap, blob = self._snapshot(f), self._blob(f)
@@ -381,6 +440,8 @@ class Downloader:
             tmp.unlink(missing_ok=True)
 
     def _url(self, f: DlFile) -> str:
+        if f.asset:
+            return f"{self.archive_base}/{f.asset}"
         return f"{self.sources[self.src].rstrip('/')}/{f.repo}/resolve/{f.revision}/{f.path}"
 
     def _headers(self) -> dict[str, str]:
@@ -401,18 +462,19 @@ class Downloader:
         if not part.exists():
             meta = {}
         if not meta:
-            nseg = self.segments if f.size >= self.segment_threshold and self.segments > 1 else 1
-            step = -(-f.size // nseg)
+            nseg = self.segments if f.fetch_size >= self.segment_threshold and self.segments > 1 else 1
+            step = -(-f.fetch_size // nseg)
             meta = {
-                "size": f.size,
+                "size": f.fetch_size,
                 "etag": None,
                 "written": 0,
                 "segments": [
-                    {"start": s, "end": min(f.size, s + step) - 1, "written": 0} for s in range(0, f.size, step)
+                    {"start": s, "end": min(f.fetch_size, s + step) - 1, "written": 0}
+                    for s in range(0, f.fetch_size, step)
                 ],
             }
             with part.open("wb") as fh:
-                fh.truncate(f.size)
+                fh.truncate(f.fetch_size)
         self._save_meta(meta_p, meta)
         fd = os.open(part, os.O_RDWR | getattr(os, "O_BINARY", 0))  # Windows defaults to text mode
         lock = asyncio.Lock()
@@ -432,7 +494,7 @@ class Downloader:
                     prog["done_bytes"] -= meta["written"]
                     meta["written"] = 0
                     meta["etag"] = None
-                    meta["segments"] = [{"start": 0, "end": f.size - 1, "written": 0}]
+                    meta["segments"] = [{"start": 0, "end": f.fetch_size - 1, "written": 0}]
                     self._save_meta(meta_p, meta)
         finally:
             os.close(fd)
@@ -457,10 +519,11 @@ class Downloader:
             if token.requested:
                 raise _Stop()
             start = seg["start"] + seg["written"]
-            headers = self._headers()
-            ranged = start > 0 or seg["end"] < f.size - 1
+            headers = {} if f.asset else self._headers()  # the token is for Hugging Face only
+            last = f.fetch_size - 1
+            ranged = start > 0 or seg["end"] < last
             if ranged:
-                headers["Range"] = f"bytes={start}-{seg['end']}" if seg["end"] < f.size - 1 else f"bytes={start}-"
+                headers["Range"] = f"bytes={start}-{seg['end']}" if seg["end"] < last else f"bytes={start}-"
                 if meta.get("etag"):
                     headers["If-Range"] = meta["etag"]
             try:
@@ -470,7 +533,8 @@ class Downloader:
                     client.stream("GET", self._url(f), headers=headers) as r,
                 ):
                     if r.status_code in PERMANENT:
-                        raise DownloadError(PERMANENT[r.status_code], True, path=f.path)
+                        code = "DL_NOT_FOUND" if f.asset else PERMANENT[r.status_code]  # GitHub knows no gated repos
+                        raise DownloadError(code, True, path=f.path)
                     if r.status_code == 429:
                         wait = float(r.headers.get("Retry-After") or 5)
                         if "DL_RATE_LIMITED" not in res.warnings:
@@ -513,14 +577,14 @@ class Downloader:
             except (httpx.TransportError, httpx.HTTPStatusError) as e:
                 tries += 1
                 consecutive += 1
-                if consecutive >= SWITCH_AFTER and self.src + 1 < len(self.sources):
+                if consecutive >= SWITCH_AFTER and self.src + 1 < len(self.sources) and not f.asset:
                     self.src += 1
                     consecutive = 0
                     if "DL_SOURCE_SWITCHED" not in res.warnings:
                         res.warnings.append("DL_SOURCE_SWITCHED")
                     continue
                 if tries > MAX_TRIES:
-                    code = "DL_MIRROR_FAILED" if len(self.sources) > 1 else "NET_UNREACHABLE"
+                    code = "DL_MIRROR_FAILED" if len(self.sources) > 1 and not f.asset else "NET_UNREACHABLE"
                     raise DownloadError(code, True, path=f.path, error=str(e)) from None
                 base = BACKOFF_S[min(tries - 1, len(BACKOFF_S) - 1)]
                 await self._backoff(base * rng.uniform(0.8, 1.2), prog, token)

@@ -14,7 +14,7 @@ from typing import Any
 
 from .path_template import sanitize_segment
 
-THRESHOLDS: dict[str, float] = {  # AuraFace starting values; per embedding space, calibrated later (07 §2.6)
+THRESHOLDS: dict[str, float] = {  # AuraFace's; another model brings its own (registry ``defaults.thresholds``)
     "auto": 0.60,
     "suggest": 0.45,
     "margin": 0.08,
@@ -24,8 +24,26 @@ THRESHOLDS: dict[str, float] = {  # AuraFace starting values; per embedding spac
     "find_high": 0.55,
     "find_low": 0.42,
     "looks_like": 0.50,  # naming the group a face belongs to, for a person to confirm (ADR-0084)
+    # 「可能也是他」 asks a person to look. At 0.5, two faces in one photo (always two people) pass 1.76% of the time on
+    # the reference library; at find_low about 6% (FACE-FIND-014)
+    "candidate": 0.50,
+    "candidate_unconfirmed": 0.55,  # the group's own faces, wrong ones included, are the references (FACE-FIND-015)
+    "candidate_small": 0.55,  # a 24-31 px face (ADR-0036)
+    "candidate_sure": 0.60,  # 「全部都是」 only from here (FACE-FIND-020)
 }
 MIN_CORE = 2
+
+
+def embedder_of(fingerprint: str) -> str:
+    """The part of a face step's fingerprint its vectors depend on: detector ``+`` embedder."""
+    return fingerprint.rsplit("+", 1)[-1]
+
+
+def model_of(fingerprint: str) -> str:
+    """The registry id of the embedder."""
+    return embedder_of(fingerprint).partition("@")[0]
+
+
 MAX_FACES = 50
 MIN_GROUP = 3
 SKIP_CATEGORIES = {"screenshot"}
@@ -176,21 +194,21 @@ def merge_suggestions(
 
 HARD_MIN_SIDE = 60.0  # px: ADR-0035, 68 candidates judged on the reference library
 HARD_BLUR = 50.0  # variance of the Laplacian of the aligned crop (40 -> 50: FACE-FIND-021)
-CANDIDATE_SURE = 0.6  # 「全部都是」 only from here (FACE-FIND-020)
+CANDIDATE_SURE = THRESHOLDS["candidate_sure"]
 
 
-def sure_candidate(score: float) -> bool:
-    return score >= CANDIDATE_SURE
+def sure_candidate(score: float, t: Mapping[str, float] = THRESHOLDS) -> bool:
+    return score >= t["candidate_sure"]
 
 
-def faint_candidate(score: float) -> bool:
+def faint_candidate(score: float, t: Mapping[str, float] = THRESHOLDS) -> bool:
     """Under 0.55: shown as 「不太像」, after the likelier ones (FACE-FIND-028)."""
-    return score < CANDIDATE_MIN_UNCONFIRMED
+    return score < t["candidate_unconfirmed"]
 
 
-def candidate_order(rows: Iterable[tuple[str, float, bool]]) -> list[str]:
+def candidate_order(rows: Iterable[tuple[str, float, bool]], t: Mapping[str, float] = THRESHOLDS) -> list[str]:
     """(face, score, clear) → the order the candidates are shown: likely, then faint, then hard to judge; best first."""
-    return [f for f, s, clear in sorted(rows, key=lambda r: (not r[2], faint_candidate(r[1]), -r[1], r[0]))]
+    return [f for f, s, clear in sorted(rows, key=lambda r: (not r[2], faint_candidate(r[1], t), -r[1], r[0]))]
 
 
 def hard_to_judge(min_side: float | None, blur: float | None) -> bool:
@@ -405,15 +423,13 @@ def whisper(
     return label
 
 
-# 「可能也是他」 asks a person to look. At 0.5, two faces in one photo (always two people) pass 1.76% of the time on
-# the reference library; at find_low about 6% (FACE-FIND-014)
-CANDIDATE_MIN = 0.5
-CANDIDATE_MIN_UNCONFIRMED = 0.55  # the group's own faces, wrong ones included, are the references (FACE-FIND-015)
-CANDIDATE_MIN_SMALL = 0.55  # a 24-31 px face (ADR-0036)
+CANDIDATE_MIN = THRESHOLDS["candidate"]
+CANDIDATE_MIN_UNCONFIRMED = THRESHOLDS["candidate_unconfirmed"]
+CANDIDATE_MIN_SMALL = THRESHOLDS["candidate_small"]
 
 
-def candidate_floor(*, confirmed: bool) -> float:
-    return CANDIDATE_MIN if confirmed else CANDIDATE_MIN_UNCONFIRMED
+def candidate_floor(*, confirmed: bool, t: Mapping[str, float] = THRESHOLDS) -> float:
+    return t["candidate"] if confirmed else t["candidate_unconfirmed"]
 
 
 def person_candidates(
@@ -426,6 +442,7 @@ def person_candidates(
     small: set[str] | None = None,
     named: bool = True,
     seed_only: set[str] | None = None,
+    t: Mapping[str, float] = THRESHOLDS,
 ) -> list[tuple[str, float]]:
     """Faces that might be ``pid``, best first. ``facts``: face → (asset, person, state), the person's own faces
     included. Left out: faces already theirs, ones said not to be them, ones in a photo they are already in (one
@@ -442,9 +459,9 @@ def person_candidates(
             continue
         if margins is not None and margins.get(fid, 1.0) <= 0:
             continue
-        if small and fid in small and (not named or s < CANDIDATE_MIN_SMALL):  # ADR-0036
+        if small and fid in small and (not named or s < t["candidate_small"]):  # ADR-0036
             continue
-        if seed_only and fid in seed_only and s < CANDIDATE_MIN_UNCONFIRMED:  # reached only through the seed (ADR-0038)
+        if seed_only and fid in seed_only and s < t["candidate_unconfirmed"]:  # only through the seed (ADR-0038)
             continue
         out.append((fid, s))
     return sorted(out, key=lambda x: (-x[1], x[0]))

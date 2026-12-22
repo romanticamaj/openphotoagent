@@ -381,6 +381,7 @@
 | INF-REG-013 | 發版前全部釘選 | release gate：所有內建 variant 與 runtime pack | 每個內建 variant 都是 `pinned`；每個 runtime pack 都有 sha256；否則 release gate 失敗（與 INF-REG-001 合起來等價於原本的「全部有 sha256」，ADR-0002） | G | #15 |
 | INF-REG-014 | 空的 catalog 不會讓 recommend 當掉（回歸） | 沒有任何 model 與 runtime 的 registry | 回傳建議並列為未釘選，不丟 KeyError（曾讓 job.start 回 500） | U | #24 |
 | INF-REG-015 | 新的 VLM 可選用、已釘選、不是預設（ADR-0083） | 內建 catalog 的 `qwen3.5-9b`、`qwen3.5-4b`、`gemma-4-12b-it`；`launch.reasoning` 為 `false`、`none`、0、清單 | 三個模型皆 `valid`、Apache-2.0、可散布、`pinned`（檔案大小與 sha256 來自 lock），`launch.reasoning` 為 `"off"`，沒有 `tiers` 與 `tasks_default_rank`，不在任何檔位的預設組合；classify 的預設仍是 `qwen3-vl-8b-instruct`；`launch.reasoning` 只接受字串 `on`／`off`／`auto`，其他值是 schema 錯誤 | C／U | #15、#24 |
+| REG-ARC-001 | 目錄可以指到 release zip 的一個成員 | buffalo_l；缺 `archive_size`；指到別的主機、別的路徑、pickle | 只有辨識模型，來源是官方 release；zip 大小也要釘選；不合規的參照不能載入 | C | #20 |
 
 ### 6.2 INF-CONF：InferenceBackend／Adapter 一致性套件（`packages/inference-sdk/conformance`）
 
@@ -559,6 +560,10 @@
 | DL-027 | 重新驗證已存在的檔案（回歸） | 等長損壞、檔案截斷、快照副本損壞或所有檔案完好 | 完好檔案不下載。只有副本損壞時從本機修復。快取內容不符釘選的長度或 SHA-256 時，只下載需要替換的檔案並核驗 | I | #17 |
 | DL-028 | 修復失敗不可登記為成功（回歸） | 既有損壞檔案，來源也提供錯誤內容或磁碟空間不足 | 兩次核驗失敗均不寫入安裝結果，不毀損舊檔案。修復前須有暫存空間，不足時不發出網路請求 | I | #17 |
 | DL-029 | 停止桌面下載時釋放檔案（回歸） | 限速來源仍在寫入，舊 Worker 已被替換，隨即呼叫 close | 立刻停止等待中的傳輸，保留續傳資料。監督執行緒與下載子程序離開後才返回，不回報完成並可在 Windows 立即替暫存檔改名 | I | #16 |
+| DL-031 | GitHub release zip 裡的一個檔（ADR-0085） | zip 內有多個檔，含同名的子資料夾與 `../` 路徑 | 只留下指定的成員；進度以 zip 的大小計；完成後沒有 zip；不把 Hugging Face token 送給 GitHub；已安裝時不再下載 | I | #20 |
+| DL-032 | 不是釘選的成員就拒絕 | 內容不同、沒有這個成員、同名兩個、較大（壓縮炸彈）、較小、不是 zip、被截斷；payload 指到別的主機 | `DL_CHECKSUM_MISMATCH`，不登記安裝、不寫出超過釘選大小的資料；非 release asset 一律拒絕 | S | #20 |
+| DL-033 | zip 的續傳與空間 | 暫停後再繼續；空間只夠 zip | 從停下的位置續傳；zip 加上模型的空間不足時，在任何請求之前停止 | I | #20 |
+| DL-034 | 測試用的下載來源只能在行程內設定 | `WorkerAgent.archive_base`；payload、環境變數帶別的位址 | 預設 `https://github.com`；payload 與環境變數無效；換了來源仍檢查大小與 SHA-256 | S | #20 |
 
 ### 7.3 DOC：Environment Doctor（`hw:<profile>` 探針注入，09 §3.4）
 

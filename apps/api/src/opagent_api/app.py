@@ -14,6 +14,7 @@ from opagent_db.schema import engine_for
 from . import (
     approvals,
     ask,
+    face_model,
     faces,
     immich,
     labelstudio,
@@ -166,6 +167,7 @@ def create_app(
     app.include_router(approvals.router, prefix="/api/v1")
     app.include_router(mcp_server.router)
     app.include_router(faces.router, prefix="/api/v1")
+    app.include_router(face_model.router, prefix="/api/v1")
     app.include_router(ask.router, prefix="/api/v1")
     app.include_router(routes_watch.router, prefix="/api/v1")
     app.include_router(routes_bench.router, prefix="/api/v1")
@@ -174,6 +176,7 @@ def create_app(
     app.include_router(labelstudio.router, prefix="/api/v1")
     app.include_router(routes_caption.router, prefix="/api/v1")
     app.include_router(routes_watch.worker_router, prefix="/worker-api/v1")
+    app.include_router(face_model.worker_router, prefix="/worker-api/v1")
     app.include_router(faces.worker_router, prefix="/worker-api/v1")
     app.include_router(routes_system.router, prefix="/api/v1")
     app.include_router(routes_duplicates.router, prefix="/api/v1")

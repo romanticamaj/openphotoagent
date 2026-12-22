@@ -1,6 +1,6 @@
 """Face detection and embedding on ONNX Runtime (07 §1.4, §2.2): YuNet finds faces and five landmarks, a similarity
-transform aligns each one to the ArcFace 112x112 template, AuraFace embeds it. Runs only on the worker, on the decoded
-image; nothing here touches a path or the network. Same output shape as ``FakeFaceBackend.detect``.
+transform aligns each one to the ArcFace 112x112 template, the chosen model embeds it. Runs only on the worker, on
+the decoded image; nothing here touches a path or the network. Same output shape as ``FakeFaceBackend.detect``.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import onnxruntime as ort
 from opagent_core.faces import quality_tier
-from PIL import Image
+from PIL import Image, ImageFilter
 
 DET_SIDE = 640  # YuNet 2023mar has a fixed input
 STRIDES = (8, 16, 32)
@@ -95,6 +95,22 @@ def sharpness(face: Image.Image) -> float:
     return float(lap.var())
 
 
+NOISE_CROPS, NOISE_SEED = 300, 20261222
+
+
+def noise_crops() -> list[Image.Image]:
+    """Pictures of nothing at the size of an aligned face: coarse colour noise, blurred by differing amounts. The same
+    ones everywhere, every time (``RandomState``'s stream is frozen across numpy versions)."""
+    rs = np.random.RandomState(NOISE_SEED)
+    out = []
+    for _ in range(NOISE_CROPS):
+        n = int(rs.randint(2, 20))
+        small = Image.fromarray(rs.randint(0, 256, (n, n, 3)).astype(np.uint8))
+        crop = small.resize((112, 112), Image.Resampling.BICUBIC)
+        out.append(crop.filter(ImageFilter.GaussianBlur(float(rs.uniform(0, 4)))))
+    return out
+
+
 class OrtFaceBackend:
     def __init__(
         self,
@@ -105,11 +121,16 @@ class OrtFaceBackend:
         fingerprint: str = "ort-face",
         score_threshold: float = 0.7,
         nms_threshold: float = 0.3,
+        nobody_cut: float | None = None,
     ) -> None:
         self.detector, self.embedder = detector, embedder
         self.providers = list(providers)
         self.fingerprint = fingerprint
         self.score_threshold, self.nms_threshold = score_threshold, nms_threshold
+        # ADR-0085: some models give blurred things and false detections nearly the same vector, which then group as
+        # a person. From this cosine to where pictures of nothing point, a face is nobody. None: no such trap
+        self.nobody_cut = nobody_cut
+        self._nothing: np.ndarray | None = None
         self._det: ort.InferenceSession | None = None
         self._emb: ort.InferenceSession | None = None
 
@@ -143,6 +164,14 @@ class OrtFaceBackend:
         n = float(np.linalg.norm(v))
         return [float(a) / n for a in v] if n else [float(a) for a in v]
 
+    def _is_nobody(self, vec: list[float]) -> bool:
+        if self.nobody_cut is None:
+            return False
+        if self._nothing is None:  # once per start, on this machine: nothing derived from the weights is shipped
+            mean = np.mean([self._embed(c) for c in noise_crops()], axis=0)
+            self._nothing = mean / (np.linalg.norm(mean) or 1.0)
+        return bool(float(np.dot(vec, self._nothing)) >= self.nobody_cut)
+
     def detect(self, rel: str, image: Any = None) -> list[dict[str, Any]]:
         """bbox, landmarks, quality and (tier >= 1) the embedding of every face. Coordinates are 0..1 of the photo."""
         rgb: Image.Image = image.convert("RGB")
@@ -163,6 +192,8 @@ class OrtFaceBackend:
             tier = quality_tier(
                 min_side=quality["min_side_px"], yaw=quality["yaw"], laplacian=quality["blur"], fiqa=quality["fiqa"]
             )
+            vec = self._embed(face) if tier >= 1 else None
+            nobody = vec is not None and self._is_nobody(vec)
             out.append(
                 {
                     "bbox": [x / width, y / height, w / width, h / height],
@@ -170,7 +201,8 @@ class OrtFaceBackend:
                     "det_score": det_score,
                     "quality": quality,
                     "quality_tier": tier,
-                    "vec": self._embed(face) if tier >= 1 else None,
+                    "vec": None if nobody else vec,
+                    **({"nobody": True} if nobody else {}),
                 }
             )
         return out

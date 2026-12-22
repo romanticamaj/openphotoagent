@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .downloads import GITHUB
+
 PROGRESS_EVERY_S = 0.25
 
 
@@ -33,6 +35,7 @@ def child_main(
     op_id: str,
     files: list[dict[str, Any]],
     reserve_floor: int | None = None,
+    archive_base: str = GITHUB,
 ) -> None:
     from .downloads import CancelToken, DlFile, Downloader, DownloadError, Result
 
@@ -64,15 +67,20 @@ def child_main(
         last[0] = now
         events.send(("progress", ev))
 
-    d = Downloader(Path(models_root), sources=sources, on_progress=progress, reserve_floor=reserve_floor)
-    dl = [DlFile(f["repo"], f["revision"], f["path"], int(f["size"]), f["sha256"]) for f in files]
+    d = Downloader(
+        Path(models_root),
+        sources=sources,
+        on_progress=progress,
+        reserve_floor=reserve_floor,
+        archive_base=archive_base,
+    )
 
     async def run() -> Result:
         task = asyncio.current_task()
         assert task is not None
         threading.Thread(target=watch_control, args=(asyncio.get_running_loop(), task), daemon=True).start()
         try:
-            return await d.download(op_id, dl, token)
+            return await d.download(op_id, [DlFile.of(f) for f in files], token)
         except asyncio.CancelledError:
             return Result(status="cancelled")
 
@@ -100,6 +108,7 @@ class ChildDownload:
         op_id: str,
         files: list[dict[str, Any]],
         reserve_floor: int | None = None,
+        archive_base: str = GITHUB,
     ) -> None:
         import multiprocessing as mp
 
@@ -108,7 +117,7 @@ class ChildDownload:
         ctl_r, self._ctl_w = ctx.Pipe(duplex=False)
         self.proc = ctx.Process(
             target=child_main,
-            args=(ev_w, ctl_r, str(models_root), list(sources), op_id, files, reserve_floor),
+            args=(ev_w, ctl_r, str(models_root), list(sources), op_id, files, reserve_floor, archive_base),
             daemon=True,
             name=f"opagent-download-{op_id}",
         )

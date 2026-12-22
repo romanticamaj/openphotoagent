@@ -17,6 +17,7 @@ from opagent_core.ids import uuid7
 from opagent_db.schema import installation, license_acceptance, operation, perf_observation, worker, worker_task
 from opagent_registry.compat import compat
 from opagent_registry.loader import LoadedModel, Registry
+from opagent_registry.schema import download_size
 from pydantic import BaseModel
 from sqlalchemy import delete, insert, select, update
 
@@ -131,7 +132,8 @@ def _variant_view(m: LoadedModel, vid: str, ctx: dict[str, Any]) -> dict[str, An
     )
     files = m.pinned_files(vid)
     exact = all(f.size for f in files) and bool(files)
-    size = sum(f.size or 0 for f in files) if exact else int((v.vram_gb.weights + v.vram_gb.mmproj) * 1e9)
+    # what is downloaded: the zip, for a model that comes in one
+    size = download_size(files) or int((v.vram_gb.weights + v.vram_gb.mmproj) * 1e9)
     inst = ctx["inst"].get(key)
     state = ctx.get("model_state", {}).get(key, {})
     verification = state.get("verification", "unknown")
@@ -278,7 +280,18 @@ def _safety_blocker(view: dict[str, Any]) -> dict[str, Any] | None:
 def _queue_download(c: Any, st: AppState, worker_id: str, m: LoadedModel, vid: str) -> str:
     tid = uuid7(st.clock)
     files = [
-        {"repo": f.repo, "revision": m.revision(vid), "path": f.path, "size": f.size, "sha256": f.sha256}
+        {
+            "repo": f.repo,
+            "revision": m.revision(vid),
+            "path": f.path,
+            "size": f.size,
+            "sha256": f.sha256,
+            **(
+                {"archive": {"asset": f.archive.path, "member": f.archive.member, "size": f.archive.size}}
+                if f.archive
+                else {}
+            ),
+        }
         for f in m.pinned_files(vid)
     ]
     c.execute(
@@ -289,7 +302,8 @@ def _queue_download(c: Any, st: AppState, worker_id: str, m: LoadedModel, vid: s
             payload={"op_id": tid, "variant": f"{m.spec.id}@{vid}", "kind": m.spec.kind, "files": files},
         )
     )
-    ensure_operation(c, st.clock, tid, "model.download", {"kind": "variant", "id": f"{m.spec.id}@{vid}"})
+    host = {"host": "github.com"} if any("archive" in f for f in files) else {}
+    ensure_operation(c, st.clock, tid, "model.download", {"kind": "variant", "id": f"{m.spec.id}@{vid}", **host})
     c.execute(update(operation).where(operation.c.id == tid).values(worker_id=worker_id))
     return tid
 
@@ -407,7 +421,7 @@ def pending_downloads(c: Any, worker_id: str) -> tuple[dict[str, str], int]:
     for payload, oid, progress in rows:
         if key := payload.get("variant"):
             active[key] = oid
-        total = sum(int(f.get("size") or 0) for f in payload.get("files", []))
+        total = sum(int((f.get("archive") or f).get("size") or 0) for f in payload.get("files", []))
         done = (progress or {}).get("done") if (progress or {}).get("unit") == "bytes" else 0
         remaining += total - (done if type(done) is int and 0 <= done <= total else 0)
     return active, remaining

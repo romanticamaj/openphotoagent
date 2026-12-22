@@ -23,6 +23,7 @@ from opagent_fs.fsops import RealFs
 from opagent_fs.journal import Journal
 from opagent_fs.safepath import RootConfig, RootUnavailable, Sandbox
 
+from .downloads import GITHUB
 from .scanner import HashCache, scan
 
 
@@ -132,6 +133,7 @@ class WorkerAgent:
         download_sources: list[str] | None = None,
         name: str = "local",
         clock: Any = None,
+        archive_base: str = GITHUB,
     ) -> None:
         self.client = client
         self.roots = [RootConfig(alias=r["alias"], path=r["path"], mode=r.get("mode", "ro")) for r in roots]  # type: ignore[arg-type]
@@ -145,6 +147,12 @@ class WorkerAgent:
         self._selection_pending: tuple[str, Any] | None = None
         self._download_ready = threading.Event()
         self.face_backend = face_backend  # detection + embedding run only here, on the decoded image (07 §2.2)
+        self.face_models: dict[str, Any] = {}  # every face model on the disk by registry id; used only when chosen
+        self._face_default = face_backend
+        self._face_choice: str | None = None  # what the API says is in use (ADR-0085)
+        self._face_next = False  # a switch to another one is under way
+        self._face_synced = -1e9
+        self._again_after, self._again_away, self._again_wait = "", set[str](), -1e9
         self._faces: dict[str, tuple[str, list[dict[str, Any]]]] = {}
         self._active_child: Any = None  # the running download child (ADR-0007)
         self._dl_abandon = threading.Event()
@@ -159,6 +167,9 @@ class WorkerAgent:
         self.doctor_env: dict[str, Any] = {}  # raw-fact overrides for the doctor (tests / FakeWorkerLink)
         self.models_root = Path(models_root) if models_root else self.home / "models"
         self.download_sources = download_sources or ["https://huggingface.co"]
+        # where release zips come from (ADR-0085). For test stacks, and set in this process only: no payload, registry
+        # entry or environment variable changes it, and the size and hash pins hold whatever it is
+        self.archive_base = archive_base
         self._outbox().close()  # create it in WAL now, single-threaded, before any loop or RPC thread opens it (Q-029)
         caps = backend.describe().task_types if backend is not None else ()
         self.embedder = embedder if embedder is not None else (backend if "embed" in caps else None)
@@ -350,8 +361,23 @@ class WorkerAgent:
             if self.embedder is not None:
                 new.embedder = self.embedder
         faces = getattr(new, "faces", None)
-        if (not fill_missing or self.face_backend is None) and fp(faces) != fp(self.face_backend):
-            self.face_backend = faces  # the fingerprint travels with each result, so no re-registration
+
+        def name(b: Any) -> str | None:
+            return getattr(b, "fingerprint", None)
+
+        found = getattr(new, "face_models", None) or {}
+        if found or self.face_models:
+            if set(found) - set(self.face_models):
+                self._again_wait = -1e9  # perhaps the one a switch is waiting for
+            self.face_models = {
+                k: self.face_models[k] if name(self.face_models.get(k)) == name(b) else b for k, b in found.items()
+            }
+            usual = next((b for b in self.face_models.values() if name(b) == name(faces)), faces)
+            if not fill_missing or self._face_default is None:
+                self._face_default = usual
+            self._use_face_model()
+        elif (not fill_missing or self.face_backend is None) and fp(faces) != fp(self.face_backend):
+            self.face_backend = self._face_default = faces  # the fingerprint travels with each result
         texts = getattr(new, "text_embedders", None) or {}
         for key, emb in texts.items():  # caption text models: build an index once one is on disk (SRCH-R2-006)
             if (not fill_missing or key not in self.text_embedders) and fp(self.text_embedders.get(key)) != fp(emb):
@@ -588,10 +614,102 @@ class WorkerAgent:
             self._send_faces(reports)
         return len(items)
 
-    def _backlog_cursor(self) -> Path:
+    def _backlog_cursor(self, fingerprint: str | None = None) -> Path:
         """Per model: a new one starts over. Inside ``faces/``, so a purge removes it with the rest (07 §6.3)."""
-        name = hashlib.sha256(self.face_backend.fingerprint.encode()).hexdigest()[:16]
+        name = hashlib.sha256((fingerprint or self.face_backend.fingerprint).encode()).hexdigest()[:16]
         return self.home / "faces" / f"backlog-{name}.txt"
+
+    def _use_face_model(self) -> None:
+        """The chosen face model, or the usual one while nobody chose. One that is chosen and not here is not replaced
+        by another: their vectors cannot be compared."""
+        if not self.face_models:
+            return
+        want = self.face_models.get(self._face_choice) if self._face_choice else self._face_default
+        old = self.face_backend
+        if want is old:
+            return
+        if want is not None and old is not None and "+" in old.fingerprint:
+            detector = old.fingerprint.partition("+")[0]
+            was, now = self._backlog_cursor(old.fingerprint), self._backlog_cursor(want.fingerprint)
+            if want.fingerprint.startswith(detector + "+") and was.exists() and not now.exists():
+                now.write_text(was.read_text(encoding="utf-8"), encoding="utf-8")  # the same detector saw them all
+        self.face_backend = want
+
+    def face_sync(self, force: bool = False) -> None:
+        """Ask which face model is in use and whether another is being filled, at most every five seconds."""
+        now = self.clock.monotonic()
+        if (self.face_backend is None and not self.face_models) or (not force and now - self._face_synced < 5):
+            return
+        self._face_synced = now
+        r = self.client.get("/worker-api/v1/faces/model")
+        r.raise_for_status()
+        said = r.json()
+        if said["next"] is not None and not self._face_next:
+            self._again_wait = -1e9  # one just started
+        self._face_choice, self._face_next = said["model"], said["next"] is not None
+        self._use_face_model()
+
+    def _reachable(self, alias: str) -> bool:
+        try:
+            return bool(os.access(self.sb.resolve(alias, "").real, os.R_OK))
+        except (OSError, RootUnavailable):
+            return False
+
+    def faces_embed_again_once(self, limit: int = 32) -> int:
+        """A page of stored faces for another model (07 §2.8): detect again, match each stored box by overlap, send
+        that model's vectors. While a switch runs; otherwise a look once a minute for the few that a worker embedded
+        with a model just replaced. A drive that is away is waited for; a photo that cannot be read is not."""
+        from opagent_core.faces import embedder_of
+
+        if self.remote or not (self.face_models or self.face_backend):
+            return 0
+        now = self.clock.monotonic()
+        if now < self._again_wait:
+            return 0
+        from .imaging import open_image, oriented
+
+        q = {"after": self._again_after, "limit": limit, "offline": ",".join(sorted(self._again_away))}
+        r = self.client.get("/worker-api/v1/faces/missing", params={**q, "can": ",".join(sorted(self.face_models))})
+        r.raise_for_status()
+        page = r.json()
+        backend = self.face_models.get(page["model"]) or self.face_backend
+        ours = backend is not None and embedder_of(backend.fingerprint) == embedder_of(page["fingerprint"] or "")
+        if not page["items"] or not ours:
+            if self._again_after and ours:
+                self._again_after = ""  # once more from the start: a photo may have come back meanwhile
+                return 1
+            was, self._face_next = self._face_next, False
+            if was:
+                self.face_sync(force=True)  # it may be complete, paused or called off
+            self._again_after, self._again_away = "", set()
+            self._again_wait = now + (5.0 if self._face_next else 60.0)
+            return 0
+        out, seen = [], 0
+        for it in page["items"]:
+            if it["root_alias"] in self._again_away:
+                continue
+            try:
+                sp = self.sb.resolve(it["root_alias"], it["rel"])
+                with open_image(sp.real) as im:
+                    found = backend.detect(it["rel"], oriented(im).convert("RGB"))
+            except Exception:
+                if not self._reachable(it["root_alias"]):
+                    self._again_away.add(it["root_alias"])
+                    continue
+                _log.warning("a photo could not be read for the new face model", exc_info=True)
+                found = []
+            seen += 1
+            for f in it["faces"]:
+                best = max(found, key=lambda d: _iou(d["bbox"], f["bbox"]), default=None)
+                hit = best is not None and _iou(best["bbox"], f["bbox"]) >= 0.5
+                out.append({"face_id": f["face_id"], "vec": best["vec"] if best is not None and hit else None})
+        if out:
+            body = {"space_id": page["space_id"], "fingerprint": backend.fingerprint, "items": out}
+            r = self.client.post("/worker-api/v1/faces/vectors", json=body)
+            if r.status_code != 409:  # 409: turned off, purged or called off meanwhile
+                r.raise_for_status()
+        self._again_after = page["next"]
+        return max(seen, 1)
 
     def faces_cluster_once(self, scanned: int) -> None:
         """Group the faces found so far (07 §2.3): a full batch while the backlog runs, the rest once it is done."""
@@ -660,7 +778,11 @@ class WorkerAgent:
                 best = max(found, key=lambda d: _iou(d["bbox"], f["bbox"]), default=None)
                 hit = best is not None and _iou(best["bbox"], f["bbox"]) >= 0.5 and best.get("vec") is not None
                 body = (
-                    {"vec": best["vec"], "quality_tier": best["quality_tier"]}
+                    {
+                        "vec": best["vec"],
+                        "quality_tier": best["quality_tier"],
+                        "fingerprint": self.face_backend.fingerprint,
+                    }
                     if best is not None and hit
                     else {"vec": None}
                 )
@@ -981,6 +1103,7 @@ class WorkerAgent:
                     self.vlm_used()
                 busy = worked or busy
             self.tick_waiting()
+            self.face_sync()
             if self.outbox_size():
                 self.flush_outbox()
             if not busy:
@@ -988,7 +1111,7 @@ class WorkerAgent:
                 self.warm_embedder()
                 scanned = self.faces_backlog_once()
                 self.faces_cluster_once(scanned)
-                busy = scanned > 0 or self.faces_reembed_once() > 0
+                busy = scanned > 0 or self.faces_reembed_once() > 0 or self.faces_embed_again_once() > 0
             if not busy:
                 stop.wait(0.2)
         except Exception:
@@ -1222,10 +1345,10 @@ class WorkerAgent:
             on_progress=progress,
             clock=self.clock,
             reserve_floor=self.download_reserve_floor,
+            archive_base=self.archive_base,
         )
-        files = [DlFile(f["repo"], f["revision"], f["path"], int(f["size"]), f["sha256"]) for f in p["files"]]
         try:
-            res = asyncio.run(d.download(p["op_id"], files, token))
+            res = asyncio.run(d.download(p["op_id"], [DlFile.of(f) for f in p["files"]], token))
         except DownloadError as e:
             return {"status": "failed", "error_code": e.code, "details": e.details, "permanent": e.permanent}
         return {
@@ -1246,7 +1369,12 @@ class WorkerAgent:
             if self._dl_abandon.is_set():
                 raise _Abandoned()
             child = ChildDownload(
-                self.models_root, self.download_sources, p["op_id"], list(p["files"]), self.download_reserve_floor
+                self.models_root,
+                self.download_sources,
+                p["op_id"],
+                list(p["files"]),
+                self.download_reserve_floor,
+                self.archive_base,
             )
             self._active_child = child
             self._dl_idle.clear()
@@ -1645,10 +1773,17 @@ class WorkerAgent:
         this answer — nothing on disk, nothing in a log (FACE-FIND-002)."""
         import io
 
+        from opagent_core.faces import embedder_of
         from PIL import Image
 
         from .imaging import oriented, register_heif
 
+        want = p.get("fingerprint")  # the library's: vectors of two models say nothing about each other
+        if want and self.face_models:
+            if self.face_backend is None or embedder_of(self.face_backend.fingerprint) != embedder_of(want):
+                self.face_sync(force=True)
+            if self.face_backend is None or embedder_of(self.face_backend.fingerprint) != embedder_of(want):
+                return {"error": "MODEL_UNAVAILABLE"}
         if self.face_backend is None:
             return {"error": "MODEL_UNAVAILABLE"}
         r = self.client.get(f"/worker-api/v1/blobs/{p['blob']}")

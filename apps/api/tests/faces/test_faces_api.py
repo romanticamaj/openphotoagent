@@ -575,7 +575,7 @@ def test_find_012_yes_and_no_in_one_go(f):
     p1 = f.sql("select person_id from face where id=:i", i=ids[1][0]).scalar()
     more = _small(f, 1, 4, "kid")
     r = f.post(f"/people/{p1}/review", {"yes": more[:3], "no": more[3:]})
-    assert r == {"confirmed": 3, "rejected": 1}
+    assert r == {"confirmed": 3, "rejected": 1, "id": r["id"]}
     assert {f.sql("select state from face where id=:i", i=i).scalar() for i in more[:3]} == {"confirmed"}
     assert f.sql("select person_id from face where id=:i", i=more[0]).scalar() == p1
     left = [c["face_id"] for c in f.get(f"/people/{p1}/candidates")["items"]]

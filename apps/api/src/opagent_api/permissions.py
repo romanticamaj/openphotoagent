@@ -91,6 +91,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/people/{pid}"): FR,
     ("GET", "/api/v1/people/{pid}/candidates"): FR,
     ("POST", "/api/v1/faces/maintenance"): FA,
+    ("PUT", "/api/v1/faces/model"): FA,  # ADR-0085; the app only
     ("POST", "/api/v1/faces/plan-by-person"): FW,
     ("POST", "/api/v1/faces/prompt/dismiss"): FA,
     ("POST", "/api/v1/faces/purge"): FA,

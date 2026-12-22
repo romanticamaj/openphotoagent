@@ -92,3 +92,57 @@ def test_face_ort_004_quality_signals():
     assert yaw_degrees(turned) > 45
     noise = np.random.default_rng(1).integers(0, 255, (112, 112), dtype=np.uint8)
     assert sharpness(Image.fromarray(noise)) > sharpness(Image.new("L", (112, 112), 128)) == 0
+
+
+def _backend(monkeypatch, cut):
+    """An embedder that, like some real ones, gives every picture of nothing about the same vector."""
+    from opagent_adapters.ort_face import OrtFaceBackend
+
+    b = OrtFaceBackend(b"", b"", nobody_cut=cut)
+    calls = []
+
+    def embed(crop):
+        calls.append(crop)
+        a = np.asarray(crop, dtype=np.float64) / 255
+        v = np.array([a[:56].mean() - a[56:].mean() + 0.02, 0.1, a.std() * 0.01])
+        return (v / np.linalg.norm(v)).tolist()
+
+    pts = (TEMPLATE * 2).reshape(-1)
+    rows = np.array([[0, 0, 224, 224, *pts, 0.95]])
+    monkeypatch.setattr(b, "_embed", embed)
+    monkeypatch.setattr(b, "_find", lambda _im: (rows, 1.0))
+    return b, calls
+
+
+def _picture(top, bottom):
+    a = np.full((224, 224, 3), bottom, dtype=np.uint8)
+    a[:112] = top
+    yy, xx = np.mgrid[:224, :224]
+    a[(yy // 8 + xx // 8) % 2 == 0] += 25  # texture: sharp enough to be embedded
+    return Image.fromarray(a)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-ORT-006")
+def test_face_ort_006_a_face_that_points_where_nothing_points_is_nobody(monkeypatch):
+    b, calls = _backend(monkeypatch, 0.6)
+    (someone,) = b.detect("a.jpg", _picture(230, 20))
+    (nothing,) = b.detect("b.jpg", _picture(120, 120))
+    assert someone["vec"] and not someone.get("nobody")
+    assert nothing["vec"] is None and nothing["nobody"] is True
+    assert nothing["quality_tier"] == someone["quality_tier"] >= 1 and nothing["bbox"]  # the box and its quality stay
+    assert len(calls) == 302  # the direction is worked out once
+    assert all(c.size == (112, 112) for c in calls)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-ORT-006")
+def test_face_ort_006_the_direction_is_the_same_every_time_and_only_where_asked(monkeypatch):
+    from opagent_adapters.ort_face import noise_crops
+
+    one, two = [np.asarray(c) for c in noise_crops()], [np.asarray(c) for c in noise_crops()]
+    assert len(one) == 300 and all((a == b).all() for a, b in zip(one, two, strict=True))
+    assert len({a.tobytes() for a in one}) == 300
+    b, calls = _backend(monkeypatch, None)  # AuraFace: nothing changes, nothing extra is embedded
+    (face,) = b.detect("b.jpg", _picture(120, 120))
+    assert face["vec"] and "nobody" not in face and len(calls) == 1

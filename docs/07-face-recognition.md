@@ -68,7 +68,7 @@
 |------|------|------|------|---------|-----------|------|
 | **A. 預設（開箱即用）** | YuNet | **AuraFace-v1** | 啟發式 + eDifFIQA(T) | MIT / Apache-2.0 / CC BY 4.0 | 可隨安裝包或 Docker image 提供（仍建議首次使用時才下載，以縮小安裝包） | GPU、Apple Silicon |
 | **A-lite（CPU）** | YuNet | **SFace** | 啟發式 | MIT / Apache-2.0 | 同上 | 無 GPU、舊筆電；精度較低，UI 會標示 |
-| **B. 高精度（非商用，自行同意）** | SCRFD-10GF（InsightFace） | `buffalo_l` w600k_r50（或 `antelopev2`） | 啟發式 + eDifFIQA(T) | **非商用研究** | **不可散布**；由 Worker 從上游下載，下載前顯示授權並記錄同意 | 想要最高準確率的個人使用者 |
+| **B. 高精度（非商用，自行同意）** | YuNet（ADR-0085；原規劃為 SCRFD-10GF） | `buffalo_l` w600k_r50 | 啟發式 | **非商用研究** | **不可散布**；由 Worker 從上游下載，下載前顯示授權並記錄同意 | 想要最高準確率的個人使用者 |
 | **B-lite（非商用 CPU）** | YuNet | EdgeFace-S | 啟發式 | CC BY-NC-SA 4.0 | 同 B | CPU 上要比 SFace 準 |
 
 要點：
@@ -206,7 +206,14 @@ sequenceDiagram
 
 ### 2.8 換模型（embedding space 藍綠）
 
-依照 05 §1.6：新模型就是新的 `embedding_space(modality=face)`。流程：Worker 重算 → 用舊 space 的**人工決策**（confirmed／rejected、person 名稱）在新 space 重建 prototype → 重新做線上指派 → 原子切換 `workspace.settings.faces.space_id`。舊 space 保留 **7 天**（比 05 預設短，盡量少留生物特徵資料）。之後自動刪除。
+依照 05 §1.6：新模型就是新的 `embedding_space(modality=face)`，兩個 space 的向量從不互相比較。決策見 ADR-0085。
+
+1. **選擇**：`PUT /faces/model {model_id, accept_license}`（只限 app）。需要同意的授權先記錄同意，再下載，下載完成後自動開始切換；關掉頁面或重啟都會接著做。可選的只有輸入同為 112×112 對齊臉的模型：AuraFace（預設）與 InsightFace buffalo_l（非商用，永不隨附）。SFace 的輸入不同，目前不可選。
+2. **重新計算**：Worker 閒置時逐張照片重新偵測，以重疊比對原本的框（IoU ≥ 0.5），送出新模型的向量。期間舊 space 照常回答，新照片先進舊 space，再由同一個迴圈補進新 space。Operation 類型是 `face.reembed`，可暫停、繼續、取消。磁碟離線時等待；照片不見或讀不出來時略過。
+3. **切換**：沒有任何臉缺向量時，在一個交易內切換 `workspace.settings.faces.space_id`。人物、名字、確認與「不是」都指向臉而不是向量，所以不變；原本自動指派給已命名者的臉也保留。尚未決定的臉在下一次分群時重新分組。
+4. **換回**：舊 space 保留 **7 天**，期間換回不必重算，只補之後新增的照片。到期後由 Worker 閒置時的分群請求觸發刪除。
+5. **關閉與清除**在任何時刻都涵蓋兩個 space；「忽略並刪除生物特徵」的臉不會被新模型重新計算。
+6. **門檻**屬於模型：寫在模型目錄的 `defaults.thresholds`，由使用中的 space 決定。
 
 ---
 

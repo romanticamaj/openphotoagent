@@ -490,7 +490,7 @@ class Pre:
         if m.spec.license.requires_acceptance and mid not in self._consents():
             self.add("LICENSE_CONSENT_REQUIRED", {"model": key, "license": m.spec.license.spdx}, "model")
         files = m.pinned_files(vid)
-        size = sum(f.size or 0 for f in files)
+        size = sum((f.size or 0) + ((f.archive.size or 0) if f.archive else 0) for f in files)  # the zip and its model
         disk = self.caps.get("disk_free") or (self.w.disk_free or {})
         free = disk.get("models")
         if free is not None:

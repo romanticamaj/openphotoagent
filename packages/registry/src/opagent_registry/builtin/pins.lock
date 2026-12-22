@@ -35,6 +35,19 @@
       ]
     },
     {
+      "model": "insightface-buffalo-l",
+      "variant": "onnx-fp32",
+      "revision": "3e6486942a1be2da0e5b475fac375ea73264bd21",
+      "files": [
+        {
+          "path": "w600k_r50.onnx",
+          "size": 174383860,
+          "sha256": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+          "archive_size": 288621354
+        }
+      ]
+    },
+    {
       "model": "qwen3-embedding-0.6b",
       "variant": "q8_0",
       "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",

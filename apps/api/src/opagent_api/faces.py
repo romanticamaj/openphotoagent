@@ -38,7 +38,7 @@ from opagent_db.schema import (
     workspace,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import ARRAY, Text, and_, any_, cast, delete, func, insert, select, text, true, update
+from sqlalchemy import ARRAY, Text, and_, any_, cast, delete, false, func, insert, select, text, true, update
 
 from .approvals import ui_only
 from .db import write_setting
@@ -200,7 +200,10 @@ def _progress(c: Any, s: dict[str, Any]) -> dict[str, int]:
 
 @router.get("/faces/settings")
 def get_settings(req: Request) -> dict[str, Any]:
-    with _st(req).engine.begin() as c:
+    from . import face_model
+
+    st = _st(req)
+    with st.engine.begin() as c:
         s = fsettings(c)
         pending = c.execute(
             select(func.count())
@@ -208,6 +211,7 @@ def get_settings(req: Request) -> dict[str, Any]:
             .where(worker_task.c.kind == "face_purge", worker_task.c.status.in_(("pending", "leased")))
         ).scalar_one()
         progress = _progress(c, s) if s.get("enabled") else None
+        model = face_model.describe(st, c, s)
     with _st(req).engine.begin() as c:
         name = c.execute(select(workspace.c.name).where(workspace.c.id == DEFAULT_WS)).scalar()
     return {
@@ -219,6 +223,7 @@ def get_settings(req: Request) -> dict[str, Any]:
         "show_people": bool(s.get("enabled")),
         "worker_purge_pending": bool(pending),
         "progress": progress,
+        "model": model,
     }
 
 
@@ -244,6 +249,9 @@ def disable(body: DisableIn, req: Request) -> dict[str, Any]:
     if body.delete:
         return {"purged": purge(PurgeIn(confirm=body.confirm or ""), req)}
     with st.engine.begin() as c:
+        from .face_model import on_disable
+
+        on_disable(st, c, _hold(c, DEFAULT_WS))
         _put(c, DEFAULT_WS, {"enabled": False})
         c.execute(
             insert(face_consent).values(
@@ -298,6 +306,13 @@ def _ensure_partitions(st: AppState, ws: str) -> None:
         for t in ("face_embedding", "person_prototype"):
             lit = ws.replace("'", "''")  # DDL takes no parameters; workspace ids are app-generated
             c.execute(text(f"CREATE TABLE IF NOT EXISTS bio.{t}_{p} PARTITION OF bio.{t} FOR VALUES IN ('{lit}')"))
+
+
+def _thresholds(st: AppState, space: int | None) -> dict[str, float]:
+    """The thresholds of the model this space belongs to (FACE-THR-001)."""
+    from .face_model import thresholds
+
+    return thresholds(st, space)
 
 
 def _space(c: Any, fingerprint: str) -> int:
@@ -427,6 +442,7 @@ def _knn(st: AppState, ws: str, space: int, vec: list[float], k: int, exclude: s
         " WHERE workspace_id = :ws AND space_id = :sp AND face_id <> :ex"
         " ORDER BY vec <=> CAST(:q AS vector), face_id LIMIT :k"
     )
+    suggest = _thresholds(st, space)["suggest"]
     with _scan(st) as c:
         if c.execute(text("SELECT to_regclass(:i)"), {"i": f"bio.{_ann_index(ws, space)}"}).scalar() is not None:
             c.execute(text(f"SET LOCAL hnsw.ef_search = {ANN_EF}"))
@@ -437,7 +453,7 @@ def _knn(st: AppState, ws: str, space: int, vec: list[float], k: int, exclude: s
             )
             # its own parameter: one shared with the exact distance is rounded to halfvec
             near = c.execute(text(nearest.format(pool)), {**params, "half": params["q"]}).all()
-            if near and near[0].s >= F.THRESHOLDS["suggest"]:
+            if near and near[0].s >= suggest:
                 return list(near)
         return list(c.execute(text(nearest.format("bio.face_embedding")), params).all())
 
@@ -515,6 +531,7 @@ class FaceIn(BaseModel):
     quality: dict[str, Any]
     quality_tier: int
     vec: list[float] | None = None
+    nobody: bool = False  # this model gives pictures of nothing about this vector (ADR-0085): a box, never matched
 
 
 class FacesIn(BaseModel):
@@ -626,6 +643,7 @@ def reembed_backlog(req: Request, limit: int = Query(8, ge=1, le=REEMBED_PAGE)) 
 
 
 class EmbeddingIn(BaseModel):
+    fingerprint: str | None = None
     vec: list[float] | None = None
     quality_tier: int | None = None
 
@@ -646,6 +664,11 @@ def put_embedding(fid: str, body: EmbeddingIn, req: Request) -> dict[str, Any]:
         # the same consent and eligibility as the backlog that listed it (FACE-DET-014)
         if not fsettings(c).get("enabled") or not enabled_for(c, row.source_id):
             raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+        if body.fingerprint is not None:
+            from .face_model import fingerprint_of
+
+            if F.embedder_of(fingerprint_of(c, row.space_id) or "") != F.embedder_of(body.fingerprint):
+                raise HTTPException(409, detail={"code": "FACE_MODEL_CHANGED"})
         m = _measures(row.quality)
         with bio_session(st) as b:
             has_vec = b.execute(text("SELECT 1 FROM bio.face_embedding WHERE face_id = :f"), {"f": fid}).first()
@@ -663,6 +686,8 @@ def put_embedding(fid: str, body: EmbeddingIn, req: Request) -> dict[str, Any]:
     if body.vec is None:
         return {"ok": True, "embedded": False}
     with bio_session(st) as b:
+        if not _still(b, DEFAULT_WS, row.space_id):
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
         b.execute(
             text(
                 "INSERT INTO bio.face_embedding(workspace_id, face_id, space_id, vec) VALUES (:w,:f,:s,:v)"
@@ -680,6 +705,8 @@ def put_embedding(fid: str, body: EmbeddingIn, req: Request) -> dict[str, Any]:
 
 @worker_router.post("/faces")
 def ingest(body: FacesIn, req: Request) -> dict[str, Any]:
+    from .face_model import arrived, space_for
+
     st = _st(req)
     with st.engine.begin() as c:
         s = fsettings(c)
@@ -688,9 +715,7 @@ def ingest(body: FacesIn, req: Request) -> dict[str, Any]:
         sid = c.execute(select(asset_location.c.source_id).where(asset_location.c.asset_id == body.asset_id)).scalar()
         if not enabled_for(c, sid):
             raise HTTPException(409, detail={"code": "FACES_NOT_FOR_SOURCE"})
-        space = s.get("space_id") or _space(c, body.fingerprint)
-        if not s.get("space_id"):
-            _put(c, DEFAULT_WS, {"space_id": space})
+        space, made_in = space_for(st, c, s, body.fingerprint)
         # a photo is analysed again and again; the job and the idle backlog can also meet on it, hence the row lock
         c.execute(select(asset.c.id).where(asset.c.id == body.asset_id).with_for_update())
         known = c.execute(
@@ -715,19 +740,32 @@ def ingest(body: FacesIn, req: Request) -> dict[str, Any]:
                     bbox=f["bbox"],
                     landmarks=f["landmarks"],
                     det_score=f["det_score"],
-                    quality={**f["quality"], "truncated": truncated or body.truncated},
+                    quality={
+                        **f["quality"],
+                        "truncated": truncated or body.truncated,
+                        **({"no_vec_in": [made_in]} if f["nobody"] else {}),
+                    },
                     quality_tier=f["quality_tier"],
                 )
             )
     with bio_session(st) as c:
+        s = _hold(c, DEFAULT_WS)
+        if not s.get("enabled"):  # off, or purged, since the lines above
+            return {"face_ids": [], "truncated": truncated}
+        n = 0
         for fid, f in zip(ids, kept, strict=True):
             if f["vec"] is not None and f["quality_tier"] >= 1:  # tier 0: bbox only (FACE-DET-001)
-                c.execute(
-                    text("INSERT INTO bio.face_embedding(workspace_id, face_id, space_id, vec) VALUES (:w,:f,:s,:v)"),
-                    {"w": DEFAULT_WS, "f": fid, "s": space, "v": str(f["vec"])},
-                )
+                n += c.execute(
+                    text(
+                        "INSERT INTO bio.face_embedding(workspace_id, face_id, space_id, vec)"
+                        " SELECT :w, id, :s, CAST(:v AS vector) FROM face WHERE id = :f"  # purged and on again: no face
+                    ),
+                    {"w": DEFAULT_WS, "f": fid, "s": made_in, "v": str(f["vec"])},
+                ).rowcount
+        arrived(st, c, s, n)
+        usable = made_in == s.get("space_id")
     for fid, f in zip(ids, kept, strict=True):
-        if f["vec"] is not None and f["quality_tier"] >= 1:
+        if usable and f["vec"] is not None and f["quality_tier"] >= 1:
             small = F.small_face((f.get("quality") or {}).get("min_side_px"))
             assign_online(st, DEFAULT_WS, space, fid, f["vec"], f["quality_tier"], small=small)
     with st.engine.begin() as c:
@@ -844,6 +882,7 @@ def assign_online(
     st: AppState, ws: str, space: int, fid: str, vec: list[float], tier: int, small: bool = False
 ) -> F.Decision:
     near = _knn(st, ws, space, vec, K, exclude=fid)
+    t = _thresholds(st, space)
     with st.engine.begin() as c:
         owners = dict(
             c.execute(
@@ -899,6 +938,7 @@ def assign_online(
             rejected=rejected,
             age_variation={p for p, r in live.items() if r.age_variation},
             confusable={frozenset(x) for x in links.all()},
+            t=t,
         )
         if d.person is not None:
             d = F.decide_assignment(
@@ -913,6 +953,7 @@ def assign_online(
                         select(person_link.c.person_a, person_link.c.person_b).where(person_link.c.kind == "confusable")
                     ).all()
                 },
+                t=t,
             )
             closest = max(scores, key=lambda p: max(scores[p]))
             if d.kind == "auto" and closest in present:  # most like someone who is beside them: a person decides
@@ -956,11 +997,14 @@ def enough_new(new: int, asked: int, faces: int) -> bool:
 @worker_router.post("/faces/cluster-due")
 def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
     """The idle worker asks; faces found since the last run decide. A long run, so it is an Operation (invariant 9)."""
+    from .face_model import delete_retired
     from .operations import ensure_operation, set_op_status
 
     st = _st(req)
+    delete_retired(st)
     with st.engine.begin() as c:
-        if not fsettings(c).get("enabled"):
+        s = fsettings(c)
+        if not s.get("enabled"):
             return {"ran": False, "new": 0}
         last = c.execute(select(func.max(face_cluster_run.c.id)).where(face_cluster_run.c.workspace_id == DEFAULT_WS))
         since = last.scalar() or ""
@@ -975,7 +1019,7 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
             )
         ).scalar_one()
         total = c.execute(select(func.count()).select_from(face).where(face.c.workspace_id == DEFAULT_WS)).scalar_one()
-        if not enough_new(int(new), body.min_new, int(total)):
+        if not enough_new(int(new), body.min_new, int(total)) and not s.get("regroup"):  # another model took over
             return {"ran": False, "new": int(new)}
         oid = uuid7(st.clock)
         ensure_operation(c, st.clock, oid, "face.cluster", {"kind": "faces", "id": DEFAULT_WS})
@@ -1031,15 +1075,16 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         for fid, pid in c.execute(select(face.c.id, face.c.person_id).where(_ids(face.c.person_id, soft))):
             soft[pid].add(fid)
         pool += [f for fs in soft.values() for f in fs]
+    t = _thresholds(st, space)
     ids, x = _load(st, ws, space, sorted(set(pool) - ignored_faces))
     run_id = uuid7(st.clock)
     parts: list[list[int]] = []
     algo = "hdbscan"
     if len(ids) > LARGE_POOL:
         algo = "knn_graph+chinese_whispers"
-        parts = [g for g in whisper_groups(x) if len(g) >= F.MIN_GROUP]
+        parts = [g for g in whisper_groups(x, floor=t["suggest"]) if len(g) >= F.MIN_GROUP]
     elif len(ids) >= F.MIN_GROUP:
-        labels = close_groups(x, density_labels(x))
+        labels = close_groups(x, density_labels(x), t["find_low"])
         by: dict[int, list[int]] = {}
         for i, lab in enumerate(labels.tolist()):
             if lab >= 0:
@@ -1148,6 +1193,8 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         )
         if touched:
             c.execute(insert(index_outbox), [{"asset_id": aid} for aid in sorted(touched)])
+        if s.get("regroup"):
+            _put(c, ws, {"regroup": False})
         _drain(c)
     _merge_suggestions(st, ws, space)
     _ann_build(st, ws, space)
@@ -1163,6 +1210,7 @@ def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
 
     from .face_math import cohesive_pairs
 
+    t = _thresholds(st, space)
     pids, sums, counts = _group_sums(st, ws, space)
     covers = _typical_faces(st, ws, space, pids, sums)
 
@@ -1178,7 +1226,7 @@ def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
             )
         )
         _set_covers(c, covers)
-        for a, b, sc in cohesive_pairs(pids, sums, counts):
+        for a, b, sc in cohesive_pairs(pids, sums, counts, t["merge"], t["merge_ratio"]):
             c.execute(
                 pg_insert(person_link)
                 .values(workspace_id=ws, person_a=a, person_b=b, kind="merge_suggestion", score=sc)
@@ -1232,6 +1280,7 @@ def _set_covers(c: Any, covers: dict[str, str]) -> None:
 
 # ---------------------------------------------------------------- people
 def _people(c: Any, ws: str, only: list[str] | None = None) -> list[dict[str, Any]]:
+    """Everyone with a photo; of the people asked for (``only``), also someone named who has none left."""
     rows = c.execute(
         select(
             person.c.id,
@@ -1242,9 +1291,10 @@ def _people(c: Any, ws: str, only: list[str] | None = None) -> list[dict[str, An
             func.count(face.c.id).label("faces"),
             func.count(func.distinct(face.c.asset_id)).label("assets"),
         )
-        .join(face, face.c.person_id == person.c.id)
+        .outerjoin(face, face.c.person_id == person.c.id)
         .where(
             person.c.workspace_id == ws,
+            face.c.id.is_not(None) | (person.c.display_name.is_not(None) if only is not None else false()),
             person.c.merged_into.is_(None),
             person.c.status != "ignored",
             _ids(person.c.id, only) if only is not None else true(),
@@ -1351,7 +1401,7 @@ def people(req: Request, q: str = "") -> dict[str, Any]:
 @router.get("/people/{pid}")
 def person_detail(pid: str, req: Request) -> dict[str, Any]:
     with _st(req).engine.begin() as c:
-        p = next((r for r in _people(c, DEFAULT_WS) if r["id"] == pid), None)
+        p = next(iter(_people(c, DEFAULT_WS, only=[pid])), None)
         if p is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
         fs = c.execute(
@@ -1609,15 +1659,16 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
         refs = F.candidate_references(mine, cap=CANDIDATE_REFS)
     import numpy as np
 
+    t = _thresholds(st, space)
     have, vecs = _load(st, DEFAULT_WS, space, refs)
     sure_refs = np.isin(have, confirmed)
     best: dict[str, float] = {}
     via_confirmed: dict[str, float] = {}
     for fid, by_yes, by_seed in _alike(
-        st, DEFAULT_WS, space, [vecs[sure_refs], vecs[~sure_refs]] if have else [], F.CANDIDATE_MIN
+        st, DEFAULT_WS, space, [vecs[sure_refs], vecs[~sure_refs]] if have else [], t["candidate"]
     ):
         best[fid], via_confirmed[fid] = max(by_yes, by_seed), by_yes
-    seed_only = {f for f in best if via_confirmed.get(f, -1.0) < F.CANDIDATE_MIN}
+    seed_only = {f for f in best if via_confirmed.get(f, -1.0) < t["candidate"]}
     with st.engine.begin() as c:
         rows = c.execute(
             select(
@@ -1644,7 +1695,8 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
         named = c.execute(select(person.c.display_name).where(person.c.id == pid)).scalar() is not None
     small = {fid for fid, r in meta.items() if F.small_face(_measures(r.quality)["min_side"])}
     rules: dict[str, Any] = {
-        "low": F.candidate_floor(confirmed=bool(confirmed)),
+        "low": F.candidate_floor(confirmed=bool(confirmed), t=t),
+        "t": t,
         "small": small,
         "named": named,
         "seed_only": seed_only if confirmed else None,
@@ -1655,7 +1707,7 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
     ranked = F.person_candidates(pid, dict(ranked), facts, rejected, margins=margins, **rules)
     # the clear ones first, best first within each; the hard ones last (ADR-0035)
     clear = {fid: not F.hard_to_judge(**_measures(meta[fid].quality)) for fid, _ in ranked}
-    order = F.candidate_order([(fid, s, clear[fid]) for fid, s in ranked])  # likely, faint, hard (FACE-FIND-028)
+    order = F.candidate_order([(fid, s, clear[fid]) for fid, s in ranked], t)  # likely, faint, hard (FACE-FIND-028)
     score = dict(ranked)
     ranked = [(fid, score[fid]) for fid in order][:limit]
     return {
@@ -1669,8 +1721,8 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
                 "score": round(s, 4),
                 "tier": meta[fid].quality_tier,
                 "clear": clear[fid],  # false: too small or soft to judge (FACE-FIND-018, ADR-0035)
-                "sure": F.sure_candidate(s),  # 「全部都是」 only marks these (FACE-FIND-020)
-                "faint": F.faint_candidate(s),  # 「不太像」 (FACE-FIND-028)
+                "sure": F.sure_candidate(s, t),  # 「全部都是」 only marks these (FACE-FIND-020)
+                "faint": F.faint_candidate(s, t),  # 「不太像」 (FACE-FIND-028)
                 "group": meta[fid].person_id,
             }
             for fid, s in ranked
@@ -1700,17 +1752,25 @@ def person_review(pid: str, body: ReviewIn, req: Request) -> dict[str, Any]:
         yes = [f for f in dict.fromkeys(body.yes) if f not in set(no)]
         _write_many(c, st, [(f, pid) for f in yes], "confirmed", "find", "user:local", undo_of=token)
         _reject_many(c, st, no, pid, "find", token)
-        _log(c, "person.review", pid, token, yes=len(yes), no=len(no))
+        item = _log(c, "person.review", pid, token, yes=len(yes), no=len(no))
         _freeze(c, st, pid)
         _reindex(c, [*yes, *no])
-    return {"confirmed": len(yes), "rejected": len(no)}
+    return {"confirmed": len(yes), "rejected": len(no), "id": item}
+
+
+class ReviewUndoIn(BaseModel):
+    id: str | None = None  # the ``id`` that review answered with
 
 
 @router.post("/people/{pid}/review/undo")
-def undo_review(pid: str, req: Request) -> dict[str, Any]:
-    """Take back the newest answer about this person that still stands; again for the one before (FACE-FIND-042)."""
+def undo_review(pid: str, req: Request, body: ReviewUndoIn | None = None) -> dict[str, Any]:
+    """Take back the answer with this ``id`` (FACE-MGT-020); without one the newest about this person that still
+    stands, again for the one before (FACE-FIND-042)."""
     st = _st(req)
     with _undoing(st) as c:
+        if body is not None and body.id is not None:
+            log = _item(c, pid, body.id)
+            return {"restored": _take_back(c, st, log if log is not None and log.action == "person.review" else None)}
         logs = c.execute(
             select(audit_log)
             .where(
@@ -1778,6 +1838,7 @@ def merge(pid: str, body: MergeIn, req: Request) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- history: every decision can be taken back
 HISTORY_SHOWN = 50
+HISTORY_FACES = 4
 DECISIONS = {"person.review": "review", "person.from_find": "saved", "person.merge": "merged"}
 
 
@@ -1787,10 +1848,12 @@ def _token(prefix: str) -> str:
 
 def _log(
     c: Any, action: str, target: str, token: str, *, yes: int = 0, no: int = 0, assigned: int = 0, **details: Any
-) -> None:
-    """A decision about a person: how many faces, never which or how they look. Its assignments carry the token."""
+) -> str:
+    """A decision about a person: how many faces, never which or how they look. Its assignments carry the token.
+    Returns its history item."""
     details = {"token": token, "yes": yes, "no": no, "assigned": assigned, **details}
-    c.execute(insert(audit_log).values(actor="user:local", action=action, target=target, details=details))
+    row = insert(audit_log).values(actor="user:local", action=action, target=target, details=details)
+    return str(c.execute(row.returning(audit_log.c.id)).scalar_one())
 
 
 def _held(c: Any, logs: Any) -> set[str]:
@@ -1829,6 +1892,19 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
             .group_by(face_assignment.c.undo_of, face_assignment.c.kind)
         ):
             counts.setdefault(token, {})[kind] = n
+        few: dict[str, list[dict[str, Any]]] = {}  # to recognise it by; none once it was undone
+        nth = func.row_number().over(
+            partition_by=face_assignment.c.undo_of, order_by=(face.c.quality_tier.desc(), face_assignment.c.id)
+        )
+        ranked = (
+            select(face_assignment.c.undo_of, face.c.asset_id, face.c.bbox, asset.c.content_hash, nth.label("nth"))
+            .join(face, face.c.id == face_assignment.c.face_id)
+            .join(asset, asset.c.id == face.c.asset_id)
+            .where(_ids(face_assignment.c.undo_of, held))
+            .subquery()
+        )
+        for x in c.execute(select(ranked).where(ranked.c.nth <= HISTORY_FACES).order_by(ranked.c.nth)):
+            few.setdefault(x.undo_of, []).append({"asset_id": x.asset_id, "ch": x.content_hash, "bbox": list(x.bbox)})
     items = []
     for r in logs:
         d, kind = r.details, DECISIONS[r.action]
@@ -1851,6 +1927,8 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
                 "no": no,
                 "assigned": assigned,
                 "undoable": d["token"] in held and not d.get("undone"),
+                "undone": bool(d.get("undone")),
+                "faces": few.get(d["token"], []),
             }
         )
     return {"items": items}
@@ -1870,10 +1948,13 @@ def undo_item(pid: str, item: str, req: Request) -> dict[str, Any]:
     """Take back one decision, in any order; what was decided since stays (FACE-MGT-018)."""
     st = _st(req)
     with _undoing(st) as c:
-        log = None
-        if item.isascii() and item.isdigit() and len(item) < 19:
-            log = c.execute(select(audit_log).where(audit_log.c.id == int(item), _about(pid))).first()
-        return {"restored": _take_back(c, st, log)}
+        return {"restored": _take_back(c, st, _item(c, pid, item))}
+
+
+def _item(c: Any, pid: str, item: str) -> Any:
+    if not (item.isascii() and item.isdigit() and len(item) < 19):
+        return None
+    return c.execute(select(audit_log).where(audit_log.c.id == int(item), _about(pid))).first()
 
 
 def _by_token(c: Any, action: str, token: str) -> Any:
@@ -2019,15 +2100,23 @@ class FromFindIn(BaseModel):
     confirm_mixed: bool = False  # 「就是同一個人」, after FACES_DIFFER
 
 
-def _mixed(st: AppState, ws: str, space: int, listed: list[str], refs: set[str]) -> list[dict[str, Any]]:
-    """The people these faces clearly fall into, most faces first, with one to show for each; empty for one person
-    (FACE-FIND-047). Only the faces listed are compared, in memory."""
+def _mixed(st: AppState, ws: str, space: int, listed: list[str], refs: set[str], own: set[str]) -> list[dict[str, Any]]:
+    """The people these faces clearly fall into, with one to show for each; empty for one person. For a new person the
+    listed ones are compared with each other, most faces first (FACE-FIND-047); joining someone, with the faces that
+    person has (``own``), who comes first (FACE-FIND-049). Compared in memory only."""
     import numpy as np
 
-    from .face_math import two_people, unit_rows
+    from .face_math import someone_else, two_people, unit_rows
 
-    ids, x = _load(st, ws, space, listed)
-    label = two_people(x, [i for i, f in enumerate(ids) if f in refs]) if len(ids) > 1 else None
+    ids, x = _load(st, ws, space, [*sorted(own), *(f for f in listed if f not in own)])
+    low = _thresholds(st, space)["find_low"]
+    theirs, asked = np.array([f in own for f in ids]), np.array([f in refs for f in ids])
+    if len(ids) < 2:
+        label = None
+    elif theirs.any():
+        label = someone_else(x, theirs, asked, low)
+    else:
+        label = two_people(x, np.flatnonzero(asked).tolist(), low)
     if label is None:
         return []
     with st.engine.begin() as c:
@@ -2039,7 +2128,7 @@ def _mixed(st: AppState, ws: str, space: int, listed: list[str], refs: set[str])
                 .where(_ids(face.c.id, ids))
             )
         }
-    out = []
+    out: list[dict[str, Any]] = []
     for g in np.unique(label[label >= 0]):
         at = np.flatnonzero(label == g)
         part = unit_rows(x[at])
@@ -2047,7 +2136,8 @@ def _mixed(st: AppState, ws: str, space: int, listed: list[str], refs: set[str])
         r = of[F.typical_of(cos, {f: not F.hard_to_judge(**_measures(of[f].quality)) for f in cos}) or ids[at[0]]]
         cover = {"asset_id": r.asset_id, "ch": r.content_hash, "bbox": list(r.bbox)}
         out.append({"faces": len(at), "cover": cover})
-    return sorted(out, key=lambda g: -g["faces"])
+    first = out[:1] if theirs.any() else []
+    return first + sorted(out[len(first) :], key=lambda g: -g["faces"])
 
 
 @router.post("/people/from-find")
@@ -2100,7 +2190,8 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
         if pid is None and not take:  # a person nobody could see
             raise HTTPException(409, detail={"code": "FACES_TAKEN"})
         if not body.confirm_mixed and settings.get("space_id") is not None:
-            groups = _mixed(st, DEFAULT_WS, settings["space_id"], [f for f in listed if f in take], refs)
+            own = set(c.execute(select(face.c.id).where(face.c.person_id == pid)).scalars()) if pid else set()
+            groups = _mixed(st, DEFAULT_WS, settings["space_id"], [f for f in listed if f in take], refs, own)
             if groups:
                 raise HTTPException(409, detail={"code": "FACES_DIFFER", "groups": groups})
         if pid is None:
@@ -2182,7 +2273,15 @@ def ignore(pid: str, body: IgnoreIn, req: Request) -> dict[str, Any]:
         _reindex(c, fids)
     if body.delete_biometrics:  # the person may come back from new photos later (07 §2.4)
         with bio_session(st) as c:
+            _hold(c, DEFAULT_WS)  # no vector on its way may arrive after this (FACE-MDL-008)
             c.execute(text("DELETE FROM bio.face_embedding WHERE face_id = ANY(:f)"), {"f": fids or ["-"]})
+            c.execute(
+                text(
+                    "UPDATE face SET quality = quality || '{\"biometrics_deleted\": true}'"
+                    " WHERE id = ANY(CAST(:f AS text[]))"
+                ),
+                {"f": fids},
+            )
     return {"ignored": len(fids), "biometrics_deleted": body.delete_biometrics}
 
 
@@ -2248,7 +2347,8 @@ def _looks_like(
 
     from .face_math import unit_rows
 
-    low, floor = F.THRESHOLDS["find_low"], F.THRESHOLDS["looks_like"]
+    t = _thresholds(st, space)
+    low, floor = t["find_low"], t["looks_like"]
 
     def faces_of(where: Any) -> Any:
         q = (
@@ -2399,13 +2499,14 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
 
     from .face_math import others_alike, with_most
 
+    t = _thresholds(st, space)
     with_vec, qvecs = _load(st, ws, space, refs)
     asked: list[str | None] = [*shown]
     at = {f: i for i, f in enumerate(with_vec)}
     row_of = [at.get(f) for f in shown]
     if body.query:
         h = st.face_queries.get(body.query)
-        if h is None or st.clock.now() > h["expires"]:
+        if h is None or st.clock.now() > h["expires"] or h.get("space", space) != space:  # of the model before
             st.face_queries.pop(body.query, None)
             raise HTTPException(410, detail={"code": "QUERY_EXPIRED"})
         dropped = np.array([h["faces"][body.index]["vec"]], dtype=np.float32)
@@ -2414,10 +2515,12 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         row_of.append(len(qvecs) - 1)
     known = [i for i in row_of if i is not None]
     alike = dict(zip(known, others_alike(qvecs[known]), strict=True))  # can they be the same person?
-    fits = dict(zip(known, with_most(qvecs[known]), strict=True))  # if not, which one is it that does not fit?
+    fits = dict(
+        zip(known, with_most(qvecs[known], t["find_low"]), strict=True)
+    )  # if not, which one is it that does not fit?
     # one pass; without a person each reference on its own too, to say who they look like (FACE-FIND-043)
     each = [qvecs] if body.person_id else [qvecs[i : i + 1] for i in range(len(qvecs))]
-    near = {r[0]: r[1:] for r in _alike(st, ws, space, each, F.THRESHOLDS["find_low"])}
+    near = {r[0]: r[1:] for r in _alike(st, ws, space, each, t["find_low"])}
     best = {f: float(max(s)) for f, s in near.items() if f not in said_no}
     if len(qvecs) and (rest := sorted(theirs - set(best))):  # already theirs, less alike than that: never missing
         from .face_math import best_cosine
@@ -2425,6 +2528,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         have, x = _load(st, ws, space, rest)
         rows, cos = best_cosine(x, qvecs, -1.0) if have else ([], [])
         best.update({have[i]: float(v) for i, v in zip(rows, cos, strict=True)})
+        best.update({f: 0.0 for f in rest if f not in best})  # nothing to compare with, and still theirs (FACE-MDL-007)
     with st.engine.begin() as c:
         found = c.execute(
             select(face.c.id, face.c.asset_id, face.c.quality, face.c.bbox, asset.c.content_hash, asset.c.taken_at)
@@ -2435,7 +2539,11 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
     small = {r.id for r in found if F.small_face(_measures(r.quality)["min_side"])}
     of = {r.id: r for r in found}
     tiers = F.find_faces(
-        {f: (owner[f], sc) for f, sc in best.items() if f in owner}, small=small, yes=said_yes, theirs=theirs
+        {f: (owner[f], sc) for f, sc in best.items() if f in owner},
+        t,
+        small=small,
+        yes=said_yes,
+        theirs=theirs,
     )
     out: dict[str, Any] = {
         k: [
@@ -2475,6 +2583,8 @@ def embed_query_via_worker(st: AppState, data: bytes) -> list[dict[str, Any]]:
     import time
     import uuid
 
+    from .face_model import fingerprint_of
+
     token = secrets.token_urlsafe(16)
     st.blobs[token] = data
     tid = "rpc-" + uuid.uuid4().hex[:12]
@@ -2483,7 +2593,11 @@ def embed_query_via_worker(st: AppState, data: bytes) -> list[dict[str, Any]]:
             w = c.execute(text("SELECT id FROM worker ORDER BY last_heartbeat_at DESC NULLS LAST LIMIT 1")).scalar()
             c.execute(
                 insert(worker_task).values(
-                    id=tid, kind="face_embed_query", lane="interactive", worker_id=w, payload={"blob": token}
+                    id=tid,
+                    kind="face_embed_query",
+                    lane="interactive",
+                    worker_id=w,
+                    payload={"blob": token, "fingerprint": fingerprint_of(c, fsettings(c).get("space_id"))},
                 )
             )
         deadline = time.monotonic() + 10  # noqa: TID251 - waits on a real worker over the wire
@@ -2516,6 +2630,8 @@ async def query_image(req: Request) -> dict[str, Any]:
     if up is None or isinstance(up, str):
         raise HTTPException(400, detail={"code": "FILE_REQUIRED"})
     data = await up.read()
+    with st.engine.begin() as c:
+        space = fsettings(c).get("space_id")
     why: dict[str, Any] = {}  # no usable face: what to tell the person (FACE-FIND-033)
     try:
         faces = await run_in_threadpool(embed_query_via_worker, st, data)
@@ -2524,7 +2640,9 @@ async def query_image(req: Request) -> dict[str, Any]:
     del data
     handle = "fq_" + secrets.token_urlsafe(12)
     usable = [f for f in faces if f.get("vec")]
-    st.face_queries[handle] = {"faces": usable, "expires": st.clock.now() + timedelta(seconds=QUERY_TTL_S)}
+    faces = [f for f in faces if not f.get("nobody")]
+    until = st.clock.now() + timedelta(seconds=QUERY_TTL_S)
+    st.face_queries[handle] = {"faces": usable, "expires": until, "space": space}
     if not usable and not why:
         why = {"reason": "too_small", "found": len(faces)} if faces else {"reason": "no_face"}
     return {
@@ -2682,7 +2800,11 @@ def purge(body: PurgeIn, req: Request) -> dict[str, Any]:
 def purge_workspace(st: AppState, ws: str) -> dict[str, Any]:
     p = _part(ws)
     with bio_session(st) as c:
-        _hold(c, ws)  # first: a grouping about to write finishes before the deleting starts, or does not start
+        s = _hold(c, ws)  # first: a grouping about to write finishes before the deleting starts, or does not start
+        if s.get("next"):
+            from .face_model import _end
+
+            _end(st, c, s["next"], download=False)  # both spaces are in the partition dropped below
         emb = c.execute(text("SELECT count(*) FROM bio.face_embedding WHERE workspace_id = :w"), {"w": ws}).scalar()
         protos = c.execute(
             text("SELECT count(*) FROM bio.person_prototype WHERE workspace_id = :w"), {"w": ws}
@@ -2826,22 +2948,11 @@ def maintenance(req: Request) -> dict[str, Any]:
         )
         gone = [r[0] for r in c.execute(select(face.c.id).where(face.c.asset_id.notin_(alive))).all()]
         c.execute(delete(face).where(face.c.id.in_(gone or ["-"])))
-        old = [
-            r[0]
-            for r in c.execute(
-                select(embedding_space.c.id).where(
-                    embedding_space.c.modality == "face",
-                    embedding_space.c.status == "retired",
-                    embedding_space.c.created_at < now - SPACE_RETAIN,
-                )
-            ).all()
-        ]
     with bio_session(st) as c:
         c.execute(text("DELETE FROM bio.face_embedding WHERE face_id = ANY(:f)"), {"f": gone or ["-"]})
-        c.execute(text("DELETE FROM bio.face_embedding WHERE space_id = ANY(:s)"), {"s": old or [-1]})
-        for sid in old:
-            c.execute(text(f"DROP INDEX IF EXISTS bio.{_ann_index(DEFAULT_WS, sid)}"))
-    return {"deleted_faces": len(gone), "deleted_spaces": len(old)}
+    from .face_model import delete_retired
+
+    return {"deleted_faces": len(gone), "deleted_spaces": delete_retired(st)}
 
 
 class MigrationIn(BaseModel):
@@ -2869,10 +2980,14 @@ def reembed(body: ReembedIn, req: Request) -> dict[str, Any]:
     if not body.migration_id.isdigit():
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
     with bio_session(_st(req)) as c:
+        if not _hold(c, DEFAULT_WS).get("enabled"):
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
         c.execute(
             text(
-                "INSERT INTO bio.face_embedding(workspace_id, face_id, space_id, vec) VALUES (:w,:f,:s,:v) "
-                "ON CONFLICT DO NOTHING"
+                "INSERT INTO bio.face_embedding(workspace_id, face_id, space_id, vec) SELECT :w, f.id, :s, CAST(:v AS"
+                " vector) FROM face f JOIN embedding_space s ON s.id = :s AND s.status = 'building' WHERE f.id = :f"
+                " AND EXISTS (SELECT 1 FROM bio.face_embedding e WHERE e.workspace_id = :w AND e.face_id = f.id)"
+                " ON CONFLICT DO NOTHING"
             ),
             {"w": DEFAULT_WS, "f": body.face_id, "s": int(body.migration_id), "v": str(body.vec)},
         )
@@ -2888,17 +3003,11 @@ def complete_migration(mid: str, req: Request) -> dict[str, Any]:
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
     new = int(mid)
     with st.engine.begin() as c:
-        s = fsettings(c)
+        s = _hold(c, DEFAULT_WS)
         old = s.get("space_id")
-        c.execute(update(embedding_space).where(embedding_space.c.id == new).values(status="active"))
-        if old:
-            c.execute(
-                update(embedding_space)
-                .where(embedding_space.c.id == old)
-                .values(status="retired", created_at=st.clock.now())
-            )
-        c.execute(update(face).where(face.c.workspace_id == DEFAULT_WS).values(space_id=new))
-        _put(c, DEFAULT_WS, {"space_id": new})
+        from .face_model import activate
+
+        activate(st, c, s, new)
     return {"space_id": new, "retired": old}
 
 

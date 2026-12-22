@@ -715,6 +715,17 @@
       },
       "EmbeddingIn": {
         "properties": {
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
           "quality_tier": {
             "anyOf": [
               {
@@ -913,6 +924,11 @@
               }
             ],
             "title": "Landmarks"
+          },
+          "nobody": {
+            "default": false,
+            "title": "Nobody",
+            "type": "boolean"
           },
           "quality": {
             "additionalProperties": true,
@@ -1938,6 +1954,25 @@
         "title": "MigrationIn",
         "type": "object"
       },
+      "ModelIn": {
+        "properties": {
+          "accept_license": {
+            "default": false,
+            "title": "Accept License",
+            "type": "boolean"
+          },
+          "model_id": {
+            "maxLength": 100,
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "ModelIn",
+        "type": "object"
+      },
       "ModelState": {
         "properties": {
           "device": {
@@ -2800,6 +2835,23 @@
         "title": "ReviewIn",
         "type": "object"
       },
+      "ReviewUndoIn": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          }
+        },
+        "title": "ReviewUndoIn",
+        "type": "object"
+      },
       "RotationIn": {
         "properties": {
           "degrees": {
@@ -3236,6 +3288,60 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VectorIn": {
+        "properties": {
+          "face_id": {
+            "title": "Face Id",
+            "type": "string"
+          },
+          "vec": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vec"
+          }
+        },
+        "required": [
+          "face_id"
+        ],
+        "title": "VectorIn",
+        "type": "object"
+      },
+      "VectorsIn": {
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VectorIn"
+            },
+            "maxItems": 5000,
+            "title": "Items",
+            "type": "array"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "space_id",
+          "fingerprint",
+          "items"
+        ],
+        "title": "VectorsIn",
         "type": "object"
       },
       "VerifyIn": {
@@ -4188,6 +4294,100 @@
         "summary": "Cluster Due"
       }
     },
+    "/worker-api/v1/faces/missing": {
+      "get": {
+        "description": "Faces to embed again: for a switch, else the few a worker embedded with a model no longer in use. By photo, in\norder; an empty page from the start means done. ``offline``: folders that cannot be reached now; their faces are\nwaited for, never given up. ``can``: the models this worker has.",
+        "operationId": "missing_worker_api_v1_faces_missing_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 32,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offline",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Offline",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "can",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Can",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Missing Worker Api V1 Faces Missing Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Missing"
+      }
+    },
+    "/worker-api/v1/faces/model": {
+      "get": {
+        "description": "Which embedder to use: only ever the chosen one, whatever else is on the disk.",
+        "operationId": "worker_model_worker_api_v1_faces_model_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Worker Model Worker Api V1 Faces Model Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Worker Model"
+      }
+    },
     "/worker-api/v1/faces/plan": {
       "get": {
         "operationId": "face_plan_worker_api_v1_faces_plan_get",
@@ -4310,6 +4510,47 @@
           }
         },
         "summary": "Reembed"
+      }
+    },
+    "/worker-api/v1/faces/vectors": {
+      "post": {
+        "description": "The answers to ``missing``. Taken only while faces are on, into the space being filled or the one in use, from\nthe model that space belongs to, and for faces that still have biometric data (FACE-GATE-008, FACE-MDL-006/008).",
+        "operationId": "put_vectors_worker_api_v1_faces_vectors_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VectorsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Vectors Worker Api V1 Faces Vectors Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Vectors"
       }
     },
     "/worker-api/v1/faces/{fid}/embedding": {

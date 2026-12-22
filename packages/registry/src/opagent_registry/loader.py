@@ -51,10 +51,17 @@ class LoadedModel:
         pin = self.pins.get(variant)
         if pin is None:
             return list(v.files)
-        return [
-            f.model_copy(update={"size": pin["files"][f.path].size, "sha256": pin["files"][f.path].sha256})
-            for f in v.files
-        ]
+        out = []
+        for f in v.files:
+            p = pin["files"][f.path]
+            arc = f.archive.model_copy(update={"size": p.archive_size}) if f.archive else None
+            out.append(f.model_copy(update={"size": p.size, "sha256": p.sha256, "archive": arc}))
+        return out
+
+    def fingerprint(self, variant: str) -> str:
+        """Invariant 7: results are cached per model, so the variant and its weights' hash are both in it."""
+        shas = sorted(f.sha256 or f.path for f in self.pinned_files(variant))
+        return f"{self.key}@{variant}:{shas[0][:12]}"
 
     def revision(self, variant: str) -> str:
         pin = self.pins.get(variant)
@@ -72,6 +79,24 @@ class Registry:
     gpu_classes: list[GpuClass]
     errors: list[RegistryIssue]
     version: str = ""
+
+    def face_choices(self) -> list[LoadedModel]:
+        """Face embedders that can take each other's place: they read the same aligned 112 px crop (ADR-0085)."""
+        return [
+            m
+            for m in self.models.values()
+            if m.status == "valid"
+            and m.spec.kind == "face_embedder"
+            and m.spec.defaults.get("face_input") == "arcface-112"
+        ]
+
+    def face_fingerprint(self, model_id: str) -> str | None:
+        """What a worker's face step with this embedder calls itself: detector + embedder."""
+        m = next((m for m in self.face_choices() if m.key == model_id), None)
+        det = next((d for d in self.models.values() if d.status == "valid" and d.spec.kind == "face_detector"), None)
+        if m is None or det is None:
+            return None
+        return f"{det.fingerprint(det.spec.variants[0].id)}+{m.fingerprint(m.spec.variants[0].id)}"
 
     def variant_keys(self) -> list[str]:
         return [f"{m.spec.id}@{v.id}" for m in self.models.values() if m.status == "valid" for v in m.spec.variants]
@@ -152,6 +177,11 @@ def _apply_pins(models: dict[str, LoadedModel], lock: PinsLock, lock_path: Path)
             raise RegistryLoadError(
                 f"{lock_path}: {pin.model}@{pin.variant} is partially pinned (missing {sorted(catalog - set(locked))})"
             )
+        for f in v.files:
+            if f.archive is not None and locked[f.path].archive_size is None:
+                raise RegistryLoadError(
+                    f"{lock_path}: {pin.model}@{pin.variant}/{f.path} comes in a zip: pin its archive_size too"
+                )
         m.pins[pin.variant] = {"revision": pin.revision, "files": locked}
         m.pin_state[pin.variant] = "pinned"
 
@@ -160,7 +190,7 @@ def _user_issues(spec: ModelSpec, path: Path) -> list[RegistryIssue]:
     out = []
     for v in spec.variants:
         for f in v.files:
-            if not f.sha256 or not f.size:
+            if not f.sha256 or not f.size or (f.archive is not None and not f.archive.size):
                 out.append(
                     RegistryIssue(str(path), 1, f"{v.id}/{f.path}: user models must declare size and sha256", spec.id)
                 )
@@ -184,7 +214,7 @@ def load_registry(root: Path | None = None, user_dirs: list[Path] | None = None)
             raise RegistryLoadError("; ".join(f"{i.file}:{i.line}: {i.message}" for i in issues))
         for v in spec.variants:
             for f in v.files:
-                if f.size is not None or f.sha256 is not None:
+                if f.size is not None or f.sha256 is not None or (f.archive is not None and f.archive.size):
                     raise RegistryLoadError(
                         f"{path}: catalog must not carry size/sha256 ({v.id}/{f.path}); use pins.lock"
                     )

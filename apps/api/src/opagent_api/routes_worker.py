@@ -699,6 +699,10 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
                 )
         if handler and body.ok:
             handler(st, c, t, body.result)
+            if t.kind == "download":
+                _face_model_download(st, c, t, body.result, True)
+        elif t.kind == "download":
+            _face_model_download(st, c, t, body.result, False)
         elif t.kind == "embed_captions":
             from .routes_caption import on_captions_failed
 
@@ -706,6 +710,12 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
         elif handler and t.job_id and t.kind == "scan":
             set_job_status(c, t.job_id, JobStatus.failed, error=str(body.result.get("error")))
     return {"status": "ok"}
+
+
+def _face_model_download(st: AppState, c: Any, t: Any, result: dict[str, Any], ok: bool) -> None:
+    from .face_model import on_download
+
+    on_download(st, c, t, result, ok)
 
 
 def _on_scan(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:

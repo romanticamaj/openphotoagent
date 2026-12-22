@@ -175,24 +175,48 @@ def linked(x: Any, floor: float = F.THRESHOLDS["find_low"]) -> Any:
     return connected_components(graph, directed=False)[1]
 
 
-def with_most(x: Any) -> list[bool]:
+def with_most(x: Any, floor: float = F.THRESHOLDS["find_low"]) -> list[bool]:
     """Whether each reference is of the person more than half of them are of. Without such a half, as of two unlike each
     other, none is singled out (FACE-FIND-048)."""
-    label = linked(unit_rows(np.asarray(x, dtype=np.float32)))
+    label = linked(unit_rows(np.asarray(x, dtype=np.float32)), floor)
     sizes = np.bincount(label, minlength=1)
     return [True] * len(x) if sizes.max() * 2 <= len(x) else (label == sizes.argmax()).tolist()
 
 
-def two_people(x: Any, refs: list[int], min_size: int = F.MIN_GROUP) -> Any | None:
+def two_people(
+    x: Any, refs: list[int], floor: float = F.THRESHOLDS["find_low"], min_size: int = F.MIN_GROUP
+) -> Any | None:
     """A label for each row when these faces are clearly of more than one person, None when not (FACE-FIND-047): the
     reference rows are not all linked, and each row goes with its closest; or there are two groups of ``min_size`` and
     more with no link between them, the strays being -1."""
     v = unit_rows(np.asarray(x, dtype=np.float32))
-    if len(refs) > 1 and (of := linked(v[refs])).max() > 0:
+    if len(refs) > 1 and (of := linked(v[refs], floor)).max() > 0:
         return of[np.concatenate([(v[at : at + 8192] @ v[refs].T).argmax(1) for at in range(0, len(v), 8192)])]
-    label = linked(v)
+    label = linked(v, floor)
     large = np.flatnonzero(np.bincount(label, minlength=1) >= min_size)
     return np.where(np.isin(label, large), label, -1) if len(large) > 1 else None
+
+
+def someone_else(
+    x: Any, own: Any, refs: Any, floor: float = F.THRESHOLDS["find_low"], min_size: int = F.MIN_GROUP
+) -> Any | None:
+    """Faces about to join a person: a label for each row, 0 for the person's (``own``) and those a chain of alike ones
+    joins to them, others from 1, -1 for strays; None when there is nothing to ask (FACE-FIND-049). There is when none
+    of the new rows joins the person, when ``min_size`` or more alike ones do not, or a reference does not."""
+    piece = linked(unit_rows(np.asarray(x, dtype=np.float32)), floor)
+    far = ~np.isin(piece, piece[own])
+    if own.all() or not far.any():
+        return None
+    parts, sizes = np.unique(piece[far], return_counts=True)
+    ask = parts[(sizes >= min_size) | np.isin(parts, piece[far & refs])]
+    if not len(ask):
+        if not far[~own].all():
+            return None
+        ask = parts[np.argsort(-sizes, kind="stable")][:3]  # each like nobody: a few to look at
+    out = np.where(far, -1, 0)
+    for k, p in enumerate(ask.tolist(), 1):
+        out[piece == p] = k
+    return out
 
 
 def close_groups(x: Any, labels: Any, floor: float = F.THRESHOLDS["find_low"], min_size: int = F.MIN_GROUP) -> Any:

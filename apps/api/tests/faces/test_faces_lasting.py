@@ -202,7 +202,7 @@ def test_find_040_a_long_list_can_be_answered_at_once(f):
     yes, no = [f"m{n}" for n in range(1, 9001)] + more[:2], [more[2], ids[1][5], ids[2][0]]
     with Statements(f) as s:
         out = f.post(f"/people/{p1}/review", {"yes": yes, "no": no})
-    assert out == {"confirmed": 9002, "rejected": 3} and len(s.sent) < 200
+    assert out == {"confirmed": 9002, "rejected": 3, "id": out["id"]} and len(s.sent) < 200
     assert owner(f, "m9000") == (p1, "confirmed") and owner(f, ids[1][5]) == (None, "unassigned")
     assert owner(f, ids[2][0])[0] not in (None, p1)  # not them, still who they were
     assert f.post(f"/people/{p1}/review/undo") == {"restored": 9005}
@@ -603,7 +603,10 @@ def test_mgt_018_everything_said_about_a_person_is_listed_and_can_be_undone(f):
     before = history(f)
     assert f.get(f"/people/{p1}/history") == {"items": []}
     f.post(f"/people/{p1}/review", {"yes": kid[:2], "no": kid[2:3]})
-    f.post("/people/from-find", {"person_id": p1, "face_ids": ids[3][:4], "reference_face_ids": ids[3][:1]})
+    f.post(
+        "/people/from-find",
+        {"person_id": p1, "face_ids": ids[3][:4], "reference_face_ids": ids[3][:1], "confirm_mixed": True},
+    )
     f.post(f"/people/{p2}/merge", {"into": p1})  # a second group of the same person
     f.post(f"/people/{p1}/review", {"yes": [], "no": ids[1][:2]})
     f.post(f"/faces/{kid[3]}/confirm", {"person_id": p1})
@@ -832,3 +835,100 @@ def test_mgt_019_merges_never_go_round_in_a_circle(f):
     # a circle left by an older version does not hang the undo
     f.sql("update person set merged_into = :a where id = :b", a=a, b=b)
     f.post(f"/people/{b}/review/undo", {})
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-020")
+def test_mgt_020_an_undo_takes_back_the_answer_it_was_offered_for(f):
+    """回歸：兩個分頁各標一張，第一個分頁的復原收回了第二個分頁的答案。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = owner(f, ids[1][0])[0], owner(f, ids[2][0])[0]
+    a, b, d = _small(f, 1, 3, "kid")
+    one = f.post(f"/people/{p1}/review", {"yes": [a], "no": []})
+    two = f.post(f"/people/{p1}/review", {"yes": [b], "no": []})
+    assert [i["id"] for i in f.get(f"/people/{p1}/history")["items"]] == [two["id"], one["id"]]
+    assert f.post(f"/people/{p1}/review/undo", {"id": one["id"]}) == {"restored": 1}
+    assert owner(f, a)[1] != "confirmed" and owner(f, b) == (p1, "confirmed")
+    f.post(f"/people/{p1}/review/undo", {"id": one["id"]}, status=404)
+    f.post(f"/people/{p2}/review/undo", {"id": two["id"]}, status=404)
+    f.post(f"/people/{p1}/review/undo", {"id": "x"}, status=404)
+    assert owner(f, b) == (p1, "confirmed")
+    f.post(f"/people/{p1}/review", {"yes": [d], "no": []})
+    r = f.client.post(f"/api/v1/people/{p1}/review/undo", headers=f.ui)  # no body: the newest, as before
+    assert r.status_code == 200 and owner(f, d)[1] != "confirmed" and owner(f, b) == (p1, "confirmed")
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-021")
+def test_mgt_021_a_named_person_without_photos_is_still_there(f):
+    f.enable()
+    ids = _library(f, people=(1, 2), per=4)
+    f.post("/faces/cluster")
+    p1, p2 = owner(f, ids[1][0])[0], owner(f, ids[2][0])[0]
+    f.post(f"/people/{p1}/name", {"name": "小明"})
+    gone = f.post(f"/people/{p1}/review", {"yes": [], "no": ids[1]})
+    f.post(f"/people/{p2}/review", {"yes": [], "no": ids[2]})
+    p = f.get(f"/people/{p1}")
+    assert (p["name"], p["face_count"], p["asset_count"], p["cover"], p["faces"]) == ("小明", 0, 0, None, [])
+    assert f.get("/people")["people"] == []
+    got = f.client.get("/api/v1/people", params={"q": "小"}, headers=f.ui).json()["people"]
+    assert [(x["id"], x["asset_count"]) for x in got] == [(p1, 0)]
+    assert f.get(f"/people/{p1}/history")["items"][0]["id"] == gone["id"]
+    undo_item(f, p1, gone["id"])
+    assert f.get(f"/people/{p1}")["asset_count"] == 4
+    assert f.client.get(f"/api/v1/people/{p2}", headers=f.ui).status_code == 404  # no name, no photos: nobody
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-049")
+def test_find_049_someone_else_is_not_absorbed_without_a_question(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1 = owner(f, ids[1][0])[0]
+    f.post(f"/people/{p1}/name", {"name": "小明"})
+    before = history(f)
+
+    def add(faces, status=200, **kw):
+        return f.post("/people/from-find", {"person_id": p1, "face_ids": faces, **kw}, status=status)
+
+    out = add(ids[2], 409)
+    assert out["code"] == "FACES_DIFFER" and [g["faces"] for g in out["groups"]] == [6, 6]
+    for g, k in zip(out["groups"], (1, 2), strict=True):  # the person first
+        assert set(g["cover"]) == {"asset_id", "ch", "bbox"} and g["cover"]["asset_id"] in photos(f, ids[k])
+    assert [g["faces"] for g in add(ids[2][:1], 409)["groups"]] == [6, 1]  # one photo of someone else, too
+    more = _small(f, 1, 4, "kid")
+    f.sql("update face set person_id=null, state='unassigned' where id = any(:i)", i=more)
+    f.sql("delete from face_assignment where face_id = any(:i)", i=more)
+    before = history(f)
+    assert [g["faces"] for g in add(more + ids[2][:3] + ids[3][:4], 409)["groups"]] == [10, 4, 3]
+    add([*more], 409, reference_face_ids=ids[2][:1])  # it would be confirmed
+    assert history(f) == before
+    assert add(ids[1])["assigned"] == 6  # theirs already
+    assert add(more + ids[2][:1])["assigned"] == 5  # a stray among many alike, as in a new person's list
+    assert add(ids[3], confirm_mixed=True)["assigned"] == 6  # the same person at another age
+    assert add(ids[2])["assigned"] == 6  # and one of these is theirs now, so the rest are like them
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-022")
+def test_mgt_022_history_shows_a_few_of_the_faces(f):
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = owner(f, ids[1][0])[0], owner(f, ids[2][0])[0]
+    f.post(f"/people/{p1}/review", {"yes": [], "no": ids[1][:1]})
+    f.post(f"/people/{p2}/merge", {"into": p1})
+    merged, removed = f.get(f"/people/{p1}/history")["items"]
+    assert len(merged["faces"]) == 4 and {x["asset_id"] for x in merged["faces"]} <= photos(f, ids[2])
+    assert {x["asset_id"] for x in removed["faces"]} == photos(f, ids[1][:1])
+    assert all(set(x) == {"asset_id", "ch", "bbox"} and len(x["bbox"]) == 4 for x in merged["faces"])
+    assert (merged["undone"], merged["undoable"]) == (False, True)
+    undo_item(f, p1, merged["id"])
+    merged = f.get(f"/people/{p1}/history")["items"][0]
+    assert (merged["undone"], merged["undoable"], merged["assigned"]) == (True, False, 6)
+    f.sql("delete from face where id = any(:i)", i=ids[1][:1])  # the photo is gone: nothing to undo, not undone
+    removed = f.get(f"/people/{p1}/history")["items"][1]
+    assert (removed["undone"], removed["undoable"], removed["faces"]) == (False, False, [])

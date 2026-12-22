@@ -28,7 +28,8 @@ TEXT_LENGTH = 64  # SigLIP2 was trained with fixed-length, max_length-padded tex
 class LocalBackends:
     vlm: Any = None
     embedder: Any = None
-    faces: Any = None
+    faces: Any = None  # what to use until a person chooses; never weights that need their consent
+    face_models: dict[str, Any] = field(default_factory=dict)  # every one on this machine, by registry id
     text_embedders: dict[str, Any] = field(default_factory=dict)  # caption text models by registry id (ADR-0014)
     problems: list[str] = field(default_factory=list)
 
@@ -132,9 +133,7 @@ def _providers() -> list[str]:
 
 
 def _fingerprint(m: LoadedModel, variant: str) -> str:
-    """Invariant 7: results are cached per model, so the variant and its weights' hash are both in it."""
-    shas = sorted(f.sha256 or f.path for f in m.pinned_files(variant))
-    return f"{m.key}@{variant}:{shas[0][:12]}"
+    return m.fingerprint(variant)
 
 
 def load_local(
@@ -213,11 +212,16 @@ def load_local(
         from opagent_adapters.ort_face import OrtFaceBackend
 
         dm, dv, dfiles = detectors[0]
-        em, ev, efiles = face_embedders[0]
-        out.faces = OrtFaceBackend(
-            str(dfiles["detector"]),
-            str(efiles["embedder"]),
-            providers=_providers(),
-            fingerprint=f"{_fingerprint(dm, dv)}+{_fingerprint(em, ev)}",
-        )
+        for em, ev, efiles in face_embedders:  # the largest first; nothing is loaded until it is used
+            b = OrtFaceBackend(
+                str(dfiles["detector"]),
+                str(efiles["embedder"]),
+                providers=_providers(),
+                fingerprint=f"{_fingerprint(dm, dv)}+{_fingerprint(em, ev)}",
+                nobody_cut=(em.spec.embedding or {}).get("nobody_cut"),
+            )
+            if em in reg.face_choices():
+                out.face_models.setdefault(em.key, b)
+            if out.faces is None and not em.spec.license.requires_acceptance:
+                out.faces = b
     return out

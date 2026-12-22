@@ -260,7 +260,8 @@ def op_problem(d: dict[str, Any]) -> dict[str, Any] | None:
             return problem(str(code), dict(res.get("details") or {}))
     if d.get("status") == "waiting" and d.get("waiting_reason") in CATALOG:
         code = str(d["waiting_reason"])
-        params = {"host": "huggingface.co"} if code.startswith("NET_") else {}
+        host = (d.get("subject") or {}).get("host") or "huggingface.co"
+        params = {"host": host} if code.startswith("NET_") else {}
         return problem(code, params)
     return None
 

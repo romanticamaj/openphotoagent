@@ -715,6 +715,17 @@
       },
       "EmbeddingIn": {
         "properties": {
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
           "quality_tier": {
             "anyOf": [
               {
@@ -913,6 +924,11 @@
               }
             ],
             "title": "Landmarks"
+          },
+          "nobody": {
+            "default": false,
+            "title": "Nobody",
+            "type": "boolean"
           },
           "quality": {
             "additionalProperties": true,
@@ -1938,6 +1954,25 @@
         "title": "MigrationIn",
         "type": "object"
       },
+      "ModelIn": {
+        "properties": {
+          "accept_license": {
+            "default": false,
+            "title": "Accept License",
+            "type": "boolean"
+          },
+          "model_id": {
+            "maxLength": 100,
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "ModelIn",
+        "type": "object"
+      },
       "ModelState": {
         "properties": {
           "device": {
@@ -2800,6 +2835,23 @@
         "title": "ReviewIn",
         "type": "object"
       },
+      "ReviewUndoIn": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          }
+        },
+        "title": "ReviewUndoIn",
+        "type": "object"
+      },
       "RotationIn": {
         "properties": {
           "degrees": {
@@ -3236,6 +3288,60 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VectorIn": {
+        "properties": {
+          "face_id": {
+            "title": "Face Id",
+            "type": "string"
+          },
+          "vec": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vec"
+          }
+        },
+        "required": [
+          "face_id"
+        ],
+        "title": "VectorIn",
+        "type": "object"
+      },
+      "VectorsIn": {
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VectorIn"
+            },
+            "maxItems": 5000,
+            "title": "Items",
+            "type": "array"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "space_id",
+          "fingerprint",
+          "items"
+        ],
+        "title": "VectorsIn",
         "type": "object"
       },
       "VerifyIn": {
@@ -5948,6 +6054,47 @@
           }
         },
         "summary": "Maintenance"
+      }
+    },
+    "/api/v1/faces/model": {
+      "put": {
+        "description": "Use another face model: licence, download, and every face embedded again, one after another without the page\n(ADR-0085). The model in use now calls a switch off; asking again while it runs is the same switch.",
+        "operationId": "choose_model_api_v1_faces_model_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Choose Model Api V1 Faces Model Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Choose Model"
       }
     },
     "/api/v1/faces/plan-by-person": {
@@ -9850,7 +9997,7 @@
     },
     "/api/v1/people/{pid}/review/undo": {
       "post": {
-        "description": "Take back the newest answer about this person that still stands; again for the one before (FACE-FIND-042).",
+        "description": "Take back the answer with this ``id`` (FACE-MGT-020); without one the newest about this person that still\nstands, again for the one before (FACE-FIND-042).",
         "operationId": "undo_review_api_v1_people__pid__review_undo_post",
         "parameters": [
           {
@@ -9863,6 +10010,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReviewUndoIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

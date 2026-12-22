@@ -47,10 +47,34 @@ class Source(_M):
     revision: str = "main"
 
 
+class ArchiveRef(_M):
+    """One file inside a GitHub release zip, for weights published only that way. The host is always github.com and
+    the member is named exactly: nothing in the archive decides what is written where."""
+
+    github: str = Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    tag: str = Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    asset: str = Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.zip$")
+    member: str
+    size: int | None = Field(default=None, gt=0)  # of the zip: pins.lock (built-in) or the user's YAML
+
+    @field_validator("member")
+    @classmethod
+    def _plain(cls, v: str) -> str:
+        parts = v.split("/")
+        if not v.lower().endswith(WEIGHT_EXT) or "\\" in v or ":" in v or any(p in ("", ".", "..") for p in parts):
+            raise ValueError(f"not a plain path to a weights file: {v}")
+        return v
+
+    @property
+    def path(self) -> str:
+        return f"{self.github}/releases/download/{self.tag}/{self.asset}"
+
+
 class FileRef(_M):
     repo: str
     path: str
     role: str | None = None
+    archive: ArchiveRef | None = None  # where the bytes come from when it is not Hugging Face
     size: int | None = Field(default=None, gt=0)
     sha256: str | None = None
 
@@ -68,6 +92,12 @@ class FileRef(_M):
         if v is not None and not HEX64.match(v):
             raise ValueError("sha256 must be 64 lowercase hex characters")
         return v
+
+
+def download_size(files: list[FileRef]) -> int | None:
+    """Bytes to fetch: the zip where there is one. None while a size is not pinned."""
+    sizes = [f.archive.size if f.archive else f.size for f in files]
+    return sum(s for s in sizes if s) if sizes and all(sizes) else None
 
 
 class VramSpec(_M):
@@ -203,6 +233,7 @@ class PinnedFile(_M):
     path: str
     size: int = Field(gt=0)
     sha256: str
+    archive_size: int | None = Field(default=None, gt=0)  # the release zip it comes in
     lfs_oid: str | None = None
 
     @field_validator("sha256")
