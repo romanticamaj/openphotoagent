@@ -303,6 +303,21 @@ def _knn(st: AppState, ws: str, space: int, vec: list[float], k: int, exclude: s
         )
 
 
+def _alike(st: AppState, ws: str, space: int, vec: list[float], floor: float) -> list[Any]:
+    """Every face at least ``floor`` alike, however many. Finding someone means all of them: the nearest 500 (or 200)
+    were a cut nobody was told about, and for a person with many photos those were all theirs already."""
+    with bio_session(st) as c:
+        return list(
+            c.execute(
+                text(
+                    "SELECT face_id, 1 - (vec <=> CAST(:q AS vector)) AS s FROM bio.face_embedding "
+                    "WHERE workspace_id = :ws AND space_id = :sp AND (vec <=> CAST(:q AS vector)) <= :far"
+                ),
+                {"q": str(vec), "ws": ws, "sp": space, "far": 1 - floor},
+            ).all()
+        )
+
+
 # ---------------------------------------------------------------- ingestion + online assignment
 class FaceIn(BaseModel):
     bbox: list[float]
@@ -1227,8 +1242,7 @@ def _measures(q: dict[str, Any] | None) -> dict[str, float | None]:
     }
 
 
-CANDIDATE_REFS = 24  # the newest confirmed faces; one k-NN query each
-CANDIDATE_K = 200
+CANDIDATE_REFS = 24  # the newest confirmed faces; one pass over the faces each
 
 
 @router.get("/people/{pid}/candidates")
@@ -1257,7 +1271,7 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
     best: dict[str, float] = {}
     via_confirmed: dict[str, float] = {}
     for rid, v in vecs.items():
-        for n in _knn(st, DEFAULT_WS, space, v, CANDIDATE_K):
+        for n in _alike(st, DEFAULT_WS, space, v, F.CANDIDATE_MIN):
             best[n.face_id] = max(best.get(n.face_id, -1.0), float(n.s))
             if rid in sure_refs:
                 via_confirmed[n.face_id] = max(via_confirmed.get(n.face_id, -1.0), float(n.s))
@@ -1607,7 +1621,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         qvecs.append(h["faces"][body.index]["vec"])
     best: dict[str, tuple[str, float]] = {}
     for q in qvecs:
-        for n in _knn(st, ws, space, q, 500):
+        for n in _alike(st, ws, space, q, F.THRESHOLDS["find_low"]):
             if n.face_id not in best or n.s > best[n.face_id][1]:
                 best[n.face_id] = ("", float(n.s))
     with st.engine.begin() as c:

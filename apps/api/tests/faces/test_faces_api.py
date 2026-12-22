@@ -1128,3 +1128,45 @@ def test_face_shr_001_which_photos_have_faces_before_a_share(f):
         s = c.execute(select(workspace.c.settings).where(workspace.c.id == "default")).scalar() or {}
         c.execute(update(workspace).values(settings={**s, "faces": {**s.get("faces", {}), "enabled": False}}))
     assert f.post("/faces/present", {"asset_ids": ids}) == {"enabled": False}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-030")
+def test_find_030_every_photo_of_a_person_not_the_first_500(f):
+    """回歸：一個人有 520 張照片時，「找這個人」只回 500 張而且不說。找齊是這個功能的目的，不能截斷。"""
+    f.enable()
+    ids = _library(f, people=(1,), per=520)
+    out = f.post("/faces/find", {"face_ids": [ids[1][0]]})
+    assert len(out["sure"]) + len(out["maybe"]) == 520
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-031")
+def test_find_031_a_person_with_many_photos_still_gets_candidates(f):
+    """回歸：每張參考臉只看最近 200 張，照片多的人那 200 張全是已經歸給他的，漏掉的臉永遠不會被問到。"""
+    import numpy as np
+
+    f.enable()
+    ids = _library(f, people=(1,), per=260)
+    _library(f, people=(2,), per=6)
+    f.post("/faces/cluster")
+    p1 = f.sql("select person_id from face where id=:i", i=ids[1][0]).scalar()
+    assert f.sql("select count(*) from face where person_id=:p", p=p1).scalar() == 260
+    missed = _small(f, 1, 3, "far")
+    # like this person, but less than any of the 260 already theirs is
+    with f.eng.begin() as c:
+        c.execute(sqlalchemy.text("SET LOCAL ROLE opagent_bio"))
+        rows = c.execute(sqlalchemy.text("select face_id, vec::text from bio.face_embedding")).all()
+        vecs = {r[0]: np.array([float(x) for x in r[1].strip("[]").split(",")]) for r in rows}
+        middle = np.mean([vecs[i] for i in ids[1]], axis=0)
+        middle /= np.linalg.norm(middle)
+        for n, i in enumerate(missed):
+            away = np.random.default_rng(n).standard_normal(middle.size)
+            away -= (away @ middle) * middle
+            v = 0.75 * middle + np.sqrt(1 - 0.75**2) * away / np.linalg.norm(away)
+            c.execute(
+                sqlalchemy.text("update bio.face_embedding set vec = cast(:v as vector) where face_id = :i"),
+                {"v": str(v.tolist()), "i": i},
+            )
+    got = {c["face_id"] for c in f.get(f"/people/{p1}/candidates")["items"]}
+    assert set(missed) <= got
