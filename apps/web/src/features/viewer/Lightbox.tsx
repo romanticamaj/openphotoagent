@@ -10,6 +10,7 @@ import { ShareSelection } from "../../components/ShareSelection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { FaceCrop } from "../../components/FaceCrop";
+import { StudioIcon } from "../../components/StudioIcon";
 import { FaceBoxes } from "./faceBoxes";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -1546,12 +1547,21 @@ export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; 
             <h3 className="mb-1 text-sm text-[var(--text-muted)]">{t("lightbox.people")}</h3>
             <ul data-testid="photo-people" className="flex flex-wrap gap-1 text-sm">
               {a.people!.map((p) => (
-                <li key={p.id}>
+                <li key={p.id} className="flex items-center">
                   <Link to="/people/$personId" params={{ personId: p.id }} className="person-chip" translate="no">
                     {a.people_faces?.[p.id] ? (
                       <FaceCrop assetId={id} ch={a.people_faces[p.id].ch} bbox={a.people_faces[p.id].bbox} className="person-chip-face" />
                     ) : null}
                     <span>{p.name ?? t("faces.unnamed")}</span>
+                  </Link>
+                  <Link
+                    to="/people/find"
+                    search={{ person: p.id }}
+                    className="icon-button face-find"
+                    title={t("faces.find.fromFace")}
+                    aria-label={p.name ? t("faces.find.fromPerson", { name: p.name }) : t("faces.find.fromFace")}
+                  >
+                    <StudioIcon name="search" size={16} />
                   </Link>
                 </li>
               ))}
@@ -1770,9 +1780,14 @@ function NameFaces({
               </button>
             </form>
           ) : (
-            <button type="button" className="whitespace-nowrap text-sm underline" onClick={() => setOpen(f.id ?? null)}>
-              {t("lightbox.whoIsThis")}
-            </button>
+            <span className="name-face-acts">
+              <button type="button" className="whitespace-nowrap text-sm underline" onClick={() => setOpen(f.id ?? null)}>
+                {t("lightbox.whoIsThis")}
+              </button>
+              <Link to="/people/find" search={{ face: f.id, photo: assetId }} className="text-sm underline">
+                {t("faces.find.fromFace")}
+              </Link>
+            </span>
           )}
         </li>
       ))}

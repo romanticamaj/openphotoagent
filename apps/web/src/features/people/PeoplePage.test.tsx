@@ -7,12 +7,13 @@ beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
 });
 
-const s = vi.hoisted(() => ({ nav: vi.fn(), detail: vi.fn(), search: vi.fn(), name: vi.fn(), cands: vi.fn(), review: vi.fn(), undoReview: vi.fn(), merge: vi.fn(), dismiss: vi.fn(), people: [] as unknown[], merges: [] as unknown[] }));
+const s = vi.hoisted(() => ({ nav: vi.fn(), detail: vi.fn(), search: vi.fn(), name: vi.fn(), cands: vi.fn(), review: vi.fn(), undoReview: vi.fn(), merge: vi.fn(), dismiss: vi.fn(), settings: null as null | { enabled: boolean }, people: [] as unknown[], merges: [] as unknown[] }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   mediaUrl: (id: string) => `/m/${id}`,
   api: {
     people: async () => ({ people: s.people, others: 0, merge_suggestions: s.merges }),
+    faceSettings: async () => s.settings ?? { enabled: true },
     search: s.search,
     namePerson: s.name,
     personCandidates: s.cands,
@@ -369,5 +370,20 @@ describe("a person page that looks like one (audit round 62)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /未命名/ }));
     await screen.findByTestId("all-yes-hint");
     expect(screen.queryByRole("button", { name: "全部都是" })).toBeNull();
+  });
+});
+
+describe("finding one person starts here", () => {
+  it("[FACE-UI-033] 人物頁有「找一個人」，還沒有分組時也有；人臉辨識沒開時沒有", async () => {
+    s.people = [];
+    s.settings = { enabled: true };
+    const view = ui();
+    expect((await screen.findByRole("link", { name: "找一個人" })).getAttribute("href")).toBe("/people/find");
+    await screen.findByText(/正在把相同的臉分在一起/);
+    view.unmount();
+    s.settings = { enabled: false };
+    ui();
+    await waitFor(() => expect(screen.queryByRole("link", { name: "找一個人" })).toBeNull());
+    s.settings = null;
   });
 });

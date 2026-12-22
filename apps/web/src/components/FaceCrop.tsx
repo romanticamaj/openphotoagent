@@ -18,12 +18,17 @@ export function cropStyle(bbox: number[], [W, H]: [number, number]): { width: st
 }
 
 export function FaceCrop({ assetId, ch, bbox, className }: { assetId: string; ch: string | null; bbox: number[]; className?: string }) {
+  return <FaceCut src={mediaUrl(assetId, "p1024", ch)} bbox={bbox} className={className} />;
+}
+
+/** The same cut from any picture, such as a photo that is only on this device (FACE-UI-027). */
+export function FaceCut({ src, bbox, className }: { src: string; bbox: number[]; className?: string }) {
   const [dims, setDims] = useState<[number, number] | null>(null);
   const style: CSSProperties = dims ? { ...cropStyle(bbox, dims), opacity: 1 } : { opacity: 0 };
   return (
     <span className={`face-crop ${className ?? ""}`}>
       <img
-        src={mediaUrl(assetId, "p1024", ch)}
+        src={src}
         alt=""
         loading="lazy"
         draggable={false}

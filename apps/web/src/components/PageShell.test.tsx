@@ -29,6 +29,7 @@ const ROUTES: Record<string, { width: Width; file: string; components: string[] 
   "/map": { width: "wide", file: "features/map/MapPage.tsx", components: ["MapPage"] },
   "/duplicates": { width: "wide", file: "features/duplicates/DuplicatesPage.tsx", components: ["DuplicatesPage"] },
   "/people": { width: "wide", file: "features/people/PeoplePage.tsx", components: ["PeoplePage"] },
+  "/people/find": { width: "wide", file: "features/people/FindPersonPage.tsx", components: ["FindPersonPage"] },
   "/people/$personId": { width: "wide", file: "features/people/PeoplePage.tsx", components: ["PeoplePage"] },
   // forms and reading pages: one centred column
   "/organize": { width: "narrow", file: "features/organize/OrganizeWizard.tsx", components: ["OrganizeWizard"] },

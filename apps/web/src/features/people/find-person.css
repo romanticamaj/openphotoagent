@@ -1,0 +1,56 @@
+/* 找一個人 (07 §4.5) */
+.find-person { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.find-person > .touch-row { justify-self: start; }
+.find-person[data-over] { outline: 2px dashed var(--accent); outline-offset: -8px; }
+
+.find-drop { display: grid; justify-items: center; gap: 14px; padding: clamp(32px, 9vh, 88px) 16px; border: 1.5px dashed var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-muted); text-align: center; }
+.find-person[data-over] .find-drop { border-color: var(--accent); background: var(--accent-wash); }
+
+/* the references: a face, its name or number, and × */
+.find-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; list-style: none; }
+.find-ref { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 8px 4px 4px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.find-ref-main { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+.find-ref-main > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-ref-face { flex: none; display: block; width: 48px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-2); }
+.find-ref-face > img { width: 100%; height: 100%; object-fit: cover; }
+.find-ref > :last-child { flex: none; }
+
+/* the photo, from this device, with its faces */
+.find-photo { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+.find-stage { position: relative; width: fit-content; max-width: 100%; overflow: hidden; border-radius: var(--radius-photo); }
+.find-stage > img { display: block; width: auto; max-width: 100%; height: auto; max-height: min(420px, 52vh); }
+.find-photo-broken { max-width: 40ch; color: var(--text-muted); font-size: 14px; }
+.find-box { position: absolute; border: 2px solid rgb(255 255 255 / 0.9); border-radius: var(--radius-sm); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }
+.find-box[data-several] { cursor: pointer; }
+.find-box[data-chosen] { border: 3px solid var(--accent); }
+.find-box > span { position: absolute; top: 2px; left: 2px; min-width: 18px; padding: 0 4px; border-radius: 999px; background: rgb(0 0 0 / 0.7); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
+.find-choice { display: grid; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.find-choice ul { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.find-face { display: grid; justify-items: center; gap: 4px; min-width: 72px; padding: 4px; border: 2px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 13px; }
+.find-face .face-crop { width: 72px; border-radius: var(--radius-sm); }
+.find-face:hover { border-color: var(--text-muted); }
+.find-face[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-wash); }
+
+.find-trouble { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.find-trouble > div { flex: 1 1 240px; }
+
+/* a line that moves while the search runs; still for someone who asked for no motion */
+.find-working { position: relative; overflow: hidden; padding-bottom: 12px; }
+.find-working::after { content: ""; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; background: var(--accent-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .find-working::after { width: 26%; animation: search-pass 1.25s cubic-bezier(.35, .08, .5, .95) infinite; }
+}
+
+.find-save { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 12px; }
+.find-save label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
+.find-saved { margin-top: 12px; }
+.find-results:focus { outline: none; }
+
+.found-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 17px; }
+.found-jump { text-decoration: underline; text-underline-offset: 3px; }
+.found-head { position: absolute; inset-inline: 0; display: flex; align-items: end; padding-bottom: 8px; }
+.found-head > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; text-align: start; }
+.found-head p { color: var(--text-muted); font-size: 13px; }
+.found-row { position: absolute; inset-inline: 0; }
+.found .tile { border-radius: var(--tile-radius); background-color: var(--surface-2); }
+.found .tile:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }

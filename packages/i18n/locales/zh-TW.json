@@ -1725,7 +1725,74 @@
     "maybePhoto": "可能有這個人的照片",
     "rename": "改名",
     "faint": "不太像",
-    "backToPeople": "← 人物"
+    "backToPeople": "← 人物",
+    "find": {
+      "title": "找一個人",
+      "privacy": "放一張有這個人的照片，找出所有照片。只在這個圖庫裡找，照片不會保存。",
+      "drop": "把照片拖到這裡，或直接貼上",
+      "dropDesktop": "選一張有這個人的照片，也可以直接貼上",
+      "pick": "選一張照片",
+      "notPhoto": "這個檔案不是照片。請選 JPG、PNG 或 HEIC。",
+      "references": "參考照片",
+      "reference": "參考照片 {n}",
+      "addPhoto": "再加一張參考照片",
+      "addHint": "加上同一個人不同年紀、不同角度的照片，可以找到更多。",
+      "changeFace": "參考照片 {n}：換一張臉",
+      "remove": "移除參考照片 {n}",
+      "photoAlt": "你選的照片",
+      "cannotShow": "這裡無法顯示這種照片，但仍然可以用來找。",
+      "which": "要找哪一個人？",
+      "faceN": "第 {n} 張臉",
+      "reading": "正在看照片裡有哪些臉…",
+      "finding": "正在和圖庫裡的每一張臉比對…",
+      "elapsed": "已經 {n} 秒",
+      "done": "找完了：確定 {sure} 張，可能 {maybe} 張",
+      "results": "找到的照片",
+      "sure": "確定 {n} 張",
+      "maybe": "可能 {n} 張",
+      "sureTitle": "確定",
+      "maybeTitle": "可能",
+      "maybeHint": "長得像，但沒有把握",
+      "sureTile": "確定的第 {n} 張，打開照片",
+      "maybeTile": "可能的第 {n} 張，打開照片",
+      "none": "沒有找到這個人的照片",
+      "noneHint": "換一張臉更大、更清楚的照片，或再加一張不同年紀的。",
+      "noneYet": "圖庫裡還沒有分析好的臉。分析完成後再找一次。",
+      "doctor": "查看環境檢查",
+      "fromFace": "找這個人的所有照片",
+      "fromPerson": "找{name}的所有照片",
+      "save": "存成人物",
+      "saved": "已存成人物。",
+      "openPerson": "打開 {name} 的頁面",
+      "saveFailed": "沒有存成功，請再試一次。",
+      "problem": {
+        "NO_FACE": {
+          "title": "這張照片裡沒有夠清楚的臉",
+          "body": "可能沒有拍到臉，或臉太小、太模糊、太側面。請換一張臉比較大的照片。",
+          "action": "換一張照片"
+        },
+        "WORKER_OFFLINE": {
+          "title": "負責分析照片的程式沒有回應",
+          "body": "照片還沒讀完，也沒有保存。等一下再試，或看看環境檢查。",
+          "action": "再試一次"
+        },
+        "QUERY_EXPIRED": {
+          "title": "這張照片讀完已經超過 10 分鐘",
+          "body": "臉的資料只保留 10 分鐘。再讀一次照片就能繼續。",
+          "action": "再讀一次"
+        },
+        "FACES_DISABLED": {
+          "title": "人臉辨識沒有開啟",
+          "body": "開啟後才能用臉找照片。只在這台電腦上計算。",
+          "action": "去開啟人臉辨識"
+        },
+        "OTHER": {
+          "title": "這次沒有找成",
+          "body": "請再試一次。一直不行的話，看看環境檢查。",
+          "action": "再試一次"
+        }
+      }
+    }
   },
   "ask": {
     "open": "✦ 問 AI",

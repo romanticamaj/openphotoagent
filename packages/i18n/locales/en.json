@@ -1725,7 +1725,74 @@
     "maybePhoto": "A photo they are likely in",
     "rename": "Rename",
     "faint": "Less alike",
-    "backToPeople": "← People"
+    "backToPeople": "← People",
+    "find": {
+      "title": "Find a person",
+      "privacy": "Give one photo of a person to find every photo of them. Only this library is searched, and the photo is not kept.",
+      "drop": "Drop a photo here, or paste one",
+      "dropDesktop": "Choose a photo with this person in it, or paste one",
+      "pick": "Choose a photo",
+      "notPhoto": "That file is not a photo. Choose a JPG, PNG or HEIC.",
+      "references": "Reference photos",
+      "reference": "Reference {n}",
+      "addPhoto": "Add another reference photo",
+      "addHint": "Photos of the same person at other ages and angles find more.",
+      "changeFace": "Reference {n}: choose another face",
+      "remove": "Remove reference {n}",
+      "photoAlt": "The photo you chose",
+      "cannotShow": "This kind of photo cannot be shown here, but it still works for searching.",
+      "which": "Which person?",
+      "faceN": "Face {n}",
+      "reading": "Looking for faces in the photo…",
+      "finding": "Comparing with every face in the library…",
+      "elapsed": "{n} s so far",
+      "done": "Done: {sure} certain, {maybe} possible",
+      "results": "Photos found",
+      "sure": "{n} certain",
+      "maybe": "{n} possible",
+      "sureTitle": "Certain",
+      "maybeTitle": "Possible",
+      "maybeHint": "They look alike, but it is not certain",
+      "sureTile": "Certain photo {n}, open",
+      "maybeTile": "Possible photo {n}, open",
+      "none": "No photos of this person found",
+      "noneHint": "Try a photo with a larger, clearer face, or add one from another age.",
+      "noneYet": "No faces in the library have been analysed yet. Try again when analysis is done.",
+      "doctor": "See the environment check",
+      "fromFace": "Find all photos of this person",
+      "fromPerson": "Find all photos of {name}",
+      "save": "Save as a person",
+      "saved": "Saved as a person.",
+      "openPerson": "Open the page of {name}",
+      "saveFailed": "Not saved. Please try again.",
+      "problem": {
+        "NO_FACE": {
+          "title": "No face in this photo is clear enough",
+          "body": "There may be no face, or it is too small, blurred or turned away. Try a photo with a larger face.",
+          "action": "Choose another photo"
+        },
+        "WORKER_OFFLINE": {
+          "title": "The program that analyses photos did not answer",
+          "body": "The photo was not read, and was not kept. Try again in a moment, or see the environment check.",
+          "action": "Try again"
+        },
+        "QUERY_EXPIRED": {
+          "title": "This photo was read more than 10 minutes ago",
+          "body": "Face data is kept for 10 minutes only. Read the photo again to go on.",
+          "action": "Read it again"
+        },
+        "FACES_DISABLED": {
+          "title": "Face recognition is off",
+          "body": "Turn it on to find photos by face. It runs only on this computer.",
+          "action": "Turn on face recognition"
+        },
+        "OTHER": {
+          "title": "The search did not work",
+          "body": "Please try again. If it keeps failing, see the environment check.",
+          "action": "Try again"
+        }
+      }
+    }
   },
   "ask": {
     "open": "✦ Ask AI",

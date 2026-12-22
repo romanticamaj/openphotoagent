@@ -34,11 +34,12 @@ export type QuickReply = {
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   if (readOnlyDemo() && !demoRequest(method, path, body)) throw new ApiError(403, { code: "DEMO_READ_ONLY" });
   const { url, headers } = await endpoint(`/api/v1${path}`);
+  const form = body instanceof FormData; // the browser writes its own Content-Type, with the boundary
   const r = await fetch(url, {
     method,
     // only the app's own pages send this; a cross-site page cannot without a CORS preflight (MCP-APPR-002)
-    headers: body === undefined ? { ...headers, "X-OPA-UI": "1" } : { ...headers, "X-OPA-UI": "1", "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined || form ? { ...headers, "X-OPA-UI": "1" } : { ...headers, "X-OPA-UI": "1", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
   });
   if (!r.ok) {
     const problem = await r.json().catch(() => null);
@@ -91,6 +92,10 @@ export type Approval = {
 export type FaceSettings = { enabled: boolean; prompt_dismissed: boolean; workspace_name: string; worker_purge_pending: boolean; space_id: number | null };
 export type PersonRow = { id: string; name: string | null; status: string; face_count: number; asset_count: number; cover?: { asset_id: string; ch: string | null; bbox?: number[] } | null };
 export type FaceCandidate = { face_id: string; asset_id: string; ch: string | null; bbox: number[]; score: number; tier?: number; clear?: boolean; sure?: boolean; faint?: boolean; group: string | null };
+/** one face of a photo given to 「找一個人」: `bbox` is 0..1 of the photo the right way up */
+export type QueryFace = { index: number; bbox: number[]; quality_tier: number };
+export type FindBody = { query: string; index: number } | { face_ids: string[] } | { person_id: string };
+type FindHit = { asset_id: string; score: number; ch?: string | null };
 export type FaceSuggestion = { face_id: string; person_id: string; person: string | null; score: number | null; asset_id: string };
 export type PurgeReport = { faces: number; embeddings: number; prototypes: number; persons: number; worker_pending: boolean };
 export type TimelineAsset = { id: string; ch?: string | null; w: number | null; h: number | null; thumbhash: string | null; taken_at: string | null; flags: string[]; rot?: number; /** edited in the app (ADR-0057) */ ed?: Edit | null };
@@ -481,6 +486,13 @@ export const api = {
   downloadBasemap: () => req<{ operation_id: string }>("POST", "/map/basemap/download", {}),
   nameFace: (fid: string, name: string) =>
     req<{ person_id: string; name: string }>("POST", `/faces/${encodeURIComponent(fid)}/name`, { name }),
+  /** 「找一個人」 (07 §2.5): the photo's faces, kept by the API in memory for 10 minutes and never stored */
+  faceQueryImage: (file: File) => {
+    const form = new FormData();
+    form.append("file", file, "photo"); // its name stays here: nothing needs it
+    return req<{ handle: string; faces: QueryFace[] }>("POST", "/faces/query-image", form);
+  },
+  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[] }>("POST", "/faces/find", body),
   undoReview: (pid: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(pid)}/review/undo`, {}),
   mergePeople: (from: string, into: string) => req<{ undo_token: string; moved: number }>("POST", `/people/${encodeURIComponent(from)}/merge`, { into }),
   dismissMerge: (a: string, b: string) => req<unknown>("POST", "/people/merge-suggestions/dismiss", { a, b }),

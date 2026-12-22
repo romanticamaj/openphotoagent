@@ -685,6 +685,9 @@ fn main() {
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 600.0)
                 .on_navigation(move |u| remote::may_navigate(&guard, u.as_str()))
+                // the page handles drops itself (a photo to find a person by, an example photo in Organize);
+                // Tauri's own handler swallows them on Windows
+                .disable_drag_drop_handler()
                 .build()?;
                 return Ok(());
             }
@@ -693,6 +696,9 @@ fn main() {
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 600.0)
                 .initialization_script(&platform_script(&thumbs))
+                // the page handles drops itself (a photo to find a person by, an example photo in Organize);
+                // Tauri's own handler swallows them on Windows
+                .disable_drag_drop_handler()
                 .build()?;
             let pictures = dirs::picture_dir().unwrap_or_else(|| home.join("pictures"));
             if let Err(e) = roots::seed_output(&shell.roots_file(), &pictures) {

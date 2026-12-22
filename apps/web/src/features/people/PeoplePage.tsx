@@ -359,6 +359,7 @@ export function PeoplePage({ initial }: { initial?: string } = {}) {
   const { t } = useTranslation();
   const nav = useNavigate();
   const q = useQuery({ queryKey: ["people"], queryFn: api.people, refetchInterval: 5000 });
+  const settings = useFaceSettings();
   const [open, setOpen] = useState<string | null>(initial ?? null);
   useEffect(() => setOpen(initial ?? null), [initial]);
   const selected = (q.data?.people ?? []).find((p) => p.id === open);
@@ -422,9 +423,14 @@ export function PeoplePage({ initial }: { initial?: string } = {}) {
   }
   return (
     <PageShell width="wide" className="space-y-4" aria-labelledby="people-h">
-      <header className="flex items-center justify-between">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <PageTitle id="people-h">{t("faces.people")}</PageTitle>
-        <Link to="/people/review" className="underline">{t("faces.review")}</Link>
+        <Link to="/people/review" className="ml-auto underline">{t("faces.review")}</Link>
+        {settings.data?.enabled ? (
+          <Link to="/people/find" className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-fg)]">
+            {t("faces.find.title")}
+          </Link>
+        ) : null}
       </header>
       {q.isSuccess && q.data.people.length === 0 ? <p className="text-[var(--text-muted)]">{t("faces.grouping")}</p> : null}
       {pair ? (

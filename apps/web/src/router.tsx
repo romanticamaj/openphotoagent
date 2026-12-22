@@ -67,6 +67,7 @@ const ApprovalInbox = lazy(() => import("./features/mcp/ApprovalPage").then((m) 
 const PeoplePage = lazyPage(() => withLanguage(pages["/people"]()), (m) => m.PeoplePage);
 const FaceReview = lazyPage(() => withLanguage(pages["/people"]()), (m) => m.FaceReview);
 const FaceSettingsPage = lazyPage(() => withLanguage(pages["/people"]()), (m) => m.FaceSettingsPage);
+const FindPersonPage = lazyPage(() => withLanguage(import("./features/people/FindPersonPage")), (m) => m.FindPersonPage);
 const AskPanel = lazy(() => withLanguage(import("./features/ask/AskPanel")).then((m) => ({ default: m.AskPanel })));
 const AssistantSettingsPage = lazyPage(() => withLanguage(import("./features/ask/AssistantSettingsPage")), (m) => m.AssistantSettingsPage);
 const MapPage = lazyPage(() => withLanguage(pages["/map"]()), (m) => m.MapPage);
@@ -327,6 +328,22 @@ const peopleRoute = createRoute({
   },
 });
 const faceReviewRoute = createRoute({ getParentRoute: () => root, path: "/people/review", component: FaceReview, loader: () => FaceReview.ready() });
+// one person in the whole library, from a photo, a face on a photo or a known person (07 §4.5)
+const findPersonRoute = createRoute({
+  getParentRoute: () => root,
+  path: "/people/find",
+  loader: () => FindPersonPage.ready(),
+  validateSearch: (s: Record<string, unknown>): { face?: string; photo?: string; person?: string } => ({
+    face: typeof s.face === "string" ? s.face : undefined,
+    photo: typeof s.photo === "string" ? s.photo : undefined,
+    person: typeof s.person === "string" ? s.person : undefined,
+  }),
+  component: function FindPerson() {
+    const { face, photo, person } = findPersonRoute.useSearch();
+    // another face is another search: the page starts again, its viewer closed
+    return <FindPersonPage key={`${face ?? ""}|${person ?? ""}`} face={face} photo={photo} person={person} />;
+  },
+});
 // a person's own page (FACE-UI-023): every photo of them, with 「← 人物」 back to the wall
 const personRoute = createRoute({
   getParentRoute: () => root,
@@ -407,7 +424,7 @@ const organize = createRoute({
   component: OrganizeWizard, // the page brings its own frame (SHELL-001)
 });
 
-export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, videos, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]), parseSearch, stringifySearch });
+export const router = createRouter({ routeTree: root.addChildren([photos, welcome, importRoute, exploreRoute, organize, plan, reviewRoute, search, videos, duplicatesRoute, modelsRoute, modelRoute, doctorRoute, settingsRoute, integrationsRoute, approvalRoute, peopleRoute, faceReviewRoute, findPersonRoute, personRoute, faceSettingsRoute, assistantRoute, mapRoute, albumsRoute, albumRoute]), parseSearch, stringifySearch });
 
 declare module "@tanstack/react-router" {
   interface Register {
