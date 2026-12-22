@@ -112,3 +112,63 @@ def test_a_running_download_does_not_block_other_worker_tasks(env):
         c.post(f"/api/v1/operations/{a['operation_id']}/cancel")
         stop.set()
         th.join(10)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-035")
+def test_dl_035_resumed_before_the_worker_has_stopped_goes_on(env):
+    """回歸：下載按暫停後一秒內又按繼續，Worker 才回報「已暫停」，工作就永遠停在進行中，沒有人接著下載。"""
+    from opagent_db.schema import engine_for, worker_task
+    from sqlalchemy import select
+
+    c = env["client"]
+    op_id = c.post("/api/v1/workers/w1/installs", json={"variant": "siglip2-so400m-384@onnx-fp16"}).json()[
+        "operation_id"
+    ]
+    ui = {"X-OPA-UI": "1"}
+
+    def lease():
+        return c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()
+
+    task = lease()
+    assert op_id in str(task["id"])
+    assert c.post(f"/worker-api/v1/tasks/{task['id']}/progress", json={}, headers=ui).status_code == 200
+    assert c.post(f"/api/v1/operations/{op_id}/pause").status_code in (200, 202)
+    assert c.post(f"/api/v1/operations/{op_id}/resume").status_code in (200, 202)
+    r = c.post(
+        f"/worker-api/v1/tasks/{task['id']}/complete",
+        json={"ok": True, "result": {"status": "paused", "installed": []}},
+        headers=ui,
+    )
+    assert r.status_code == 200, r.text
+    with engine_for(env["dsn"]).connect() as x:
+        t = x.execute(
+            select(worker_task.c.status, worker_task.c.lease_expires_at).where(worker_task.c.id == op_id)
+        ).one()
+    assert tuple(t) == ("pending", None)
+    assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "running"
+    again = lease()
+    assert op_id in str(again["id"])  # someone takes it up again
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-036")
+def test_dl_036_a_queued_download_can_be_paused(env):
+    """回歸：還在排隊的下載按暫停會回報成功，卻什麼都沒做，輪到它時照樣開始。"""
+    c = env["client"]
+    op_id = c.post("/api/v1/workers/w1/installs", json={"variant": "siglip2-so400m-384@onnx-fp16"}).json()[
+        "operation_id"
+    ]
+    ui = {"X-OPA-UI": "1"}
+
+    def op():
+        o = c.get(f"/api/v1/operations/{op_id}").json()
+        return o["status"], o["waiting_reason"]
+
+    assert op()[0] == "queued"
+    assert c.post(f"/api/v1/operations/{op_id}/pause").status_code in (200, 202)
+    assert op() == ("paused", "PAUSED_BY_USER")
+    assert c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).status_code == 204
+    assert c.post(f"/api/v1/operations/{op_id}/resume").status_code in (200, 202)
+    r = c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui)
+    assert r.status_code == 200 and op_id in str(r.json()["id"])

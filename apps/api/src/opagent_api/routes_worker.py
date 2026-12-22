@@ -301,6 +301,8 @@ def _lease_one(
                 "AND (kind <> 'undo' OR payload->>'undo_retry' IS DISTINCT FROM 'true'))))) "
                 "AND NOT (kind = ANY(CAST(:ex AS text[]))) "
                 "AND (CAST(:only AS text[]) IS NULL OR kind = ANY(CAST(:only AS text[]))) "
+                # paused before it began: it waits for 「繼續」 (DL-036)
+                "AND NOT EXISTS (SELECT 1 FROM operation o WHERE o.id = worker_task.id AND o.status = 'paused') "
                 "ORDER BY (kind = 'face_purge') DESC, (lane = 'interactive') DESC, created_at, id "
                 "LIMIT 1 FOR UPDATE SKIP LOCKED"
             ),
@@ -659,6 +661,17 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
                 c.execute(
                     update(operation).where(operation.c.id == t.id).values(error={"code": "VIDEO_INDEX_INCOMPLETE"})
                 )
+        # 繼續 pressed before the worker had stopped for 暫停: there was no finished task to queue again then, so it is
+        # queued here, and goes on from its .part (DL-035)
+        if (
+            t.kind == "download"
+            and body.result.get("status") == "paused"
+            and not body.result.get("waiting_reason")
+            and c.execute(select(operation.c.status).where(operation.c.id == t.id)).scalar() == "running"
+        ):
+            again = {"status": "pending", "lease_expires_at": None}
+            c.execute(update(worker_task).where(worker_task.c.id == task_id).values(**again))
+            return {"status": "ok"}
         c.execute(
             update(worker_task)
             .where(worker_task.c.id == task_id)

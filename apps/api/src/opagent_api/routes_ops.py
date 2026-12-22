@@ -260,6 +260,9 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             )
         elif action == "pause" and op.status == "waiting" and _leased(c, op_id):
             set_op_status(c, st.clock, op_id, "pausing")  # the worker confirms when it has stopped (ADR-0004)
+        elif action == "pause" and op.status == "queued":  # not started: the way pause-all takes too (DL-036)
+            set_op_status(c, st.clock, op_id, "waiting", "PAUSED_BY_USER")
+            set_op_status(c, st.clock, op_id, "paused", "PAUSED_BY_USER")
         elif action == "pause":
             set_op_status(c, st.clock, op_id, "pausing")
             set_op_status(c, st.clock, op_id, "paused", "PAUSED_BY_USER")
