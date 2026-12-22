@@ -88,6 +88,13 @@ describe("the banners above the timeline do not move the photos", () => {
     expect(screen.queryByRole("button", { name: "那年今日" })).toBeNull();
   });
 
+  it("[VIEW-163] 回歸：橫放的手機上，單張或精簡樣式的回憶也不顯示（那些樣式的選擇器較具體，原本蓋過了隱藏規則）", () => {
+    const css = readFileSync(`${process.cwd()}/src/features/viewer/photo-desk.css`, "utf-8").replace(/\s+/g, " ");
+    const low = css.slice(css.indexOf("@media (max-height: 479px) { /* desk landscape */"));
+    const block = low.slice(0, low.indexOf("/* end desk landscape */"));
+    for (const variant of ["data-single", "data-compact", "data-years"]) expect(block).toMatch(new RegExp(`\\.photo-desk \\.on-this-day\\[${variant}\\][^{]*\\{ display: none; \\}`));
+  });
+
   it("[VIEW-162] 樣式：等待中的時間軸不可見但佔位；浮動按鈕不佔版面，動態只在 no-preference；橫放的手機（高度不到 480 px）兩個橫幅與按鈕都不顯示", () => {
     const css = readFileSync(`${process.cwd()}/src/features/viewer/photo-desk.css`, "utf-8").replace(/\s+/g, " ");
     expect(css).toContain(".desk-scroll[data-held] { visibility: hidden; }");

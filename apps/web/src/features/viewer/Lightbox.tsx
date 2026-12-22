@@ -642,6 +642,14 @@ export function Lightbox({
       if (!from || to.t <= from.t) return 0;
       return (to.y - from.y) / (to.t - from.t);
     };
+    /** px/ms downwards over the whole gesture when it was short (FLICK_WHOLE_MS at most) and let go without a rest:
+     *  a flick that slows towards its end is still a flick (VIEW-164). 0 for anything longer */
+    const speedWhole = (now: number) => {
+      const from = trail[0];
+      const to = trail[trail.length - 1];
+      if (!from || !to || now - to.t > FLICK_PAUSE_MS || to.t <= from.t || to.t - from.t > FLICK_WHOLE_MS) return 0;
+      return (to.y - from.y) / (to.t - from.t);
+    };
     // a swipe let go and still on its way (VIEW-143); `to` is the photo it ends on, 0 when it goes back
     let settling: { timer: number; to: number } | null = null;
     /** the swipe on its way is over now: a finger is down again, and it starts from where that one ended (VIEW-144) */
@@ -746,7 +754,7 @@ export function Lightbox({
         // far enough, or flicked: a quarter of the stage is a long way for a thumb (VIEW-147). Sideways 48 px is
         // already less than a flick's 60, so one rule holds for both: a flick of 60 px or more always counts
         // …and mostly downwards: across as much as down is not a flick down (VIEW-155)
-        const flicked = s.dy >= FLICK_PX && s.dy > FLICK_STEEP * Math.abs(s.dx) && speedDown(e.timeStamp) > FLICK_SPEED;
+        const flicked = s.dy >= FLICK_PX && s.dy > FLICK_STEEP * Math.abs(s.dx) && Math.max(speedDown(e.timeStamp), speedWhole(e.timeStamp)) > FLICK_SPEED;
         if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && (s.dy >= s.h * CLOSE_AT || flicked)) {
           g.close();
           return;
@@ -1416,6 +1424,8 @@ const CLOSE_AT = 0.25;
  *  (VIEW-154/155) */
 const FLICK_SPEED = 0.4;
 const FLICK_WINDOW_MS = 100;
+/** a gesture this short is judged as a whole as well: its average speed counts (VIEW-164) */
+const FLICK_WHOLE_MS = 300;
 const FLICK_PAUSE_MS = 60;
 const FLICK_PX = 60;
 const FLICK_STEEP = 1.5;

@@ -154,5 +154,7 @@
 /* a phone on its side: the two banners took 106 of 390 px; neither is shown, nor the button */
 @media (max-height: 479px) { /* desk landscape */
   .photo-desk [data-testid="faces-optin-card"], .photo-desk .on-this-day, .photo-desk .otd-pill { display: none; }
+  /* its one-photo and compact forms are more specific selectors and showed anyway (VIEW-163) */
+  .photo-desk .on-this-day[data-single], .photo-desk .on-this-day[data-compact], .photo-desk .on-this-day[data-years] { display: none; }
   /* end desk landscape */
 }

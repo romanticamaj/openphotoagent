@@ -653,6 +653,20 @@ describe("Lightbox swipes, carried through", () => {
     expect(onClose).toHaveBeenCalledTimes(3);
   });
 
+  it("[VIEW-164] 回歸：收尾很慢的甩動也關閉：140 px、205 ms，最後 100 ms 只剩 0.28 px/ms，但整個手勢平均 0.68 px/ms；900 ms 拖 140 px 仍不關", async () => {
+    const { stage, onClose } = open();
+    await photo(stage);
+    timed("pointerDown", stage, 1000);
+    for (const [t, y] of [[20, 30], [40, 55], [60, 76], [80, 93], [100, 106], [120, 116], [140, 124], [160, 130], [180, 135], [205, 140]]) timed("pointerMove", stage, 1000 + t, 0, y);
+    timed("pointerUp", stage, 1215, 0, 140);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // the same distance as a drag: nine tenths of a second, steady
+    timed("pointerDown", stage, 3000);
+    for (let i = 1; i <= 14; i++) timed("pointerMove", stage, 3000 + i * 64, 0, i * 10);
+    timed("pointerUp", stage, 3910, 0, 140);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("[VIEW-155] 甩動要大致垂直（|dy| > 1.5×|dx|）才關閉；斜向的快速滑動、900 ms 拖 100 px、停了 100 ms 才放開都不關", async () => {
     const { stage, onClose } = open();
     const img = await photo(stage);
