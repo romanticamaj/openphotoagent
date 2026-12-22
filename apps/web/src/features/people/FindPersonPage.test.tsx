@@ -1,14 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { ApiError } from "../../lib/api";
 
-const s = vi.hoisted(() => ({ nav: vi.fn(), query: vi.fn(), find: vi.fn(), name: vi.fn(), asset: vi.fn(), person: vi.fn(), settings: vi.fn(), review: vi.fn(), undo: vi.fn(), desktop: false }));
+const s = vi.hoisted(() => ({ nav: vi.fn(), query: vi.fn(), find: vi.fn(), name: vi.fn(), asset: vi.fn(), person: vi.fn(), settings: vi.fn(), review: vi.fn(), undo: vi.fn(), save: vi.fn(), unsave: vi.fn(), people: vi.fn(), desktop: false }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   mediaUrl: (id: string, v: string, ch?: string | null) => `/m/${id}/${v}/${ch ?? ""}`,
-  api: { faceQueryImage: s.query, findFaces: s.find, nameFace: s.name, asset: s.asset, person: s.person, faceSettings: s.settings, reviewPerson: s.review, undoReview: s.undo },
+  api: { faceQueryImage: s.query, findFaces: s.find, nameFace: s.name, asset: s.asset, person: s.person, faceSettings: s.settings, reviewPerson: s.review, undoReview: s.undo, saveFound: s.save, undoSaveFound: s.unsave, peopleNamed: s.people },
 }));
 vi.mock("../../lib/platform", async (orig) => ({
   ...(await orig<typeof import("../../lib/platform")>()),
@@ -16,10 +18,18 @@ vi.mock("../../lib/platform", async (orig) => ({
 }));
 type FakeGrid = { total: number; at: (i: number) => Promise<{ asset: { id: string } } | null> };
 vi.mock("../viewer/Lightbox", () => ({
-  Lightbox: ({ start, grid, onClose }: { start: number; grid: FakeGrid; onClose: (id: string | null) => void }) => (
+  Lightbox: ({ start, grid, onClose, onAt, match }: { start: number; grid: FakeGrid; onClose: (id: string | null) => void; onAt?: (id: string) => void; match?: (id: string) => { label: string; bbox: number[] } | null }) => (
     <div role="dialog" data-start={start} data-total={grid.total}>
+      <button type="button" onClick={() => void grid.at(start + 2).then((r) => onAt?.(r!.asset.id))}>look 2 further</button>
+      <button type="button" onClick={() => onClose(null)}>close here</button>
+      <button type="button" onClick={() => void grid.at(start).then((r) => (document.title = JSON.stringify(match?.(r!.asset.id))))}>match</button>
       <button type="button" onClick={() => void grid.at(start + 40).then((r) => onClose(r!.asset.id))}>close 40 later</button>
     </div>
+  ),
+}));
+vi.mock("../viewer/TimelineBatch", () => ({
+  default: ({ sel, onClear }: { sel: { ids: Set<string> }; onClear: () => void }) => (
+    <div data-testid="timeline-batch" data-ids={[...sel.ids].join(" ")}><button type="button" onClick={onClear}>取消選取</button></div>
   ),
 }));
 vi.mock("@tanstack/react-router", async (orig) => ({
@@ -58,6 +68,8 @@ beforeEach(async () => {
   s.desktop = false;
   s.settings.mockResolvedValue(settings(true));
   s.asset.mockResolvedValue({ unknown_faces: [] });
+  s.people.mockResolvedValue({ people: [], others: 0 });
+  window.history.replaceState(null, "", "/people/find");
   made = [];
   revoked = [];
   URL.createObjectURL = vi.fn(() => {
@@ -284,22 +296,6 @@ describe("starting from a face in the library", () => {
     await screen.findByTestId("found-summary");
     expect(screen.queryByLabelText("這個人是誰？")).toBeNull(); // already a person
   });
-
-  it("[FACE-UI-034] 參考的臉在圖庫裡時可以存成人物；拖進來的照片不行，所以不顯示", async () => {
-    s.find.mockResolvedValue({ sure: hits(2, "s"), maybe: [] });
-    s.name.mockResolvedValue({ person_id: "p8", name: "小明" });
-    const view = ui({ face: "f9", photo: "p1" });
-    fireEvent.change(await screen.findByLabelText("這個人是誰？"), { target: { value: " 小明 " } });
-    fireEvent.click(screen.getByRole("button", { name: "存成人物" }));
-    await waitFor(() => expect(s.name).toHaveBeenCalledWith("f9", "小明"));
-    expect((await screen.findByRole("link", { name: /小明/ })).getAttribute("href")).toBe("/people/p8");
-    view.unmount();
-    s.query.mockResolvedValue({ handle: "fq_1", faces: [face(0)] });
-    ui();
-    pick(photo());
-    await screen.findByTestId("found-summary");
-    expect(screen.queryByRole("button", { name: "存成人物" })).toBeNull();
-  });
 });
 
 describe("why a photo cannot be used", () => {
@@ -322,107 +318,335 @@ describe("why a photo cannot be used", () => {
   });
 });
 
-describe("confirming the possible ones", () => {
-  const hit = (id: string, score: number) => ({ asset_id: id, score, ch: null, face_id: `f-${id}` });
-  const mark = (id: string) => document.querySelector(`[data-asset="${id}"]`)?.getAttribute("data-mark");
-  const order = () => tiles().map((x) => x.getAttribute("data-asset"));
-  const known = () => {
-    s.person.mockResolvedValue({ id: "p7", name: "測試A", cover: null, faces: [] });
-    s.review.mockResolvedValue({ confirmed: 1, rejected: 1 });
-    s.undo.mockResolvedValue({ restored: 2 });
-  };
+const hit = (id: string, score: number, more: object = {}) => ({ asset_id: id, score, ch: null, face_id: `f-${id}`, bbox: [0.6, 0.2, 0.2, 0.2], ...more });
+const order = () => tiles().map((x) => x.getAttribute("data-asset"));
+const drop = async () => {
+  s.query.mockResolvedValue({ handle: "fq_1", faces: [face(0)] });
+  pick(photo("Amy.jpg"));
+  await screen.findByTestId("found-summary");
+};
 
-  it("[FACE-UI-037] 已知的人：Y 是、N 不是、S 略過、點一下切換；沒標的不送；送出後用確認過的臉再找，說多找到幾張", async () => {
-    known();
+describe("the person is the result (independent review, round 160)", () => {
+  // Changed in round 160 with FACE-UI-034: it named one face and could not save an outside photo at all
+  it("[FACE-UI-034] [FACE-UI-042] 從放進來的照片找到的，存成人物時存下全部「確定」的臉、說存了幾張、可以復原；存完就是這個人的頁面", async () => {
+    s.find.mockImplementation(async (b: { person_id?: string }) =>
+      b.person_id ? { sure: [hit("a", 1), hit("b", 1), hit("c", 0.6)], maybe: [hit("m", 0.5)] } : { sure: [hit("a", 0.8), hit("b", 0.7)], maybe: [hit("m", 0.5)] });
+    s.person.mockResolvedValue({ id: "p8", name: "小明", cover: null, faces: [{ id: "f-a" }, { id: "f-b" }] });
+    s.save.mockResolvedValue({ person_id: "p8", assigned: 2, skipped: 0, undo_token: "u1" });
+    s.unsave.mockResolvedValue({ restored: 2 });
+    ui();
+    await drop();
+    fireEvent.change(screen.getByLabelText("這個人是誰？"), { target: { value: " 小明 " } });
+    fireEvent.click(screen.getByRole("button", { name: "存成人物（2 張）" }));
+    await waitFor(() => expect(s.save).toHaveBeenCalledWith({ name: "小明", face_ids: ["f-a", "f-b"], reference_face_ids: [] }));
+    expect((await screen.findByTestId("find-saved")).textContent).toContain("存了 2 張");
+    await waitFor(() => expect(s.find).toHaveBeenLastCalledWith({ person_id: "p8" }));
+    expect(s.nav).toHaveBeenCalledWith({ to: "/people/find", search: { person: "p8" }, replace: true }); // a reload is still this person
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("小明的所有照片"));
+    expect(screen.queryByLabelText("這個人是誰？")).toBeNull();
+    // one more certain photo since: it is offered, never added by itself
+    s.save.mockResolvedValue({ person_id: "p8", assigned: 1, skipped: 0, undo_token: "u2" });
+    fireEvent.click(await screen.findByRole("button", { name: "把另外 1 張確定的也存給小明" }));
+    await waitFor(() => expect(s.save).toHaveBeenLastCalledWith({ person_id: "p8", face_ids: ["f-c"], reference_face_ids: [] }));
+    fireEvent.click(await screen.findByRole("button", { name: "復原" }));
+    await waitFor(() => expect(s.unsave).toHaveBeenCalledWith("u2"));
+  });
+
+  it("[FACE-UI-042] 名字屬於已有的人物時存給那個人；復原後回到原本的搜尋；沒存成功時留在原處說明", async () => {
+    s.people.mockResolvedValue({ people: [{ id: "p3", name: "阿姨", asset_count: 9, cover: null }, { id: "p4", name: null, asset_count: 3, cover: null }], others: 0 });
+    s.person.mockResolvedValue({ id: "p3", name: "阿姨", cover: null, faces: [{ id: "f-a" }] });
+    s.find.mockResolvedValue({ sure: [hit("a", 0.8)], maybe: [] });
+    s.save.mockRejectedValueOnce(new ApiError(500, null)).mockResolvedValue({ person_id: "p3", assigned: 1, skipped: 0, undo_token: "u1" });
+    s.unsave.mockResolvedValue({});
+    ui();
+    await drop();
+    fireEvent.change(screen.getByLabelText("這個人是誰？"), { target: { value: "阿" } });
+    fireEvent.click(await screen.findByRole("button", { name: "阿姨 · 9 張照片" })); // picked, not typed
+    fireEvent.click(screen.getByRole("button", { name: "存給阿姨（1 張）" }));
+    expect((await screen.findByText(/沒有存成功/)).getAttribute("role")).toBe("alert");
+    fireEvent.click(screen.getByRole("button", { name: "存給阿姨（1 張）" }));
+    await waitFor(() => expect(s.save).toHaveBeenLastCalledWith({ person_id: "p3", face_ids: ["f-a"], reference_face_ids: [] }));
+    fireEvent.click(await screen.findByRole("button", { name: "復原" }));
+    await waitFor(() => expect(s.unsave).toHaveBeenCalledWith("u1"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("找一個人"));
+    expect(screen.getByLabelText("這個人是誰？")).toBeTruthy();
+    expect(order()).toEqual(["a"]);
+  });
+});
+
+describe("every answer is saved as it is given", () => {
+  const known = () => {
+    s.person.mockResolvedValue({ id: "p7", name: "測試A", cover: { asset_id: "c1", ch: "h", bbox: [0, 0, 1, 1] }, faces: [{ id: "f-a" }, { id: "f-b" }] });
+    s.review.mockResolvedValue({ confirmed: 1, rejected: 0 });
+    s.undo.mockResolvedValue({ restored: 1 });
     s.find
       .mockResolvedValueOnce({ sure: [hit("a", 0.8), hit("b", 0.7)], maybe: [hit("m1", 0.5), hit("m2", 0.48), hit("m3", 0.45), hit("m4", 0.44)] })
-      // only confirmed faces are references now, so one photo found before is missing from this answer: it stays
-      .mockResolvedValue({ sure: [hit("a", 0.6), hit("m1", 1)], maybe: [hit("m2", 0.47), hit("m3", 0.5), hit("n1", 0.5), hit("n2", 0.43)] });
+      // only confirmed faces are references now, so one photo found before may be missing from this answer: it stays
+      .mockResolvedValue({ sure: [hit("a", 0.6), hit("m1", 1)], maybe: [hit("m2", 0.47), hit("m3", 0.5), hit("n1", 0.4), hit("n2", 0.39)] });
+  };
+  const tile = (id: string) => document.querySelector<HTMLElement>(`[data-asset="${id}"]`)!;
+
+  // Changed in round 160: marks used to wait for 「送出」, and leaving the page lost them (54-back-after-unsent-marks)
+  it("[FACE-UI-037] [FACE-UI-043] 是、不是各一下就存好，不必送出；按鍵 Y／N／S；再找一次說多找到幾張；可以復原", async () => {
+    known();
     ui({ person: "p7" });
-    fireEvent.click(await screen.findByRole("button", { name: "確認可能的照片" }));
-    await waitFor(() => expect(focused()).toBe("m1"));
-    expect(screen.getByRole("button", { name: /送出/ }).getAttribute("aria-disabled")).toBe("true"); // nothing is marked for them
-    fireEvent.keyDown(document.activeElement!, { key: "y" });
-    await waitFor(() => expect(focused()).toBe("m2"));
-    fireEvent.keyDown(document.activeElement!, { key: "n" });
+    fireEvent.click(await screen.findByRole("button", { name: "是：可能的第 1 張" }));
+    await waitFor(() => expect(s.review).toHaveBeenCalledWith("p7", { yes: ["f-m1"], no: [] }));
+    await waitFor(() => expect(screen.getByTestId("answer-note").textContent).toMatch(/已存「是」/));
+    fireEvent.click(screen.getByRole("button", { name: "不是：可能的第 1 張" })); // m2 now, in one press
+    await waitFor(() => expect(s.review).toHaveBeenLastCalledWith("p7", { yes: [], no: ["f-m2"] }));
     await waitFor(() => expect(focused()).toBe("m3"));
     fireEvent.keyDown(document.activeElement!, { key: "s" });
     await waitFor(() => expect(focused()).toBe("m4"));
-    fireEvent.click(document.activeElement!);
-    expect(mark("m4")).toBe("yes");
-    fireEvent.click(document.activeElement!);
-    expect(mark("m4")).toBe("no");
-    fireEvent.click(document.activeElement!);
-    expect(mark("m4")).toBe("none");
-    expect(document.activeElement?.getAttribute("aria-label")).toContain("未標記");
-    expect(s.review).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /送出/ }));
-    await waitFor(() => expect(s.review).toHaveBeenCalledWith("p7", { yes: ["f-m1"], no: ["f-m2"] }));
-    expect(s.find).toHaveBeenLastCalledWith({ person_id: "p7" });
-    await waitFor(() => expect(screen.getByTestId("review-done").textContent).toMatch(/1 張是、1 張不是.*又找到 2 張/));
-    expect(order()).toEqual(["m1", "a", "b", "m3", "n1", "m4", "n2"]); // m1 is certain, m2 is gone, b is kept
+    expect(s.review).toHaveBeenCalledTimes(2); // skipping says nothing about anyone
+    expect(screen.queryByRole("button", { name: /送出/ })).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("answer-note").textContent).toContain("又找到 2 張"), { timeout: 4000 });
+    expect(order()).toEqual(["m1", "a", "b", "m3", "m4", "n1", "n2"]);
     fireEvent.click(screen.getByRole("button", { name: "復原" }));
     await waitFor(() => expect(s.undo).toHaveBeenCalledWith("p7"));
-    await waitFor(() => expect(order()).toEqual(["a", "b", "m1", "m2", "m3", "m4"]));
-    expect(screen.queryByTestId("review-done")).toBeNull();
+    await waitFor(() => expect(order()).toContain("m2")); // the last answer: 「不是」
+    // earlier answers can be taken back too now, not only the last (FACE-UI-056)
+    expect(screen.getByRole("button", { name: "復原" })).toBeTruthy();
   });
 
-  it("[FACE-UI-037] 小臉確認後就算再找仍被列為可能，也算確定；標「不是」的不再出現；只標不是就不必再找", async () => {
+  it("[FACE-UI-043] 沒存到時照片回到原處，說明就在答案的旁邊，可以再試一次", async () => {
     known();
-    s.find.mockResolvedValue({ sure: [hit("a", 0.8)], maybe: [hit("m1", 1), hit("m2", 0.48)] });
+    s.review.mockRejectedValueOnce(new ApiError(500, null));
     ui({ person: "p7" });
-    fireEvent.click(await screen.findByRole("button", { name: "確認可能的照片" }));
-    await waitFor(() => expect(focused()).toBe("m1"));
-    fireEvent.keyDown(document.activeElement!, { key: "y" });
-    fireEvent.click(screen.getByRole("button", { name: /送出/ }));
-    await waitFor(() => expect(screen.getByTestId("review-done").textContent).toContain("沒有再找到新的照片"));
-    expect(screen.getByTestId("found-summary").textContent).toMatch(/確定 2 張.*可能 1 張/);
-    const searches = s.find.mock.calls.length;
-    const m2 = document.querySelector<HTMLElement>('[data-asset="m2"]')!;
-    m2.focus();
-    fireEvent.keyDown(m2, { key: "n" });
-    fireEvent.click(screen.getByRole("button", { name: /送出/ }));
-    await waitFor(() => expect(order()).toEqual(["m1", "a"]));
-    expect(s.find.mock.calls.length).toBe(searches);
-  });
-
-  it("[FACE-UI-037] 確認時 Enter 打開照片、不改標記；沒送成功時標記還在", async () => {
-    known();
-    s.review.mockRejectedValue(new ApiError(500, null));
-    s.find.mockResolvedValue({ sure: [], maybe: [hit("m1", 0.5), hit("m2", 0.48)] });
-    ui({ person: "p7" });
-    fireEvent.click(await screen.findByRole("button", { name: "確認可能的照片" }));
-    await waitFor(() => expect(focused()).toBe("m1"));
-    fireEvent.keyDown(document.activeElement!, { key: "y" });
-    fireEvent.click(screen.getByRole("button", { name: /送出/ }));
-    await screen.findByText(/沒有送出/);
-    expect(mark("m1")).toBe("yes");
-    const m2 = document.querySelector<HTMLElement>('[data-asset="m2"]')!;
-    m2.focus();
-    fireEvent.keyDown(m2, { key: "Enter" });
-    expect((await screen.findByRole("dialog")).dataset.start).toBe("1");
-    expect(mark("m2")).toBe("none");
-  });
-
-  it("[FACE-UI-038] 外來的照片沒有人物可以記，所以不能確認；從圖庫的臉存成人物之後就可以", async () => {
-    known();
-    s.find.mockResolvedValue({ sure: [hit("a", 0.8)], maybe: [hit("m1", 0.5)] });
-    s.query.mockResolvedValue({ handle: "fq_1", faces: [face(0)] });
-    const view = ui();
-    pick(photo());
     await screen.findByTestId("found-summary");
-    expect(screen.queryByRole("button", { name: "確認可能的照片" })).toBeNull();
-    view.unmount();
-    s.name.mockResolvedValue({ person_id: "p8", name: "小明" });
-    ui({ face: "f9", photo: "p1" });
-    const name = await screen.findByLabelText("這個人是誰？");
-    expect(screen.queryByRole("button", { name: "確認可能的照片" })).toBeNull();
-    fireEvent.change(name, { target: { value: "小明" } });
-    fireEvent.click(screen.getByRole("button", { name: "存成人物" }));
-    fireEvent.click(await screen.findByRole("button", { name: "確認可能的照片" }));
+    tile("m1").focus();
+    fireEvent.keyDown(tile("m1"), { key: "N" });
+    const said = await screen.findByText(/沒有存到/);
+    expect(said.closest('[data-testid="found-bar"]')).toBeTruthy(); // the bar that stays on screen
+    expect(order()).toContain("m1");
+    fireEvent.click(screen.getByRole("button", { name: "再試一次" }));
+    await waitFor(() => expect(order()).not.toContain("m1"));
+    expect(s.review).toHaveBeenLastCalledWith("p7", { yes: [], no: ["f-m1"] });
+  });
+
+  it("[FACE-UI-056] 答案可以一個一個往前復原，不只最後一個", async () => {
+    known();
+    ui({ person: "p7" });
+    await screen.findByTestId("found-summary");
+    for (const [i, id] of ["m1", "m3"].entries()) {
+      tile(id).focus();
+      fireEvent.keyDown(tile(id), { key: "N" });
+      await waitFor(() => expect(s.review).toHaveBeenCalledTimes(i + 1));
+      await screen.findByRole("button", { name: "復原" });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "復原" }));
+    await waitFor(() => expect(order()).toContain("m3"));
+    expect(order()).not.toContain("m1");
+    fireEvent.click(await screen.findByRole("button", { name: "復原" }));
+    await waitFor(() => expect(order()).toContain("m1"));
+    expect(screen.queryByRole("button", { name: "復原" })).toBeNull();
+  });
+
+  // Changed in round 160: an outside photo can be saved as a person, and then confirmed (FACE-UI-042)
+  it("[FACE-UI-038] 還沒有人物時沒有是／不是，說先存成人物；按 N 也不會送出任何答案", async () => {
+    s.find.mockResolvedValue({ sure: [hit("a", 0.8)], maybe: [hit("m1", 0.5)] });
+    ui();
+    await drop();
+    expect(screen.queryByRole("button", { name: /^是：/ })).toBeNull();
+    expect(screen.getByText(/先存成人物/)).toBeTruthy();
+    tile("m1").focus();
+    fireEvent.keyDown(tile("m1"), { key: "n" });
+    expect(order()).toEqual(["a", "m1"]);
+    expect(s.review).not.toHaveBeenCalled();
+  });
+
+  it("[FACE-UI-044] 一張一張確認：放大的臉旁邊是參考的臉，有進度，每張一下；「其餘都不是」可以復原；離開後焦點回來", async () => {
+    known();
+    ui({ person: "p7" });
+    const open = await screen.findByRole("button", { name: "一張一張確認" });
+    open.focus();
+    fireEvent.click(open);
+    const dlg = await screen.findByRole("dialog", { name: "這是測試A嗎？" });
+    expect(within(dlg).getByTestId("one-progress").textContent).toBe("1／4");
+    expect([...dlg.querySelectorAll(".face-crop img")].map((x) => x.getAttribute("src"))).toEqual(["/m/c1/p1024/h", "/m/m1/p1024/"]);
+    fireEvent.keyDown(dlg, { key: "y" });
+    await waitFor(() => expect(s.review).toHaveBeenLastCalledWith("p7", { yes: ["f-m1"], no: [] }));
+    expect(within(dlg).getByTestId("one-progress").textContent).toBe("2／4");
+    fireEvent.click(within(dlg).getByRole("button", { name: /^略過/ }));
+    expect(within(dlg).getByTestId("one-progress").textContent).toBe("3／4");
+    fireEvent.click(within(dlg).getByRole("button", { name: "其餘 2 張都不是" }));
+    await waitFor(() => expect(s.review).toHaveBeenLastCalledWith("p7", { yes: [], no: ["f-m3", "f-m4"] }));
+    expect(await within(dlg).findByText(/都看完了/)).toBeTruthy();
+    fireEvent.click(within(dlg).getByRole("button", { name: "復原" }));
+    await waitFor(() => expect(within(dlg).getByTestId("one-progress").textContent).toBe("3／4"));
+    fireEvent.keyDown(dlg, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "一張一張確認" })));
+  });
+});
+
+describe("the results are a working set", () => {
+  const start = async () => {
+    s.find.mockResolvedValue({ sure: ["a", "b", "c", "d"].map((x, i) => hit(x, 0.9 - i / 10)), maybe: [hit("m", 0.5)] });
+    ui();
+    await drop();
+  };
+  const ids = () => screen.queryByTestId("timeline-batch")?.getAttribute("data-ids") ?? "";
+
+  it("[FACE-UI-045] 和照片頁一樣選取：Ctrl 點、Shift 選一段、空白鍵、選取模式、Ctrl+A 全選這一段；Esc 取消", async () => {
+    await start();
+    fireEvent.click(tiles()[0], { ctrlKey: true });
+    expect(await screen.findByTestId("timeline-batch")).toBeTruthy();
+    expect(ids()).toBe("a");
+    expect(tiles()[0].getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(tiles()[2], { shiftKey: true });
+    expect(ids()).toBe("a b c");
+    fireEvent.click(tiles()[1]); // choosing already: a click takes one out
+    expect(ids()).toBe("a c");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("timeline-batch")).toBeNull());
+    tiles()[3].focus();
+    fireEvent.keyDown(tiles()[3], { key: " " });
+    await waitFor(() => expect(ids()).toBe("d"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "選取照片" }));
+    fireEvent.click(screen.getByRole("button", { name: "全選確定的 4 張" }));
+    await waitFor(() => expect(ids()).toBe("a b c d")); // never the possible ones
+    tiles()[4].focus();
+    fireEvent.keyDown(tiles()[4], { key: "a", ctrlKey: true });
+    expect(ids()).toBe("a b c d m"); // from 可能: those too
+  });
+});
+
+describe("by date", () => {
+  it("[FACE-UI-046] 預設最新的在前、有月份標題；可以改成最像的在前；確定與可能的張數一直在上面，一下就到", async () => {
+    s.find.mockResolvedValue({
+      sure: [hit("old", 0.9, { taken_at: "2023-05-01T10:00:00" }), hit("none", 0.8, { taken_at: null }), hit("new", 0.6, { taken_at: "2024-07-02T10:00:00" })],
+      maybe: [hit("m1", 0.5, { taken_at: "2022-01-01T10:00:00" }), hit("m2", 0.45, { taken_at: "2024-01-01T10:00:00" })],
+    });
+    ui();
+    await drop();
+    expect(order()).toEqual(["new", "old", "none", "m2", "m1"]);
+    expect(screen.getAllByTestId("found-month").map((x) => x.textContent)).toEqual(["2024 年 7 月", "2023 年 5 月", "未知日期", "2024 年 1 月", "2022 年 1 月"]);
+    expect(screen.getByRole("slider")).toBeTruthy(); // the timeline's own scrubber
+    fireEvent.change(screen.getByLabelText("排序"), { target: { value: "alike" } });
+    expect(order()).toEqual(["old", "none", "new", "m1", "m2"]);
+    expect(screen.queryByTestId("found-month")).toBeNull();
+    const bar = screen.getByTestId("found-bar");
+    fireEvent.click(within(bar).getByRole("button", { name: "可能 2 張" }));
     await waitFor(() => expect(focused()).toBe("m1"));
-    fireEvent.keyDown(document.activeElement!, { key: "y" });
-    fireEvent.click(screen.getByRole("button", { name: /送出/ }));
-    await waitFor(() => expect(s.review).toHaveBeenCalledWith("p8", { yes: ["f-m1"], no: [] }));
+    fireEvent.click(within(bar).getByRole("button", { name: "確定 3 張" }));
+    await waitFor(() => expect(focused()).toBe("old"));
+  });
+});
+
+describe("why this photo", () => {
+  it("[FACE-UI-047] 縮圖框出相符的臉；打開後同一張臉標著確定或可能", async () => {
+    s.find.mockResolvedValue({ sure: [hit("a", 0.8)], maybe: [hit("m", 0.5)] });
+    ui();
+    await drop();
+    const img = tiles()[0].querySelector("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 400 });
+    Object.defineProperty(img, "naturalHeight", { value: 200 });
+    fireEvent.load(img);
+    expect(tiles()[0].querySelector("[data-testid=found-face]")).toBeTruthy();
+    fireEvent.click(tiles()[1]);
+    fireEvent.click(await screen.findByRole("button", { name: "match" }));
+    await waitFor(() => expect(JSON.parse(document.title)).toMatchObject({ label: "可能", bbox: [0.6, 0.2, 0.2, 0.2] }));
+  });
+});
+
+describe("Back", () => {
+  it("[FACE-UI-048] 在燈箱按瀏覽器的上一頁回到結果，焦點在剛才看的那張；放進來的照片還在", async () => {
+    s.find.mockResolvedValue({ sure: hits(9, "s").map((h) => ({ ...h, face_id: "f" + h.asset_id })), maybe: [] });
+    ui();
+    await drop();
+    const depth = window.history.length;
+    fireEvent.click(tiles()[0]);
+    await screen.findByRole("dialog");
+    expect(window.history.length).toBe(depth + 1);
+    fireEvent.click(screen.getByRole("button", { name: "look 2 further" }));
+    await act(async () => window.history.back());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tiles()).toHaveLength(9);
+    await waitFor(() => expect(focused()).toBe("s2"));
+    expect(revoked).toEqual([]);
+    // closed by itself, it leaves no step behind that Back would spend on nothing
+    fireEvent.click(tiles()[0]);
+    await screen.findByRole("dialog");
+    expect((window.history.state as { opaOver?: string } | null)?.opaOver).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "close here" }));
+    await waitFor(() => expect((window.history.state as { opaOver?: string } | null)?.opaOver).toBeFalsy());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("an analysis that is not finished", () => {
+  it("[FACE-UI-049] 說已分析幾張、結果還不完整；分析有進展時自己再找一次，完成後不再說", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      s.settings.mockResolvedValue({ ...settings(true), progress: { analysed: 9, total: 14 } });
+      s.find.mockResolvedValue({ sure: [hit("a", 0.8)], maybe: [] });
+      ui();
+      await drop();
+      expect((await screen.findByTestId("find-progress")).textContent).toContain("已分析 9／14 張照片，結果還不完整");
+      s.settings.mockResolvedValue({ ...settings(true), progress: { analysed: 14, total: 14 } });
+      s.find.mockResolvedValue({ sure: [hit("a", 0.8), hit("b", 0.7)], maybe: [] });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(4000)));
+      await waitFor(() => expect(order()).toEqual(["a", "b"]));
+      expect(screen.queryByTestId("find-progress")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a reference that may be someone else", () => {
+  it("[FACE-UI-050] 新的參考和前面的不像時點名那張照片並詢問；移除，或保留後不再問", async () => {
+    s.query.mockResolvedValueOnce({ handle: "fq_1", faces: [face(0)] }).mockResolvedValue({ handle: "fq_2", faces: [face(0)] });
+    s.find.mockImplementation(async (b: { query?: string }) => ({
+      sure: [hit(b.query === "fq_1" ? "a" : "z", 0.8)], maybe: [],
+      references: [{ face_id: null, alike: b.query === "fq_1" ? null : 0.12 }],
+    }));
+    ui();
+    pick(photo("Amy.jpg"));
+    await screen.findByTestId("found-summary");
+    pick(photo("Bob.jpg"));
+    const ask = await screen.findByTestId("find-unlike");
+    expect(ask.textContent).toContain("Bob.jpg");
+    expect(ask.textContent).toContain("可能不是同一個人");
+    fireEvent.click(within(ask).getByRole("button", { name: "保留" }));
+    expect(screen.queryByTestId("find-unlike")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "移除參考照片 2" }));
+    pick(photo("Bob.jpg"));
+    fireEvent.click(within(await screen.findByTestId("find-unlike")).getByRole("button", { name: "移除這張" }));
+    await waitFor(() => expect(screen.getAllByTestId("find-reference")).toHaveLength(1));
+    expect(order()).toEqual(["a"]);
+  });
+});
+
+describe("small things of round 160", () => {
+  it("[FACE-UI-052] 打不開的檔案不會又說仍然可以用來找；移除參考後焦點到下一個，都沒了就到選照片", async () => {
+    s.query.mockResolvedValue({ handle: "fq_1", faces: [], reason: "unreadable" });
+    ui();
+    pick(photo("broken.jpg"));
+    await screen.findByRole("alert");
+    const img = document.querySelector(".find-stage img");
+    if (img) fireEvent.error(img);
+    expect(screen.queryByText(/仍然可以用來找/)).toBeNull();
+    pick(photo("b.jpg"));
+    await waitFor(() => expect(screen.getAllByTestId("find-reference")).toHaveLength(2));
+    const first = screen.getByRole("button", { name: "移除參考照片 1" });
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "移除參考照片 1" })));
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "選一張照片" })));
+  });
+
+  it("[FACE-UI-052] 手機上：× 有 44 px；不寫拖曳與鍵盤提示；沒有浮在照片上的橫列", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/people/find-person.css"), "utf8").replace(/\s+/g, " ");
+    const touch = css.slice(css.indexOf("@media (max-width: 720px), (pointer: coarse) { /* a finger */"));
+    expect(touch).toContain(".find-ref .icon-button { width: var(--control-lg); height: var(--control-lg); }");
+    expect(touch).toContain(".find-for-mouse { display: none; }");
+    expect(css).not.toMatch(/position: (sticky|fixed); bottom/);
+    ui();
+    expect(screen.getByText(/拖到這裡/).className).toContain("find-for-mouse");
   });
 });

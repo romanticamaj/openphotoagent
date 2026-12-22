@@ -26,17 +26,22 @@ export function faceBoxStyle(bbox: number[], stage: Size, photo: Size): { left: 
   return { left: ox + x * dw, top: oy + y * dh, width: w * dw, height: h * dh };
 }
 
-export function FaceBoxes({
-  photo,
-  people,
-  unknown = [],
-}: {
-  photo: Size;
-  people: Array<{ id: string; name: string | null; bbox: number[] }>;
-  unknown?: Array<{ id?: string; bbox: number[]; small: boolean }>; // faces of nobody yet: marked, not linked (VIEW-029)
-}) {
-  const hovered = useHoveredFace(); // the row being named in the info panel (VIEW-033)
-  const { t } = useTranslation();
+/** The one face a photo was found by, outlined, with 「確定」 or 「可能」 (FACE-UI-047). */
+export function FoundFace({ photo, match }: { photo: Size; match: { bbox: number[]; sure: boolean; label: string } }) {
+  const [box, stage] = useStage();
+  return (
+    <div ref={box} className="face-boxes" data-testid="found-face-box">
+      {stage ? (
+        <span className="face-box face-box-found" data-sure={match.sure || undefined} style={faceBoxStyle(match.bbox, stage, photo)}>
+          <span>{match.label}</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** the size of the pane the photo is drawn in, as it changes */
+function useStage() {
   const box = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Size | null>(null);
   useEffect(() => {
@@ -48,6 +53,21 @@ export function FaceBoxes({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  return [box, stage] as const;
+}
+
+export function FaceBoxes({
+  photo,
+  people,
+  unknown = [],
+}: {
+  photo: Size;
+  people: Array<{ id: string; name: string | null; bbox: number[] }>;
+  unknown?: Array<{ id?: string; bbox: number[]; small: boolean }>; // faces of nobody yet: marked, not linked (VIEW-029)
+}) {
+  const hovered = useHoveredFace(); // the row being named in the info panel (VIEW-033)
+  const { t } = useTranslation();
+  const [box, stage] = useStage();
   return (
     <div ref={box} className="face-boxes" data-testid="face-boxes">
       {stage

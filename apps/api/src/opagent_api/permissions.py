@@ -138,6 +138,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/output-plans/{plan_id}/undo"): OUT,
     ("POST", "/api/v1/output-plans/{plan_id}/undo/retry"): OUT,
     ("POST", "/api/v1/people/merges/{token}/undo"): FW,
+    ("POST", "/api/v1/people/from-find"): FW,  # FACE-FIND-039
+    ("POST", "/api/v1/people/from-find/{token}/undo"): FW,
     ("POST", "/api/v1/people/{pid}/flags"): FW,
     ("POST", "/api/v1/people/{pid}/ignore"): FW,
     ("POST", "/api/v1/people/{pid}/merge"): FW,

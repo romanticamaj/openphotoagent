@@ -40,5 +40,6 @@ describe("from a face on a photo to every photo of them", () => {
     expect(JSON.parse(link.getAttribute("data-search")!)).toEqual({ face: "f9", photo: "a1" });
     const known = screen.getByRole("link", { name: "找測試A的所有照片" });
     expect(JSON.parse(known.getAttribute("data-search")!)).toEqual({ person: "p7" });
+    expect(known.textContent).toContain("找照片"); // [FACE-UI-051] words, not only a magnifier
   });
 });

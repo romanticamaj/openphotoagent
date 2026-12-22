@@ -35,6 +35,8 @@ export function usePageArrival(path: string, t: (k: string) => string): void {
   const seen = useRef<HTMLElement | null>(null); // the heading of the page we are on: the one to leave behind
   useEffect(() => {
     const pathname = path.split("?")[0];
+    // saving the results as a person changes the address of the page you are working on, not the page (FACE-UI-042)
+    const samePage = pathname === "/people/find" && previousPage.current === pathname;
     const filteringVideos = pathname === "/videos" && previousPage.current === pathname;
     previousPage.current = pathname;
     if (!pathname.startsWith("/people")) {
@@ -80,6 +82,7 @@ export function usePageArrival(path: string, t: (k: string) => string): void {
       };
     }
     follow(TRIES * 2, true);
+    if (samePage) return () => window.clearTimeout(titleTimer);
     // focus: the new page's heading, not the old one on its way out (VIEW-056); unless the page placed focus itself in
     // its content, as the people wall does on the person you came back from (VIEW-059)
     let tries = 0;

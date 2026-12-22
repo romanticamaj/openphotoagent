@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { FaceCrop } from "../../components/FaceCrop";
 import { StudioIcon } from "../../components/StudioIcon";
-import { FaceBoxes } from "./faceBoxes";
+import { FaceBoxes, FoundFace } from "./faceBoxes";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { turnStyle } from "../../lib/turn";
@@ -49,10 +49,15 @@ function useNarrow(): boolean {
   return narrow;
 }
 
+/** The face a photo was found by, and how sure that is (FACE-UI-047). */
+export type FaceMatch = { bbox: number[]; sure: boolean; label: string };
+
 export function Lightbox({
   start,
   grid: outer,
   onClose,
+  onAt,
+  match,
   autoplay = false,
   title,
   seeAll,
@@ -60,6 +65,10 @@ export function Lightbox({
   start: number;
   grid: GridApi;
   onClose: (assetId: string | null) => void;
+  /** each photo as it comes on screen: whoever closes the viewer from outside knows where it was */
+  onAt?: (assetId: string) => void;
+  /** the face a photo is here for, marked on it whether or not the info panel is open */
+  match?: (assetId: string) => FaceMatch | null;
   /** opened to play: the slideshow is running from the start (VIEW-061) */
   autoplay?: boolean;
   /** what is playing, 「2025/11/11–11/12 · 足球」: a title card opens the story (VIEW-063) */
@@ -152,6 +161,11 @@ export function Lightbox({
     };
   }, [ord, grid]);
 
+  const atCb = useRef(onAt);
+  atCb.current = onAt;
+  useEffect(() => {
+    if (asset) atCb.current?.(asset.id);
+  }, [asset]);
   // preload neighbours' first sharp frame (10 §3.4)
   useEffect(() => {
     for (const f of film) {
@@ -1262,6 +1276,7 @@ export function Lightbox({
           </div>
         ) : null}
         {asset && showInfo && natural && scale === 1 && !rot ? <PhotoFaces id={asset.id} photo={natural} /> : null}
+        {asset && !editing && natural && scale === 1 && !rot && match?.(asset.id) ? <FoundFace photo={natural} match={match(asset.id)!} /> : null}
         {/* how far in (VIEW-134): said to a screen reader on each change, and shown for a moment */}
         <span className="lb-zoom-level tnum" aria-live="polite" data-testid="lightbox-zoom" data-flip={zoomTick % 2}>
           {scale > 1 ? new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(scale) : null}
@@ -1547,7 +1562,7 @@ export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; 
             <h3 className="mb-1 text-sm text-[var(--text-muted)]">{t("lightbox.people")}</h3>
             <ul data-testid="photo-people" className="flex flex-wrap gap-1 text-sm">
               {a.people!.map((p) => (
-                <li key={p.id} className="flex items-center">
+                <li key={p.id} className="flex items-center gap-1">
                   <Link to="/people/$personId" params={{ personId: p.id }} className="person-chip" translate="no">
                     {a.people_faces?.[p.id] ? (
                       <FaceCrop assetId={id} ch={a.people_faces[p.id].ch} bbox={a.people_faces[p.id].bbox} className="person-chip-face" />
@@ -1557,11 +1572,11 @@ export function InfoPanel({ id, onSaved, askTick, takeAskFocus }: { id: string; 
                   <Link
                     to="/people/find"
                     search={{ person: p.id }}
-                    className="icon-button face-find"
+                    className="face-find"
                     title={t("faces.find.fromFace")}
                     aria-label={p.name ? t("faces.find.fromPerson", { name: p.name }) : t("faces.find.fromFace")}
                   >
-                    <StudioIcon name="search" size={16} />
+                    <StudioIcon name="search" size={14} /> <span>{t("faces.find.fromHere")}</span>
                   </Link>
                 </li>
               ))}

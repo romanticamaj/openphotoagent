@@ -419,3 +419,21 @@ def test_perf_012_kept_ids_do_not_depend_on_comparing_every_pair(seed):
         if i not in want and o not in want.values():
             want[i] = o
     assert F.stable_ids(old, new, new_id=lambda: "new") == [want.get(i, "new") for i in range(len(new))]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-FIND-038")
+def test_find_038_references_without_a_cap_and_the_saved_list_as_seed():
+    rows = [(f"c{i}", "confirmed", "review", None) for i in range(30)]
+    rows += [("s", "auto", "cluster", None), ("f", "auto", "find", None), ("m", "auto", "merge", "find")]
+    rows += [("o", "auto", "online_knn", None), ("mo", "auto", "merge", "online_knn"), ("n", "rejected", "find", None)]
+    assert F.candidate_references(rows, cap=None) == [f"c{i}" for i in range(30)] + ["s", "f", "m"]
+    assert len(F.candidate_references(rows)) == F.REFERENCE_CAP
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-FIND-038")
+def test_find_038_a_photo_already_theirs_is_sure_from_find_low():
+    faces = {"theirs": ("a1", 0.45), "far": ("a2", 0.3), "like": ("a3", 0.45), "tiny": ("a4", 0.5)}
+    out = F.find_faces(faces, small={"tiny"}, theirs={"theirs", "far", "tiny"})
+    assert [a for a, _s, _f in out["sure"]] == ["a4", "a1"] and [a for a, _s, _f in out["maybe"]] == ["a3", "a2"]

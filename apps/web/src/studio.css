@@ -417,3 +417,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
   /* 今天先不看: its overlay was cut by the card that scrolls */
   .on-this-day > div:first-child button { min-height: var(--control-lg); }
 }
+/* 「找一個人」 beside the words (FACE-UI-051): an icon as quiet as the magnifier, 44 px to press on a touch screen */
+.search-field .search-person { display: inline-grid; place-items: center; min-width: 30px; min-height: 30px; color: var(--text-muted); border-radius: var(--radius-sm); }
+.search-field .search-person:hover { color: var(--text); background: var(--surface-2); }
+@media (max-width: 1100px) { .desk-find > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.desk-find { display: inline-flex; align-items: center; gap: 6px; }

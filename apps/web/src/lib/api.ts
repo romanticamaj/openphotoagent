@@ -89,14 +89,16 @@ export type Approval = {
   note: string | null;
   counts: Record<string, number>;
 };
-export type FaceSettings = { enabled: boolean; prompt_dismissed: boolean; workspace_name: string; worker_purge_pending: boolean; space_id: number | null };
+export type FaceSettings = { enabled: boolean; prompt_dismissed: boolean; workspace_name: string; worker_purge_pending: boolean; space_id: number | null; /** photos looked at for faces so far; null while faces are off (FACE-BKL-003) */ progress?: { analysed: number; total: number } | null };
 export type PersonRow = { id: string; name: string | null; status: string; face_count: number; asset_count: number; cover?: { asset_id: string; ch: string | null; bbox?: number[] } | null };
 export type FaceCandidate = { face_id: string; asset_id: string; ch: string | null; bbox: number[]; score: number; tier?: number; clear?: boolean; sure?: boolean; faint?: boolean; group: string | null };
 /** one face of a photo given to 「找一個人」: `bbox` is 0..1 of the photo the right way up */
 export type QueryFace = { index: number; bbox: number[]; quality_tier: number };
-export type FindBody = { query: string; index: number } | { face_ids: string[] } | { person_id: string };
+export type FindBody = { query: string; index: number; face_ids?: string[] } | { face_ids: string[] } | { person_id: string };
 /** `face_id`: the face of that photo which matched, the one to confirm (FACE-FIND-032) */
-type FindHit = { asset_id: string; score: number; ch: string | null; face_id: string };
+type FindHit = { asset_id: string; score: number; ch: string | null; face_id: string; bbox: number[]; taken_at: string | null };
+/** what was searched with, and how alike each is to the closest of the others; `face_id` null: the photo given */
+type FindReference = { face_id: string | null; alike: number | null };
 /** why a photo has no face to search with (FACE-FIND-033) */
 export type QueryReason = "no_face" | "too_small" | "unreadable" | "no_model" | "failed";
 export type FaceSuggestion = { face_id: string; person_id: string; person: string | null; score: number | null; asset_id: string };
@@ -495,7 +497,13 @@ export const api = {
     form.append("file", file, "photo"); // its name stays here: nothing needs it
     return req<{ handle: string; faces: QueryFace[]; reason?: QueryReason; found?: number }>("POST", "/faces/query-image", form);
   },
-  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[] }>("POST", "/faces/find", body),
+  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[]; references?: FindReference[] }>("POST", "/faces/find", body),
+  /** 「存成人物」: every certain face of a search, for a new person or one already here (FACE-FIND-039) */
+  saveFound: (body: { name?: string; person_id?: string; face_ids: string[]; reference_face_ids: string[] }) =>
+    req<{ person_id: string; assigned: number; skipped: number; undo_token: string }>("POST", "/people/from-find", body),
+  undoSaveFound: (token: string) => req<{ restored: number }>("POST", `/people/from-find/${encodeURIComponent(token)}/undo`, {}),
+  /** people whose name has these words in it */
+  peopleNamed: (q: string) => req<{ people: PersonRow[] }>("GET", `/people?q=${encodeURIComponent(q)}`),
   undoReview: (pid: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(pid)}/review/undo`, {}),
   mergePeople: (from: string, into: string) => req<{ undo_token: string; moved: number }>("POST", `/people/${encodeURIComponent(from)}/merge`, { into }),
   dismissMerge: (a: string, b: string) => req<unknown>("POST", "/people/merge-suggestions/dismiss", { a, b }),

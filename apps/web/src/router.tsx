@@ -4,6 +4,7 @@ import { takePendingAsk, useAskRequest } from "./lib/askBus";
 import { useAskShortcut } from "./features/ask/shortcut";
 import { useNavDrawer } from "./lib/navDrawer";
 import { usePageArrival } from "./lib/pageTitle";
+import { visitKey } from "./features/people/findVisit";
 import { parseSearch, stringifySearch } from "./lib/searchUrl";
 import { Link, Outlet, createRootRoute, createRoute, createRouter, redirect, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -341,7 +342,7 @@ const findPersonRoute = createRoute({
   component: function FindPerson() {
     const { face, photo, person } = findPersonRoute.useSearch();
     // another face is another search: the page starts again, its viewer closed
-    return <FindPersonPage key={`${face ?? ""}|${person ?? ""}`} face={face} photo={photo} person={person} />;
+    return <FindPersonPage key={visitKey({ face, person })} face={face} photo={photo} person={person} />;
   },
 });
 // a person's own page (FACE-UI-023): every photo of them, with 「← 人物」 back to the wall

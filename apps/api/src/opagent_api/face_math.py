@@ -36,6 +36,16 @@ def best_cosine(x: Any, refs: Any, floor: float) -> tuple[Any, Any]:
     return rows[keep], cos[keep]
 
 
+def others_alike(x: Any) -> list[float | None]:
+    """For each row, the cosine to the most alike other row; None for a row alone."""
+    if len(x) < 2:
+        return [None] * len(x)
+    v = unit_rows(np.asarray(x, dtype=np.float64))
+    sims = v @ v.T
+    np.fill_diagonal(sims, -1.0)
+    return [round(float(s), 4) for s in sims.max(1)]
+
+
 def spanning_tree(x: Any) -> tuple[Any, Any]:
     """The n-1 edges of the Euclidean minimum spanning tree and their lengths (Borůvka: every round, each component
     takes its closest outside row). A row's best answer stands until that row joins the component, and is an upper

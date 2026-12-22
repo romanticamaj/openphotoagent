@@ -274,3 +274,20 @@ def test_plan_031_a_thing_named_after_a_holiday_is_not_its_date(gz):
         assert "taken_at" not in p["filters"], q
         assert p["text"].strip() == q, p["text"]
     assert P("聖誕節的聖誕樹", gz)["filters"]["taken_at"] == {"from": "2025-12-24", "to": "2025-12-27"}
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-033")
+def test_plan_033_asking_to_find_someone_is_not_a_word(gz):
+    """回歸：「找小明」 searched for 「找」 as well and found nothing; 「小明」 found the photo."""
+    who = {"小明": "p1", "Mei": "p2"}
+    for q in ("找小明", "找出小明", "搜尋小明", "看 小明", "幫我找小明", "請幫我看小明的照片", "找 Mei"):
+        p = P(q, gz, persons=who)
+        assert p["text"] == "" and len(p["filters"]["persons_all"]) == 1, (q, p["text"])
+    p = P("海邊 找小明", gz, persons=who)
+    assert p["filters"]["persons_all"] == ["p1"] and p["text"] == "海邊"
+    # only right before a known name, and only as a word of its own
+    assert P("好看小明", gz, persons=who)["text"] == "好看"
+    assert P("看海 小明", gz, persons=who)["text"] == "看海"
+    assert P("找小華", gz, persons=who) == P("找小華", gz)
+    assert "找" in P("找小明", gz, persons=who, scopes=set())["text"]

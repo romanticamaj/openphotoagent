@@ -1320,6 +1320,52 @@
         "title": "Folder",
         "type": "object"
       },
+      "FromFindIn": {
+        "properties": {
+          "face_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Face Ids",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "reference_face_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reference Face Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "face_ids"
+        ],
+        "title": "FromFindIn",
+        "type": "object"
+      },
       "GoldenIn": {
         "properties": {
           "classes": {
@@ -2732,7 +2778,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 500,
+            "maxItems": 10000,
             "title": "No",
             "type": "array"
           },
@@ -2740,7 +2786,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 500,
+            "maxItems": 10000,
             "title": "Yes",
             "type": "array"
           }
@@ -9146,7 +9192,20 @@
     },
     "/api/v1/people": {
       "get": {
+        "description": "Everyone; with ``q``, the named people with that in their name, those beginning with it first (FACE-MGT-017).",
         "operationId": "people_api_v1_people_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -9159,9 +9218,102 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "People"
+      }
+    },
+    "/api/v1/people/from-find": {
+      "post": {
+        "description": "「存成人物」: the results of a search become a person, or join one; the photos searched with are confirmed\n(FACE-FIND-039). Left alone, and counted: a face someone confirmed as another person or said is not this one, one\nof another named person, one of a person set aside, one that is gone. ``assigned``: the listed faces that are this\nperson's now, the references included.",
+        "operationId": "person_from_find_api_v1_people_from_find_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FromFindIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Person From Find Api V1 People From Find Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Person From Find"
+      }
+    },
+    "/api/v1/people/from-find/{token}/undo": {
+      "post": {
+        "description": "Every face back to who it was, once. The person made for them goes too, unless someone was added since.",
+        "operationId": "undo_from_find_api_v1_people_from_find__token__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Undo From Find Api V1 People From Find  Token  Undo Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo From Find"
       }
     },
     "/api/v1/people/merge-suggestions/dismiss": {

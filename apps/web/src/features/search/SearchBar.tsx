@@ -1,9 +1,10 @@
-import { useIsFetching, useQuery } from "@tanstack/react-query";
+import { skipToken, useIsFetching, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { StudioIcon } from "../../components/StudioIcon";
+import { PageIcon, StudioIcon } from "../../components/StudioIcon";
 import { api } from "../../lib/api";
+import { readOnlyDemo } from "../../lib/demo";
 import { forgetSearches, recentSearches, rememberSearch } from "./recentSearches";
 
 const MODEL_GATES = new Set(["MODEL_NOT_INSTALLED", "MODEL_DOWNLOADING"]);
@@ -49,7 +50,20 @@ export function SearchBar({ local = true }: { local?: boolean }) {
   // their own searches, or examples when there are none yet: the list under an empty box is never empty
   const examples = recent.length === 0 && !videos;
   const offered = examples ? EXAMPLES.map((k) => t(k)) : recent;
-  const listed = !gate && offered.length > 0 && (menu === "asked" || (menu === "auto" && !q.trim()));
+  // people whose name has the words being typed (FACE-UI-051): only names given here, and only while faces are on
+  const faces = useQuery({ queryKey: ["face-settings"], queryFn: api.faceSettings ?? skipToken, staleTime: 30_000 });
+  const finds = !videos && !readOnlyDemo() && faces.data?.enabled === true;
+  const typed = q.trim();
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const id = window.setTimeout(() => setAsked(typed), 150);
+    return () => window.clearTimeout(id);
+  }, [typed]);
+  const named = useQuery({ queryKey: ["people-named", asked], queryFn: () => api.peopleNamed(asked), enabled: finds && Boolean(asked) && menu !== "closed", staleTime: 10_000 });
+  const people = finds && typed && menu !== "closed"
+    ? (named.data?.people ?? []).filter((p) => p.name?.toLowerCase().includes(typed.toLowerCase())).slice(0, 5)
+    : [];
+  const listed = people.length > 0 || !gate && offered.length > 0 && (menu === "asked" || (menu === "auto" && !q.trim()));
   const entries = () => [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
   const enter = useRef(false); // ↓ in the box: focus goes into the list once it is drawn
   useEffect(() => {
@@ -132,6 +146,12 @@ export function SearchBar({ local = true }: { local?: boolean }) {
           // eslint-disable-next-line opa/no-bare-disabled -- visible reason and a link to models
           disabled={Boolean(gate)}
           aria-describedby={gate ? "search-why" : undefined} />
+        {finds ? (
+          <button type="button" className="search-person" aria-label={t("nav.findPerson")} title={t("nav.findPerson")} onClick={() => {
+            setMenu("closed");
+            void nav({ to: "/people/find" });
+          }}><PageIcon path="/people" /></button>
+        ) : null}
         {gate ? (
           <button type="button" id="search-why" onClick={() => void nav({ to: "/models" })}>
             <span className="sr-only">{reason}</span>{t("studio.openModel")}
@@ -146,7 +166,21 @@ export function SearchBar({ local = true }: { local?: boolean }) {
           <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
         )}
       </div>
-      {listed ? (
+      {people.length ? (
+        <div ref={menuRef} className="search-recent" role="group" aria-label={t("nav.people")}>
+          <p aria-hidden="true">{t("nav.people")}</p>
+          <ul>
+            {people.map((p) => (
+              <li key={p.id}>
+                <button type="button" onClick={() => {
+                  setMenu("closed");
+                  void nav({ to: "/people/$personId", params: { personId: p.id } });
+                }}><PageIcon path="/people" /><span>{t("nav.personRow", { name: p.name, n: p.asset_count })}</span></button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : listed ? (
         <div ref={menuRef} className="search-recent" role="group" aria-label={t(examples ? "search.examples" : "search.recent")}>
           <p aria-hidden="true">{t(examples ? "search.examples" : "search.recent")} · {t(examples ? "search.examplesNote" : "search.recentNote")}</p>
           <ul>

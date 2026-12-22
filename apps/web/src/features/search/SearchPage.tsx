@@ -31,6 +31,9 @@ import { PageShell, PageTitle } from "../../components/PageShell";
 
 const sameChips = (a: Chip[], b: Chip[]) => a.length === b.length && a.every((c, i) => JSON.stringify(c) === JSON.stringify(b[i]));
 
+/** words for the search itself, not for anything in a photo: 「找人」, 「找一個人」, 「人臉」 (FACE-UI-051) */
+const PERSON_WORDS = /^(找|搜尋|尋)?(一個|某個)?(人|人物|人臉|臉)$|^(find|search)( for)?( a| one)? (person|people|face)$|^(face|faces|person)$/i;
+
 /** tries for a search page beyond the first: the page says it failed instead of waiting through three (SRCH-UI-047) */
 export const searchRetry = 1;
 /** the first tiles come in one after another, 20 ms apart; the rest at once (SRCH-UI-069) */
@@ -391,7 +394,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
           title={t(first?.no_words ? "search.noWords" : first?.possible_total ? "search.noneSure" : "search.none")}
           // dropping a filter is advice only where one is applied (EMPTY-012)
           body={first?.no_words || first?.possible_total ? undefined : t(chips.length ? "search.noneBody" : "search.noneBodyPlain")}
-          action={chips.length && !first?.no_words ? {
+          action={PERSON_WORDS.test(q) ? { label: t("search.findPerson"), onClick: () => void nav({ to: "/people/find" }) } : chips.length && !first?.no_words ? {
             label: t("search.clearFilters"),
             onClick: () => {
               setChips([]);
@@ -432,6 +435,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
               {t("search.askInstead", { q })}
             </button>
           ) : null}
+          {/* a person who has no name here yet is found from a photo, not from words (FACE-UI-051) */}
+          <button type="button" className="chip" onClick={() => void nav({ to: "/people/find" })}>{t("nav.findPerson")}</button>
           {/* and always a way to look around: a word whose suggestions have no photos left only 問 AI (audit round 120) */}
           <button type="button" className="chip" onClick={() => void nav({ to: "/explore", search: { category: undefined, tag: undefined } })}>
             {t("search.browseInstead")}

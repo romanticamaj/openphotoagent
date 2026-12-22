@@ -387,3 +387,16 @@ describe("finding one person starts here", () => {
     s.settings = null;
   });
 });
+
+describe("faces are off", () => {
+  it("[FACE-UI-049] 人臉辨識沒開時，人物頁不說正在分組，而是說沒有開啟並帶去設定", async () => {
+    s.people = [];
+    s.settings = { enabled: false };
+    ui();
+    expect((await screen.findByTestId("empty-state")).textContent).toContain("人臉辨識沒有開啟");
+    expect(screen.queryByText(/正在把相同的臉分在一起/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "去開啟人臉辨識" }));
+    expect(s.nav).toHaveBeenCalledWith({ to: "/settings/faces" });
+    s.settings = null;
+  });
+});

@@ -291,8 +291,9 @@ def find_faces(
 ) -> dict[str, list[tuple[str, float, str]]]:
     """``find_tiers`` with the face that gave each photo its score: (asset, score, face) (FACE-FIND-032).
     ``yes``: faces a person confirmed, 「確定」 whatever their score or size. ``theirs``: faces already assigned to
-    the person, at least 「可能」 (FACE-FIND-036, 037)."""
-    small, said, theirs = small or set(), yes or set(), theirs or set()
+    the person, 「確定」 too from ``find_low``, else 「可能」 (FACE-FIND-036, 037, 038)."""
+    small, theirs = small or set(), theirs or set()
+    said = (yes or set()) | {f for f in theirs if f in faces and faces[f][1] >= t["find_low"]}
     ok = {faces[f][0] for f in said if f in faces}
     keep = {faces[f][0] for f in theirs if f in faces}
     best: dict[str, tuple[float, str]] = {}
@@ -310,19 +311,19 @@ def find_faces(
 
 
 REFERENCE_CAP = 24
+SEEDS = ("cluster", "find")
 
 
 def candidate_references(
-    rows: Iterable[tuple[str, str, str | None, str | None]], cap: int = REFERENCE_CAP
+    rows: Iterable[tuple[str, str, str | None, str | None]], cap: int | None = REFERENCE_CAP
 ) -> list[str]:
     """``rows``: (face, kind, method, method of the assignment it replaced), newest first. The confirmed faces, then the
-    seed the grouping gave (``cluster``, or a ``merge`` of a ``cluster`` face), at most ``cap`` (ADR-0038). Online
-    auto-assignments are never references: that is the snowball FACE-FIND-003 keeps out."""
+    seed: what the grouping gave (``cluster``) or a person saved from a list of results (``find``, ADR-0084), also when
+    a ``merge`` brought it here; at most ``cap``, None for all (ADR-0038). Online auto-assignments are never
+    references: that is the snowball FACE-FIND-003 keeps out."""
     rows = list(rows)
     confirmed = [f for f, kind, _m, _p in rows if kind == "confirmed"]
-    seed = [
-        f for f, kind, m, prev in rows if kind == "auto" and (m == "cluster" or (m == "merge" and prev == "cluster"))
-    ]
+    seed = [f for f, kind, m, prev in rows if kind == "auto" and (m in SEEDS or (m == "merge" and prev in SEEDS))]
     return (confirmed + seed)[:cap]
 
 

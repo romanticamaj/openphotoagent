@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import AxeBuilder from "@axe-core/playwright";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../fixtures";
 
@@ -85,7 +86,21 @@ test.describe("找一個人", () => {
     await page.getByRole("button", { name: button }).click();
     await (await asked).setFiles(file);
   };
-  const shown = (page: Page) => page.getByTestId("found").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.asset!));
+  /** every photo of the results in order: only the rows near the window are drawn, so the page is scrolled through */
+  const shown = (page: Page) =>
+    page.evaluate(async () => {
+      const box = document.querySelector<HTMLElement>(".page")!;
+      const seen = new Map<number, string>();
+      for (let y = 0; ; y += 200) {
+        box.scrollTop = y;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        for (const e of document.querySelectorAll<HTMLElement>("[data-testid=found]")) seen.set(Number(e.dataset.photo), e.dataset.asset!);
+        if (y >= box.scrollHeight - box.clientHeight) break;
+      }
+      box.scrollTop = 0;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return [...seen].sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    });
   const ids = (p: People, names: string[]) => names.map((n) => p.assets[n]).sort();
 
   test("[FACE-UI-039] 開啟人臉 → 找一個人 → 選臉：張數與照片正確、不含另一個人；加第二張參考變多；看完照片回到那一張", async ({ page, request }) => {
@@ -128,39 +143,113 @@ test.describe("找一個人", () => {
     await expect(page.locator(`[data-asset="${both[1]}"]`)).toBeFocused();
   });
 
-  test("[FACE-UI-040] 從圖庫的一張臉存成人物，把「可能」標「是」後找到另一個年紀的照片；復原回到原本", async ({ page, request }) => {
+  /** 「確定 6 張」 for person 1, from the group photo */
+  async function findOne(page: Page, lib: People) {
+    await page.getByRole("link", { name: "找一個人" }).click();
+    await choose(page, "選一張照片", join(lib.queries, "ask_group.jpg"));
+    await page.getByRole("button", { name: "第 1 張臉" }).click();
+    await expect(page.getByTestId("found-summary")).toContainText("確定 6 張");
+  }
+  const axe = async (page: Page, what: string) => {
+    await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running"));
+    const res = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(res.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${what}: ${v.id} ${v.nodes[0].target}`)).toEqual([]);
+  };
+
+  // Changed in round 160: 「送出」 is gone (every answer is saved as it is given), and a dropped photo's results are
+  // saved as a person themselves, where this used to need a face of the library
+  test("[FACE-UI-040] [FACE-UI-053] 放照片 → 把確定的全部存成人物 → 確認一張可能的，多找到另一個年紀 → 重新整理後張數不減少；復原", async ({ page, request }) => {
     const lib = await start(page, request);
-    const people = async (name: string) => (await (await request.get(`/api/v1/assets/${lib.assets[name]}`)).json()).people as Array<{ id: string; name: string | null }>;
-    // the face on one_0.jpg, as the photo's info panel links to it
-    const buffer = readFileSync(join(lib.queries, "ask_one.jpg"));
-    const { handle } = await (await request.post("/api/v1/faces/query-image", { multipart: { file: { name: "a.jpg", mimeType: "image/jpeg", buffer } } })).json();
-    const { sure } = await (await request.post("/api/v1/faces/find", { data: { query: handle, index: 0 } })).json();
-    const face = sure.find((x: { asset_id: string }) => x.asset_id === lib.assets["one_0.jpg"]).face_id;
-    await page.goto(`/people/find?face=${face}&photo=${lib.assets["one_0.jpg"]}`);
-    const summary = page.getByTestId("found-summary");
-    await expect(summary).toContainText("確定 6 張");
-    await expect(summary).toContainText("可能 1 張");
-    await expect(page.getByRole("button", { name: "確認可能的照片" })).toHaveCount(0); // nobody to confirm them for yet
+    const people = async (name: string) =>
+      ((await (await request.get(`/api/v1/assets/${lib.assets[name]}`)).json()).people as Array<{ name: string | null }>).map((p) => p.name).filter(Boolean);
+    await findOne(page, lib);
+    await axe(page, "results");
     await page.getByLabel("這個人是誰？").fill("小明");
-    await page.getByRole("button", { name: "存成人物" }).click();
-    await expect(page.getByRole("link", { name: "打開 小明 的頁面" })).toBeVisible();
-    await page.getByRole("button", { name: "確認可能的照片" }).click();
-    const bridge = page.locator(`[data-asset="${lib.assets["bridge.jpg"]}"]`);
-    await expect(bridge).toBeFocused();
-    expect(await people("bridge.jpg")).toEqual([]); // looking at it confirms nothing
+    await page.getByRole("button", { name: "存成人物（6 張）" }).click();
+    await expect(page.getByTestId("find-saved")).toContainText("存了 6 張給小明");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+    await expect(page).toHaveURL(/person=/);
+    expect(await people("one_3.jpg")).toEqual(["小明"]);
+    expect(await people("bridge.jpg")).toEqual([]); // possible is not certain: nothing is said about it
+
+    const summary = page.getByTestId("found-summary");
+    await page.getByRole("button", { name: "一張一張確認" }).click();
+    const one = page.getByRole("dialog", { name: "這是小明嗎？" });
+    await expect(one.getByTestId("one-progress")).toHaveText("1／1");
+    await expect.poll(() => one.locator(".face-crop img").evaluateAll((els) => els.map((e) => (e as HTMLImageElement).naturalWidth > 0))).toEqual([true, true]);
+    await axe(page, "one by one");
     await page.keyboard.press("y");
-    await page.getByRole("button", { name: "送出（1 是、0 不是）" }).click();
-    await expect(page.getByTestId("review-done")).toContainText("又找到 2 張新的照片");
+    await expect(one.getByTestId("answer-note")).toContainText("又找到 2 張");
+    await page.keyboard.press("Escape");
     await expect(summary).toContainText("確定 7 張");
     await expect(summary).toContainText("可能 2 張");
-    const grown = await shown(page);
-    expect(grown.slice(0, 7).sort()).toEqual(ids(lib, [...ONE, "bridge.jpg"]));
-    expect(grown.slice(7).sort()).toEqual(ids(lib, LATER));
-    expect((await people("bridge.jpg")).map((p) => p.name)).toEqual(["小明"]);
-    await page.getByRole("button", { name: "復原" }).click();
-    await expect(summary).toContainText("確定 6 張");
+    expect((await shown(page)).sort()).toEqual(ids(lib, [...ONE, "bridge.jpg", ...LATER]));
+
+    await page.reload();
+    await expect(summary).toContainText("確定 7 張");
+    await expect(summary).toContainText("可能 2 張");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+
+    // 「不是」 in one press, there after a reload too, and taken back
+    await page.getByRole("button", { name: "不是：可能的第 1 張" }).click();
+    await expect(page.getByTestId("answer-note")).toContainText("已存「不是」");
     await expect(summary).toContainText("可能 1 張");
-    expect(await people("bridge.jpg")).toEqual([]);
+    await page.getByRole("button", { name: "復原" }).click();
+    await expect(summary).toContainText("可能 2 張");
+    await page.getByRole("button", { name: "不是：可能的第 1 張" }).click();
+    await expect(page.getByTestId("answer-note")).toContainText("已存「不是」");
+    await page.reload();
+    await expect(summary).toContainText("確定 7 張");
+    await expect(summary).toContainText("可能 1 張");
+  });
+
+  test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {
+    const lib = await start(page, request);
+    await findOne(page, lib);
+    await page.getByLabel("這個人是誰？").fill("小明");
+    await page.getByRole("button", { name: "存成人物（6 張）" }).click();
+    await page.getByTestId("find-saved").getByRole("button", { name: "復原" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("找一個人");
+    await expect(page.getByTestId("found-summary")).toContainText("確定 6 張"); // the dropped photo's search is still here
+    const named = await (await request.get("/api/v1/people?q=" + encodeURIComponent("小明"))).json();
+    expect(named.people).toEqual([]);
+  });
+
+  test("[FACE-UI-054] 全選確定的 → 複製到資料夾 → 只建立計畫，等人核准，什麼都還沒複製", async ({ page, request }) => {
+    const lib = await start(page, request);
+    await findOne(page, lib);
+    await page.getByRole("button", { name: "選取照片" }).click();
+    await page.getByRole("button", { name: "全選確定的 6 張" }).click();
+    const batch = page.getByTestId("timeline-batch");
+    await expect(batch).toContainText("已選 6 張");
+    await batch.getByRole("button", { name: "複製到資料夾…" }).click();
+    const dlg = page.getByRole("dialog", { name: "複製到資料夾" });
+    await dlg.getByRole("combobox").selectOption("sorted");
+    await dlg.getByRole("textbox").fill("xiaoming");
+    await dlg.getByRole("button", { name: "建立計畫" }).click();
+    await expect(page).toHaveURL(/\/plans\//);
+    await expect(page.getByTestId("plan-summary")).toContainText("6");
+    const { sorted } = await (await request.get("/__e2e/tree")).json();
+    expect(existsSync(join(sorted, "xiaoming"))).toBe(false);
+  });
+
+  test("[FACE-UI-055] 在燈箱按瀏覽器的上一頁：回到結果與那張照片，不是人物頁；相符的臉有標示", async ({ page, request }) => {
+    const lib = await start(page, request);
+    await findOne(page, lib);
+    const list = await shown(page);
+    await expect(page.getByTestId("found-face").first()).toBeVisible();
+    await page.getByTestId("found").first().click();
+    await expect(page.getByTestId("lightbox")).toBeVisible();
+    await expect(page.getByTestId("found-face-box")).toContainText("確定");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByTestId("lightbox-position")).toContainText("2");
+    await page.goBack();
+    await expect(page.getByTestId("lightbox")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/people\/find/);
+    await expect(page.getByTestId("found-summary")).toContainText("確定 6 張");
+    await expect(page.locator(`[data-asset="${list[1]}"]`)).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/people$/); // one step each: no empty press in between
   });
 
   test("[FACE-UI-041] 照片不能用時說明是沒有臉、臉太小還是打不開；換一張就能找", async ({ page, request }) => {

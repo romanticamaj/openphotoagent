@@ -1039,10 +1039,13 @@ body {
 .name-face-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .name-face-row .name-face-crop { flex: none; width: 36px; height: 36px; border-radius: 999px; }
 /* two actions a row; on a narrow panel the second goes under the first, each a finger's height to press */
+.face-find { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 13px; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.face-box-found { border: 3px solid var(--accent); pointer-events: none; }
+.face-box-found:not([data-sure]) { border-style: dashed; }
 .name-face-acts { display: flex; flex-wrap: wrap; gap: 0 16px; min-width: 0; }
 @media (max-width: 720px), (pointer: coarse) {
   .name-face-acts > * { display: inline-flex; align-items: center; min-height: var(--control-lg); }
-  .face-find { width: var(--control-lg); height: var(--control-lg); }
+  .face-find { min-height: var(--control-lg); }
 }
 .name-face-form { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
 .face-box-unknown.is-hovered { border: 2px solid var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }

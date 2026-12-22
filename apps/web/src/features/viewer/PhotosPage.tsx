@@ -2,6 +2,8 @@ import { applyTileSize, storedTileSize } from "../../lib/tiles";
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "@tanstack/react-router";
+import { PageIcon } from "../../components/StudioIcon";
 import { api } from "../../lib/api";
 import { readOnlyDemo } from "../../lib/demo";
 import { withLanguage } from "../../lib/i18n";
@@ -26,6 +28,8 @@ const sizes = ["compact", "standard", "comfortable"] as const;
 
 export function PhotosPage() {
   const { t, i18n } = useTranslation();
+  const nav = useNavigate();
+  const goFind = () => void nav({ to: "/people/find" });
   const [density, setDensity] = useState<Density>(storedTileSize);
   const [picking, setPicking] = useState(false);
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
@@ -105,6 +109,12 @@ export function PhotosPage() {
             </button>
           ))}
         </div>
+        {/* the way to every photo of one person, from the photos themselves (FACE-UI-051) */}
+        {!!total && face.data?.enabled && !picking && !choosing ? (
+          <button type="button" className="desk-pick desk-find" onClick={() => goFind()}>
+            <PageIcon path="/people" /> <span>{t("nav.findPerson")}</span>
+          </button>
+        ) : null}
         {!!total && <button type="button" className="desk-pick" aria-pressed={picking || choosing}
           onClick={() => { if (picking || choosing) clear(); else setPicking(true); }}>
           {t(picking || choosing ? "photoDesk.reset" : "photoDesk.choose")}

@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import secrets
+import unicodedata
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -183,6 +184,19 @@ def faces_present(body: PresentIn, req: Request) -> dict[str, Any]:
     return {"enabled": True, "with_faces": found}
 
 
+def _progress(c: Any, s: dict[str, Any]) -> dict[str, int]:
+    """Photos looked at for faces, of those in folders faces are on for (FACE-BKL-003). A photo with nobody in it
+    leaves no row, so the scan's place in the library tells: everything up to there was looked at."""
+    q = text(
+        "SELECT count(*), count(*) FILTER (WHERE e.asset_id <= :at OR f.asset_id IS NOT NULL)"
+        " FROM (SELECT DISTINCT asset_id FROM asset_location"
+        "  WHERE NOT missing AND (CAST(:src AS text[]) IS NULL OR source_id = ANY(CAST(:src AS text[])))) e"
+        " LEFT JOIN (SELECT DISTINCT asset_id FROM face WHERE workspace_id = :ws) f USING (asset_id)"
+    )
+    total, done = c.execute(q, {"at": s.get("scanned_to") or "", "src": s.get("sources"), "ws": DEFAULT_WS}).one()
+    return {"analysed": int(done), "total": int(total)}
+
+
 @router.get("/faces/settings")
 def get_settings(req: Request) -> dict[str, Any]:
     with _st(req).engine.begin() as c:
@@ -192,6 +206,7 @@ def get_settings(req: Request) -> dict[str, Any]:
             .select_from(worker_task)
             .where(worker_task.c.kind == "face_purge", worker_task.c.status.in_(("pending", "leased")))
         ).scalar_one()
+        progress = _progress(c, s) if s.get("enabled") else None
     with _st(req).engine.begin() as c:
         name = c.execute(select(workspace.c.name).where(workspace.c.id == DEFAULT_WS)).scalar()
     return {
@@ -202,6 +217,7 @@ def get_settings(req: Request) -> dict[str, Any]:
         "space_id": s.get("space_id"),
         "show_people": bool(s.get("enabled")),
         "worker_purge_pending": bool(pending),
+        "progress": progress,
     }
 
 
@@ -265,7 +281,12 @@ def enable(body: EnableIn, req: Request) -> dict[str, Any]:
                 at=st.clock.now(),
             )
         )
-        _put(c, DEFAULT_WS, {"enabled": True, "sources": body.sources})
+        was = _hold(c, DEFAULT_WS)
+        put: dict[str, Any] = {"enabled": True, "sources": body.sources}
+        had = was.get("sources")
+        if was.get("scanned_to") and had is not None and (body.sources is None or set(body.sources) - set(had)):
+            put |= {"scanned_to": "", "rescan": True}  # the scan went past the photos of the folders added now
+        _put(c, DEFAULT_WS, put)
     _ensure_partitions(st, DEFAULT_WS)
     return get_settings(req)
 
@@ -409,7 +430,7 @@ def _knn(st: AppState, ws: str, space: int, vec: list[float], k: int, exclude: s
         if c.execute(text("SELECT to_regclass(:i)"), {"i": f"bio.{_ann_index(ws, space)}"}).scalar() is not None:
             c.execute(text(f"SET LOCAL hnsw.ef_search = {ANN_EF}"))
             pool = (
-                "(SELECT * FROM bio.face_embedding"  # noqa: S608
+                "(SELECT * FROM bio.face_embedding"  # noqa: S608  # nosec B608 - integers only
                 f" WHERE workspace_id = :ws AND space_id = {int(space)}"
                 f" ORDER BY vec::halfvec({n}) <=> CAST(:half AS halfvec({n})) LIMIT {ANN_POOL}) near"
             )
@@ -449,7 +470,7 @@ def _alike(st: AppState, ws: str, space: int, refs: list[Any], floor: float) -> 
         cols.append(f"{f'least({d})' if d else 'NULL::float8'} AS d{g}")
     names = [f"d{g}" for g in range(len(refs))]
     q = (
-        f"SELECT face_id, {', '.join(f'coalesce(1 - {d}, -1)' for d in names)} FROM (SELECT face_id, {', '.join(cols)}"  # noqa: S608
+        f"SELECT face_id, {', '.join(f'coalesce(1 - {d}, -1)' for d in names)} FROM (SELECT face_id, {', '.join(cols)}"  # noqa: S608  # nosec B608 - names made above, vectors are bound
         " FROM bio.face_embedding WHERE workspace_id = :ws AND space_id = :sp OFFSET 0) x"
         f" WHERE least({', '.join(names)}) <= :far"
     )
@@ -467,7 +488,7 @@ def _group_sums(
     with _scan(st) as c:
         rows = c.execute(
             text(
-                "SELECT f.person_id, count(*), avg(e.vec)::text FROM bio.face_embedding e"  # noqa: S608
+                "SELECT f.person_id, count(*), avg(e.vec)::text FROM bio.face_embedding e"  # noqa: S608  # nosec B608 - where is text of this module, values are bound
                 " JOIN face f ON f.id = e.face_id JOIN person p ON p.id = f.person_id"
                 " WHERE e.workspace_id = :ws AND e.space_id = :sp"
                 " AND f.workspace_id = :ws AND coalesce(CAST(f.quality->>'min_side_px' AS float), :side) >= :side"
@@ -514,6 +535,10 @@ def backlog(req: Request, after: str = "", limit: int = 32) -> dict[str, Any]:
         s = fsettings(c)
         if not s.get("enabled"):
             return {"items": [], "next": after}
+        if s.get("rescan"):
+            after = ""
+        if s.get("rescan") or after != (s.get("scanned_to") or ""):  # how far it is, for ``_progress``
+            _put(c, DEFAULT_WS, {"scanned_to": after, "rescan": False})
         q = (
             select(
                 asset_location.c.asset_id, asset_location.c.rel_path, asset_location.c.source_id, source.c.root_alias
@@ -748,8 +773,10 @@ def _write(c: Any, st: AppState, fid: str, pid: str | None, kind: str, method: s
     )
 
 
-def _write_groups(c: Any, st: AppState, moves: list[tuple[str, str]], space: int) -> None:
-    """``_write`` for every (face, group) a grouping decided, in two statements instead of four a face."""
+def _write_many(
+    c: Any, st: AppState, moves: list[tuple[str, str]], kind: str, method: str, actor: str, **kw: str | int | None
+) -> None:
+    """``_write`` for many (face, person) at once, ``auto`` or ``confirmed``: two statements, not four a face."""
     if not moves:
         return
     p = {
@@ -757,25 +784,62 @@ def _write_groups(c: Any, st: AppState, moves: list[tuple[str, str]], space: int
         "f": [m[0] for m in moves],
         "p": [m[1] for m in moves],
         "now": st.clock.now(),
-        "sp": space,
+        "kind": kind,
+        "method": method,
+        "actor": actor,
+        "sp": kw.get("space_id"),
+        "undo": kw.get("undo_of"),
     }
     c.execute(
         text(
             "WITH n AS (SELECT * FROM unnest(CAST(:i AS text[]), CAST(:f AS text[]), CAST(:p AS text[])) t(id, f, p)),"
             " old AS (UPDATE face_assignment a SET superseded_at = :now FROM n"
-            "  WHERE a.face_id = n.f AND a.superseded_at IS NULL AND a.kind <> 'rejected' RETURNING a.face_id, a.id)"
-            " INSERT INTO face_assignment(id, face_id, person_id, kind, method, actor, created_at, replaces, space_id)"
-            " SELECT n.id, n.f, n.p, 'auto', 'cluster', 'system', :now,"
-            "  (SELECT max(o.id) FROM old o WHERE o.face_id = n.f), :sp FROM n"
+            "  WHERE a.face_id = n.f AND a.superseded_at IS NULL AND a.kind <> 'rejected' RETURNING a.face_id, a.id),"
+            " was AS (SELECT face_id, max(id) AS id FROM old GROUP BY face_id)"
+            " INSERT INTO face_assignment(id, face_id, person_id, kind, method, actor, created_at, replaces, space_id,"
+            "  undo_of) SELECT n.id, n.f, n.p, :kind, :method, :actor, :now, was.id, CAST(:sp AS int),"
+            "  CAST(:undo AS text) FROM n LEFT JOIN was ON was.face_id = n.f"
         ),
         p,
     )
     c.execute(
         text(
-            "UPDATE face SET person_id = t.p, state = 'auto', confidence = NULL"
+            "UPDATE face SET person_id = t.p, state = :kind, confidence = NULL"
             " FROM unnest(CAST(:f AS text[]), CAST(:p AS text[])) t(f, p) WHERE face.id = t.f"
         ),
-        {"f": p["f"], "p": p["p"]},
+        {"f": p["f"], "p": p["p"], "kind": kind},
+    )
+
+
+def _reject_many(c: Any, st: AppState, fids: list[str], pid: str, method: str, undo_of: str) -> None:
+    """``_reject`` for many faces at once."""
+    if not fids:
+        return
+    p = {"f": fids, "p": pid, "now": st.clock.now()}
+    was = {
+        r.face_id: r.id
+        for r in c.execute(
+            text(
+                "UPDATE face_assignment SET superseded_at = :now WHERE face_id = ANY(CAST(:f AS text[]))"
+                " AND person_id = :p AND superseded_at IS NULL AND kind <> 'rejected' RETURNING face_id, id"
+            ),
+            p,
+        )
+    }
+    c.execute(update(face).where(_ids(face.c.id, was)).values(person_id=None, state="unassigned", confidence=None))
+    c.execute(
+        text(
+            "INSERT INTO face_assignment(id, face_id, person_id, kind, method, actor, created_at, replaces, undo_of)"
+            " SELECT t.id, t.f, :p, 'rejected', :method, 'user:local', :now, t.was, :undo"
+            " FROM unnest(CAST(:i AS text[]), CAST(:f AS text[]), CAST(:was AS text[])) t(id, f, was)"
+        ),
+        {
+            **p,
+            "i": [uuid7(st.clock) for _ in fids],
+            "was": [was.get(f) for f in fids],
+            "method": method,
+            "undo": undo_of,
+        },
     )
 
 
@@ -1031,7 +1095,7 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
             and (now[fid].person_id is None or now[fid].person_id in soft)
             and (fid, pid) not in rejected
         ]
-        _write_groups(c, st, moves, space)
+        _write_many(c, st, moves, "auto", "cluster", "system", space_id=space)
         touched |= {now[fid].asset_id for fid, _ in moves}
         c.execute(
             insert(face_cluster_run).values(
@@ -1132,7 +1196,7 @@ def _set_covers(c: Any, covers: dict[str, str]) -> None:
 
 
 # ---------------------------------------------------------------- people
-def _people(c: Any, ws: str) -> list[dict[str, Any]]:
+def _people(c: Any, ws: str, only: list[str] | None = None) -> list[dict[str, Any]]:
     rows = c.execute(
         select(
             person.c.id,
@@ -1144,7 +1208,12 @@ def _people(c: Any, ws: str) -> list[dict[str, Any]]:
             func.count(func.distinct(face.c.asset_id)).label("assets"),
         )
         .join(face, face.c.person_id == person.c.id)
-        .where(person.c.workspace_id == ws, person.c.merged_into.is_(None), person.c.status != "ignored")
+        .where(
+            person.c.workspace_id == ws,
+            person.c.merged_into.is_(None),
+            person.c.status != "ignored",
+            _ids(person.c.id, only) if only is not None else true(),
+        )
         .group_by(person.c.id)
         # named people first, then by the number shown on the card: photos, not faces (FACE-UI-012)
         .order_by(person.c.display_name.is_(None), func.count(func.distinct(face.c.asset_id)).desc(), person.c.id)
@@ -1205,8 +1274,20 @@ def _fill_covers(st: AppState, ws: str) -> None:
             _set_covers(c, covers)
 
 
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).casefold().strip()
+
+
 @router.get("/people")
-def people(req: Request) -> dict[str, Any]:
+def people(req: Request, q: str = "") -> dict[str, Any]:
+    """Everyone; with ``q``, the named people with that in their name, those beginning with it first (FACE-MGT-017)."""
+    if want := _fold(q):
+        with _st(req).engine.begin() as c:
+            named = select(person.c.id, person.c.display_name).where(person.c.display_name.is_not(None))
+            hits = {r.id: _fold(r.display_name) for r in c.execute(named) if want in _fold(r.display_name)}
+            rows = _people(c, DEFAULT_WS, only=list(hits))
+        rows.sort(key=lambda r: not hits[r["id"]].startswith(want))
+        return {"people": rows, "others": 0, "merge_suggestions": []}
     _fill_covers(_st(req), DEFAULT_WS)
     with _st(req).engine.begin() as c:
         rows = _people(c, DEFAULT_WS)
@@ -1223,7 +1304,8 @@ def people(req: Request) -> dict[str, Any]:
             .order_by(person_link.c.score.desc(), person_link.c.person_a, person_link.c.person_b)
             .limit(MERGE_SHOWN)
         ).all()
-    shown, others = F.fold_small({r["id"]: r["face_count"] for r in rows})
+    # someone with a name is always listed, with one photo too (FACE-MGT-016)
+    shown, others = F.fold_small({r["id"]: F.MIN_GROUP if r["name"] else r["face_count"] for r in rows})
     return {
         "people": [r for r in rows if r["id"] in shown],
         "others": sum(r["face_count"] for r in rows if r["id"] in others),
@@ -1265,15 +1347,40 @@ def _freeze(c: Any, st: AppState, pid: str) -> None:
 
 
 def _reindex(c: Any, pid_or_faces: Any) -> None:
-    q = select(face.c.asset_id).distinct()
-    q = (
-        q.where(face.c.person_id == pid_or_faces)
-        if isinstance(pid_or_faces, str)
-        else q.where(face.c.id.in_(list(pid_or_faces) or ["-"]))
+    _reindex_people(c, _photos_of(c, pid_or_faces))
+
+
+def _photos_of(c: Any, pid_or_faces: Any) -> set[str]:
+    whose = face.c.person_id == pid_or_faces if isinstance(pid_or_faces, str) else _ids(face.c.id, pid_or_faces)
+    return set(c.execute(select(face.c.asset_id).distinct().where(whose)).scalars())
+
+
+def _reindex_people(c: Any, assets: set[str]) -> None:
+    """Who is in these photos, in the search index, now and for any number of them: the columns ``person_fields``
+    fills, in one statement. Building a photo's whole entry again takes 4 ms, 12 s for a list of 3,000 (FACE-PERF-014).
+    A photo not in the index yet gets its whole entry."""
+    p = {"a": sorted(assets)}
+    if not fsettings(c).get("enabled"):  # off: the index says nothing about anyone
+        off = {"person_ids": None, "person_ids_suggested": None, "face_count": None}
+        c.execute(update(search_doc).where(_ids(search_doc.c.asset_id, assets)).values(**off))
+        return
+    c.execute(
+        text(
+            "UPDATE search_doc d SET updated_at = now(), person_ids = ARRAY(SELECT DISTINCT f.person_id FROM face f"
+            "  JOIN person p ON p.id = f.person_id AND p.status <> 'ignored' AND p.merged_into IS NULL"
+            "  WHERE f.asset_id = d.asset_id AND f.state IN ('auto', 'confirmed') ORDER BY 1),"
+            " person_ids_suggested = ARRAY(SELECT DISTINCT s.person_id FROM face f"
+            "  JOIN face_assignment s ON s.face_id = f.id AND s.superseded_at IS NULL AND s.kind = 'suggested'"
+            "  JOIN person p ON p.id = s.person_id AND p.status <> 'ignored' AND p.merged_into IS NULL"
+            "  WHERE f.asset_id = d.asset_id ORDER BY 1),"
+            " face_count = (SELECT count(*) FROM face f WHERE f.asset_id = d.asset_id AND f.quality_tier >= 1)"
+            " WHERE d.asset_id = ANY(CAST(:a AS text[]))"
+        ),
+        p,
     )
-    for (aid,) in c.execute(q).all():
-        c.execute(insert(index_outbox).values(asset_id=aid))
-    _drain(c)
+    left = select(asset.c.id).where(_ids(asset.c.id, p["a"]), asset.c.id.notin_(select(search_doc.c.asset_id)))
+    if c.execute(insert(index_outbox).from_select(["asset_id"], left)).rowcount:
+        _drain(c)
 
 
 def _drain(c: Any) -> None:
@@ -1452,6 +1559,18 @@ def _measures(q: dict[str, Any] | None) -> dict[str, float | None]:
 CANDIDATE_REFS = 24  # the newest confirmed faces
 
 
+def _assigned(c: Any, pid: str) -> list[tuple[str, str, str | None, str | None]]:
+    """What stands about this person, newest first, as ``F.candidate_references`` reads it."""
+    prev = face_assignment.alias("prev")
+    rows = c.execute(
+        select(face_assignment.c.face_id, face_assignment.c.kind, face_assignment.c.method, prev.c.method)
+        .outerjoin(prev, prev.c.id == face_assignment.c.replaces)
+        .where(face_assignment.c.person_id == pid, face_assignment.c.superseded_at.is_(None))
+        .order_by(face_assignment.c.created_at.desc(), face_assignment.c.id.desc())
+    )
+    return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+
 @router.get("/people/{pid}/candidates")
 def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=200)) -> dict[str, Any]:
     """「可能也是他」: faces like the ones confirmed for this person (before any: the faces of their group), best
@@ -1462,17 +1581,11 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
         who = c.execute(select(person.c.status, person.c.merged_into).where(person.c.id == pid)).first()
         if space is None or who is None or who.status == "ignored" or who.merged_into is not None:
             return {"items": [], "references": 0}
-        prev = face_assignment.alias("prev")
-        mine = c.execute(
-            select(face_assignment.c.face_id, face_assignment.c.kind, face_assignment.c.method, prev.c.method)
-            .outerjoin(prev, prev.c.id == face_assignment.c.replaces)
-            .where(face_assignment.c.person_id == pid, face_assignment.c.superseded_at.is_(None))
-            .order_by(face_assignment.c.created_at.desc(), face_assignment.c.id.desc())
-        ).all()
+        mine = _assigned(c, pid)
         rejected = {r[0] for r in mine if r[1] == "rejected"}
         confirmed = F.reference_faces([(r[0], r[1]) for r in mine])
         # the confirmed faces, then the faces the grouping gave (ADR-0038): never online auto-assignments
-        refs = F.candidate_references([(r[0], r[1], r[2], r[3]) for r in mine], cap=CANDIDATE_REFS)
+        refs = F.candidate_references(mine, cap=CANDIDATE_REFS)
     import numpy as np
 
     have, vecs = _load(st, DEFAULT_WS, space, refs)
@@ -1545,8 +1658,8 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
 
 
 class ReviewIn(BaseModel):
-    yes: list[str] = Field(default_factory=list, max_length=500)
-    no: list[str] = Field(default_factory=list, max_length=500)
+    yes: list[str] = Field(default_factory=list, max_length=10_000)
+    no: list[str] = Field(default_factory=list, max_length=10_000)
 
 
 @router.post("/people/{pid}/review")
@@ -1557,46 +1670,50 @@ def person_review(pid: str, body: ReviewIn, req: Request) -> dict[str, Any]:
         ignored = c.execute(
             select(face.c.id)
             .join(person, person.c.id == face.c.person_id)
-            .where(face.c.id.in_([*body.yes, *body.no] or ["-"]), person.c.status == "ignored")
+            .where(_ids(face.c.id, [*body.yes, *body.no]), person.c.status == "ignored")
         ).first()
         if ignored is not None or c.execute(select(person.c.status).where(person.c.id == pid)).scalar() == "ignored":
             raise HTTPException(409, detail={"code": "FACE_IGNORED"})
         token = "rv_" + secrets.token_hex(8)  # 「復原」 takes the whole review back (FACE-FIND-016)
-        for fid in body.yes:
-            _write(c, st, fid, pid, "confirmed", "find", "user:local", undo_of=token)
-        for fid in body.no:
-            _reject(c, st, fid, pid, "find", undo_of=token)
+        no = list(dict.fromkeys(body.no))
+        yes = [f for f in dict.fromkeys(body.yes) if f not in set(no)]
+        _write_many(c, st, [(f, pid) for f in yes], "confirmed", "find", "user:local", undo_of=token)
+        _reject_many(c, st, no, pid, "find", token)
         c.execute(
             insert(audit_log).values(actor="user:local", action="person.review", target=pid, details={"token": token})
         )
         _freeze(c, st, pid)
-        _reindex(c, [*body.yes, *body.no])
-    return {"confirmed": len(body.yes), "rejected": len(body.no)}
+        _reindex(c, [*yes, *no])
+    return {"confirmed": len(yes), "rejected": len(no)}
 
 
 @router.post("/people/{pid}/review/undo")
 def undo_review(pid: str, req: Request) -> dict[str, Any]:
-    """Take back this person's last 「送出」, once."""
+    """Take back the newest answer about this person that still stands; again for the one before (FACE-FIND-042)."""
     st = _st(req)
     with st.engine.begin() as c:
         last = c.execute(
             select(audit_log.c.id, audit_log.c.details)
-            .where(audit_log.c.action == "person.review", audit_log.c.target == pid)
+            .where(
+                audit_log.c.action == "person.review",
+                audit_log.c.target == pid,
+                audit_log.c.details["undone"].astext.is_(None),
+            )
             .order_by(audit_log.c.id.desc())
             .limit(1)
         ).first()
         rows = (
             c.execute(select(face_assignment).where(face_assignment.c.undo_of == last.details["token"])).all()
-            if last is not None and not last.details.get("undone")
+            if last is not None
             else []
         )
         if last is None or not rows:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
-        _restore(c, rows)
+        restored = _restore(c, rows)
         c.execute(update(audit_log).where(audit_log.c.id == last.id).values(details={**last.details, "undone": True}))
         _freeze(c, st, pid)
         _reindex(c, [r.face_id for r in rows])
-    return {"restored": len(rows)}
+    return {"restored": restored}
 
 
 class MergeIn(BaseModel):
@@ -1658,27 +1775,26 @@ def merge(pid: str, body: MergeIn, req: Request) -> dict[str, Any]:
     return {"undo_token": token, "moved": len(fs)}
 
 
-def _restore(c: Any, rows: Any) -> None:
-    """Drop the assignments a merge or a review wrote and bring back what each one replaced."""
-    for r in rows:
-        prev = (
-            c.execute(select(face_assignment).where(face_assignment.c.id == r.replaces)).first() if r.replaces else None
-        )
-        c.execute(delete(face_assignment).where(face_assignment.c.id == r.id))
-        if r.kind == "rejected" and prev is None:
-            continue  # this 「不是」 only added a cannot-link
-        if prev is not None:
-            c.execute(update(face_assignment).where(face_assignment.c.id == prev.id).values(superseded_at=None))
-        state = prev.kind if prev is not None and prev.kind in ("auto", "confirmed", "suggested") else "unassigned"
-        c.execute(
-            update(face)
-            .where(face.c.id == r.face_id)
-            .values(
-                person_id=prev.person_id if prev is not None and state in ("auto", "confirmed") else None,
-                state=state,
-                confidence=prev.confidence if prev is not None else None,
-            )
-        )
+def _restore(c: Any, rows: Any) -> int:
+    """Drop the assignments a merge, a review or a saved search wrote and bring back what each one replaced; how many.
+    One that something replaced since is history: what was said later stands."""
+    live = [r.id for r in rows if r.superseded_at is None]
+    c.execute(
+        text(
+            "WITH gone AS (DELETE FROM face_assignment WHERE id = ANY(CAST(:i AS text[]))"
+            "  RETURNING face_id, kind, replaces),"
+            " back AS (UPDATE face_assignment a SET superseded_at = NULL FROM gone WHERE a.id = gone.replaces"
+            "  RETURNING a.face_id, a.person_id, a.kind, a.confidence)"
+            " UPDATE face SET confidence = back.confidence,"
+            "  state = CASE WHEN back.kind IN ('auto', 'confirmed', 'suggested') THEN back.kind ELSE 'unassigned' END,"
+            "  person_id = CASE WHEN back.kind IN ('auto', 'confirmed') THEN back.person_id END"
+            " FROM gone LEFT JOIN back ON back.face_id = gone.face_id"
+            # a 「不是」 that replaced nothing only added a cannot-link
+            " WHERE face.id = gone.face_id AND (gone.kind <> 'rejected' OR back.face_id IS NOT NULL)"
+        ),
+        {"i": live},
+    )
+    return len(live)
 
 
 @router.post("/people/merges/{token}/undo")
@@ -1693,10 +1809,133 @@ def undo_merge(token: str, req: Request) -> dict[str, Any]:
                 audit_log.c.action == "person.merge", audit_log.c.details["token"].astext == token
             )
         ).scalar()
-        _restore(c, rows)
+        restored = _restore(c, rows)
         c.execute(update(person).where(person.c.id == a).values(merged_into=None))
         _reindex(c, [r.face_id for r in rows])
-    return {"restored": len(rows)}
+    return {"restored": restored}
+
+
+class FromFindIn(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+    person_id: str | None = None
+    face_ids: list[str]
+    reference_face_ids: list[str] = Field(default_factory=list)
+
+
+@router.post("/people/from-find")
+def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
+    """「存成人物」: the results of a search become a person, or join one; the photos searched with are confirmed
+    (FACE-FIND-039). Left alone, and counted: a face someone confirmed as another person or said is not this one, one
+    of another named person, one of a person set aside, one that is gone. ``assigned``: the listed faces that are this
+    person's now, the references included."""
+    st = _st(req)
+    name = body.name.strip() if body.name is not None else None
+    if name == "":
+        raise HTTPException(422, detail={"code": "NAME_REQUIRED"})
+    refs = set(body.reference_face_ids)
+    listed = list(dict.fromkeys([*body.reference_face_ids, *body.face_ids]))
+    token = "ff_" + secrets.token_hex(8)
+    with st.engine.begin() as c:
+        if not _hold(c, DEFAULT_WS).get("enabled"):
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+        pid = body.person_id
+        was = None
+        if pid is not None:
+            was = c.execute(select(person).where(person.c.id == pid, person.c.workspace_id == DEFAULT_WS)).first()
+            if was is None or was.merged_into is not None:
+                raise HTTPException(404, detail={"code": "NOT_FOUND"})
+            if was.status == "ignored":
+                raise HTTPException(409, detail={"code": "FACE_IGNORED"})
+        if name is not None:
+            clash = c.execute(
+                select(person.c.id).where(
+                    func.lower(person.c.display_name) == func.lower(name),
+                    person.c.id.is_distinct_from(pid),
+                    person.c.merged_into.is_(None),
+                )
+            ).scalar()
+            if clash:
+                raise HTTPException(409, detail={"code": "PERSON_NAME_TAKEN", "person_id": clash})
+        said_no = select(face_assignment.c.face_id).where(
+            face_assignment.c.person_id == pid,
+            face_assignment.c.kind == "rejected",
+            face_assignment.c.superseded_at.is_(None),
+        )
+        free = person.c.id.is_(None) | (person.c.display_name.is_(None) & (person.c.status != "ignored"))
+        take = {
+            r.id: r.state
+            for r in c.execute(
+                select(face.c.id, face.c.state)
+                .outerjoin(person, person.c.id == face.c.person_id)
+                .where(
+                    face.c.workspace_id == DEFAULT_WS,
+                    _ids(face.c.id, listed),
+                    (face.c.person_id == (pid or "-"))
+                    | (free & (face.c.state != "confirmed") & face.c.id.notin_(said_no)),
+                )
+                .with_for_update(of=face)
+            )
+        }
+        if pid is None:
+            if not take:  # a person nobody could see
+                raise HTTPException(409, detail={"code": "FACES_TAKEN"})
+            pid = uuid7(st.clock)
+            c.execute(
+                insert(person).values(
+                    id=pid,
+                    workspace_id=DEFAULT_WS,
+                    origin="find",
+                    status="named" if name else "unnamed",
+                    display_name=name,
+                    is_frozen=True,
+                    created_by="user:local",
+                    created_at=st.clock.now(),
+                )
+            )
+        else:
+            if name is not None:
+                c.execute(update(person).where(person.c.id == pid).values(display_name=name, status="named"))
+            _freeze(c, st, pid)
+        new = [f for f in listed if f in take and take[f] != "confirmed"]  # already said to be theirs: stays
+        yes, found = [(f, pid) for f in new if f in refs], [(f, pid) for f in new if f not in refs]
+        _write_many(c, st, yes, "confirmed", "find", "user:local", undo_of=token)
+        _write_many(c, st, found, "auto", "find", "user:local", undo_of=token)
+        details: dict[str, Any] = {"token": token, "faces": len(new), "created": was is None}
+        if was is not None and name is not None:
+            details |= {"name": name, "before": {"display_name": was.display_name, "status": was.status}}
+        c.execute(insert(audit_log).values(actor="user:local", action="person.from_find", target=pid, details=details))
+        _reindex(c, new)
+    return {"person_id": pid, "assigned": len(take), "skipped": len(listed) - len(take), "undo_token": token}
+
+
+@router.post("/people/from-find/{token}/undo")
+def undo_from_find(token: str, req: Request) -> dict[str, Any]:
+    """Every face back to who it was, once. The person made for them goes too, unless someone was added since."""
+    st = _st(req)
+    with st.engine.begin() as c:
+        if not _hold(c, DEFAULT_WS).get("enabled"):
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+        log = c.execute(
+            select(audit_log.c.id, audit_log.c.target, audit_log.c.details).where(
+                audit_log.c.action == "person.from_find", audit_log.c.details["token"].astext == token
+            )
+        ).first()
+        if log is None or log.details.get("undone"):
+            raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        pid, d = log.target, log.details
+        rows = c.execute(select(face_assignment).where(face_assignment.c.undo_of == token)).all()
+        restored = _restore(c, rows)
+        c.execute(update(audit_log).where(audit_log.c.id == log.id).values(details={**d, "undone": True}))
+        if d.get("before"):  # a name given since stays
+            c.execute(
+                update(person).where(person.c.id == pid, person.c.display_name == d["name"]).values(**d["before"])
+            )
+        nobody = c.execute(select(face.c.id).where(face.c.person_id == pid).limit(1)).first() is None
+        if d["created"] and nobody:
+            c.execute(delete(person_link).where((person_link.c.person_a == pid) | (person_link.c.person_b == pid)))
+            c.execute(delete(person).where(person.c.id == pid))
+        _reindex(c, [r.face_id for r in rows])
+    return {"restored": restored}
 
 
 class SplitIn(BaseModel):
@@ -1802,20 +2041,18 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         space = _searchable(c, ws)
         if space is None:  # never set up, or nothing analysed yet
             return {"sure": [], "maybe": []}
-        refs: list[str] = list(body.face_ids or [])
+        shown = list(dict.fromkeys(body.face_ids or []))  # the ones asked with: ``references`` answers for these
+        refs = list(shown)
         said_no: set[str] = set()  # answered before, about this person: it stands (FACE-FIND-036)
         said_yes: set[str] = set()
         theirs: set[str] = set()
         if body.person_id:
-            pairs = c.execute(
-                select(face_assignment.c.face_id, face_assignment.c.kind).where(
-                    face_assignment.c.person_id == body.person_id, face_assignment.c.superseded_at.is_(None)
-                )
-            ).all()
-            refs += F.reference_faces([(a, k) for a, k in pairs]) or [
+            stands = _assigned(c, body.person_id)
+            # confirmed and seed, all of them: one yes must not make the search narrower (FACE-FIND-038)
+            refs += F.candidate_references(stands, cap=None) or [
                 r[0] for r in c.execute(select(face.c.id).where(face.c.person_id == body.person_id)).all()
             ]
-            said_no = {a for a, k in pairs if k == "rejected"}
+            said_no = {r[0] for r in stands if r[1] == "rejected"}
             for fid, pid, state in c.execute(
                 select(face.c.id, face.c.person_id, face.c.state).where(
                     face.c.workspace_id == ws, (face.c.person_id == body.person_id) | (face.c.state == "confirmed")
@@ -1827,12 +2064,16 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
                     theirs.add(fid)
                     if state == "confirmed":
                         said_yes.add(fid)
-        refs = [
-            r for (r,) in c.execute(select(face.c.id).where(_ids(face.c.id, refs), face.c.workspace_id == ws)).all()
-        ]
+        here = set(c.execute(select(face.c.id).where(_ids(face.c.id, refs), face.c.workspace_id == ws)).scalars())
+        refs = [r for r in dict.fromkeys(refs) if r in here]
     import numpy as np
 
-    _have, qvecs = _load(st, ws, space, refs)
+    from .face_math import others_alike
+
+    with_vec, qvecs = _load(st, ws, space, refs)
+    asked: list[str | None] = [*shown]
+    at = {f: i for i, f in enumerate(with_vec)}
+    row_of = [at.get(f) for f in shown]
     if body.query:
         h = st.face_queries.get(body.query)
         if h is None or st.clock.now() > h["expires"]:
@@ -1840,6 +2081,10 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
             raise HTTPException(410, detail={"code": "QUERY_EXPIRED"})
         dropped = np.array([h["faces"][body.index]["vec"]], dtype=np.float32)
         qvecs = np.concatenate([qvecs, dropped]) if len(qvecs) else dropped
+        asked.append(None)
+        row_of.append(len(qvecs) - 1)
+    known = [i for i in row_of if i is not None]
+    alike = dict(zip(known, others_alike(qvecs[known]), strict=True))  # can they be the same person?
     best = {r[0]: float(r[1]) for r in _alike(st, ws, space, [qvecs], F.THRESHOLDS["find_low"]) if r[0] not in said_no}
     if len(qvecs) and (rest := sorted(theirs - set(best))):  # already theirs, less alike than that: never missing
         from .face_math import best_cosine
@@ -1849,7 +2094,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         best.update({have[i]: float(v) for i, v in zip(rows, cos, strict=True)})
     with st.engine.begin() as c:
         found = c.execute(
-            select(face.c.id, face.c.asset_id, face.c.quality, face.c.bbox, asset.c.content_hash)
+            select(face.c.id, face.c.asset_id, face.c.quality, face.c.bbox, asset.c.content_hash, asset.c.taken_at)
             .join(asset, asset.c.id == face.c.asset_id)
             .where(_ids(face.c.id, best), face.c.workspace_id == ws)
         ).all()
@@ -1859,11 +2104,12 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
     tiers = F.find_faces(
         {f: (owner[f], sc) for f, sc in best.items() if f in owner}, small=small, yes=said_yes, theirs=theirs
     )
-    return {
+    out: dict[str, Any] = {
         k: [
             {
                 "asset_id": a,
                 "score": round(sc, 4),
+                "taken_at": of[f].taken_at.isoformat() if of[f].taken_at else None,
                 "ch": of[f].content_hash,
                 "face_id": f,
                 "bbox": list(of[f].bbox),  # which face it was, in a photo with several
@@ -1872,6 +2118,10 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         ]
         for k, v in tiers.items()
     }
+    out["references"] = [
+        {"face_id": f, "alike": alike[i] if i is not None else None} for f, i in zip(asked, row_of, strict=True)
+    ]
+    return out
 
 
 class QueryFailed(Exception):

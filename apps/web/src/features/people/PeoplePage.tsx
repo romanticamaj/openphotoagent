@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
+import { EmptyState } from "../../components/EmptyState";
 import { FaceCrop } from "../../components/FaceCrop";
 import { Lightbox } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
@@ -432,7 +433,15 @@ export function PeoplePage({ initial }: { initial?: string } = {}) {
           </Link>
         ) : null}
       </header>
-      {q.isSuccess && q.data.people.length === 0 ? <p className="text-[var(--text-muted)]">{t("faces.grouping")}</p> : null}
+      {settings.data?.enabled === false ? (
+        // nothing is being grouped while faces are off (FACE-UI-049)
+        <EmptyState
+          icon="people"
+          title={t("faces.find.problem.FACES_DISABLED.title")}
+          body={t("faces.find.problem.FACES_DISABLED.body")}
+          action={{ label: t("faces.find.problem.FACES_DISABLED.action"), onClick: () => void nav({ to: "/settings/faces" }) }}
+        />
+      ) : q.isSuccess && q.data.people.length === 0 ? <p className="text-[var(--text-muted)]">{t("faces.grouping")}</p> : null}
       {pair ? (
         <MergeSuggestion
           key={`${pair.a}-${pair.b}`}

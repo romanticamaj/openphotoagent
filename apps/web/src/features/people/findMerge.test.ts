@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mergeFinds } from "./findMerge";
 
@@ -17,5 +18,15 @@ describe("several photos of one person, one answer", () => {
     // the API never calls a small face certain (ADR-0036): its score alone must not promote it here
     expect(mergeFinds([{ sure: [], maybe: [f("s", 0.8)] }])).toEqual({ sure: [], maybe: [f("s", 0.8)] });
     expect(mergeFinds([])).toEqual({ sure: [], maybe: [] });
+  });
+});
+
+describe("the results bar on a phone", () => {
+  it("[FACE-UI-057] 選取照片時操作列維持兩行，按鈕左右滑，不疊成四五行蓋住照片（原本約 265 px 高）", () => {
+    const css = readFileSync(`${process.cwd()}/src/features/people/find-person.css`, "utf-8").replace(/\s+/g, " ");
+    const phone = css.slice(css.indexOf("@media (max-width: 720px) { /* one line each */"));
+    expect(phone.startsWith("@media")).toBe(true);
+    expect(phone).toContain(".found-bar-row, .found-bar .timeline-batch { flex-wrap: nowrap; overflow-x: auto;");
+    expect(phone).toContain(".found-bar:has(.timeline-batch) .found-order { display: none; }");
   });
 });

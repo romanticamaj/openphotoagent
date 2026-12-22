@@ -1320,6 +1320,52 @@
         "title": "Folder",
         "type": "object"
       },
+      "FromFindIn": {
+        "properties": {
+          "face_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Face Ids",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "reference_face_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reference Face Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "face_ids"
+        ],
+        "title": "FromFindIn",
+        "type": "object"
+      },
       "GoldenIn": {
         "properties": {
           "classes": {
@@ -2732,7 +2778,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 500,
+            "maxItems": 10000,
             "title": "No",
             "type": "array"
           },
@@ -2740,7 +2786,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 500,
+            "maxItems": 10000,
             "title": "Yes",
             "type": "array"
           }

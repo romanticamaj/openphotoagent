@@ -1,133 +1,26 @@
-// 「找一個人」 (07 §2.5, §4.5): a photo or a face in, every photo of that person out. The photo is shown from this
-// device (an object URL, freed when it goes); the API keeps its faces in memory for 10 minutes and stores nothing.
-// Several photos of the same person may be given: each is searched once and the answers are joined here.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+// 「找一個人」 (07 §2.5, §4.5): a photo or a face in, every photo of that person out, and the person kept: the results are
+// saved as someone, answered one by one, chosen and put into albums or folders (independent review, round 160).
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { FaceCrop, FaceCut } from "../../components/FaceCrop";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 import { StudioIcon } from "../../components/StudioIcon";
-import { api, ApiError, mediaUrl, type FindBody, type QueryFace, type QueryReason } from "../../lib/api";
-import { useFaceSettings } from "./FaceOptInCard";
-import { mergeFinds, type FindResult, type Found } from "./findMerge";
-import { FoundPhotos, type Review } from "./FoundPhotos";
+import { api, mediaUrl } from "../../lib/api";
+import { mergeFinds, type Found } from "./findMerge";
+import { sameVisit } from "./findVisit";
+import { FoundPhotos } from "./FoundPhotos";
+import { SaveAsPerson, type SaveTo } from "./SaveAsPerson";
+import { useAnswers } from "./useAnswers";
+import { useReferences, type Problem, type Reference } from "./useReferences";
 import "./find-person.css";
-
-type Problem = QueryReason | "WORKER_OFFLINE" | "QUERY_EXPIRED" | "FACES_DISABLED" | "OTHER";
-type Reference = {
-  id: number;
-  step: "reading" | "choose" | "finding" | "ready" | "failed";
-  /** a photo from this device */
-  file?: File;
-  url?: string;
-  handle?: string;
-  faces: QueryFace[];
-  index: number | null;
-  /** or a face, or a person, the library already has */
-  library?: { face?: string; photo?: string; person?: string };
-  result: FindResult | null;
-  problem: Problem | null;
-  /** too_small: how many faces there were */
-  small?: number;
-};
-
-function problemOf(e: unknown): Problem {
-  const body = e instanceof ApiError ? (e.body as { code?: string; detail?: { code?: string } } | null) : null;
-  const code = body?.code ?? body?.detail?.code;
-  return code === "WORKER_OFFLINE" || code === "QUERY_EXPIRED" || code === "FACES_DISABLED" ? code : "OTHER";
-}
 
 /** Some systems give HEIC and RAW files no type: those go by their name. */
 const PHOTO_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|hei[cf]|dng|cr[23]|nef|arw|orf|rw2|raf)$/i;
 const isPhoto = (f: File) => f.type.startsWith("image/") || (!f.type && PHOTO_NAME.test(f.name));
-
-const blank = { faces: [], index: null, result: null, problem: null };
-
-function useReferences(start: Reference["library"] | null) {
-  const [refs, setRefs] = useState<Reference[]>(() => (start ? [{ ...blank, id: 0, step: "finding", library: start }] : []));
-  const now = useRef(refs);
-  const next = useRef(1);
-  const runs = useRef(new Map<number, number>()); // the newest request of each reference: an older answer is dropped
-  const urls = useRef(new Set<string>());
-  const line = useRef<Promise<unknown>>(Promise.resolve()); // photos are read one after another: there is one worker
-
-  const put = useCallback((change: (all: Reference[]) => Reference[]) => {
-    now.current = change(now.current);
-    setRefs(now.current);
-  }, []);
-  const patch = useCallback((id: number, p: Partial<Reference>) => put((all) => all.map((r) => (r.id === id ? { ...r, ...p } : r))), [put]);
-  const begin = useCallback((id: number) => {
-    const run = (runs.current.get(id) ?? 0) + 1;
-    runs.current.set(id, run);
-    return () => runs.current.get(id) === run && now.current.some((r) => r.id === id);
-  }, []);
-
-  const find = useCallback(async (id: number, index: number | null) => {
-    const ref = now.current.find((r) => r.id === id);
-    if (!ref) return;
-    const live = begin(id);
-    patch(id, { step: "finding", index, result: null, problem: null });
-    const lib = ref.library;
-    const body: FindBody = !lib ? { query: ref.handle!, index: index ?? 0 } : lib.person ? { person_id: lib.person } : { face_ids: [lib.face!] };
-    try {
-      const result = await api.findFaces(body);
-      if (live()) patch(id, { step: "ready", result });
-    } catch (e) {
-      if (live()) patch(id, { step: "failed", problem: problemOf(e) });
-    }
-  }, [begin, patch]);
-
-  const read = useCallback((id: number) => {
-    const live = begin(id);
-    patch(id, { step: "reading", handle: undefined, result: null, problem: null });
-    line.current = line.current.then(async () => {
-      const ref = now.current.find((r) => r.id === id);
-      if (!ref?.file || !live()) return;
-      try {
-        const { handle, faces, reason, found } = await api.faceQueryImage(ref.file);
-        if (!live()) return;
-        if (!faces.length) return patch(id, { faces, step: "failed", problem: reason ?? "no_face", small: found }); // no handle: nothing to search with
-        patch(id, { handle, faces, step: "choose" });
-        // read again after its 10 minutes: the face already chosen, else the only one there is
-        const chosen = faces.some((f) => f.index === ref.index) ? ref.index : faces.length === 1 ? faces[0].index : null;
-        if (chosen !== null) void find(id, chosen);
-      } catch (e) {
-        if (live()) patch(id, { step: "failed", problem: problemOf(e) });
-      }
-    });
-  }, [begin, find, patch]);
-
-  const remove = useCallback((id: number) => {
-    const url = now.current.find((r) => r.id === id)?.url;
-    if (url) {
-      URL.revokeObjectURL(url);
-      urls.current.delete(url);
-    }
-    put((all) => all.filter((r) => r.id !== id));
-  }, [put]);
-
-  const add = useCallback((file: File) => {
-    const id = next.current++;
-    const url = URL.createObjectURL(file);
-    urls.current.add(url);
-    put((all) => [...all, { ...blank, id, step: "reading", file, url }]);
-    read(id);
-  }, [put, read]);
-
-  useEffect(() => {
-    if (start) void find(0, null);
-    const mine = urls.current;
-    return () => {
-      for (const u of mine) URL.revokeObjectURL(u);
-      mine.clear();
-    };
-    // once: another face or person is another page (the route's key)
-  }, []);
-  return { refs, add, remove, read, find };
-}
 
 /** Seconds a wait has taken, once it is long enough to wonder about; not read out every second. */
 function Elapsed() {
@@ -153,6 +46,7 @@ function PhotoFaces({ reference: r, onPick }: { reference: Reference; onPick: (i
     const on = document.activeElement;
     if (choosing && (on === document.body || on?.tagName === "H1")) list.current?.querySelector("button")?.focus();
   }, [choosing]);
+  if (broken && r.step === "failed") return null; // what went wrong is said already (FACE-UI-052)
   return (
     <div data-testid="find-photo" className="find-photo">
       {broken ? (
@@ -229,24 +123,31 @@ function Trouble({ problem, small = 0, onRetry, onReplace }: { problem: Problem;
   );
 }
 
-/** One reference in the row above the results: its face, another face of the same photo, and ×. */
-function ReferenceChip({ reference: r, n, open, onOpen, onRemove }: { reference: Reference; n: number; open: boolean; onOpen: () => void; onRemove: () => void }) {
-  const { t, i18n } = useTranslation();
+const usePerson = (id: string | undefined) => useQuery({ queryKey: ["person", id], queryFn: () => api.person(id!), enabled: Boolean(id) });
+
+/** The face a reference stands for, cut from wherever it is. */
+function ReferenceFace({ reference: r }: { reference: Reference }) {
+  const { i18n } = useTranslation();
   const lib = r.library;
   const photo = useQuery({ queryKey: ["asset", lib?.photo, i18n.language], queryFn: () => api.asset(lib!.photo!, i18n.language), enabled: Boolean(lib?.photo) });
-  const person = useQuery({ queryKey: ["person", lib?.person], queryFn: () => api.person(lib!.person!), enabled: Boolean(lib?.person) });
+  const person = usePerson(lib?.person);
   const face = photo.data?.unknown_faces?.find((f) => f.id === lib?.face);
   const cover = person.data?.cover;
   const chosen = r.faces.find((f) => f.index === r.index);
-  let picture: ReactNode = null;
-  if (r.url) picture = chosen ? <FaceCut src={r.url} bbox={chosen.bbox} /> : <img src={r.url} alt="" />;
-  else if (face) picture = <FaceCrop assetId={lib!.photo!} ch={face.ch ?? null} bbox={face.bbox} />;
-  else if (lib?.photo && !photo.isPending) picture = <img src={mediaUrl(lib.photo, "t256")} alt="" />;
-  else if (cover?.bbox) picture = <FaceCrop assetId={cover.asset_id} ch={cover.ch} bbox={cover.bbox} />;
-  const name = person.data?.name;
+  if (r.url) return chosen ? <FaceCut src={r.url} bbox={chosen.bbox} /> : <img src={r.url} alt="" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />;
+  if (face) return <FaceCrop assetId={lib!.photo!} ch={face.ch ?? null} bbox={face.bbox} />;
+  if (lib?.photo && !photo.isPending) return <img src={mediaUrl(lib.photo, "t256")} alt="" />;
+  return cover?.bbox ? <FaceCrop assetId={cover.asset_id} ch={cover.ch} bbox={cover.bbox} /> : null;
+}
+
+/** One reference in the row above the results: its face, another face of the same photo, and ×. */
+function ReferenceChip({ reference: r, n, open, onOpen, onRemove }: { reference: Reference; n: number; open: boolean; onOpen: () => void; onRemove: () => void }) {
+  const { t } = useTranslation();
+  const lib = r.library;
+  const name = usePerson(lib?.person).data?.name;
   const body = (
     <>
-      <span className="find-ref-face">{picture}</span>
+      <span className="find-ref-face"><ReferenceFace reference={r} /></span>
       {name ? <span translate="no">{name}</span> : <span>{t("faces.find.reference", { n })}</span>}
     </>
   );
@@ -261,121 +162,49 @@ function ReferenceChip({ reference: r, n, open, onOpen, onRemove }: { reference:
       ) : (
         <span className="find-ref-main">{body}</span>
       )}
-      <button type="button" className="icon-button" aria-label={t("faces.find.remove", { n })} onClick={onRemove}>
+      <button type="button" className="icon-button" data-remove="" aria-label={t("faces.find.remove", { n })} onClick={onRemove}>
         <StudioIcon name="x" size={16} />
       </button>
     </li>
   );
 }
 
-/** A face of the library can be named, so the person is kept; a photo from outside is not stored, so it cannot. */
-function SaveAsPerson({ face, photo, onSaved }: { face: string; photo?: string; onSaved: (personId: string) => void }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const [name, setName] = useState("");
-  const save = useMutation({
-    mutationFn: () => api.nameFace(face, name.trim()),
-    onSuccess: (r) => {
-      onSaved(r.person_id);
-      void qc.invalidateQueries({ queryKey: ["people"] });
-      if (photo) void qc.invalidateQueries({ queryKey: ["asset", photo] });
-    },
-  });
-  if (save.data) {
-    return (
-      <p role="status" className="find-saved text-sm">
-        {t("faces.find.saved")}{" "}
-        <Link to="/people/$personId" params={{ personId: save.data.person_id }} className="touch-row underline">
-          {t("faces.find.openPerson", { name: save.data.name })}
-        </Link>
-      </p>
-    );
-  }
-  return (
-    <form
-      className="find-save"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (name.trim() && !save.isPending) save.mutate();
-      }}
-    >
-      <label>
-        {t("faces.whoIsThis")}
-        <input value={name} onChange={(e) => setName(e.target.value)} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2" />
-      </label>
-      <Button type="submit" variant="ghost" disabledReason={name.trim() ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
-        {t("faces.find.save")}
-      </Button>
-      {save.isError ? <p role="alert" className="text-sm">{t("faces.find.saveFailed")}</p> : null}
-    </form>
-  );
-}
-
-/** What confirming added to a person's search: photos found with the confirmed faces, and the faces that are not them. */
-type Grown = { found: FindResult | null; not: string[] };
-const nothing: Grown = { found: null, not: [] };
-
-/** Confirming 「可能」 (07 §2.5): the marks are saved for the person, then the search runs again with what was confirmed.
- * The answers are joined, so a photo found before stays: only confirmed faces are references the second time. */
-function useReview(person: string | null, shown: { current: FindResult }) {
-  const qc = useQueryClient();
-  const [state, setState] = useState<{ person: string; grown: Grown; before: Grown | null; done: Review["done"] } | null>(null);
-  const mine = state && state.person === person ? state : null;
-  const grown = mine?.grown ?? nothing;
-  const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ["people"] });
-    for (const k of ["person", "person-photos", "person-candidates"]) void qc.invalidateQueries({ queryKey: [k, person] });
-  };
-  const send = useMutation({
-    mutationFn: async ({ yes, no }: { yes: Found[]; no: Found[] }) => {
-      await api.reviewPerson(person!, { yes: yes.map((f) => f.face_id!), no: no.map((f) => f.face_id!) });
-      refresh();
-      // confirmed is certain, even a small face the search itself never calls so (ADR-0036)
-      const told: FindResult = { sure: yes, maybe: [] };
-      const again = yes.length ? await api.findFaces({ person_id: person! }).catch(() => null) : null;
-      const found = mergeFinds([...(grown.found ? [grown.found] : []), told, ...(again ? [again] : [])]);
-      const not = [...grown.not, ...no.map((f) => f.face_id!)];
-      const had = new Set([...shown.current.sure, ...shown.current.maybe].map((f) => f.asset_id));
-      const fresh = again ? [...again.sure, ...again.maybe].filter((f) => !had.has(f.asset_id) && !not.includes(f.face_id)).length : null;
-      setState({ person: person!, grown: { found, not }, before: grown, done: { yes: yes.length, no: no.length, fresh } });
-    },
-  });
-  const undo = useMutation({
-    mutationFn: () => api.undoReview(person!),
-    onSuccess: () => {
-      setState((now) => now && { ...now, grown: now.before ?? nothing, before: null, done: null });
-      refresh();
-    },
-  });
-  const review: Review | null = person
-    ? {
-        busy: send.isPending || undo.isPending,
-        failed: send.isError || undo.isError,
-        done: mine?.done ?? null,
-        send: (yes, no) => send.mutateAsync({ yes, no }).then(() => true, () => false),
-        undo: () => !undo.isPending && undo.mutate(),
-      }
-    : null;
-  return { grown, review };
-}
-
-const without = (r: FindResult, not: string[]): FindResult => {
-  const keep = (f: Found) => !f.face_id || !not.includes(f.face_id);
-  return not.length ? { sure: r.sure.filter(keep), maybe: r.maybe.filter(keep) } : r;
-};
+type Saved = { person: string; name: string; token: string; assigned: number; skipped: number; /** this save made the page theirs */ first: boolean };
 
 export function FindPersonPage({ face, photo, person }: { face?: string; photo?: string; person?: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const nav = useNavigate();
-  const settings = useFaceSettings();
-  const { refs, add, remove, read, find } = useReferences(person ? { person } : face ? { face, photo } : null);
+  const qc = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["face-settings"],
+    queryFn: api.faceSettings,
+    staleTime: 30_000,
+    // how far the analysis is, until it is done
+    refetchInterval: (q) => (q.state.data?.progress && q.state.data.progress.analysed < q.state.data.progress.total ? 3000 : false),
+  });
+  const { refs, add, remove, read, find, adopt, keep, refresh } = useReferences(person ? { person } : face ? { face, photo } : null);
+  const [origin] = useState(() => ({ face, photo, person })); // the search this visit began with, for 「復原」
   const [open, setOpen] = useState<number | null>(null); // the photo whose faces are shown again, to choose another
   const [notPhoto, setNotPhoto] = useState(false);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const replacing = useRef<number | null>(null);
   const results = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLUListElement>(null);
+  const start = useRef<HTMLButtonElement>(null);
   const off = settings.data?.enabled === false;
+  const n = (x: number) => x.toLocaleString(i18n.language);
+
+  // photos analysed since: they are in the next answer, which comes by itself (FACE-UI-049)
+  const analysed = settings.data?.progress?.analysed;
+  const before = useRef(analysed);
+  useEffect(() => {
+    const had = before.current;
+    before.current = analysed;
+    if (had !== undefined && analysed !== undefined && analysed > had) void refresh();
+  }, [analysed, refresh]);
+  const progress = settings.data?.progress;
+  const partial = progress && progress.analysed < progress.total ? progress : null;
 
   const take = (files: Iterable<File>) => {
     const all = [...files];
@@ -391,12 +220,20 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     replacing.current = replace;
     input.current?.click();
   };
+  const removeRef = (id: number, i: number) => {
+    remove(id);
+    // on to the next reference, or to the button that starts again (FACE-UI-052)
+    window.setTimeout(() => {
+      const left = row.current?.querySelectorAll<HTMLElement>("[data-remove]");
+      (left?.[Math.min(i, left.length - 1)] ?? start.current)?.focus();
+    }, 0);
+  };
   const taking = useRef(take);
   taking.current = take;
   useEffect(() => {
     if (off) return;
     const paste = (e: ClipboardEvent) => {
-      if (!e.clipboardData?.files.length || document.querySelector("[data-testid=lightbox]")) return;
+      if (!e.clipboardData?.files.length || document.querySelector("[data-testid=lightbox], .one-by-one")) return;
       e.preventDefault();
       replacing.current = null;
       taking.current(e.clipboardData.files);
@@ -405,14 +242,11 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     return () => window.removeEventListener("paste", paste);
   }, [off]);
 
-  const named = refs.find((r) => r.library?.face)?.library;
-  const [saved, setSaved] = useState<string | null>(null); // the person 「存成人物」 made of that face
-  const who = refs.find((r) => r.library?.person)?.library?.person ?? (named ? saved : null);
+  // ---- who this is, and everything found of them
+  const who = refs.find((r) => r.library?.person)?.library?.person ?? null;
+  const them = usePerson(who ?? undefined);
   const first = useMemo(() => mergeFinds(refs.flatMap((r) => (r.result ? [r.result] : []))), [refs]);
-  const shown = useRef(first);
-  const { grown, review } = useReview(who, shown); // `shown`: what is on screen, to count what is new
-  const found = useMemo(() => without(mergeFinds([first, ...(grown.found ? [grown.found] : [])]), grown.not), [first, grown]);
-  shown.current = found;
+  const { found, answers } = useAnswers(who, first);
   const answered = refs.some((r) => r.result);
   const busy = refs.find((r) => r.step === "reading" || r.step === "finding");
   const total = found.sure.length + found.maybe.length;
@@ -423,6 +257,48 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   useEffect(() => {
     if (answered && document.activeElement === document.body) results.current?.focus({ preventScroll: true });
   }, [answered, stageId]);
+
+  // ---- 「存成人物」
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const [kept, setKept] = useState<string[]>([]); // faces saved here, before the person is read again
+  const [undoFailed, setUndoFailed] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  const save = async (to: SaveTo, faces: Found[]) => {
+    const ids = faces.flatMap((f) => f.face_id ?? []);
+    const theirs = "person_id" in to ? { person_id: to.person_id } : { name: to.name };
+    const r = await api.saveFound({ ...theirs, face_ids: ids, reference_face_ids: refs.flatMap((x) => x.library?.face ?? []) });
+    setSaved({ person: r.person_id, name: to.name, token: r.undo_token, assigned: r.assigned, skipped: r.skipped, first: !who });
+    setKept((x) => [...x, ...ids]);
+    setUndoFailed(false);
+    for (const k of ["people", "people-named", "asset"]) void qc.invalidateQueries({ queryKey: [k] });
+    void qc.invalidateQueries({ queryKey: ["person", r.person_id] });
+    if (who) return;
+    // the page is theirs now, and its address too: a reload, or Back to it, is this person
+    sameVisit(origin, { person: r.person_id });
+    adopt(r.person_id);
+    void nav({ to: "/people/find", search: { person: r.person_id }, replace: true });
+  };
+  const undoSave = async () => {
+    if (!saved) return;
+    try {
+      await api.undoSaveFound(saved.token);
+    } catch {
+      return setUndoFailed(true);
+    }
+    setSaved(null);
+    setKept([]);
+    for (const k of ["people", "people-named", "asset", "person"]) void qc.invalidateQueries({ queryKey: [k] });
+    if (!saved.first) return void adopt(saved.person);
+    const own = refs.find((r) => r.library?.person === saved.person);
+    if (own) remove(own.id);
+    void nav({ to: "/people/find", search: origin, replace: true });
+  };
+  const name = them.data?.name ?? (saved && saved.person === who ? saved.name : null);
+  const theirs = useMemo(() => new Set([...(them.data?.faces ?? []).map((f) => f.id), ...kept]), [them.data, kept]);
+  // certain, and not theirs yet: offered, never added by itself
+  const others = who && them.data && answers && !busy ? found.sure.filter((f) => f.face_id && !theirs.has(f.face_id) && f.score < 1) : [];
+  const confirmedHere = answers?.confirmed;
+  const loose = others.filter((f) => !confirmedHere?.has(f.face_id!));
 
   return (
     <PageShell width="wide"
@@ -448,7 +324,7 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     >
       <Link to="/people" search={{ person: undefined }} className="touch-row text-sm text-[var(--text-muted)] underline">{t("faces.backToPeople")}</Link>
       <PageHeader>
-        <PageTitle id="find-h">{t("faces.find.title")}</PageTitle>
+        <PageTitle id="find-h" translate={who && name ? "no" : undefined}>{who && name ? t("faces.find.titleOf", { name }) : t("faces.find.title")}</PageTitle>
         <PageLede>{t("faces.find.privacy")}</PageLede>
       </PageHeader>
       {off ? (
@@ -472,18 +348,23 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
               e.target.value = ""; // the same photo can be chosen again
             }}
           />
+          {partial ? (
+            <p data-testid="find-progress" role="status" className="find-partial">
+              <StudioIcon name="clock" size={16} /> {t("faces.find.partial", { n: n(partial.analysed), total: n(partial.total) })}
+            </p>
+          ) : null}
           {notPhoto ? <p role="alert" className="text-sm">{t("faces.find.notPhoto")}</p> : null}
           {refs.length === 0 ? (
             <div className="find-drop">
               <StudioIcon name="people" size={48} />
-              <p>{t("faces.find.drop")}</p>
-              <Button size="lg" onClick={() => browse()}>{t("faces.find.pick")}</Button>
+              <p className="find-for-mouse">{t("faces.find.drop")}</p>
+              <Button ref={start} size="lg" onClick={() => browse()}>{t("faces.find.pick")}</Button>
             </div>
           ) : (
             <div className="space-y-2">
-              <ul className="find-refs" aria-label={t("faces.find.references")}>
+              <ul ref={row} className="find-refs" aria-label={t("faces.find.references")}>
                 {refs.map((r, i) => (
-                  <ReferenceChip key={r.id} reference={r} n={i + 1} open={stageId === r.id} onOpen={() => setOpen(open === r.id ? null : r.id)} onRemove={() => remove(r.id)} />
+                  <ReferenceChip key={r.id} reference={r} n={i + 1} open={stageId === r.id} onOpen={() => setOpen(open === r.id ? null : r.id)} onRemove={() => removeRef(r.id, i)} />
                 ))}
                 <li>
                   <Button variant="ghost" size="lg" onClick={() => browse()}>{t("faces.find.addPhoto")}</Button>
@@ -491,6 +372,20 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
               </ul>
               <p className="text-sm text-[var(--text-muted)]">{t("faces.find.addHint")}</p>
             </div>
+          )}
+          {refs.map((r, i) =>
+            r.unlike ? (
+              <div key={`u${r.id}`} data-testid="find-unlike" role="alert" className="find-trouble">
+                <StudioIcon name="alert" />
+                <div>
+                  <p className="font-semibold">{t("faces.find.unlike")}</p>
+                  {/* the file's own name: untrusted text, shown as it is */}
+                  <p className="text-sm text-[var(--text-muted)]">{t("faces.find.reference", { n: i + 1 })} · <bdi translate="no">{r.file?.name}</bdi></p>
+                </div>
+                <Button onClick={() => removeRef(r.id, i)}>{t("faces.find.removeThis")}</Button>
+                <Button variant="ghost" onClick={() => keep(r.id)}>{t("faces.find.keepThis")}</Button>
+              </div>
+            ) : null,
           )}
           {refs.map((r) =>
             r.problem ? (
@@ -522,10 +417,27 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
               <span className="sr-only">{t("faces.find.done", { sure: found.sure.length, maybe: found.maybe.length })}</span>
             ) : null}
           </div>
+          {saved ? (
+            <p data-testid="find-saved" role="status" className="find-note">
+              <span>{t("faces.find.saved", { n: n(saved.assigned), name: saved.name })}</span>
+              {saved.skipped ? <span>{t("faces.find.savedSkipped", { n: n(saved.skipped) })}</span> : null}
+              <button type="button" className="underline" onClick={() => void undoSave()}>{t("faces.undoReview")}</button>
+              <Link to="/people/$personId" params={{ personId: saved.person }} className="underline">{t("faces.find.openPerson")}</Link>
+              {undoFailed ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
+            </p>
+          ) : null}
           {answered && total ? (
             <div ref={results} tabIndex={-1} className="find-results">
-              <FoundPhotos found={found} review={review}>
-                {named?.face ? <SaveAsPerson face={named.face} photo={named.photo} onSaved={setSaved} /> : null}
+              <FoundPhotos found={found} answers={answers} name={name} reference={refs[0] ? <ReferenceFace reference={refs[0]} /> : null}>
+                {!who && found.sure.length ? <SaveAsPerson count={found.sure.length} save={(to) => save(to, found.sure)} /> : null}
+                {loose.length && name && who ? (
+                  <p className="find-note">
+                    <Button variant="ghost" onClick={() => void save({ person_id: who, name }, loose).then(() => setMoreFailed(false), () => setMoreFailed(true))}>
+                      {t("faces.find.saveMore", { n: n(loose.length), name })}
+                    </Button>
+                    {moreFailed ? <span role="alert">{t("faces.find.saveFailed")}</span> : null}
+                  </p>
+                ) : null}
               </FoundPhotos>
             </div>
           ) : answered && !busy ? (

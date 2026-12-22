@@ -1,0 +1,89 @@
+// 「存成人物」 (FACE-UI-042): a search is worth keeping when its answer is a person. Every 「確定」 face is saved in one
+// step, under a new name or for someone already here, and can be taken back in one step. 「可能」 is never saved by it.
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "../../components/Button";
+import { api, ApiError } from "../../lib/api";
+
+export type SaveTo = { person_id: string; name: string } | { name: string };
+
+export function SaveAsPerson({ count, save }: { count: number; save: (to: SaveTo) => Promise<unknown> }) {
+  const { t, i18n } = useTranslation();
+  const n = (x: number) => x.toLocaleString(i18n.language);
+  const [name, setName] = useState("");
+  const [picked, setPicked] = useState<{ id: string; name: string } | null>(null);
+  const [state, setState] = useState<"idle" | "busy" | "failed" | "taken">("idle");
+  const typed = name.trim();
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const id = window.setTimeout(() => setAsked(typed), 150);
+    return () => window.clearTimeout(id);
+  }, [typed]);
+  const people = useQuery({ queryKey: ["people-named", asked], queryFn: () => api.peopleNamed(asked), enabled: Boolean(asked) });
+  const named = (people.data?.people ?? []).flatMap((p) => (p.name ? [{ id: p.id, name: p.name, count: p.asset_count }] : []));
+  // a name someone here already has is that person, picked or typed in full
+  const to = picked ?? named.find((p) => p.name === typed) ?? null;
+  const choices = picked || !typed ? [] : named.filter((p) => p.name.toLowerCase().includes(typed.toLowerCase()) && p.name !== typed).slice(0, 5);
+  const submit = async () => {
+    if (!typed || state === "busy") return;
+    setState("busy");
+    try {
+      await save(to ? { person_id: to.id, name: to.name } : { name: typed });
+      setState("idle");
+    } catch (e) {
+      const raw = e instanceof ApiError ? (e.body as { code?: string; person_id?: string; detail?: { code?: string; person_id?: string } } | null) : null;
+      const body = raw?.detail ?? raw;
+      if (body?.code === "PERSON_NAME_TAKEN" && body.person_id) {
+        setPicked({ id: body.person_id, name: typed });
+        setState("taken");
+      } else setState("failed");
+    }
+  };
+  return (
+    <form
+      className="find-save"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <label>
+        {t("faces.whoIsThis")}
+        <input
+          value={name}
+          maxLength={80}
+          autoComplete="off"
+          onChange={(e) => {
+            setName(e.target.value);
+            setPicked(null);
+            setState("idle");
+          }}
+          className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2"
+        />
+      </label>
+      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
+        {to ? t("faces.find.saveTo", { name: to.name, n: n(count) }) : t("faces.find.save", { n: n(count) })}
+      </Button>
+      {choices.length ? (
+        <ul aria-label={t("faces.find.someoneHere")}>
+          {choices.map((p) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                className="facet-chip"
+                onClick={() => {
+                  setName(p.name);
+                  setPicked({ id: p.id, name: p.name });
+                }}
+              >
+                {t("faces.find.personChoice", { name: p.name, n: n(p.count) })}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {state === "failed" || state === "taken" ? <p role="alert">{t(state === "taken" ? "faces.find.nameTaken" : "faces.find.saveFailed")}</p> : null}
+    </form>
+  );
+}

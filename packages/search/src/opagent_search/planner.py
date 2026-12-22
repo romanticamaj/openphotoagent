@@ -400,6 +400,8 @@ def _persons(t: _Text, persons: dict[str, str], scopes: set[str] | None, explain
     out: list[str] = []
     for alias in sorted(persons, key=len, reverse=True):
         if alias.casefold() in t.s.casefold() and persons[alias] not in out:  # 測試a finds 測試A
+            # 「找小明」 asks for 小明; before any other word 找 stays as it is (SRCH-PLAN-033)
+            t.take(rf"(?:(?<=\s)|^)(?:找出|找|搜尋|看)\s*(?={re.escape(alias)})", re.IGNORECASE)
             t.take_word(alias)
             out.append(persons[alias])
             explain.append(f"「{alias}」→ 人物")  # the chip shows the name, never an id
