@@ -95,7 +95,10 @@ export type FaceCandidate = { face_id: string; asset_id: string; ch: string | nu
 /** one face of a photo given to 「找一個人」: `bbox` is 0..1 of the photo the right way up */
 export type QueryFace = { index: number; bbox: number[]; quality_tier: number };
 export type FindBody = { query: string; index: number } | { face_ids: string[] } | { person_id: string };
-type FindHit = { asset_id: string; score: number; ch?: string | null };
+/** `face_id`: the face of that photo which matched, the one to confirm (FACE-FIND-032) */
+type FindHit = { asset_id: string; score: number; ch: string | null; face_id: string };
+/** why a photo has no face to search with (FACE-FIND-033) */
+export type QueryReason = "no_face" | "too_small" | "unreadable" | "no_model" | "failed";
 export type FaceSuggestion = { face_id: string; person_id: string; person: string | null; score: number | null; asset_id: string };
 export type PurgeReport = { faces: number; embeddings: number; prototypes: number; persons: number; worker_pending: boolean };
 export type TimelineAsset = { id: string; ch?: string | null; w: number | null; h: number | null; thumbhash: string | null; taken_at: string | null; flags: string[]; rot?: number; /** edited in the app (ADR-0057) */ ed?: Edit | null };
@@ -490,7 +493,7 @@ export const api = {
   faceQueryImage: (file: File) => {
     const form = new FormData();
     form.append("file", file, "photo"); // its name stays here: nothing needs it
-    return req<{ handle: string; faces: QueryFace[] }>("POST", "/faces/query-image", form);
+    return req<{ handle: string; faces: QueryFace[]; reason?: QueryReason; found?: number }>("POST", "/faces/query-image", form);
   },
   findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[] }>("POST", "/faces/find", body),
   undoReview: (pid: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(pid)}/review/undo`, {}),

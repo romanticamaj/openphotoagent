@@ -1,7 +1,7 @@
 // Several reference photos of one person, one answer (07 §2.5): the best score per photo, and 「確定」 for any
 // reference is 「確定」. The tier is the API's, never worked out again from the score: it keeps small faces out of
 // 「確定」 whatever they score (ADR-0036).
-export type Found = { asset_id: string; score: number; ch?: string | null };
+export type Found = { asset_id: string; score: number; ch?: string | null; face_id?: string };
 export type FindResult = { sure: Found[]; maybe: Found[] };
 
 export function mergeFinds(results: FindResult[]): FindResult {

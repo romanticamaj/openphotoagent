@@ -1730,7 +1730,6 @@
       "title": "Find a person",
       "privacy": "Give one photo of a person to find every photo of them. Only this library is searched, and the photo is not kept.",
       "drop": "Drop a photo here, or paste one",
-      "dropDesktop": "Choose a photo with this person in it, or paste one",
       "pick": "Choose a photo",
       "notPhoto": "That file is not a photo. Choose a JPG, PNG or HEIC.",
       "references": "Reference photos",
@@ -1765,11 +1764,39 @@
       "saved": "Saved as a person.",
       "openPerson": "Open the page of {name}",
       "saveFailed": "Not saved. Please try again.",
+      "reviewStart": "Confirm possible photos",
+      "reviewStop": "Stop confirming",
+      "reviewHint": "Click once for yes, twice for no. Keys: Y yes · N no · S skip · Enter open the photo",
+      "markTile": "Possible photo {n}. {mark}",
+      "markFirst": "Mark some photos first",
+      "fresh": "New photos found: {n}.",
+      "freshNone": "No new photos found.",
+      "reviewFailed": "Not sent. Please try again.",
       "problem": {
-        "NO_FACE": {
-          "title": "No face in this photo is clear enough",
-          "body": "There may be no face, or it is too small, blurred or turned away. Try a photo with a larger face.",
+        "no_face": {
+          "title": "No face found in this photo",
+          "body": "Choose a photo that shows this person from the front.",
           "action": "Choose another photo"
+        },
+        "too_small": {
+          "title": "No face in this photo is clear enough",
+          "body": "Faces found: {n}, all too small, blurred or turned away. Choose a photo with a larger face.",
+          "action": "Choose another photo"
+        },
+        "unreadable": {
+          "title": "This photo cannot be opened",
+          "body": "The file may be damaged or in a format that is not supported. Choose a JPG, PNG or HEIC.",
+          "action": "Choose another photo"
+        },
+        "no_model": {
+          "title": "There is no face model yet",
+          "body": "Download a face model to find photos by face.",
+          "action": "Go to models"
+        },
+        "failed": {
+          "title": "This photo could not be used",
+          "body": "Something went wrong while reading it. Try again, or see the environment check.",
+          "action": "Try again"
         },
         "WORKER_OFFLINE": {
           "title": "The program that analyses photos did not answer",

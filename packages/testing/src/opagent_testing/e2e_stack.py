@@ -275,6 +275,40 @@ class Stack:
             group named 小明 and a few low-margin faces left as suggestions for review."""
             return self.face_library(**(body or {}))
 
+        @ctl.post("/find-person-library")
+        def find_person_library() -> dict[str, Any]:
+            """Photos of two people on disk, scanned, with a face backend on the worker; faces stay off until the test
+            turns them on. ``assets``: file name -> asset id; ``queries``: where the photos to search with are."""
+            from opagent_db.schema import engine_for
+            from sqlalchemy import text
+
+            from . import e2e_faces
+
+            backend = e2e_faces.ByContent()
+            queries = self.base / "queries"
+            e2e_faces.write(self.photos / "people", queries, backend)
+            client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
+            src = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "people"}).json()["id"]
+            client.post(f"/api/v1/sources/{src}/scan").raise_for_status()
+            self._wait(client, lambda: self._scan_done(src), 60)
+            self.worker.face_backend = backend
+            eng = engine_for(self.dsn)
+            with eng.connect() as c:
+                rows = c.execute(text("SELECT rel_path, asset_id FROM asset_location")).all()
+            eng.dispose()
+            return {"assets": {r.rel_path.rsplit("/", 1)[-1]: r.asset_id for r in rows}, "queries": str(queries)}
+
+        @ctl.get("/faces-found")
+        def faces_found() -> dict[str, int]:
+            from opagent_db.schema import engine_for
+            from sqlalchemy import text
+
+            eng = engine_for(self.dsn)
+            with eng.connect() as c:
+                n = c.execute(text("SELECT count(*) FROM face")).scalar_one()
+            eng.dispose()
+            return {"faces": int(n)}
+
         @ctl.get("/client-config")
         def client_config(client: str) -> dict[str, Any]:
             """Where the connect wizard will write (a sandboxed home with an existing config, MCP-PAT-002)."""

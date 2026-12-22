@@ -1730,7 +1730,6 @@
       "title": "找一個人",
       "privacy": "放一張有這個人的照片，找出所有照片。只在這個圖庫裡找，照片不會保存。",
       "drop": "把照片拖到這裡，或直接貼上",
-      "dropDesktop": "選一張有這個人的照片，也可以直接貼上",
       "pick": "選一張照片",
       "notPhoto": "這個檔案不是照片。請選 JPG、PNG 或 HEIC。",
       "references": "參考照片",
@@ -1765,11 +1764,39 @@
       "saved": "已存成人物。",
       "openPerson": "打開 {name} 的頁面",
       "saveFailed": "沒有存成功，請再試一次。",
+      "reviewStart": "確認可能的照片",
+      "reviewStop": "結束確認",
+      "reviewHint": "點一下標「是」，再點一下標「不是」。鍵盤：Y 是 · N 不是 · S 略過 · Enter 打開照片",
+      "markTile": "可能的第 {n} 張，{mark}",
+      "markFirst": "先點選是這個人的照片",
+      "fresh": "又找到 {n} 張新的照片。",
+      "freshNone": "沒有再找到新的照片。",
+      "reviewFailed": "沒有送出，請再試一次。",
       "problem": {
-        "NO_FACE": {
-          "title": "這張照片裡沒有夠清楚的臉",
-          "body": "可能沒有拍到臉，或臉太小、太模糊、太側面。請換一張臉比較大的照片。",
+        "no_face": {
+          "title": "這張照片裡沒有找到臉",
+          "body": "請換一張看得到這個人正面的照片。",
           "action": "換一張照片"
+        },
+        "too_small": {
+          "title": "這張照片裡沒有夠清楚的臉",
+          "body": "照片裡有 {n} 張臉，但都太小、太模糊或太側面。請換一張臉比較大的照片。",
+          "action": "換一張照片"
+        },
+        "unreadable": {
+          "title": "這張照片打不開",
+          "body": "檔案可能壞了，或不是支援的格式。請換一張 JPG、PNG 或 HEIC。",
+          "action": "換一張照片"
+        },
+        "no_model": {
+          "title": "還沒有人臉模型",
+          "body": "下載人臉模型之後，才能用臉找照片。",
+          "action": "去下載模型"
+        },
+        "failed": {
+          "title": "這張照片沒有找成",
+          "body": "讀照片時出了問題。請再試一次，或看看環境檢查。",
+          "action": "再試一次"
         },
         "WORKER_OFFLINE": {
           "title": "負責分析照片的程式沒有回應",
