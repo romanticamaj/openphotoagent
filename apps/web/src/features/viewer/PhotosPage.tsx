@@ -10,6 +10,7 @@ import { withLanguage } from "../../lib/i18n";
 import { typingIn } from "../../lib/typing";
 import { memoryGrid, OnThisDay } from "../memories/OnThisDay";
 import type { Density } from "./timeline";
+import { useDropToFind } from "../people/findVisit";
 import "./photo-desk.css";
 import { PhotoGrid, type GridApi } from "./PhotoGrid";
 import { all, chosen, NONE, pick, span, type Selection } from "./selection";
@@ -30,6 +31,7 @@ export function PhotosPage() {
   const { t, i18n } = useTranslation();
   const nav = useNavigate();
   const goFind = () => void nav({ to: "/people/find" });
+  const drop = useDropToFind(!readOnlyDemo());
   const [density, setDensity] = useState<Density>(storedTileSize);
   const [picking, setPicking] = useState(false);
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
@@ -95,7 +97,8 @@ export function PhotosPage() {
     return () => window.removeEventListener("keydown", esc);
   }, [choosing, picking, open]);
   return (
-    <PageShell width="wide" as="div" className="photo-desk flex h-full flex-col">
+    <PageShell width="wide" as="div" className="photo-desk flex h-full flex-col" data-over={drop.over || undefined} {...drop.handlers}>
+      {drop.over ? <p className="desk-drop">{t("nav.dropToFind")}</p> : null}
       <header className="desk-tools">
         <PageTitle>{t("viewer.title")}</PageTitle>
         {total != null && <span className="tnum">{t("photoDesk.total", { n: total.toLocaleString(i18n.language) })}</span>}

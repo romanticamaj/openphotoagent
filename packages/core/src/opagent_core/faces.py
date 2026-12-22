@@ -328,6 +328,24 @@ def candidate_references(
     return (confirmed + seed)[:cap]
 
 
+def replay(rows: Iterable[tuple[str, str | None, str, bool]]) -> tuple[str | None, dict[str, str | None]]:
+    """One face's assignments, oldest first, (id, person, kind, ended), as if they had been all there ever was: the one
+    that stands, and for each the one it replaced. Taking a decision back is leaving it out here, so the others keep
+    their meaning in whatever order they are taken back (FACE-MGT-018). A 「不是」 (``rejected``) ends an assignment
+    to that person and no other. ``ended``: closed by a grouping, not by a decision; it is not brought back."""
+    now: tuple[str, str | None] | None = None
+    replaced: dict[str, str | None] = {}
+    for rid, person, kind, ended in rows:
+        if kind == "rejected":
+            hit = now is not None and now[1] == person
+            replaced[rid] = now[0] if hit and now is not None else None
+            now = None if hit else now
+        else:
+            replaced[rid] = now[0] if now is not None else None
+            now = None if ended else (rid, person)
+    return (now[0] if now is not None else None), replaced
+
+
 def reference_faces(assignments: Iterable[tuple[str, str]]) -> list[str]:
     """Only faces a person confirmed grow the reference set; automatic ones never do (no drift; FACE-FIND-003)."""
     return [f for f, kind in assignments if kind == "confirmed"]

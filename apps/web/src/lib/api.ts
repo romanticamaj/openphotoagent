@@ -102,7 +102,12 @@ type FaceAt = { asset_id: string; ch: string | null; bbox: number[] };
 /** someone in the library this may be, best first; nobody has agreed yet */
 export type LooksLike = { person_id: string; name: string | null; photos: number; /** null: whose the face asked with already is */ score: number | null; cover: FaceAt | null; faces: FaceAt[] };
 /** what was searched with, and how alike each is to the closest of the others; `face_id` null: the photo given */
-type FindReference = { face_id: string | null; alike: number | null };
+/** `with_most`: of the person most of them are of (FACE-FIND-048) */
+type FindReference = { face_id: string | null; alike: number | null; with_most?: boolean };
+/** one thing said or saved about a person, newest first */
+export type PersonChange = { id: string; at: string; kind: "review" | "saved" | "merged" | "removed"; yes: number; no: number; assigned: number; undoable: boolean };
+/** FACES_DIFFER: the people the faces to save fall into */
+export type FaceGroup = { faces: number; cover: FaceAt };
 /** why a photo has no face to search with (FACE-FIND-033) */
 export type QueryReason = "no_face" | "too_small" | "unreadable" | "no_model" | "failed";
 export type FaceSuggestion = { face_id: string; person_id: string; person: string | null; score: number | null; asset_id: string };
@@ -503,9 +508,11 @@ export const api = {
   },
   findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[]; references?: FindReference[]; looks_like?: LooksLike[] }>("POST", "/faces/find", body),
   /** 「存成人物」: every certain face of a search, for a new person or one already here (FACE-FIND-039) */
-  saveFound: (body: { name?: string; person_id?: string; face_ids: string[]; reference_face_ids: string[] }) =>
+  saveFound: (body: { name?: string; person_id?: string; face_ids: string[]; reference_face_ids: string[]; /** they were said to be one person, after FACES_DIFFER */ confirm_mixed?: boolean }) =>
     req<{ person_id: string; assigned: number; skipped: number; undo_token: string }>("POST", "/people/from-find", body),
   undoSaveFound: (token: string) => req<{ restored: number }>("POST", `/people/from-find/${encodeURIComponent(token)}/undo`, {}),
+  personHistory: (id: string) => req<{ items: PersonChange[] }>("GET", `/people/${encodeURIComponent(id)}/history`),
+  undoPersonChange: (id: string, item: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(id)}/history/${encodeURIComponent(item)}/undo`, {}),
   /** people whose name has these words in it */
   peopleNamed: (q: string) => req<{ people: PersonRow[] }>("GET", `/people?q=${encodeURIComponent(q)}`),
   undoReview: (pid: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(pid)}/review/undo`, {}),

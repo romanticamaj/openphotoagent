@@ -320,12 +320,12 @@ const integrationsRoute = createRoute({ getParentRoute: () => root, path: "/sett
 const peopleRoute = createRoute({
   getParentRoute: () => root,
   path: "/people",
-  loader: () => PeoplePage.ready(),
+  loader: async () => void (await Promise.all([PeoplePage.ready(), FindPersonPage.ready()])),
   // ?person= opens that person (from 「照片中的人物」 in the Lightbox, VIEW-021)
   validateSearch: (s: Record<string, unknown>) => ({ person: typeof s.person === "string" ? s.person : undefined }),
   component: function People() {
     const { person } = peopleRoute.useSearch();
-    return <PeoplePage initial={person} />;
+    return person ? <FindPersonPage key={person} person={person} /> : <PeoplePage />;
   },
 });
 const faceReviewRoute = createRoute({ getParentRoute: () => root, path: "/people/review", component: FaceReview, loader: () => FaceReview.ready() });
@@ -349,10 +349,10 @@ const findPersonRoute = createRoute({
 const personRoute = createRoute({
   getParentRoute: () => root,
   path: "/people/$personId",
-  loader: () => PeoplePage.ready(),
+  loader: () => FindPersonPage.ready(),
   component: function Person() {
     const { personId } = personRoute.useParams();
-    return <PeoplePage initial={personId} />;
+    return <FindPersonPage key={personId} person={personId} />; // the same page a search ends at (FACE-UI-070)
   },
 });
 const mapRoute = createRoute({ getParentRoute: () => root, path: "/map", component: MapPage, loader: () => MapPage.ready() });

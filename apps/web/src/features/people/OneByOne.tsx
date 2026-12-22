@@ -10,21 +10,37 @@ import { AnswerNote } from "./AnswerNote";
 import type { Found } from "./findMerge";
 import type { Answers } from "./useAnswers";
 
-export function OneByOne({ name, reference, maybe, answers, onClose }: { name: string | null; reference: ReactNode; maybe: Found[]; answers: Answers; onClose: () => void }) {
+/** 「其餘 N 張都不是」 asks first above this many */
+const ASK_OVER = 20;
+
+export function OneByOne({ name, reference, list, certain = false, answers, onClose }: {
+  name: string | null;
+  reference: ReactNode;
+  list: Found[];
+  /** looking through the certain ones: a yes leaves the photo where it is, so it is counted here */
+  certain?: boolean;
+  answers: Answers;
+  onClose: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const n = (x: number) => x.toLocaleString(i18n.language);
   const box = useRef<HTMLDivElement>(null);
   // the photos there were when this opened: ones found meanwhile do not move the end away
-  const [all] = useState(() => maybe.map((f) => f.asset_id));
+  const [all] = useState(() => list.map((f) => f.asset_id));
   const [skipped, setSkipped] = useState<string[]>([]);
-  const open = all.flatMap((id) => maybe.find((f) => f.asset_id === id && f.bbox && f.face_id) ?? []);
+  const [asking, setAsking] = useState(false); // 「其餘都不是」 for many: once more
+  const open = all.flatMap((id) => list.find((f) => f.asset_id === id && f.bbox && f.face_id) ?? []);
   const left = open.filter((f) => !skipped.includes(f.asset_id));
   const now = left[0];
   const at = all.length - left.length + 1;
   useEffect(() => box.current?.focus(), []);
   const who = name ?? t("faces.thisPerson");
   const act = {
-    y: () => now && answers.answer([now], []),
+    y: () => {
+      if (!now) return;
+      answers.answer([now], []);
+      if (certain) setSkipped((x) => [...x, now.asset_id]);
+    },
     n: () => now && answers.answer([], [now]),
     s: () => now && setSkipped((x) => [...x, now.asset_id]),
   };
@@ -45,6 +61,11 @@ export function OneByOne({ name, reference, maybe, answers, onClose }: { name: s
           if (document.activeElement !== end && !(e.shiftKey && document.activeElement === e.currentTarget)) return;
           e.preventDefault();
           (e.shiftKey ? all[all.length - 1] : all[0])?.focus();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+          e.preventDefault();
+          if (answers.last) answers.undo();
           return;
         }
         const key = e.key.toLowerCase() as keyof typeof act;
@@ -77,7 +98,22 @@ export function OneByOne({ name, reference, maybe, answers, onClose }: { name: s
             <Button size="lg" onClick={act.y}>{t("faces.yes")} <kbd aria-hidden="true" className="find-for-mouse">Y</kbd></Button>
             <Button size="lg" variant="ghost" onClick={act.s}>{t("faces.skip")} <kbd aria-hidden="true" className="find-for-mouse">S</kbd></Button>
           </div>
-          <button type="button" className="one-rest touch-row" onClick={() => answers.answer([], left)}>{t("faces.find.restNo", { n: n(left.length) })}</button>
+          {certain ? null : asking ? (
+            <div className="one-acts" role="group" aria-label={t("faces.find.restNo", { n: n(left.length) })}>
+              <Button autoFocus size="lg" variant="ghost" onClick={() => setAsking(false)}>{t("faces.find.restNotYet")}</Button>
+              <Button
+                size="lg"
+                onClick={() => {
+                  setAsking(false);
+                  answers.answer([], left);
+                }}
+              >
+                {t("faces.find.restSure", { n: n(left.length) })}
+              </Button>
+            </div>
+          ) : (
+            <Button size="lg" variant="ghost" onClick={() => (left.length > ASK_OVER ? setAsking(true) : answers.answer([], left))}>{t("faces.find.restNo", { n: n(left.length) })}</Button>
+          )}
         </>
       ) : (
         <div className="one-done">

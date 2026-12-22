@@ -1323,6 +1323,11 @@
       },
       "FromFindIn": {
         "properties": {
+          "confirm_mixed": {
+            "default": false,
+            "title": "Confirm Mixed",
+            "type": "boolean"
+          },
           "face_ids": {
             "items": {
               "type": "string"
@@ -9543,6 +9548,99 @@
           }
         },
         "summary": "Flags"
+      }
+    },
+    "/api/v1/people/{pid}/history": {
+      "get": {
+        "description": "What was said about this person, newest first, from the audit log and the assignments (FACE-MGT-018).",
+        "operationId": "person_history_api_v1_people__pid__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Person History Api V1 People  Pid  History Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Person History"
+      }
+    },
+    "/api/v1/people/{pid}/history/{item}/undo": {
+      "post": {
+        "description": "Take back one decision, in any order; what was decided since stays (FACE-MGT-018).",
+        "operationId": "undo_item_api_v1_people__pid__history__item__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "title": "Item",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Undo Item Api V1 People  Pid  History  Item  Undo Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Item"
       }
     },
     "/api/v1/people/{pid}/ignore": {

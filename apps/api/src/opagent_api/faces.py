@@ -736,15 +736,6 @@ def ingest(body: FacesIn, req: Request) -> dict[str, Any]:
     return {"face_ids": ids, "truncated": truncated}
 
 
-def _current(c: Any, face_ids: list[str]) -> dict[str, Any]:
-    rows = c.execute(
-        select(face_assignment).where(
-            face_assignment.c.face_id.in_(face_ids), face_assignment.c.superseded_at.is_(None)
-        )
-    ).all()
-    return {r.face_id: r for r in rows if r.kind != "rejected"}
-
-
 def _write(c: Any, st: AppState, fid: str, pid: str | None, kind: str, method: str, actor: str, **kw: Any) -> None:
     """Supersede the face's current (non-rejection) assignment and record a new one; keep ``face`` in step."""
     now = st.clock.now()
@@ -1486,6 +1477,7 @@ def name_face(fid: str, body: FaceNameIn, req: Request) -> dict[str, Any]:
                 person.c.status != "ignored",
             )
         ).scalar()
+        made = pid is None
         if pid is None:
             pid = uuid7(st.clock)
             c.execute(
@@ -1500,7 +1492,9 @@ def name_face(fid: str, body: FaceNameIn, req: Request) -> dict[str, Any]:
                     created_at=st.clock.now(),
                 )
             )
-        _write(c, st, fid, pid, "confirmed", "name", "user:local")
+        token = _token("nm")
+        _write(c, st, fid, pid, "confirmed", "name", "user:local", undo_of=token)
+        _log(c, "person.from_find", pid, token, yes=1, created=made)
         _freeze(c, st, pid)
         _reindex(c, [fid])
     return {"person_id": pid, "name": name}
@@ -1510,31 +1504,12 @@ def name_face(fid: str, body: FaceNameIn, req: Request) -> dict[str, Any]:
 def confirm(fid: str, body: PersonIn, req: Request) -> dict[str, Any]:
     st = _st(req)
     with st.engine.begin() as c:
-        _write(c, st, fid, body.person_id, "confirmed", "review", "user:local")
+        token = _token("rv")
+        _write(c, st, fid, body.person_id, "confirmed", "review", "user:local", undo_of=token)
+        _log(c, "person.review", body.person_id, token, yes=1)
         _freeze(c, st, body.person_id)
         _reindex(c, [fid])
     return {"ok": True}
-
-
-def _reject(c: Any, st: AppState, fid: str, pid: str, method: str = "review", **kw: Any) -> None:
-    cur = _current(c, [fid]).get(fid)  # auto, confirmed or a pending suggestion for this person
-    replaced = None
-    if cur is not None and cur.person_id == pid:
-        _write(c, st, fid, None, "unassigned", method, "user:local")
-        replaced = cur.id  # so an undo can bring the suggestion back
-    c.execute(
-        insert(face_assignment).values(
-            id=uuid7(st.clock),
-            face_id=fid,
-            person_id=pid,
-            kind="rejected",
-            method=method,
-            actor="user:local",
-            created_at=st.clock.now(),
-            replaces=replaced,
-            **kw,
-        )
-    )
 
 
 @router.post("/faces/{fid}/reject")
@@ -1542,7 +1517,9 @@ def reject(fid: str, body: PersonIn, req: Request) -> dict[str, Any]:
     """「不是此人」: a cannot-link that online assignment and clustering always respect (FACE-ASN-006)."""
     st = _st(req)
     with st.engine.begin() as c:
-        _reject(c, st, fid, body.person_id)
+        token = _token("rv")
+        _reject_many(c, st, [fid], body.person_id, "review", token)
+        _log(c, "person.review", body.person_id, token, no=1)
         _freeze(c, st, body.person_id)
         _reindex(c, [fid])
     return {"ok": True}
@@ -1718,14 +1695,12 @@ def person_review(pid: str, body: ReviewIn, req: Request) -> dict[str, Any]:
         ).first()
         if ignored is not None or c.execute(select(person.c.status).where(person.c.id == pid)).scalar() == "ignored":
             raise HTTPException(409, detail={"code": "FACE_IGNORED"})
-        token = "rv_" + secrets.token_hex(8)  # 「復原」 takes the whole review back (FACE-FIND-016)
+        token = _token("rv")  # 「復原」 takes the whole review back (FACE-FIND-016)
         no = list(dict.fromkeys(body.no))
         yes = [f for f in dict.fromkeys(body.yes) if f not in set(no)]
         _write_many(c, st, [(f, pid) for f in yes], "confirmed", "find", "user:local", undo_of=token)
         _reject_many(c, st, no, pid, "find", token)
-        c.execute(
-            insert(audit_log).values(actor="user:local", action="person.review", target=pid, details={"token": token})
-        )
+        _log(c, "person.review", pid, token, yes=len(yes), no=len(no))
         _freeze(c, st, pid)
         _reindex(c, [*yes, *no])
     return {"confirmed": len(yes), "rejected": len(no)}
@@ -1735,29 +1710,19 @@ def person_review(pid: str, body: ReviewIn, req: Request) -> dict[str, Any]:
 def undo_review(pid: str, req: Request) -> dict[str, Any]:
     """Take back the newest answer about this person that still stands; again for the one before (FACE-FIND-042)."""
     st = _st(req)
-    with st.engine.begin() as c:
-        last = c.execute(
-            select(audit_log.c.id, audit_log.c.details)
+    with _undoing(st) as c:
+        logs = c.execute(
+            select(audit_log)
             .where(
                 audit_log.c.action == "person.review",
                 audit_log.c.target == pid,
                 audit_log.c.details["undone"].astext.is_(None),
             )
             .order_by(audit_log.c.id.desc())
-            .limit(1)
-        ).first()
-        rows = (
-            c.execute(select(face_assignment).where(face_assignment.c.undo_of == last.details["token"])).all()
-            if last is not None
-            else []
-        )
-        if last is None or not rows:
-            raise HTTPException(404, detail={"code": "NOT_FOUND"})
-        restored = _restore(c, rows)
-        c.execute(update(audit_log).where(audit_log.c.id == last.id).values(details={**last.details, "undone": True}))
-        _freeze(c, st, pid)
-        _reindex(c, [r.face_id for r in rows])
-    return {"restored": restored}
+        ).all()
+        held = _held(c, logs)
+        last = next((r for r in logs if r.details["token"] in held), None)
+        return {"restored": _take_back(c, st, last)}
 
 
 class MergeIn(BaseModel):
@@ -1791,72 +1756,250 @@ def dismiss_merge(body: PairIn, req: Request) -> dict[str, Any]:
 @router.post("/people/{pid}/merge")
 def merge(pid: str, body: MergeIn, req: Request) -> dict[str, Any]:
     st = _st(req)
-    token = "mg_" + secrets.token_hex(8)
+    token = _token("mg")
     with st.engine.begin() as c:
-        fs = c.execute(select(face.c.id, face.c.state).where(face.c.person_id == pid)).all()
-        for f in fs:
-            _write(
-                c,
-                st,
-                f.id,
-                body.into,
-                "confirmed" if f.state == "confirmed" else "auto",
-                "merge",
-                "user:local",
-                undo_of=token,
-            )
+        fs = c.execute(select(face.c.id, face.c.state).where(face.c.person_id == pid).order_by(face.c.id)).all()
+        for kind in ("confirmed", "auto"):
+            moves = [(f.id, body.into) for f in fs if (f.state == "confirmed") == (kind == "confirmed")]
+            _write_many(c, st, moves, kind, "merge", "user:local", undo_of=token)
         c.execute(update(person).where(person.c.id == pid).values(merged_into=body.into))
         _freeze(c, st, body.into)
-        c.execute(
-            insert(audit_log).values(
-                actor="user:local",
-                action="person.merge",
-                target=pid,
-                details={"into": body.into, "token": token, "faces": len(fs)},
-            )
-        )
+        _log(c, "person.merge", pid, token, assigned=len(fs), into=body.into, faces=len(fs))
         _reindex(c, body.into)
     return {"undo_token": token, "moved": len(fs)}
 
 
-def _restore(c: Any, rows: Any) -> int:
-    """Drop the assignments a merge, a review or a saved search wrote and bring back what each one replaced; how many.
-    One that something replaced since is history: what was said later stands."""
-    live = [r.id for r in rows if r.superseded_at is None]
+# ---------------------------------------------------------------- history: every decision can be taken back
+HISTORY_SHOWN = 50
+DECISIONS = {"person.review": "review", "person.from_find": "saved", "person.merge": "merged"}
+
+
+def _token(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+def _log(
+    c: Any, action: str, target: str, token: str, *, yes: int = 0, no: int = 0, assigned: int = 0, **details: Any
+) -> None:
+    """A decision about a person: how many faces, never which or how they look. Its assignments carry the token."""
+    details = {"token": token, "yes": yes, "no": no, "assigned": assigned, **details}
+    c.execute(insert(audit_log).values(actor="user:local", action=action, target=target, details=details))
+
+
+def _held(c: Any, logs: Any) -> set[str]:
+    """The tokens of these entries that still have assignments: what can be taken back."""
+    tokens = [r.details["token"] for r in logs]
+    q = select(face_assignment.c.undo_of).distinct().where(_ids(face_assignment.c.undo_of, tokens))
+    return set(c.execute(q).scalars())
+
+
+def _about(pid: str) -> Any:
+    """The decisions about this person: a merge is the one's it went into; a split is also the one's it came from."""
+    d = audit_log.c.details
+    return audit_log.c.action.in_(list(DECISIONS)) & (
+        ((audit_log.c.action != "person.merge") & (audit_log.c.target == pid))
+        | ((audit_log.c.action == "person.merge") & (d["into"].astext == pid))
+        | (d["taken_from"].astext == pid)
+    )
+
+
+@router.get("/people/{pid}/history")
+def person_history(pid: str, req: Request) -> dict[str, Any]:
+    """What was said about this person, newest first, from the audit log and the assignments (FACE-MGT-018)."""
+    with _st(req).engine.begin() as c:
+        _searchable(c)
+        if c.execute(select(person.c.id).where(person.c.id == pid)).first() is None:
+            raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        logs = c.execute(
+            select(audit_log).where(_about(pid)).order_by(audit_log.c.id.desc()).limit(HISTORY_SHOWN)
+        ).all()
+        held = _held(c, logs)
+        counts: dict[str, dict[str, int]] = {}  # an entry from before they were written down
+        old = [r.details["token"] for r in logs if "yes" not in r.details]
+        for token, kind, n in c.execute(
+            select(face_assignment.c.undo_of, face_assignment.c.kind, func.count())
+            .where(_ids(face_assignment.c.undo_of, old))
+            .group_by(face_assignment.c.undo_of, face_assignment.c.kind)
+        ):
+            counts.setdefault(token, {})[kind] = n
+    items = []
+    for r in logs:
+        d, kind = r.details, DECISIONS[r.action]
+        yes, no, assigned = d.get("yes", 0), d.get("no", 0), d.get("assigned", 0)
+        if "yes" not in d:
+            k = counts.get(d["token"], {})
+            yes, no, assigned = k.get("confirmed", 0), k.get("rejected", 0), k.get("auto", 0)
+            if kind == "merged":
+                yes, assigned = 0, d.get("faces", 0)
+        if d.get("taken_from") == pid:  # seen from the person they were taken out of
+            yes, no, assigned = 0, yes + assigned, 0
+        if no and not yes and not assigned:
+            kind = "removed"
+        items.append(
+            {
+                "id": str(r.id),
+                "at": r.at.isoformat(),
+                "kind": kind,
+                "yes": yes,
+                "no": no,
+                "assigned": assigned,
+                "undoable": d["token"] in held and not d.get("undone"),
+            }
+        )
+    return {"items": items}
+
+
+@contextlib.contextmanager
+def _undoing(st: AppState) -> Iterator[Any]:
+    """One undo at a time, and none once faces are off."""
+    with st.engine.begin() as c:
+        if not _hold(c, DEFAULT_WS).get("enabled"):
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+        yield c
+
+
+@router.post("/people/{pid}/history/{item}/undo")
+def undo_item(pid: str, item: str, req: Request) -> dict[str, Any]:
+    """Take back one decision, in any order; what was decided since stays (FACE-MGT-018)."""
+    st = _st(req)
+    with _undoing(st) as c:
+        log = None
+        if item.isascii() and item.isdigit() and len(item) < 19:
+            log = c.execute(select(audit_log).where(audit_log.c.id == int(item), _about(pid))).first()
+        return {"restored": _take_back(c, st, log)}
+
+
+def _by_token(c: Any, action: str, token: str) -> Any:
+    return c.execute(
+        select(audit_log).where(audit_log.c.action == action, audit_log.c.details["token"].astext == token)
+    ).first()
+
+
+def _take_back(c: Any, st: AppState, log: Any) -> int:
+    """Undo one decision of the audit log and mark it so. 404 when there is none, or it was undone."""
+    d = log.details if log is not None else {}
+    rows = c.execute(select(face_assignment).where(face_assignment.c.undo_of == d.get("token"))).all() if d else []
+    if d.get("undone") or not rows:
+        raise HTTPException(404, detail={"code": "NOT_FOUND"})
+    pid = log.target
+    if log.action == "person.merge":  # their own person again, before their faces come back
+        was = c.execute(select(person).where(person.c.id == pid)).first()
+        if was is not None and was.merged_into == d["into"]:
+            if was.display_name and (clash := _name_taken(c, was.display_name, pid)):
+                raise HTTPException(409, detail={"code": "PERSON_NAME_TAKEN", "person_id": clash})
+            c.execute(update(person).where(person.c.id == pid).values(merged_into=None))
+    restored = _restore(c, st, rows)
+    c.execute(update(audit_log).where(audit_log.c.id == log.id).values(details={**d, "undone": True}))
+    old = d.get("before")
+    if old and not (old["display_name"] and _name_taken(c, old["display_name"], pid)):  # a name given since stays
+        c.execute(update(person).where(person.c.id == pid, person.c.display_name == d["name"]).values(**old))
+    if d.get("created"):  # the person made for it goes too, unless something else was said about them
+        used = select(face_assignment.c.id).where(
+            face_assignment.c.person_id == pid, face_assignment.c.kind != "rejected"
+        )
+        faces = select(face.c.id).where(face.c.person_id == pid)
+        if c.execute(used.limit(1)).first() is None and c.execute(faces.limit(1)).first() is None:
+            c.execute(delete(person_link).where((person_link.c.person_a == pid) | (person_link.c.person_b == pid)))
+            c.execute(update(person).where(person.c.merged_into == pid).values(merged_into=None))
+            c.execute(delete(person).where(person.c.id == pid))
+    _reindex(c, [r.face_id for r in rows])
+    return restored
+
+
+def _name_taken(c: Any, name: str, pid: str | None) -> str | None:
+    found: str | None = c.execute(
+        select(person.c.id).where(
+            func.lower(person.c.display_name) == func.lower(name),
+            person.c.id.is_distinct_from(pid),
+            person.c.merged_into.is_(None),
+        )
+    ).scalar()
+    return found
+
+
+def _restore(c: Any, st: AppState, rows: Any) -> int:
+    """Leave these assignments out and let the others stand as if they had been all (``F.replay``); how many of them
+    stood until now. What was said later stays, and a decision already taken back does not return."""
+    gone = {r.id for r in rows}
+    held = c.execute(
+        select(face_assignment)
+        .where(_ids(face_assignment.c.face_id, {r.face_id for r in rows}))
+        .order_by(face_assignment.c.face_id, face_assignment.c.id)
+    ).all()
+    followed = {r.replaces for r in held}
+    by_face: dict[str, list[Any]] = {}
+    for r in held:
+        by_face.setdefault(r.face_id, []).append(r)
+    links: list[tuple[str, str | None]] = []
+    closed: list[str] = []
+    stands: dict[str, str | None] = {}
+    for fid, all_rows in by_face.items():
+        left = [r for r in all_rows if r.id not in gone]
+        live, replaced = F.replay(
+            [(r.id, r.person_id, r.kind, r.superseded_at is not None and r.id not in followed) for r in left]
+        )
+        links += [(r.id, replaced[r.id]) for r in left if replaced[r.id] != r.replaces]
+        closed += [r.id for r in left if r.kind != "rejected" and r.superseded_at is None and r.id != live]
+        before = next((r.id for r in all_rows if r.kind != "rejected" and r.superseded_at is None), None)
+        if live != before:
+            stands[fid] = live
+    c.execute(delete(face_assignment).where(_ids(face_assignment.c.id, gone)))
     c.execute(
         text(
-            "WITH gone AS (DELETE FROM face_assignment WHERE id = ANY(CAST(:i AS text[]))"
-            "  RETURNING face_id, kind, replaces),"
-            " back AS (UPDATE face_assignment a SET superseded_at = NULL FROM gone WHERE a.id = gone.replaces"
-            "  RETURNING a.face_id, a.person_id, a.kind, a.confidence)"
-            " UPDATE face SET confidence = back.confidence,"
-            "  state = CASE WHEN back.kind IN ('auto', 'confirmed', 'suggested') THEN back.kind ELSE 'unassigned' END,"
-            "  person_id = CASE WHEN back.kind IN ('auto', 'confirmed') THEN back.person_id END"
-            " FROM gone LEFT JOIN back ON back.face_id = gone.face_id"
-            # a 「不是」 that replaced nothing only added a cannot-link
-            " WHERE face.id = gone.face_id AND (gone.kind <> 'rejected' OR back.face_id IS NOT NULL)"
+            "UPDATE face_assignment a SET replaces = t.r FROM unnest(CAST(:i AS text[]), CAST(:r AS text[])) t(i, r)"
+            " WHERE a.id = t.i"
         ),
-        {"i": live},
+        {"i": [x[0] for x in links], "r": [x[1] for x in links]},
     )
-    return len(live)
+    back = [i for i in stands.values() if i is not None]
+    c.execute(update(face_assignment).where(_ids(face_assignment.c.id, back)).values(superseded_at=None))
+    c.execute(update(face_assignment).where(_ids(face_assignment.c.id, closed)).values(superseded_at=st.clock.now()))
+    c.execute(
+        text(
+            "UPDATE face SET confidence = a.confidence,"
+            "  state = CASE WHEN a.kind IN ('auto', 'confirmed', 'suggested') THEN a.kind ELSE 'unassigned' END,"
+            "  person_id = CASE WHEN a.kind IN ('auto', 'confirmed') THEN a.person_id END"
+            " FROM unnest(CAST(:f AS text[]), CAST(:i AS text[])) t(f, i) LEFT JOIN face_assignment a ON a.id = t.i"
+            " WHERE face.id = t.f"
+        ),
+        {"f": list(stands), "i": list(stands.values())},
+    )
+    _follow_merges(c, st, list(stands))
+    return sum(r.superseded_at is None for r in rows)
+
+
+def _follow_merges(c: Any, st: AppState, fids: list[str]) -> None:
+    """A face come back to someone merged away meanwhile goes on with the rest of their faces, as part of that merge:
+    undoing it brings this one along."""
+    while lost := c.execute(
+        select(face.c.id, face.c.state, person.c.id.label("pid"), person.c.merged_into)
+        .join(person, person.c.id == face.c.person_id)
+        .where(_ids(face.c.id, fids), person.c.merged_into.is_not(None))
+        .order_by(face.c.id)
+    ).all():
+        ways: dict[tuple[str, str, str], list[str]] = {}
+        for r in lost:
+            ways.setdefault((r.pid, r.merged_into, r.state), []).append(r.id)
+        for (pid, into, kind), ids in ways.items():
+            token = c.execute(
+                select(audit_log.c.details["token"].astext)
+                .where(
+                    audit_log.c.action == "person.merge",
+                    audit_log.c.target == pid,
+                    audit_log.c.details["into"].astext == into,
+                    audit_log.c.details["undone"].astext.is_(None),
+                )
+                .order_by(audit_log.c.id.desc())
+                .limit(1)
+            ).scalar()
+            _write_many(c, st, [(f, into) for f in ids], kind, "merge", "user:local", undo_of=token)
 
 
 @router.post("/people/merges/{token}/undo")
 def undo_merge(token: str, req: Request) -> dict[str, Any]:
     st = _st(req)
-    with st.engine.begin() as c:
-        rows = c.execute(select(face_assignment).where(face_assignment.c.undo_of == token)).all()
-        if not rows:
-            raise HTTPException(404, detail={"code": "NOT_FOUND"})
-        a = c.execute(
-            select(audit_log.c.target).where(
-                audit_log.c.action == "person.merge", audit_log.c.details["token"].astext == token
-            )
-        ).scalar()
-        restored = _restore(c, rows)
-        c.execute(update(person).where(person.c.id == a).values(merged_into=None))
-        _reindex(c, [r.face_id for r in rows])
-    return {"restored": restored}
+    with _undoing(st) as c:
+        return {"restored": _take_back(c, st, _by_token(c, "person.merge", token))}
 
 
 class FromFindIn(BaseModel):
@@ -1864,6 +2007,38 @@ class FromFindIn(BaseModel):
     person_id: str | None = None
     face_ids: list[str]
     reference_face_ids: list[str] = Field(default_factory=list)
+    confirm_mixed: bool = False  # 「就是同一個人」, after FACES_DIFFER
+
+
+def _mixed(st: AppState, ws: str, space: int, listed: list[str], refs: set[str]) -> list[dict[str, Any]]:
+    """The people these faces clearly fall into, most faces first, with one to show for each; empty for one person
+    (FACE-FIND-047). Only the faces listed are compared, in memory."""
+    import numpy as np
+
+    from .face_math import two_people, unit_rows
+
+    ids, x = _load(st, ws, space, listed)
+    label = two_people(x, [i for i, f in enumerate(ids) if f in refs]) if len(ids) > 1 else None
+    if label is None:
+        return []
+    with st.engine.begin() as c:
+        of = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.asset_id, face.c.bbox, face.c.quality, asset.c.content_hash)
+                .join(asset, asset.c.id == face.c.asset_id)
+                .where(_ids(face.c.id, ids))
+            )
+        }
+    out = []
+    for g in np.unique(label[label >= 0]):
+        at = np.flatnonzero(label == g)
+        part = unit_rows(x[at])
+        cos = dict(zip([ids[i] for i in at], (part @ part.sum(0)).tolist(), strict=True))
+        r = of[F.typical_of(cos, {f: not F.hard_to_judge(**_measures(of[f].quality)) for f in cos}) or ids[at[0]]]
+        cover = {"asset_id": r.asset_id, "ch": r.content_hash, "bbox": list(r.bbox)}
+        out.append({"faces": len(at), "cover": cover})
+    return sorted(out, key=lambda g: -g["faces"])
 
 
 @router.post("/people/from-find")
@@ -1878,9 +2053,10 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
         raise HTTPException(422, detail={"code": "NAME_REQUIRED"})
     refs = set(body.reference_face_ids)
     listed = list(dict.fromkeys([*body.reference_face_ids, *body.face_ids]))
-    token = "ff_" + secrets.token_hex(8)
+    token = _token("ff")
     with st.engine.begin() as c:
-        if not _hold(c, DEFAULT_WS).get("enabled"):
+        settings = _hold(c, DEFAULT_WS)
+        if not settings.get("enabled"):
             raise HTTPException(409, detail={"code": "FACES_DISABLED"})
         pid = body.person_id
         was = None
@@ -1890,16 +2066,8 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
                 raise HTTPException(404, detail={"code": "NOT_FOUND"})
             if was.status == "ignored":
                 raise HTTPException(409, detail={"code": "FACE_IGNORED"})
-        if name is not None:
-            clash = c.execute(
-                select(person.c.id).where(
-                    func.lower(person.c.display_name) == func.lower(name),
-                    person.c.id.is_distinct_from(pid),
-                    person.c.merged_into.is_(None),
-                )
-            ).scalar()
-            if clash:
-                raise HTTPException(409, detail={"code": "PERSON_NAME_TAKEN", "person_id": clash})
+        if name is not None and (clash := _name_taken(c, name, pid)):
+            raise HTTPException(409, detail={"code": "PERSON_NAME_TAKEN", "person_id": clash})
         said_no = select(face_assignment.c.face_id).where(
             face_assignment.c.person_id == pid,
             face_assignment.c.kind == "rejected",
@@ -1920,9 +2088,13 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
                 .with_for_update(of=face)
             )
         }
+        if pid is None and not take:  # a person nobody could see
+            raise HTTPException(409, detail={"code": "FACES_TAKEN"})
+        if not body.confirm_mixed and settings.get("space_id") is not None:
+            groups = _mixed(st, DEFAULT_WS, settings["space_id"], [f for f in listed if f in take], refs)
+            if groups:
+                raise HTTPException(409, detail={"code": "FACES_DIFFER", "groups": groups})
         if pid is None:
-            if not take:  # a person nobody could see
-                raise HTTPException(409, detail={"code": "FACES_TAKEN"})
             pid = uuid7(st.clock)
             c.execute(
                 insert(person).values(
@@ -1944,10 +2116,10 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
         yes, found = [(f, pid) for f in new if f in refs], [(f, pid) for f in new if f not in refs]
         _write_many(c, st, yes, "confirmed", "find", "user:local", undo_of=token)
         _write_many(c, st, found, "auto", "find", "user:local", undo_of=token)
-        details: dict[str, Any] = {"token": token, "faces": len(new), "created": was is None}
+        details: dict[str, Any] = {"created": was is None}
         if was is not None and name is not None:
             details |= {"name": name, "before": {"display_name": was.display_name, "status": was.status}}
-        c.execute(insert(audit_log).values(actor="user:local", action="person.from_find", target=pid, details=details))
+        _log(c, "person.from_find", pid, token, yes=len(yes), assigned=len(found), **details)
         _reindex(c, new)
     return {"person_id": pid, "assigned": len(take), "skipped": len(listed) - len(take), "undo_token": token}
 
@@ -1956,30 +2128,8 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
 def undo_from_find(token: str, req: Request) -> dict[str, Any]:
     """Every face back to who it was, once. The person made for them goes too, unless someone was added since."""
     st = _st(req)
-    with st.engine.begin() as c:
-        if not _hold(c, DEFAULT_WS).get("enabled"):
-            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
-        log = c.execute(
-            select(audit_log.c.id, audit_log.c.target, audit_log.c.details).where(
-                audit_log.c.action == "person.from_find", audit_log.c.details["token"].astext == token
-            )
-        ).first()
-        if log is None or log.details.get("undone"):
-            raise HTTPException(404, detail={"code": "NOT_FOUND"})
-        pid, d = log.target, log.details
-        rows = c.execute(select(face_assignment).where(face_assignment.c.undo_of == token)).all()
-        restored = _restore(c, rows)
-        c.execute(update(audit_log).where(audit_log.c.id == log.id).values(details={**d, "undone": True}))
-        if d.get("before"):  # a name given since stays
-            c.execute(
-                update(person).where(person.c.id == pid, person.c.display_name == d["name"]).values(**d["before"])
-            )
-        nobody = c.execute(select(face.c.id).where(face.c.person_id == pid).limit(1)).first() is None
-        if d["created"] and nobody:
-            c.execute(delete(person_link).where((person_link.c.person_a == pid) | (person_link.c.person_b == pid)))
-            c.execute(delete(person).where(person.c.id == pid))
-        _reindex(c, [r.face_id for r in rows])
-    return {"restored": restored}
+    with _undoing(st) as c:
+        return {"restored": _take_back(c, st, _by_token(c, "person.from_find", token))}
 
 
 class SplitIn(BaseModel):
@@ -2002,8 +2152,9 @@ def split(pid: str, body: SplitIn, req: Request) -> dict[str, Any]:
                 created_at=st.clock.now(),
             )
         )
-        for fid in body.face_ids:
-            _write(c, st, fid, new, "confirmed", "split", "user:local")
+        token, moved = _token("sp"), [(f, new) for f in dict.fromkeys(body.face_ids)]
+        _write_many(c, st, moved, "confirmed", "split", "user:local", undo_of=token)
+        _log(c, "person.from_find", new, token, assigned=len(moved), created=True, taken_from=pid)
         _freeze(c, st, pid)
         _reindex(c, body.face_ids)
     return {"person_id": new}
@@ -2237,7 +2388,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         refs = [r for r in dict.fromkeys(refs) if r in here]
     import numpy as np
 
-    from .face_math import others_alike
+    from .face_math import others_alike, with_most
 
     with_vec, qvecs = _load(st, ws, space, refs)
     asked: list[str | None] = [*shown]
@@ -2254,6 +2405,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         row_of.append(len(qvecs) - 1)
     known = [i for i in row_of if i is not None]
     alike = dict(zip(known, others_alike(qvecs[known]), strict=True))  # can they be the same person?
+    fits = dict(zip(known, with_most(qvecs[known]), strict=True))  # if not, which one is it that does not fit?
     # one pass; without a person each reference on its own too, to say who they look like (FACE-FIND-043)
     each = [qvecs] if body.person_id else [qvecs[i : i + 1] for i in range(len(qvecs))]
     near = {r[0]: r[1:] for r in _alike(st, ws, space, each, F.THRESHOLDS["find_low"])}
@@ -2291,7 +2443,8 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         for k, v in tiers.items()
     }
     out["references"] = [
-        {"face_id": f, "alike": alike[i] if i is not None else None} for f, i in zip(asked, row_of, strict=True)
+        {"face_id": f, "alike": alike[i] if i is not None else None, "with_most": i is None or fits[i]}
+        for f, i in zip(asked, row_of, strict=True)
     ]
     if not body.person_id:
         shot: list[str | None] = [here[f].asset_id for f in with_vec]

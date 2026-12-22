@@ -9,13 +9,14 @@ import { EmptyState } from "../../components/EmptyState";
 import { FaceCrop, FaceCut } from "../../components/FaceCrop";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 import { StudioIcon } from "../../components/StudioIcon";
-import { api, mediaUrl } from "../../lib/api";
+import { api, ApiError, mediaUrl, type FaceGroup } from "../../lib/api";
 import { mergeFinds, type Found } from "./findMerge";
-import { sameVisit } from "./findVisit";
+import { sameVisit, waiting } from "./findVisit";
 import { FoundPhotos } from "./FoundPhotos";
 import { SaveAsPerson, type SaveTo } from "./SaveAsPerson";
 import { useAnswers } from "./useAnswers";
-import { NamePerson, WhoIsThis, whoIsIt } from "./WhoIsThis";
+import { RecentChanges, usePersonHistory } from "./history";
+import { MixedFaces, NamePerson, WhoIsThis, whoIsIt } from "./WhoIsThis";
 import { useReferences, type Problem, type Reference } from "./useReferences";
 import "./find-person.css";
 
@@ -158,8 +159,6 @@ function ReferenceChip({ reference: r, n, open, onOpen, onRemove }: { reference:
         <button type="button" className="find-ref-main" aria-expanded={open} aria-label={t("faces.find.changeFace", { n })} onClick={onOpen}>
           {body}
         </button>
-      ) : lib?.person ? (
-        <Link to="/people/$personId" params={{ personId: lib.person }} className="find-ref-main">{body}</Link>
       ) : (
         <span className="find-ref-main">{body}</span>
       )}
@@ -193,6 +192,7 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   const results = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLUListElement>(null);
   const start = useRef<HTMLButtonElement>(null);
+  const whoBox = useRef<HTMLDivElement>(null);
   const off = settings.data?.enabled === false;
   const n = (x: number) => x.toLocaleString(i18n.language);
 
@@ -244,11 +244,29 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     return () => window.removeEventListener("paste", paste);
   }, [off]);
 
+  // photos dropped somewhere else in the app, on their way here (FACE-UI-072)
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const files = waiting();
+      if (files.length) taking.current(files);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
   // ---- who this is, and everything found of them
   const who = refs.find((r) => r.library?.person)?.library?.person ?? null;
   const them = usePerson(who ?? undefined);
   const first = useMemo(() => mergeFinds(refs.flatMap((r) => (r.result ? [r.result] : []))), [refs]);
   const { found, answers } = useAnswers(who, first);
+  const history = usePersonHistory(who, () => {
+    answers?.forget();
+    if (who) adopt(who); // what was taken back is asked again
+  });
+  const cands = useQuery({ queryKey: ["person-candidates", who], queryFn: () => api.personCandidates(who!), enabled: Boolean(who) });
+  const doubts = useMemo(
+    () => new Map((cands.data?.items ?? []).flatMap((c) => (c.clear === false ? [[c.face_id, t("faces.hardToJudge")] as const] : c.faint ? [[c.face_id, t("faces.faint")] as const] : []))),
+    [cands.data, t],
+  );
   const answered = refs.some((r) => r.result);
   const busy = refs.find((r) => r.step === "reading" || r.step === "finding");
   const total = found.sure.length + found.maybe.length;
@@ -257,18 +275,22 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   const stageId = stage?.id;
   // the button or face that was pressed is gone with the answer: focus goes to the results, not to the top of the page
   useEffect(() => {
-    if (answered && document.activeElement === document.body) results.current?.focus({ preventScroll: true });
+    if (!answered || document.activeElement !== document.body) return;
+    // the question about who it is comes before the photos (FACE-UI-068)
+    (whoBox.current?.querySelector<HTMLElement>("[data-first]") ?? results.current)?.focus({ preventScroll: true });
   }, [answered, stageId]);
 
   // ---- 「這是 小明 嗎？」
   const [not, setNot] = useState<string[]>([]); // said not to be them, for this search only
   const [agreed, setAgreed] = useState<{ person: string; name: string | null; before: number } | null>(null);
   if (!refs.length && not.length) setNot([]);
-  const guess = who || busy ? null : whoIsIt(refs, not);
+  // two people may be in this search: nothing is offered for all of it until that is settled (FACE-UI-065)
+  const doubtful = refs.some((r) => r.unlike);
+  const comparing = refs.some((r) => r.comparing);
+  const guess = who || busy || doubtful || comparing ? null : whoIsIt(refs, not);
   const guessed = guess && (guess.name ? t("faces.find.guess", { name: guess.name }) : t("faces.find.guessUnnamed"));
   const together = agreed && agreed.person === who ? agreed : null;
   const joining = refs.some((r) => r.joining || (r.library?.person && r.step === "finding"));
-  const whoBox = useRef<HTMLDivElement>(null);
   const said = useRef(false); // an answer was pressed and its button is gone: focus goes on to what took its place
   useEffect(() => {
     if (!said.current) return;
@@ -284,6 +306,10 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     adopt(guess.person_id); // a wider search, nothing else: no face is confirmed by agreeing
     void nav({ to: "/people/find", search: { person: guess.person_id }, replace: true });
   };
+  const removeOdd = (id: number) => {
+    said.current = true; // on to the question this one was in the way of
+    remove(id);
+  };
   /** back to what the photos found by themselves */
   const toPhotos = () => {
     said.current = true;
@@ -297,14 +323,24 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   const [kept, setKept] = useState<string[]>([]); // faces saved here, before the person is read again
   const [undoFailed, setUndoFailed] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
-  const save = async (to: SaveTo, faces: Found[]) => {
+  const [mixed, setMixed] = useState<{ groups: FaceGroup[]; to: SaveTo; faces: Found[] } | null>(null);
+  const save = async (to: SaveTo, faces: Found[], same = false) => {
     const ids = faces.flatMap((f) => f.face_id ?? []);
     const theirs = "person_id" in to ? { person_id: to.person_id } : { name: to.name };
-    const r = await api.saveFound({ ...theirs, face_ids: ids, reference_face_ids: refs.flatMap((x) => x.library?.face ?? []) });
+    let r;
+    try {
+      r = await api.saveFound({ ...theirs, face_ids: ids, reference_face_ids: refs.flatMap((x) => x.library?.face ?? []), ...(same ? { confirm_mixed: true } : {}) });
+    } catch (e) {
+      const raw = e instanceof ApiError ? (e.body as { code?: string; groups?: FaceGroup[]; detail?: { code?: string; groups?: FaceGroup[] } } | null) : null;
+      const body = raw?.detail ?? raw;
+      if (body?.code !== "FACES_DIFFER" || !body.groups?.length) throw e;
+      said.current = true;
+      return setMixed({ groups: body.groups, to, faces });
+    }
     setSaved({ person: r.person_id, name: to.name, token: r.undo_token, assigned: r.assigned, skipped: r.skipped, first: !who });
     setKept((x) => [...x, ...ids]);
     setUndoFailed(false);
-    for (const k of ["people", "people-named", "asset"]) void qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["people", "people-named", "asset", "person-history"]) void qc.invalidateQueries({ queryKey: [k] });
     void qc.invalidateQueries({ queryKey: ["person", r.person_id] });
     if (who) return;
     // the page is theirs now, and its address too: a reload, or Back to it, is this person
@@ -321,7 +357,7 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
     }
     setSaved(null);
     setKept([]);
-    for (const k of ["people", "people-named", "asset", "person"]) void qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["people", "people-named", "asset", "person", "person-history"]) void qc.invalidateQueries({ queryKey: [k] });
     if (!saved.first) return void adopt(saved.person);
     toPhotos();
   };
@@ -330,7 +366,14 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   // certain, and not theirs yet: offered, never added by itself
   const others = who && them.data && answers && !busy ? found.sure.filter((f) => f.face_id && !theirs.has(f.face_id) && f.score < 1) : [];
   const confirmedHere = answers?.confirmed;
-  const loose = others.filter((f) => !confirmedHere?.has(f.face_id!));
+  const loose = doubtful || comparing ? [] : others.filter((f) => !confirmedHere?.has(f.face_id!));
+  const [renaming, setRenaming] = useState(false);
+  const days = who ? found.sure.flatMap((f) => f.taken_at?.slice(0, 10) ?? []).sort() : [];
+  const span = days.length ? (days[0] === days[days.length - 1] ? days[0] : `${days[0]} – ${days[days.length - 1]}`) : null;
+  const gone = them.error instanceof ApiError && them.error.status === 404;
+  const merged = (into: string) => void nav({ to: "/people/$personId", params: { personId: into }, replace: true });
+  const personRef = refs.find((r) => r.library?.person);
+  const personFace = personRef ? <ReferenceFace reference={personRef} /> : null;
 
   return (
     <PageShell width="wide"
@@ -355,16 +398,38 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
       }}
     >
       <Link to="/people" search={{ person: undefined }} className="touch-row text-sm text-[var(--text-muted)] underline">{t("faces.backToPeople")}</Link>
-      <PageHeader>
-        <PageTitle id="find-h" translate={who && name ? "no" : undefined}>{who && name ? t("faces.find.titleOf", { name }) : who && them.data ? t("faces.find.titleUnnamed") : t("faces.find.title")}</PageTitle>
-        <PageLede>{t("faces.find.privacy")}</PageLede>
-      </PageHeader>
+      <div data-testid={who ? "person-header" : undefined} className={who ? "person-header" : undefined}>
+        {them.data?.cover?.bbox ? <FaceCrop assetId={them.data.cover.asset_id} ch={them.data.cover.ch} bbox={them.data.cover.bbox} /> : null}
+        <div className="min-w-0 flex-1">
+          <PageHeader>
+            <PageTitle id="find-h" translate={who && name ? "no" : undefined}>{who && name ? t("faces.find.titleOf", { name }) : who && them.data ? t("faces.find.titleUnnamed") : t("faces.find.title")}</PageTitle>
+            {/* about the photo you give: a person's own page needs the room for their photos */}
+          {who ? null : <PageLede>{t("faces.find.privacy")}</PageLede>}
+          </PageHeader>
+          {who && them.data ? (
+            <div className="person-facts tnum text-sm text-[var(--text-muted)]">
+              <span>{[t("faces.count", { n: n(them.data.asset_count ?? found.sure.length) }), span].filter(Boolean).join(" · ")}</span>
+              {name && !renaming ? <button type="button" className="underline" onClick={() => setRenaming(true)}>{t("faces.rename")}</button> : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {renaming && who && name ? <NamePerson person={who} now={name} face={personFace} onDone={() => setRenaming(false)} onMerged={merged} /> : null}
+      <RecentChanges history={history} />
       {off ? (
         <EmptyState
           icon="people"
           title={t("faces.find.problem.FACES_DISABLED.title")}
           body={t("faces.find.problem.FACES_DISABLED.body")}
           action={{ label: t("faces.find.problem.FACES_DISABLED.action"), onClick: () => void nav({ to: "/settings/faces" }) }}
+        />
+      ) : gone ? (
+        // merged into someone, deleted, or an address with a mistake in it
+        <EmptyState
+          icon="people"
+          title={t("faces.find.gone")}
+          body={t("faces.find.goneBody")}
+          action={{ label: t("faces.find.toPeople"), onClick: () => void nav({ to: "/people", search: { person: undefined } }) }}
         />
       ) : (
         <>
@@ -415,8 +480,11 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
                   {/* the file's own name: untrusted text, shown as it is */}
                   <p className="text-sm text-[var(--text-muted)]">{t("faces.find.reference", { n: i + 1 })} · <bdi translate="no">{r.file?.name}</bdi></p>
                 </div>
-                <Button onClick={() => removeRef(r.id, i)}>{t("faces.find.removeThis")}</Button>
-                <Button variant="ghost" onClick={() => keep(r.id)}>{t("faces.find.keepThis")}</Button>
+                <Button onClick={() => removeOdd(r.id)}>{t("faces.find.removeThis")}</Button>
+                <Button variant="ghost" onClick={() => {
+                    said.current = true;
+                    keep(r.id);
+                  }}>{t("faces.find.keepThis")}</Button>
               </div>
             ) : null,
           )}
@@ -455,14 +523,25 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
               <span>{t("faces.find.saved", { n: n(saved.assigned), name: saved.name })}</span>
               {saved.skipped ? <span>{t("faces.find.savedSkipped", { n: n(saved.skipped) })}</span> : null}
               <button type="button" className="underline" onClick={() => void undoSave()}>{t("faces.undoReview")}</button>
-              <Link to="/people/$personId" params={{ personId: saved.person }} className="underline">{t("faces.find.openPerson")}</Link>
               {undoFailed ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
             </p>
           ) : null}
           {/* one place for who this is, of one height: an answer here does not move the photos under it */}
-          {answered && (guess || together || (total && (!who ? found.sure.length : loose.length || (them.data && !name)))) ? (
-            <div ref={whoBox} className="find-who" data-tall={!who || together ? "" : undefined}>
-              {guess ? (
+          {answered && (guess || mixed || together || (!who && (doubtful || comparing)) || (total && (!who ? found.sure.length : loose.length || (them.data && !name)))) ? (
+            <div ref={whoBox} className="find-who" data-tall={!who || (together && joining) ? "" : undefined}>
+              {mixed ? (
+                <MixedFaces
+                  groups={mixed.groups}
+                  onAnswer={(same) => {
+                    const { to, faces } = mixed;
+                    said.current = true;
+                    setMixed(null);
+                    if (same) void save(to, faces, true).then(() => setMoreFailed(false), () => setMoreFailed(true));
+                  }}
+                />
+              ) : !who && (doubtful || comparing) ? (
+                <p className="find-note">{t(doubtful ? "faces.find.settleFirst" : "faces.find.comparing")}</p>
+              ) : guess ? (
                 <WhoIsThis guess={guess} onAnswer={answerWho} references={refs.slice(0, 2).map((r) => <span key={r.id} className="who-face"><ReferenceFace reference={r} /></span>)} />
               ) : !who ? (
                 <SaveAsPerson count={found.sure.length} save={(to) => save(to, found.sure)} />
@@ -470,11 +549,11 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
                 <>
                   {together ? (
                     <p data-testid="find-agreed" data-first="" tabIndex={-1} role="status" className="find-note">
-                      <span className="tnum">{joining ? t("faces.find.joining") : t("faces.find.joined", { before: n(together.before), after: n(first.sure.length) })}</span>
+                      <span className="tnum">{joining ? t("faces.find.joining") : first.sure.length > together.before ? t("faces.find.joined", { before: n(together.before), after: n(first.sure.length) }) : t("faces.find.joinedSame", { n: n(first.sure.length) })}</span>
                       <button type="button" className="underline" onClick={toPhotos}>{t("faces.find.onlyPhoto")}</button>
                     </p>
                   ) : null}
-                  {them.data && !name ? <NamePerson person={who} /> : null}
+                  {them.data && !name ? <NamePerson person={who} face={personFace} onMerged={merged} /> : null}
                   {loose.length && name && who ? (
                     <p className="find-note">
                       <Button variant="ghost" onClick={() => void save({ person_id: who, name }, loose).then(() => setMoreFailed(false), () => setMoreFailed(true))}>
@@ -489,7 +568,7 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
           ) : null}
           {answered && total ? (
             <div ref={results} tabIndex={-1} className="find-results">
-              <FoundPhotos found={found} answers={answers} name={name} reference={refs[0] ? <ReferenceFace reference={refs[0]} /> : null} />
+              <FoundPhotos found={found} answers={answers} history={history} doubts={doubts} name={name} reference={refs[0] ? <ReferenceFace reference={refs[0]} /> : null} />
             </div>
           ) : answered && !busy ? (
             <EmptyState

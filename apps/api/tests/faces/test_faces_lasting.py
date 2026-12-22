@@ -216,7 +216,7 @@ def test_find_041_references_say_how_alike_they_are_and_results_when(f):
     f.enable()
     ids = _library(f, people=(1, 2), per=4)
     one = f.post("/faces/find", {"face_ids": [ids[1][0]]})
-    assert one["references"] == [{"face_id": ids[1][0], "alike": None}]
+    assert one["references"] == [{"face_id": ids[1][0], "alike": None, "with_most": True}]
     a, b = ids[1][:2]
     turned(f, b, a, 0.66)
     st = f.client.app.state.opa
@@ -585,3 +585,227 @@ def test_asn_008_a_new_photo_gives_a_person_one_face(f):
     assert owners.count((p1, "auto")) == 1
     other = a if owners[1] == (p1, "auto") else b
     assert owner(f, other)[1] != "auto"
+
+
+def undo_item(f, pid, item, status=200):
+    return f.post(f"/people/{pid}/history/{item}/undo", status=status)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-018")
+def test_mgt_018_everything_said_about_a_person_is_listed_and_can_be_undone(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = owner(f, ids[1][0])[0], owner(f, ids[2][0])[0]
+    kid = _small(f, 1, 4, "kid")
+    f.post(f"/people/{p1}/name", {"name": "小明"})
+    before = history(f)
+    assert f.get(f"/people/{p1}/history") == {"items": []}
+    f.post(f"/people/{p1}/review", {"yes": kid[:2], "no": kid[2:3]})
+    f.post("/people/from-find", {"person_id": p1, "face_ids": ids[3][:4], "reference_face_ids": ids[3][:1]})
+    f.post(f"/people/{p2}/merge", {"into": p1})  # a second group of the same person
+    f.post(f"/people/{p1}/review", {"yes": [], "no": ids[1][:2]})
+    f.post(f"/faces/{kid[3]}/confirm", {"person_id": p1})
+    f.post(f"/faces/{ids[1][2]}/reject", {"person_id": p1})
+    items = f.get(f"/people/{p1}/history")["items"]
+    assert [(i["kind"], i["yes"], i["no"], i["assigned"]) for i in items] == [
+        ("removed", 0, 1, 0),
+        ("review", 1, 0, 0),
+        ("removed", 0, 2, 0),
+        ("merged", 0, 0, 6),
+        ("saved", 1, 0, 3),
+        ("review", 2, 1, 0),
+    ]
+    assert all(i["undoable"] and datetime.fromisoformat(i["at"]) for i in items)
+    merged = items[3]["id"]
+    assert undo_item(f, p1, merged) == {"restored": 6}
+    assert {owner(f, i)[0] for i in ids[2]} == {p2} and p2 in {p["id"] for p in f.get("/people")["people"]}
+    undo_item(f, p1, merged, status=404)
+    undo_item(f, p1, "999999", status=404)
+    undo_item(f, p2, items[0]["id"], status=404)  # someone else's
+    undo_item(f, p1, "x", status=404)
+    now = f.get(f"/people/{p1}/history")["items"]
+    assert [i["undoable"] for i in now] == [True, True, True, False, True, True] and now[3]["assigned"] == 6
+    for i in (4, 0, 5, 2, 1):  # in any order
+        undo_item(f, p1, items[i]["id"])
+    assert history(f) == before
+    assert not any(i["undoable"] for i in f.get(f"/people/{p1}/history")["items"])
+    assert f.client.get("/api/v1/people/nobody/history", headers=f.ui).status_code == 404
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-018")
+def test_mgt_018_later_decisions_stand_whatever_is_undone(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1, p2, p3 = (owner(f, ids[k][0])[0] for k in (1, 2, 3))
+    a, b, c = ids[1][:3]
+    first = lambda pid: f.get(f"/people/{pid}/history")["items"][0]["id"]
+    f.post(f"/people/{p2}/review", {"yes": [a, b, c], "no": []})
+    to2 = first(p2)
+    f.post(f"/people/{p3}/review", {"yes": [a], "no": []})
+    to3 = first(p3)
+    f.post(f"/people/{p2}/review", {"yes": [], "no": [b]})
+    not2 = first(p2)
+    undo_item(f, p2, to2)
+    assert owner(f, a) == (p3, "confirmed")  # said later
+    assert owner(f, b) == (p1, "auto") and owner(f, c) == (p1, "auto")
+    undo_item(f, p3, to3)
+    assert owner(f, a) == (p1, "auto")  # not back to the answer already taken back
+    f.post(f"/people/{p1}/review", {"yes": [], "no": [c]})
+    f.post(f"/people/{p3}/review", {"yes": [c], "no": []})
+    undo_item(f, p1, first(p1))
+    assert owner(f, c) == (p3, "confirmed")  # the "no" is gone, the later yes is not
+    undo_item(f, p3, first(p3))
+    assert owner(f, c) == (p1, "auto")
+    undo_item(f, p2, not2)
+    twice = "select 1 from face_assignment where superseded_at is null and kind<>'rejected' group by face_id having count(*)>1"
+    assert f.sql(twice).all() == []
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-018")
+def test_mgt_018_the_older_undo_routes_mark_the_same_items(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = owner(f, ids[1][0])[0], owner(f, ids[2][0])[0]
+    kid = _small(f, 1, 1, "kid")
+    state = lambda pid: [i["undoable"] for i in f.get(f"/people/{pid}/history")["items"]]
+    f.post(f"/people/{p1}/review", {"yes": kid, "no": []})
+    m = f.post(f"/people/{p2}/merge", {"into": p1})["undo_token"]
+    assert state(p1) == [True, True]
+    f.post(f"/people/merges/{m}/undo")
+    assert state(p1) == [False, True]
+    f.post(f"/people/merges/{m}/undo", status=404)
+    f.post(f"/people/{p1}/review/undo")
+    assert state(p1) == [False, False]
+    saved = f.post("/people/from-find", {"name": "A", "face_ids": ids[3]})
+    pid = saved["person_id"]
+    f.post(f"/people/{pid}/review", {"yes": kid, "no": []})
+    undo_item(f, pid, f.get(f"/people/{pid}/history")["items"][1]["id"])
+    f.post(f"/people/from-find/{saved['undo_token']}/undo", status=404)
+    assert owner(f, kid[0]) == (pid, "confirmed") and state(pid) == [True, False]
+    # taken from one person into a new one: both know, and either can take it back
+    new = f.post(f"/people/{p1}/split", {"face_ids": ids[1][:2]})["person_id"]
+    old = f.get(f"/people/{p1}/history")["items"][0]
+    assert (old["kind"], old["no"]) == ("removed", 2)
+    assert f.get(f"/people/{new}/history")["items"][0]["assigned"] == 2
+    undo_item(f, p1, old["id"])
+    assert owner(f, ids[1][0]) == (p1, "auto") and f.sql("select 1 from person where id=:p", p=new).first() is None
+    solo = f.post(f"/faces/{kid[0]}/name", {"name": "B"})["person_id"]
+    undo_item(f, solo, f.get(f"/people/{solo}/history")["items"][0]["id"])
+    assert owner(f, kid[0]) == (pid, "confirmed") and f.sql("select 1 from person where id=:p", p=solo).first() is None
+    f.post("/faces/disable", {"delete": False})
+    undo_item(f, pid, "1", status=409)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-018")
+def test_mgt_018_a_face_does_not_come_back_to_someone_who_was_merged_away(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1, p2, p3 = (owner(f, ids[k][0])[0] for k in (1, 2, 3))
+    before = history(f)
+    face = ids[1][0]
+    f.post(f"/people/{p2}/review", {"yes": [face], "no": []})
+    f.post(f"/people/{p1}/merge", {"into": p3})
+    undo_item(f, p2, f.get(f"/people/{p2}/history")["items"][0]["id"])
+    assert owner(f, face) == (p3, "auto")  # with the rest of its group
+    undo_item(f, p3, f.get(f"/people/{p3}/history")["items"][0]["id"])
+    assert history(f) == before
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-018")
+def test_mgt_018_a_name_taken_since_is_said_not_a_crash(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1, p2, p3 = (owner(f, ids[k][0])[0] for k in (1, 2, 3))
+    f.post(f"/people/{p1}/name", {"name": "Mei"})
+    f.post(f"/people/{p1}/merge", {"into": p2})
+    f.post(f"/people/{p3}/name", {"name": "mei"})
+    item = f.get(f"/people/{p2}/history")["items"][0]["id"]
+    out = undo_item(f, p2, item, status=409)
+    assert (out["code"], out["person_id"]) == ("PERSON_NAME_TAKEN", p3)
+    f.post(f"/people/{p3}/name", {"name": "Lin"})
+    assert undo_item(f, p2, item) == {"restored": 6}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-046")
+def test_find_046_photos_taken_out_of_a_person_stay_out(f):
+    f.enable()
+    ids = _library(f, people=(1, 2), per=10)
+    f.post("/faces/cluster")
+    p1 = owner(f, ids[1][0])[0]
+    f.post(f"/people/{p1}/name", {"name": "小明"})
+    extra = _small(f, 1, 1, "found")
+    f.sql("update face set person_id=null, state='unassigned' where id=:i", i=extra[0])
+    f.sql("delete from face_assignment where face_id=:i", i=extra[0])
+    f.post("/people/from-find", {"person_id": p1, "face_ids": extra})
+    online = f.photo("2026/n/IMG_p1.jpg")[1][0]
+    f.post(f"/faces/{ids[1][1]}/confirm", {"person_id": p1})
+    out = {"cluster": ids[1][0], "confirmed": ids[1][1], "find": extra[0], "online_knn": online}
+    for method, fid in out.items():
+        kind, m, pid = f.sql(
+            "select kind, method, person_id from face_assignment where face_id=:i and superseded_at is null", i=fid
+        ).one()
+        assert pid == p1 and method in (kind, m)
+    f.post(f"/people/{p1}/review", {"yes": [], "no": list(out.values())})
+    assert {owner(f, i) for i in out.values()} == {(None, "unassigned")}
+    got = f.post("/faces/find", {"person_id": p1})
+    assert {h["face_id"] for h in got["sure"] + got["maybe"]} == set(ids[1][2:])
+    found = f.post("/search", {"q": "小明", "plan": True, "limit": 50})["items"]
+    assert {h["asset_id"] for h in found} == photos(f, ids[1][2:])
+    assert f.get(f"/people/{p1}/candidates")["references"] == 8
+    f.post("/faces/cluster")
+    assert not {owner(f, i)[0] for i in out.values()} & {p1}
+    # nobody left: not one of the removed is searched with either
+    f.post(f"/people/{p1}/review", {"yes": [], "no": ids[1][2:]})
+    got = f.post("/faces/find", {"person_id": p1})
+    assert got["sure"] == got["maybe"] == []
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-047")
+def test_find_047_two_people_in_one_list_are_pointed_out(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=5)
+    people = f.sql("select count(*) from person").scalar()
+    out = f.post("/people/from-find", {"name": "A", "face_ids": ids[1] + ids[2][:4] + ids[3][:2]}, status=409)
+    assert out["code"] == "FACES_DIFFER" and [g["faces"] for g in out["groups"]] == [5, 4]
+    for g, k in zip(out["groups"], (1, 2), strict=True):
+        assert set(g["cover"]) == {"asset_id", "ch", "bbox"} and g["cover"]["asset_id"] in photos(f, ids[k])
+    # two references unlike each other, whatever else is listed
+    two = {"name": "A", "face_ids": ids[1][1:], "reference_face_ids": [ids[1][0], ids[2][0]]}
+    out = f.post("/people/from-find", two, status=409)
+    assert out["code"] == "FACES_DIFFER" and [g["faces"] for g in out["groups"]] == [5, 1]
+    assert f.sql("select count(*) from person").scalar() == people  # nothing was written
+    assert f.sql("select count(*) from face_assignment").scalar() == 0
+    ok = f.post("/people/from-find", {**two, "confirm_mixed": True})  # one person at two ages
+    assert ok["assigned"] == 6
+    # a stray or two is not another person, and the ones skipped do not count
+    assert f.post("/people/from-find", {"name": "B", "face_ids": ids[3] + ids[2][1:3]})["assigned"] == 7
+    assert f.post("/people/from-find", {"name": "C", "face_ids": ids[1]}, status=409)["code"] == "FACES_TAKEN"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-048")
+def test_find_048_which_reference_does_not_fit(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=3)
+
+    def fits(*faces):
+        return [r["with_most"] for r in f.post("/faces/find", {"face_ids": list(faces)})["references"]]
+
+    assert fits(ids[1][0]) == [True] and fits(*ids[1]) == [True] * 3
+    assert fits(ids[1][0], ids[2][0]) == [True, True]  # no telling which of two
+    assert fits(ids[1][0], ids[2][0], ids[1][1]) == [True, False, True]
+    assert fits(ids[1][0], ids[2][0], ids[1][1], ids[2][1]) == [True] * 4  # two and two
+    assert fits(*ids[1], ids[2][0], ids[3][0]) == [True] * 3 + [False] * 2
+    assert fits(ids[1][0], "gone", ids[1][1]) == [True] * 3

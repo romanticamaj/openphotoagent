@@ -1,12 +1,12 @@
 // 「這是 小明 嗎？」 (FACE-UI-058): one photo finds only part of a person's photos, but it is enough to see who in the
 // library it is. The question stands beside the results and holds nothing up; agreeing searches with all of that
 // person's faces, and says nothing about any single face.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { FaceCrop } from "../../components/FaceCrop";
-import { api, ApiError, type LooksLike } from "../../lib/api";
+import { api, ApiError, type FaceGroup, type LooksLike } from "../../lib/api";
 import type { Reference } from "./useReferences";
 
 const SHOWN = 4;
@@ -38,34 +38,84 @@ export function WhoIsThis({ guess, references, onAnswer }: { guess: LooksLike; r
       </div>
       <div className="who-words">
         <h2 id="who-h" className="section-heading">{guess.name ? t("faces.find.guess", { name: guess.name }) : t("faces.find.guessUnnamed")}</h2>
-        <p className="tnum text-sm text-[var(--text-muted)]">{t("faces.find.guessHas", { n: guess.photos.toLocaleString(i18n.language) })}</p>
+        <p className="tnum text-sm text-[var(--text-muted)]">{t("faces.find.guessHas", { n: guess.photos.toLocaleString(i18n.language) })} · {t("faces.find.onlySearches")}</p>
       </div>
       <div className="who-acts">
-        <Button size="lg" data-first="" onClick={() => onAnswer(true)}>{t("faces.yes")}</Button>
-        <Button size="lg" variant="ghost" onClick={() => onAnswer(false)}>{t("faces.no")}</Button>
+        {/* what it does, not 是: 是 elsewhere saves that a face is theirs (FACE-UI-068) */}
+        <Button size="lg" data-first="" onClick={() => onAnswer(true)}>{guess.name ? t("faces.find.withName", { name: guess.name }) : t("faces.find.withThem")}</Button>
+        <Button size="lg" variant="ghost" onClick={() => onAnswer(false)}>{t("faces.find.apart")}</Button>
       </div>
     </section>
   );
 }
 
-/** A person nobody has named: a name for them, not another person (FACE-UI-060). */
-export function NamePerson({ person }: { person: string }) {
+/** The people the faces to save fall into, side by side (FACES_DIFFER, FACE-UI-065): two people saved as one is what
+ * takes longest to put right. */
+export function MixedFaces({ groups, onAnswer }: { groups: FaceGroup[]; onAnswer: (same: boolean) => void }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <section data-testid="find-mixed" role="alert" className="who-card">
+      <div className="who-faces">
+        {groups.map((g, i) => (
+          <figure key={i}>
+            <span className="who-face"><FaceCrop assetId={g.cover.asset_id} ch={g.cover.ch} bbox={g.cover.bbox} /></span>
+            <figcaption className="tnum">{t("faces.find.mixedCount", { n: g.faces.toLocaleString(i18n.language) })}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <div className="who-words">
+        <h2 className="section-heading">{t("faces.find.mixed")}</h2>
+        <p className="text-sm text-[var(--text-muted)]">{t("faces.find.mixedBody")}</p>
+      </div>
+      <div className="who-acts">
+        <Button size="lg" data-first="" onClick={() => onAnswer(false)}>{t("faces.find.mixedNo")}</Button>
+        <Button size="lg" variant="ghost" onClick={() => onAnswer(true)}>{t("faces.find.mixedYes")}</Button>
+      </div>
+    </section>
+  );
+}
+
+/** A name for a person nobody has named, or another one (FACE-UI-060, FACE-UI-022). A name someone here already has is
+ * most often the same person in two groups: both faces, and a way to join them (FACE-UI-069). */
+export function NamePerson({ person, face, now = "", onDone, onMerged }: { person: string; face: ReactNode; now?: string; onDone?: () => void; onMerged: (into: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const [name, setName] = useState("");
-  const [state, setState] = useState<"idle" | "busy" | "failed" | "taken">("idle");
+  const [name, setName] = useState(now);
+  const [taken, setTaken] = useState<string | null>(null);
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const other = useQuery({ queryKey: ["person", taken], queryFn: () => api.person(taken!), enabled: Boolean(taken) });
+  const typed = name.trim();
+  const refresh = () => {
+    for (const k of ["person", "people", "people-named", "person-history", "asset"]) void qc.invalidateQueries({ queryKey: [k] });
+  };
   const submit = async () => {
-    if (!name.trim() || state === "busy") return;
+    if (!typed || state === "busy") return;
     setState("busy");
     try {
-      await api.namePerson(person, name.trim());
-      for (const k of ["person", "people", "people-named", "asset"]) void qc.invalidateQueries({ queryKey: [k] });
+      await api.namePerson(person, typed);
+      refresh();
       setState("idle");
+      onDone?.();
     } catch (e) {
-      const body = e instanceof ApiError ? (e.body as { code?: string; detail?: { code?: string } } | null) : null;
-      setState((body?.code ?? body?.detail?.code) === "PERSON_NAME_TAKEN" ? "taken" : "failed");
+      const raw = e instanceof ApiError ? (e.body as { code?: string; person_id?: string; detail?: { code?: string; person_id?: string } } | null) : null;
+      const body = raw?.detail ?? raw;
+      if (body?.code === "PERSON_NAME_TAKEN" && body.person_id) {
+        setTaken(body.person_id);
+        setState("idle");
+      } else setState("failed");
     }
   };
+  const merge = async () => {
+    setState("busy");
+    try {
+      await api.mergePeople(person, taken!);
+      refresh();
+      onMerged(taken!);
+    } catch {
+      setState("failed");
+    }
+  };
+  const cover = other.data?.cover;
   return (
     <form
       className="find-save"
@@ -75,22 +125,34 @@ export function NamePerson({ person }: { person: string }) {
       }}
     >
       <label>
-        {t("faces.whoIsThis")}
+        {t(now ? "lightbox.faceName" : "faces.whoIsThis")}
         <input
           value={name}
           maxLength={80}
           autoComplete="off"
           onChange={(e) => {
             setName(e.target.value);
+            setTaken(null);
             setState("idle");
           }}
           className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2"
         />
       </label>
-      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : name.trim() ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
+      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
         {t("faces.saveName")}
       </Button>
-      {state === "taken" || state === "failed" ? <p role="alert">{t(state === "taken" ? "faces.find.nameUsed" : "faces.find.saveFailed")}</p> : null}
+      {onDone ? <Button variant="ghost" onClick={onDone}>{t("batch.cancel")}</Button> : null}
+      {taken ? (
+        <div data-testid="find-same" className="find-same">
+          <div className="who-faces">
+            <span className="who-face">{face}</span>
+            <span className="who-face">{cover?.bbox ? <FaceCrop assetId={cover.asset_id} ch={cover.ch} bbox={cover.bbox} /> : null}</span>
+          </div>
+          <p role="alert">{t("faces.find.nameUsed", { name: typed })}</p>
+          <Button onClick={() => void merge()}>{t("faces.find.mergeYes")}</Button>
+        </div>
+      ) : null}
+      {state === "failed" ? <p role="alert">{t("faces.find.saveFailed")}</p> : null}
     </form>
   );
 }

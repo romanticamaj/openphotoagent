@@ -12,7 +12,7 @@ import { useBackCloses } from "../../lib/backCloses";
 import { withLanguage } from "../../lib/i18n";
 import { storedTileSize, TILE_GAP, TILE_TARGETS } from "../../lib/tiles";
 import { typingIn } from "../../lib/typing";
-import { Lightbox, type FaceMatch } from "../viewer/Lightbox";
+import { Lightbox, type FaceMatch, type Judge } from "../viewer/Lightbox";
 import type { GridApi } from "../viewer/PhotoGrid";
 import { Scrubber } from "../viewer/Scrubber";
 import { NONE, pick, span, type Selection } from "../viewer/selection";
@@ -22,6 +22,7 @@ import { AnswerNote } from "./AnswerNote";
 import { cropToFace } from "./faceCrop";
 import { inOrder, monthOf, type FindResult, type Found, type Order } from "./findMerge";
 import { OneByOne } from "./OneByOne";
+import type { History } from "./history";
 import type { Answers } from "./useAnswers";
 
 const TimelineBatch = lazy(() => withLanguage(import("../viewer/TimelineBatch")));
@@ -89,10 +90,13 @@ function FaceTile({ photo, side }: { photo: Found; side: number }) {
   );
 }
 
-export function FoundPhotos({ found, answers, name, reference }: {
+export function FoundPhotos({ found, answers, history, doubts, name, reference }: {
   found: FindResult;
   /** 是／不是, once there is a person to say it about */
   answers: Answers | null;
+  history?: History;
+  /** face → 「看不清」 or 「不太像」, where the API says so (ADR-0035) */
+  doubts?: Map<string, string>;
   name: string | null;
   /** the face these were compared with, for 「一張一張確認」 */
   reference: ReactNode;
@@ -241,26 +245,63 @@ export function FoundPhotos({ found, answers, name, reference }: {
     }, id ? tileOf(id) : null);
   useBackCloses(viewing !== null, "viewer", () => close(seen.current));
   const matches = useMemo(() => new Map(list.map((f, i) => [f.asset_id, { f, sure: i < sure.length }])), [list, sure.length]);
+  const opened = useRef(matches); // as it was when the viewer opened: an answered photo leaves the list
+  if (!viewing) opened.current = matches;
   const match = useCallback((id: string): FaceMatch | null => {
-    const m = matches.get(id);
+    const m = matches.get(id) ?? opened.current.get(id);
     return m?.f.bbox ? { bbox: m.f.bbox, sure: m.sure, label: t(m.sure ? "faces.find.sureTitle" : "faces.find.maybeTitle") } : null;
   }, [matches, t]);
 
   // ---- 是／不是, saved as they are given
-  const [one, setOne] = useState(false);
+  const [one, setOne] = useState<Tier | null>(null);
   const oneButton = useRef<HTMLButtonElement>(null);
   const closeOne = () => {
-    setOne(false);
+    setOne(null);
     window.setTimeout(() => (oneButton.current ? oneButton.current.focus() : goTo(active)), 0);
   };
-  useBackCloses(one, "confirm", closeOne);
+  useBackCloses(one !== null, "confirm", closeOne);
   const answer = (i: number, yes: boolean) => {
     const f = list[i];
-    if (!answers || !f?.face_id || i < sure.length) return;
-    const next = list[i + 1] ?? (i - 1 >= sure.length ? list[i - 1] : undefined);
+    if (!answers || !f?.face_id || (yes && i < sure.length)) return;
+    // on to the next one of the same part, or the one before at its end
+    const [from, to] = i < sure.length ? [0, sure.length] : [sure.length, list.length];
+    const next = i + 1 < to ? list[i + 1] : i - 1 >= from ? list[i - 1] : undefined;
     answers.answer(yes ? [f] : [], yes ? [] : [f]);
     goTo(i, next?.asset_id);
   };
+
+  // what 「復原」 brought back is where to go on from; its button is gone (FACE-UI-066)
+  const restored = answers?.restored;
+  useEffect(() => {
+    if (restored?.at && restored.ids[0] && !one) goTo(ids.indexOf(restored.ids[0]), restored.ids[0]);
+  }, [restored?.at]);
+  const notThem = () => {
+    answers?.answer([], list.filter((f) => f.face_id && sel.ids.has(f.asset_id)));
+    clear();
+  };
+  const undoLast = useRef(() => {});
+  undoLast.current = () => {
+    const older = history?.items.find((c) => c.undoable);
+    if (answers?.last) answers.undo();
+    else if (older) void history!.undo(older.id);
+  };
+  // the viewer asks the same question of the photo on screen
+  const judge: Judge | undefined = answers
+    ? {
+        name,
+        state: (id) => {
+          const m = opened.current.get(id);
+          if (!m?.f.face_id) return null;
+          if (answers.rejected.has(m.f.face_id)) return "no";
+          if (answers.confirmed.has(m.f.face_id)) return "yes";
+          return m.sure ? "certain" : "possible";
+        },
+        answer: (id, yes) => {
+          const m = opened.current.get(id);
+          if (m?.f.face_id) answers.answer(yes ? [m.f] : [], yes ? [] : [m.f]);
+        },
+      }
+    : undefined;
 
   const state = useRef({ sure, maybe, tier });
   state.current = { sure, maybe, tier };
@@ -274,6 +315,9 @@ export function FoundPhotos({ found, answers, name, reference }: {
         const on = box.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.photo : undefined;
         const inMaybe = on !== undefined ? Number(on) >= s.sure.length : s.tier === "maybe";
         chooseAll(inMaybe ? s.maybe : s.sure);
+      } else if (e.key.toLowerCase() === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        e.preventDefault();
+        undoLast.current();
       } else if (e.key === "Escape" && choosing && !document.querySelector(".ask-panel, .activity-center, [role=dialog], dialog[open]")) clear();
     };
     window.addEventListener("keydown", keys);
@@ -296,7 +340,7 @@ export function FoundPhotos({ found, answers, name, reference }: {
       } else spanBase.current = null;
       goTo(next);
     };
-    const possible = here >= sure.length && Boolean(answers);
+    const possible = here >= sure.length;
     const keys: Record<string, () => void> = {
       ArrowRight: () => go(here + 1),
       ArrowLeft: () => go(here - 1),
@@ -305,7 +349,8 @@ export function FoundPhotos({ found, answers, name, reference }: {
       Home: () => go(0),
       End: () => go(list.length - 1),
       " ": () => choose(e.shiftKey ? "range" : "toggle", ids[here]),
-      ...(possible ? { y: () => answer(here, true), n: () => answer(here, false), s: () => goTo(here + 1) } : {}),
+      ...(answers ? { n: () => answer(here, false) } : {}),
+      ...(answers && possible ? { y: () => answer(here, true), s: () => goTo(here + 1) } : {}),
     };
     const key = keys[e.key] ?? (e.key.length === 1 ? keys[e.key.toLowerCase()] : undefined);
     if (!key) return;
@@ -341,14 +386,17 @@ export function FoundPhotos({ found, answers, name, reference }: {
               <option value="alike">{t("faces.find.byAlike")}</option>
             </select>
           </label>
-          {answers && maybe.length && !choosing ? <Button ref={oneButton} variant="ghost" onClick={() => setOne(true)}>{t("faces.find.oneByOne")}</Button> : null}
+          {answers && maybe.length && !choosing ? <Button ref={oneButton} variant="ghost" onClick={() => setOne("maybe")}>{t("faces.find.oneByOne")}</Button> : null}
           <Button variant="ghost" aria-pressed={choosing} onClick={() => (choosing ? clear() : setPicking(true))}>{t(choosing ? "photoDesk.reset" : "photoDesk.choose")}</Button>
+          {answers && sel.ids.size ? (
+            <Button variant="ghost" data-not="" onClick={notThem}>{t("faces.find.notThem", { n: n(sel.ids.size), name: name ?? t("faces.thisPerson") })}</Button>
+          ) : null}
           {choosing && sure.length ? <Button variant="ghost" onClick={() => chooseAll(sure)}>{t("faces.find.chooseSure", { n: n(sure.length) })}</Button> : null}
         </div>
         {sel.ids.size ? (
           <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} onClear={clear} /></Suspense>
         ) : null}
-        {answers && !one ? <AnswerNote answers={answers} /> : null}
+        {answers && !one ? <AnswerNote answers={answers} history={history} /> : null}
       </div>
       <div className="found-body">
         {rail ? (
@@ -378,6 +426,9 @@ export function FoundPhotos({ found, answers, name, reference }: {
                         {t(answers ? "faces.find.maybeHint" : "faces.find.saveFirst")}
                         {answers ? <span className="find-for-mouse"> {t("faces.find.keysHint")}</span> : null}
                       </p>
+                    ) : answers ? (
+                      // a wrong one among the certain ones is found by looking at the faces, not at thumbnails
+                      <button type="button" className="text-sm underline" onClick={() => setOne("sure")}>{t("faces.find.checkSure")}</button>
                     ) : null}
                   </div>
                 </div>
@@ -400,6 +451,7 @@ export function FoundPhotos({ found, answers, name, reference }: {
                   const certain = i < sure.length;
                   const nth = n(certain ? i + 1 : i + 1 - sure.length);
                   const picked = sel.ids.has(f.asset_id);
+                  const doubt = f.face_id ? doubts?.get(f.face_id) : undefined;
                   const label = t(certain ? "faces.find.sureTile" : "faces.find.maybeTile", { n: nth, date: f.taken_at?.slice(0, 10) ?? t("viewer.unknownDate") });
                   return [
                     <button
@@ -412,8 +464,8 @@ export function FoundPhotos({ found, answers, name, reference }: {
                       data-photo={i}
                       aria-selected={picked}
                       tabIndex={i === active ? 0 : -1}
-                      aria-label={label}
-                      aria-keyshortcuts={!certain && answers ? "Y N S" : undefined}
+                      aria-label={doubt ? `${label} · ${doubt}` : label}
+                      aria-keyshortcuts={answers ? (certain ? "N" : "Y N S") : undefined}
                       style={{ left: k * (side + TILE_GAP), width: side, height: side }}
                       onFocus={() => setAt({ id: f.asset_id, index: i })}
                       onClick={(e) => {
@@ -424,6 +476,7 @@ export function FoundPhotos({ found, answers, name, reference }: {
                       }}
                     >
                       <FaceTile photo={f} side={side} />
+                      {doubt ? <span aria-hidden="true" className="candidate-hard found-doubt">{doubt}</span> : null}
                       <span data-check="" className="tile-check" aria-hidden="true">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -431,14 +484,16 @@ export function FoundPhotos({ found, answers, name, reference }: {
                       </span>
                     </button>,
                     // one press each, for the mouse and a finger; the keyboard has Y and N on the photo itself
-                    !certain && answers && f.face_id && !choosing ? (
-                      <span key={`a${f.asset_id}`} role="gridcell" className="found-answer" style={{ left: k * (side + TILE_GAP), width: side }}>
-                        <button type="button" tabIndex={-1} data-answer="no" aria-label={t("faces.find.noTile", { n: nth })} onClick={() => answer(i, false)}>
+                    answers && f.face_id && !choosing ? (
+                      <span key={`a${f.asset_id}`} role="gridcell" className="found-answer" data-certain={certain || undefined} style={{ left: k * (side + TILE_GAP), width: side }}>
+                        <button type="button" tabIndex={-1} data-answer="no" aria-label={t(certain ? "faces.find.noSureTile" : "faces.find.noTile", { n: nth })} onClick={() => answer(i, false)}>
                           <span><StudioIcon name="x" size={15} /></span>
                         </button>
-                        <button type="button" tabIndex={-1} data-answer="yes" aria-label={t("faces.find.yesTile", { n: nth })} onClick={() => answer(i, true)}>
-                          <span><StudioIcon name="check" size={15} /></span>
-                        </button>
+                        {certain ? null : (
+                          <button type="button" tabIndex={-1} data-answer="yes" aria-label={t("faces.find.yesTile", { n: nth })} onClick={() => answer(i, true)}>
+                            <span><StudioIcon name="check" size={15} /></span>
+                          </button>
+                        )}
                       </span>
                     ) : null,
                   ];
@@ -448,11 +503,11 @@ export function FoundPhotos({ found, answers, name, reference }: {
           })}
         </div>
       </div>
-      {one && answers ? <OneByOne name={name} reference={reference} maybe={found.maybe} answers={answers} onClose={closeOne} /> : null}
+      {one && answers ? <OneByOne name={name} reference={reference} list={one === "sure" ? sure : found.maybe} certain={one === "sure"} answers={answers} onClose={closeOne} /> : null}
       {viewing ? (
         // 「找這個人的所有照片」 for the search already on screen goes nowhere: the viewer closes on its results
         <div className="contents" onClick={(e) => (e.target as Element).closest('a[href*="/people/find"]') && setViewing(null)}>
-          <Lightbox start={viewing.start} grid={viewing.grid} onClose={close} onAt={(id) => (seen.current = id)} match={match} />
+          <Lightbox start={viewing.start} grid={viewing.grid} onClose={close} onAt={(id) => (seen.current = id)} match={match} judge={judge} />
         </div>
       ) : null}
     </section>

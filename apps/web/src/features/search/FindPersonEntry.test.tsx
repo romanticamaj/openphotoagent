@@ -23,6 +23,7 @@ vi.mock("../../lib/api", async (orig) => ({
   },
 }));
 
+import { useDropToFind, waiting } from "../people/findVisit";
 import { SearchBar } from "./SearchBar";
 import { SearchPage } from "./SearchPage";
 
@@ -71,5 +72,23 @@ describe("the way to 「找一個人」", () => {
     view.unmount();
     wrap(<SearchPage q="紫色大象" />);
     expect(await screen.findByRole("button", { name: "找一個人" })).toBeTruthy();
+  });
+
+  it("[FACE-UI-072] 把照片拖到照片頁就去「找一個人」，照片跟著過去；拖別的東西不管", async () => {
+    function Desk() {
+      const drop = useDropToFind(true);
+      return <div data-testid="desk" {...drop.handlers}>{drop.over ? "over" : ""}</div>;
+    }
+    wrap(<Desk />);
+    const desk = screen.getByTestId("desk");
+    fireEvent.drop(desk, { dataTransfer: { types: ["text/asset-id"], files: [] } });
+    expect(s.nav).not.toHaveBeenCalled();
+    fireEvent.dragOver(desk, { dataTransfer: { types: ["Files"], files: [] } });
+    expect(desk.textContent).toBe("over");
+    const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+    fireEvent.drop(desk, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(s.nav).toHaveBeenCalledWith({ to: "/people/find" });
+    expect(waiting()).toEqual([file]);
+    expect(waiting()).toEqual([]); // taken once
   });
 });

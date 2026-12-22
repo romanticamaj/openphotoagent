@@ -437,3 +437,21 @@ def test_find_038_a_photo_already_theirs_is_sure_from_find_low():
     faces = {"theirs": ("a1", 0.45), "far": ("a2", 0.3), "like": ("a3", 0.45), "tiny": ("a4", 0.5)}
     out = F.find_faces(faces, small={"tiny"}, theirs={"theirs", "far", "tiny"})
     assert [a for a, _s, _f in out["sure"]] == ["a4", "a1"] and [a for a, _s, _f in out["maybe"]] == ["a3", "a2"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-MGT-018")
+def test_mgt_018_what_stands_is_the_decisions_left_one_after_another():
+    def left(*rows):
+        return F.replay([(i, p, k, i.endswith("!")) for i, p, k in rows])
+
+    base, yes, no = ("a", "p1", "auto"), ("b", "p2", "confirmed"), ("c", "p2", "rejected")
+    assert left() == (None, {})
+    assert left(base, yes, no) == (None, {"a": None, "b": "a", "c": "b"})
+    assert left(base, no) == ("a", {"a": None, "c": None})  # without the yes, the no takes nothing away
+    assert left(base, yes) == ("b", {"a": None, "b": "a"})
+    # a no said while it was someone else's counts once the face would come back to them
+    assert left(base, ("c", "p1", "rejected")) == (None, {"a": None, "c": "a"})
+    # one a grouping ended is not brought back
+    assert left(("a!", "p1", "auto"), yes) == ("b", {"a!": None, "b": None})
+    assert left(("a!", "p1", "auto")) == (None, {"a!": None})

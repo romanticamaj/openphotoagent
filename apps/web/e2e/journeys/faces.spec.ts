@@ -152,11 +152,11 @@ test.describe("找一個人", () => {
     await page.getByRole("button", { name: "第 1 張臉" }).click();
     await expect(page.getByTestId("found-summary")).toContainText("確定 6 張");
   }
-  /** 「是這個人嗎？」 is answered 不是: the search stands by itself, and can be saved under a name of its own */
+  /** 「是這個人嗎？」 is answered 分開找: the search stands by itself, and can be saved under a name of its own */
   async function someoneElse(page: Page) {
     const card = page.getByTestId("find-guess");
     await expect(card).toContainText("是這個人嗎？");
-    await card.getByRole("button", { name: "不是" }).click();
+    await card.getByRole("button", { name: "分開找" }).click();
     await expect(card).toHaveCount(0);
   }
   const axe = async (page: Page, what: string) => {
@@ -200,7 +200,8 @@ test.describe("找一個人", () => {
     await expect(summary).toContainText("可能 2 張");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
 
-    // 「不是」 in one press, there after a reload too, and taken back
+    // 「不是」 in one press, there after a reload too, and taken back. 「可能」 is one press down the page
+    await summary.getByRole("button", { name: "可能 2 張" }).click();
     await page.getByRole("button", { name: "不是：可能的第 1 張" }).click();
     await expect(page.getByTestId("answer-note")).toContainText("已存「不是」");
     await expect(summary).toContainText("可能 1 張");
@@ -231,7 +232,7 @@ test.describe("找一個人", () => {
     await expect(summary).toContainText("確定 2 張");
     await expect.poll(() => card.locator(".face-crop img").evaluateAll((els) => els.map((e) => (e as HTMLImageElement).naturalWidth > 0))).toEqual([true, true, true, true, true]);
     await axe(page, "guess");
-    await card.getByRole("button", { name: "是", exact: true }).click();
+    await card.getByRole("button", { name: "用小明的臉一起找" }).click();
     await expect(page.getByTestId("find-agreed")).toContainText("確定 2 → 6 張");
     await expect(summary).toContainText("確定 6 張");
     expect((await shown(page)).slice(0, 6).sort()).toEqual(ids(lib, ONE));
@@ -240,6 +241,70 @@ test.describe("找一個人", () => {
     await page.getByRole("button", { name: "只看這張照片找到的" }).click();
     await expect(summary).toContainText("確定 2 張");
     await expect(page).not.toHaveURL(/person=/);
+  });
+
+  test("[FACE-UI-065] [FACE-UI-073] 兩個人的照片一起找：先問是不是同一個人，不能一起存；說保留後存，再並排問一次，不是就什麼都不存", async ({ page, request }) => {
+    const lib = await start(page, request);
+    await page.getByRole("link", { name: "找一個人" }).click();
+    await choose(page, "選一張照片", join(lib.queries, "ask_one.jpg"));
+    await expect(page.getByTestId("found-summary")).toContainText("確定 6 張");
+    await choose(page, "再加一張參考照片", join(lib.queries, "ask_two.jpg"));
+    const ask = page.getByTestId("find-unlike");
+    await expect(ask).toContainText("ask_two.jpg");
+    await expect(page.getByTestId("find-guess")).toHaveCount(0);
+    await expect(page.getByLabel("這個人是誰？")).toHaveCount(0);
+    await expect(page.getByText(/先決定上面那張/)).toBeVisible();
+    await ask.getByRole("button", { name: "保留" }).click(); // the wrong answer: the save still asks
+    const card = page.getByTestId("find-guess");
+    while (await card.count()) await card.getByRole("button", { name: "分開找" }).click();
+    await page.getByLabel("這個人是誰？").fill("小明");
+    await page.getByRole("button", { name: /^存成人物/ }).click();
+    const mixed = page.getByTestId("find-mixed");
+    await expect(mixed).toContainText("像兩個人");
+    await expect(mixed.locator("img")).toHaveCount(2);
+    await axe(page, "two people");
+    await mixed.getByRole("button", { name: "不是，先不要存" }).click();
+    const named = await (await request.get("/api/v1/people?q=" + encodeURIComponent("小明"))).json();
+    expect(named.people).toEqual([]);
+  });
+
+  test("[FACE-UI-066] [FACE-UI-067] [FACE-UI-074] 從人物牆進去：確定的一張說「不是」→ 重新整理後不在，最近的更動可以復原；Ctrl+Z 也可以；燈箱裡也能說", async ({ page, request }) => {
+    const lib = await start(page, request);
+    const { people } = await (await request.get(`/api/v1/assets/${lib.assets["one_0.jpg"]}`)).json();
+    const them = people[0].id as string;
+    expect((await request.post(`/api/v1/people/${them}/name`, { headers: { "X-OPA-UI": "1" }, data: { name: "小明" } })).ok()).toBeTruthy();
+    await page.reload();
+    await page.getByRole("button", { name: /小明/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/people/${them}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+    const summary = page.getByTestId("found-summary");
+    await expect(summary).toContainText("確定 6 張");
+    const wrong = page.locator(`[data-asset="${lib.assets["one_2.jpg"]}"]`);
+    await wrong.focus();
+    await page.keyboard.press("n");
+    await expect(page.getByTestId("answer-note")).toContainText("已存「不是」");
+    await expect(summary).toContainText("確定 5 張");
+
+    await page.reload();
+    await expect(summary).toContainText("確定 5 張");
+    await expect(wrong).toHaveCount(0);
+    await page.getByTestId("person-history").locator("summary").click();
+    await axe(page, "person");
+    await expect(page.getByTestId("person-history")).toContainText("1 張不是這個人");
+    await page.getByTestId("person-history").getByRole("button", { name: "復原" }).first().click();
+    await expect(summary).toContainText("確定 6 張");
+    await expect(page.getByTestId("person-history").getByRole("button", { name: "復原" })).toHaveCount(0);
+
+    // in the viewer, and Ctrl+Z after a reload
+    await wrong.click();
+    await page.getByTestId("lb-judge").getByRole("button", { name: "不是小明" }).click();
+    await page.keyboard.press("Escape");
+    await expect(summary).toContainText("確定 5 張");
+    await page.reload();
+    await expect(page.getByTestId("answer-note")).toContainText("上次");
+    await page.keyboard.press("Control+z");
+    await expect(summary).toContainText("確定 6 張");
+    await expect(wrong).toHaveCount(1);
   });
 
   test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {

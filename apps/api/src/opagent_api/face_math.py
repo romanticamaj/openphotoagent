@@ -161,26 +161,50 @@ def density_labels(x: Any, min_size: int = F.MIN_GROUP) -> Any:
     return HDBSCAN(min_cluster_size=min_size, min_samples=1, metric="precomputed", copy=True).fit_predict(both)
 
 
+def linked(x: Any, floor: float = F.THRESHOLDS["find_low"]) -> Any:
+    """A label for each row; two rows share one when a chain of rows at least ``floor`` alike joins them."""
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    if len(x) < 2:
+        return np.zeros(len(x), dtype=int)
+    # joined at ``floor`` or not is the same in the spanning tree as among all pairs, millions for one person
+    e, _d = spanning_tree(x)
+    e = e[np.einsum("ij,ij->i", x[e[:, 0]], x[e[:, 1]]) >= floor]
+    graph = coo_array((np.ones(len(e), dtype=bool), (e[:, 0], e[:, 1])), shape=(len(x), len(x)))
+    return connected_components(graph, directed=False)[1]
+
+
+def with_most(x: Any) -> list[bool]:
+    """Whether each reference is of the person more than half of them are of. Without such a half, as of two unlike each
+    other, none is singled out (FACE-FIND-048)."""
+    label = linked(unit_rows(np.asarray(x, dtype=np.float32)))
+    sizes = np.bincount(label, minlength=1)
+    return [True] * len(x) if sizes.max() * 2 <= len(x) else (label == sizes.argmax()).tolist()
+
+
+def two_people(x: Any, refs: list[int], min_size: int = F.MIN_GROUP) -> Any | None:
+    """A label for each row when these faces are clearly of more than one person, None when not (FACE-FIND-047): the
+    reference rows are not all linked, and each row goes with its closest; or there are two groups of ``min_size`` and
+    more with no link between them, the strays being -1."""
+    v = unit_rows(np.asarray(x, dtype=np.float32))
+    if len(refs) > 1 and (of := linked(v[refs])).max() > 0:
+        return of[np.concatenate([(v[at : at + 8192] @ v[refs].T).argmax(1) for at in range(0, len(v), 8192)])]
+    label = linked(v)
+    large = np.flatnonzero(np.bincount(label, minlength=1) >= min_size)
+    return np.where(np.isin(label, large), label, -1) if len(large) > 1 else None
+
+
 def close_groups(x: Any, labels: Any, floor: float = F.THRESHOLDS["find_low"], min_size: int = F.MIN_GROUP) -> Any:
     """Groups cut where nothing at least ``floor`` alike joins them; parts under ``min_size`` become noise (-1).
     Density is relative: with few faces it put one 0.2 alike to everybody into someone's group, and joined two people
     (FACE-CLU-013). A chain of small changes, one person ageing, stays whole."""
-    from scipy.sparse import coo_array
-    from scipy.sparse.csgraph import connected_components
-
     out = np.full(len(x), -1)
     made = 0
     for lab in np.unique(labels[labels >= 0]):
         rows = np.flatnonzero(labels == lab)
-        n, piece = 1, np.zeros(len(rows), dtype=int)
-        if len(rows) > 1:
-            # joined at ``floor`` or not is the same in the spanning tree as among all pairs, millions for one person
-            part = x[rows]
-            e, _d = spanning_tree(part)
-            e = e[np.einsum("ij,ij->i", part[e[:, 0]], part[e[:, 1]]) >= floor]
-            graph = coo_array((np.ones(len(e), dtype=bool), (e[:, 0], e[:, 1])), shape=(len(rows), len(rows)))
-            n, piece = connected_components(graph, directed=False)
-        for k in range(n):
+        piece = linked(x[rows], floor)
+        for k in range(int(piece.max()) + 1):
             if (own := rows[piece == k]).size >= min_size:
                 out[own] = made
                 made += 1

@@ -52,12 +52,20 @@ function useNarrow(): boolean {
 /** The face a photo was found by, and how sure that is (FACE-UI-047). */
 export type FaceMatch = { bbox: number[]; sure: boolean; label: string };
 
+/** 「這是小明嗎？」 asked of the photo on screen (FACE-UI-071): what it was found as, or what was answered. */
+export type Judge = {
+  name: string | null;
+  state: (assetId: string) => "possible" | "certain" | "yes" | "no" | null;
+  answer: (assetId: string, yes: boolean) => void;
+};
+
 export function Lightbox({
   start,
   grid: outer,
   onClose,
   onAt,
   match,
+  judge,
   autoplay = false,
   title,
   seeAll,
@@ -69,6 +77,7 @@ export function Lightbox({
   onAt?: (assetId: string) => void;
   /** the face a photo is here for, marked on it whether or not the info panel is open */
   match?: (assetId: string) => FaceMatch | null;
+  judge?: Judge;
   /** opened to play: the slideshow is running from the start (VIEW-061) */
   autoplay?: boolean;
   /** what is playing, 「2025/11/11–11/12 · 足球」: a title card opens the story (VIEW-063) */
@@ -501,6 +510,12 @@ export function Lightbox({
     return () => window.clearTimeout(id);
   }, [playing, ord, grid.total, title]);
 
+  /** answered: on to the next photo, as in 「一張一張確認」 */
+  const judged = (yes: boolean) => {
+    if (!asset || !judge) return;
+    judge.answer(asset.id, yes);
+    if (ord < grid.total - 1) step(1);
+  };
   const onKey = (e: KeyPress) => {
     // Esc closes a panel first, then the view (10 §3.5, VIEW-105); from a field of the panel too, where no other key
     // is a shortcut
@@ -567,6 +582,7 @@ export function Lightbox({
       }
     }
     const zoomed = zoomNow.current.scale > 1;
+    const asked = asset && !editing && !ended ? judge?.state(asset.id) : null;
     const k: Record<string, () => void> = {
       Escape: showInfo && !editing ? closeInfo : close,
       // zoomed in, the arrows move over the photo; PageUp and PageDown change it at any zoom (10 §3.2, VIEW-133)
@@ -591,6 +607,8 @@ export function Lightbox({
       "=": () => zoomStep((s) => s * 1.5),
       "-": () => zoomStep((s) => s / 1.5),
       "0": () => zoomStep(1),
+      ...(asked === "possible" ? { y: () => judged(true), Y: () => judged(true) } : {}),
+      ...(asked === "possible" || asked === "certain" ? { n: () => judged(false), N: () => judged(false) } : {}),
     };
     if (demo && ["delete", "?", "i", "r", "e", "f"].includes(e.key.toLowerCase())) return;
     const f = k[e.key];
@@ -1277,6 +1295,7 @@ export function Lightbox({
         ) : null}
         {asset && showInfo && natural && scale === 1 && !rot ? <PhotoFaces id={asset.id} photo={natural} /> : null}
         {asset && !editing && natural && scale === 1 && !rot && match?.(asset.id) ? <FoundFace photo={natural} match={match(asset.id)!} /> : null}
+        {asset && judge && !editing && !ended && !playing ? <JudgeBar judge={judge} state={judge.state(asset.id)} onAnswer={judged} /> : null}
         {/* how far in (VIEW-134): said to a screen reader on each change, and shown for a moment */}
         <span className="lb-zoom-level tnum" aria-live="polite" data-testid="lightbox-zoom" data-flip={zoomTick % 2}>
           {scale > 1 ? new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(scale) : null}
@@ -1817,6 +1836,27 @@ function NameFaces({
         {t("lightbox.nameFacesSmall", { n: small })}
       </p>
     ) : null}
+    </div>
+  );
+}
+
+function JudgeBar({ judge, state, onAnswer }: { judge: Judge; state: ReturnType<Judge["state"]>; onAnswer: (yes: boolean) => void }) {
+  const { t } = useTranslation();
+  const who = judge.name ?? t("faces.thisPerson");
+  if (!state) return null;
+  return (
+    <div data-testid="lb-judge" className="lb-judge" role="group" aria-label={t("faces.find.isThis", { name: who })}>
+      {state === "yes" || state === "no" ? (
+        <span role="status">{t(state === "yes" ? "faces.find.saidYes" : "faces.find.saidNo")}</span>
+      ) : state === "certain" ? (
+        <button type="button" onClick={() => onAnswer(false)}>{t("faces.find.notName", { name: who })}</button>
+      ) : (
+        <>
+          <span aria-hidden="true">{t("faces.find.isThis", { name: who })}</span>
+          <button type="button" onClick={() => onAnswer(false)}>{t("faces.no")}</button>
+          <button type="button" data-yes="" onClick={() => onAnswer(true)}>{t("faces.yes")}</button>
+        </>
+      )}
     </div>
   );
 }

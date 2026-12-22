@@ -1323,6 +1323,11 @@
       },
       "FromFindIn": {
         "properties": {
+          "confirm_mixed": {
+            "default": false,
+            "title": "Confirm Mixed",
+            "type": "boolean"
+          },
           "face_ids": {
             "items": {
               "type": "string"

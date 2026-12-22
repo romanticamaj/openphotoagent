@@ -62,6 +62,15 @@
 .find-note:focus { outline: none; }
 .find-more { margin-left: 12px; color: var(--text-muted); font-size: 14px; }
 
+.who-faces figure { display: grid; justify-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.find-same { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; flex-basis: 100%; font-size: 14px; }
+.person-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
+.person-history { font-size: 14px; }
+.person-history summary { width: fit-content; color: var(--text-muted); }
+.person-history ul { display: grid; gap: 8px; margin-top: 8px; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--surface); }
+.person-history li { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.person-history time { color: var(--text-muted); }
+
 /* 「存成人物」 */
 .find-save { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 14px 16px; border-radius: var(--radius-lg); background: var(--surface); }
 .find-save label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 550; }
@@ -96,7 +105,16 @@ span.found-count { display: inline-flex; align-items: center; }
 /* 不是 and 是 on a possible photo: one press each, at the thumb's edge of the tile */
 .found-answer { position: absolute; bottom: 0; z-index: 3; display: flex; justify-content: space-between; pointer-events: none; }
 .found-answer button { display: grid; place-items: center; width: var(--control-lg); height: var(--control-lg); pointer-events: auto; }
-.found-answer button > span { display: grid; place-items: center; width: 30px; aspect-ratio: 1; border-radius: 999px; background: rgb(0 0 0 / 0.65); color: #fff; font-size: 14px; }
+.found-answer button > span { display: grid; place-items: center; margin: 6px; width: 28px; aspect-ratio: 1; border-radius: 999px; background: rgb(0 0 0 / 0.65); color: #fff; font-size: 14px; }
+/* 44 px to press, drawn small in its corner: the face stays in view */
+.found-answer button { align-items: end; }
+.found-answer button[data-answer="no"] { justify-items: start; }
+.found-answer button[data-answer="yes"] { justify-items: end; }
+/* on a certain photo only under the pointer: choosing photos, N and the viewer do the same */
+.found-answer[data-certain] { opacity: 0; }
+.tile:hover + .found-answer[data-certain], .found-answer[data-certain]:hover, .tile:focus-visible + .found-answer[data-certain] { opacity: 1; }
+@media (pointer: coarse) { .found-answer[data-certain] { display: none; } }
+.found-doubt { bottom: auto; top: 4px; left: auto; right: 4px; }
 .found-answer button[data-answer="yes"]:hover > span { background: var(--success); }
 .found-answer button[data-answer="no"]:hover > span { background: var(--danger); }
 
@@ -114,7 +132,6 @@ span.found-count { display: inline-flex; align-items: center; }
 .one-acts { display: flex; justify-content: center; gap: 12px; }
 .one-acts .btn { min-width: 96px; }
 .one-acts kbd { opacity: 0.7; font-size: 11px; }
-.one-rest { color: var(--text-muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .one-done { display: grid; justify-items: center; gap: 16px; margin-block: auto; }
 
 @media (max-width: 720px), (pointer: coarse) { /* a finger */
@@ -130,6 +147,13 @@ span.found-count { display: inline-flex; align-items: center; }
 }
 /* the counts and the actions a line each, moved sideways: stacked, they took 265 px while photos were chosen */
 @media (max-width: 720px) { /* one line each */
+  .found-answer button > span { width: 22px; margin: 3px; }
+  .found-answer button svg { width: 12px; height: 12px; }
+  /* the counts and the order, then what can be done: 「一張一張確認」 and 「選取照片」 were off the screen to the right */
+  .found-bar:not(:has(.timeline-batch)) .found-bar-row { flex-wrap: wrap; overflow: visible; }
+  .found-bar:not(:has(.timeline-batch)) .found-count { padding-inline: 8px; }
+  .found-order select { max-width: 122px; }
+  .found-bar-row > :has(> [data-not]) { order: -1; } /* first: the row moves sideways while photos are chosen */
   .found-bar-row, .found-bar .timeline-batch { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .found-bar-row > *, .found-bar .timeline-batch > * { flex: none; white-space: nowrap; }
   .found-bar:has(.timeline-batch) .found-order { display: none; }

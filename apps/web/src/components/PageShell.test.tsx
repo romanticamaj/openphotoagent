@@ -30,7 +30,7 @@ const ROUTES: Record<string, { width: Width; file: string; components: string[] 
   "/duplicates": { width: "wide", file: "features/duplicates/DuplicatesPage.tsx", components: ["DuplicatesPage"] },
   "/people": { width: "wide", file: "features/people/PeoplePage.tsx", components: ["PeoplePage"] },
   "/people/find": { width: "wide", file: "features/people/FindPersonPage.tsx", components: ["FindPersonPage"] },
-  "/people/$personId": { width: "wide", file: "features/people/PeoplePage.tsx", components: ["PeoplePage"] },
+  "/people/$personId": { width: "wide", file: "features/people/FindPersonPage.tsx", components: ["FindPersonPage"] },
   // forms and reading pages: one centred column
   "/organize": { width: "narrow", file: "features/organize/OrganizeWizard.tsx", components: ["OrganizeWizard"] },
   "/plans/$planId": { width: "narrow", file: "features/organize/PlanPage.tsx", components: ["PlanContent"] },

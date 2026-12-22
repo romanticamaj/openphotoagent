@@ -2,291 +2,18 @@
 // review loop 「這是不是 X？」 (least certain first) and Settings › 人臉 with consent and disable-with-delete.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { FaceCrop } from "../../components/FaceCrop";
-import { Lightbox } from "../viewer/Lightbox";
-import type { GridApi } from "../viewer/PhotoGrid";
-import { api, mediaUrl, type FaceCandidate, type PersonRow, type PurgeReport } from "../../lib/api";
+import { api, mediaUrl, type PersonRow, type PurgeReport } from "../../lib/api";
 
 import { useFaceSettings } from "./FaceOptInCard";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 export { FaceOptInCard, useFaceSettings } from "./FaceOptInCard";
 
-type Mark = "none" | "yes" | "no";
-// 「全部都是」 marks only clear, sure candidates; the rest are decided one at a time (ADR-0035, FACE-FIND-020)
-const oneClick = (c: FaceCandidate) => c.clear !== false && c.sure !== false;
-const PAGE = 12;
-const NEXT: Record<Mark, Mark> = { none: "yes", yes: "no", no: "none" };
-
-/** 「可能也是他？」: faces like the confirmed ones, best first. One click 是, another 不是; what is confirmed widens
- * the next search (docs/research/face-search-2026-11.md). */
-function Candidates({ person }: { person: PersonRow }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["person-candidates", person.id], queryFn: () => api.personCandidates(person.id) });
-  const [marks, setMarks] = useState<Record<string, Mark>>({});
-  const [shown, setShown] = useState(PAGE);
-  const all: FaceCandidate[] = q.data?.items ?? [];
-  const items = all.slice(0, shown); // a page at a time: 「全部都是」 never reaches faces nobody looked at
-  const [at, setAt] = useState(0); // the tile the keys act on (FACE-UI-019)
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey || !items.length) return;
-      const k = e.key.toLowerCase();
-      const cur = items[Math.min(at, items.length - 1)];
-      if (k === "y" || k === "n") {
-        setMarks((x) => ({ ...x, [cur.face_id]: k === "y" ? "yes" : "no" }));
-        setAt((i) => Math.min(i + 1, items.length - 1));
-      } else if (k === "s" || e.key === "ArrowRight") setAt((i) => Math.min(i + 1, items.length - 1));
-      else if (e.key === "ArrowLeft") setAt((i) => Math.max(i - 1, 0));
-      else return;
-      e.preventDefault();
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  });
-  const pick = (m: Mark) => Object.keys(marks).filter((k) => marks[k] === m);
-  const yes = pick("yes");
-  const no = pick("no");
-  const [done, setDone] = useState<{ yes: number; no: number } | null>(null);
-  const refresh = () => {
-    for (const k of ["person-candidates", "person-photos"]) void qc.invalidateQueries({ queryKey: [k, person.id] });
-    void qc.invalidateQueries({ queryKey: ["people"] });
-  };
-  const send = useMutation({
-    mutationFn: () => api.reviewPerson(person.id, { yes, no }),
-    onSuccess: (r) => {
-      setMarks({});
-      setShown(PAGE);
-      setDone({ yes: r.confirmed, no: r.rejected });
-      refresh();
-    },
-  });
-  const undo = useMutation({
-    mutationFn: () => api.undoReview(person.id),
-    onSuccess: () => {
-      setDone(null);
-      refresh();
-    },
-  });
-  const who = person.name ?? t("faces.thisPerson");
-  // after 「送出」: what was sent, and a way back (FACE-FIND-016)
-  const doneNote = done ? (
-    <p data-testid="review-done" role="status" className="flex flex-wrap items-center gap-2 text-sm">
-      {t("faces.reviewSent", { yes: done.yes, no: done.no })}
-      <button type="button" className="underline" onClick={() => undo.mutate()}>
-        {t("faces.undoReview")}
-      </button>
-    </p>
-  ) : null;
-  if (q.isSuccess && all.length === 0) return doneNote ?? <p className="text-sm text-[var(--text-muted)]">{t("faces.noCandidates")}</p>;
-  if (!items.length) return doneNote;
-  return (
-    <section aria-labelledby={`cand-${person.id}`} className="space-y-2">
-      {doneNote}
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id={`cand-${person.id}`} className="font-semibold">{t("faces.candidatesTitle", { name: who, n: all.length })}</h3>
-        <p className="text-xs text-[var(--text-muted)]">{t("faces.candidatesHint")}</p>
-        <p data-testid="candidate-keys" className="w-full text-xs text-[var(--text-muted)]">
-          {t("faces.candidateKeys")}
-        </p>
-      </div>
-      <ul className="candidate-grid">
-        {items.map((c) => {
-          const m = marks[c.face_id] ?? "none";
-          return (
-            <li key={c.face_id}>
-              <button
-                type="button"
-                data-testid="candidate"
-                data-mark={m}
-                data-current={items.indexOf(c) === at ? "true" : undefined}
-                data-score={c.score}
-                data-tier={c.tier}
-                aria-label={t(`faces.mark.${m}`)}
-                title={t("faces.similarity", { n: Math.round(c.score * 100) })}
-                className="candidate"
-                onClick={() => setMarks((x) => ({ ...x, [c.face_id]: NEXT[m] }))}
-              >
-                <FaceCrop assetId={c.asset_id} ch={c.ch} bbox={c.bbox} />
-                {c.clear === false ? (
-                  <span className="candidate-hard">{t("faces.hardToJudge")}</span>
-                ) : c.faint ? (
-                  <span className="candidate-hard candidate-faint">{t("faces.faint")}</span>
-                ) : null}
-                {m !== "none" ? <span aria-hidden="true" className="candidate-mark">{m === "yes" ? "✓" : "✕"}</span> : null}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="flex flex-wrap items-center gap-2">
-        {/* only the clear ones: a face too small or soft to judge is never a one-click yes (ADR-0035) */}
-        {items.some(oneClick) ? (
-          // nothing to mark at once when no face is clear and likely (FACE-FIND-029)
-          <Button
-            variant="ghost"
-            onClick={() => setMarks((x) => ({ ...x, ...Object.fromEntries(items.filter(oneClick).map((c) => [c.face_id, "yes" as Mark])) }))}
-          >
-            {t("faces.allYes")}
-          </Button>
-        ) : null}
-        {items.some((c) => !oneClick(c)) ? (
-          <span data-testid="all-yes-hint" className="text-xs text-[var(--text-muted)]">
-            {t("faces.allYesHint", { n: items.filter((c) => !oneClick(c)).length })}
-          </span>
-        ) : null}
-        <Button
-          onClick={() => send.mutate()}
-          disabledReason={yes.length + no.length ? null : { code: "NOTHING_MARKED", message: t("faces.markFirst") }}
-        >
-          {t("faces.send", { yes: yes.length, no: no.length })}
-        </Button>
-        {all.length > shown ? (
-          <button type="button" className="text-sm underline" onClick={() => setShown((n) => n + PAGE)}>
-            {t("faces.more", { n: Math.min(PAGE, all.length - shown) })}
-          </button>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-/** One person: their photos, and the name that makes them findable. */
 const LAST_PERSON = "opa.people.last";
-const PERSON_MAX = 2000; // photos on a person's page; past this, search by their name
-
-function PersonPanel({ person, onClose }: { person: PersonRow; onClose: () => void }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const [name, setName] = useState(person.name ?? "");
-  // every photo of the person, page after page: the page is where people look for 「all of them」 (FACE-UI-023)
-  const photos = useQuery({
-    queryKey: ["person-photos", person.id],
-    queryFn: async () => {
-      const body = { q: null, filters: { persons_any: [person.id] }, limit: 200 };
-      const first = await api.search(body);
-      let items = first.items;
-      let next = first.next_cursor;
-      while (next && items.length < PERSON_MAX) {
-        const more = await api.search({ ...body, cursor: next });
-        items = [...items, ...more.items];
-        next = more.next_cursor;
-      }
-      return { ...first, items, next_cursor: next };
-    },
-  });
-  // the photos the group holds, then the ones its likely faces are in (FACE-UI-020): most of a child's faces are in
-  // no group yet, and the person page is where people look for 「all of them」
-  const cands = useQuery({ queryKey: ["person-candidates", person.id], queryFn: () => api.personCandidates(person.id) });
-  const shown = useMemo(() => {
-    const sure = (photos.data?.items ?? []).map((h) => ({ id: h.asset_id, ch: h.ch, caption: h.caption, taken_at: h.taken_at, maybe: false }));
-    const seen = new Set(sure.map((x) => x.id));
-    const maybe = (cands.data?.items ?? [])
-      .filter((c) => oneClick(c) && !seen.has(c.asset_id) && Boolean(seen.add(c.asset_id))) // only the sure ones (FACE-UI-021)
-      .map((c) => ({ id: c.asset_id, ch: c.ch, caption: null as string | null, taken_at: null as string | null, maybe: true }));
-    return [...sure, ...maybe];
-  }, [photos.data, cands.data]);
-  const nMaybe = shown.filter((x) => x.maybe).length;
-  const [viewing, setViewing] = useState<number | null>(null);
-  const grid: GridApi = useMemo(
-    () => ({
-      total: shown.length,
-      ordinal: (p) => p.index,
-      at: async (i) => {
-        const h = shown[i];
-        if (!h) return null;
-        return { asset: { id: h.id, ch: h.ch, w: null, h: null, thumbhash: null, taken_at: h.taken_at, flags: [] }, pos: { bucket: 0, index: i } };
-      },
-    }),
-    [shown],
-  );
-  const [renaming, setRenaming] = useState(false);
-  const save = useMutation({
-    mutationFn: () => api.namePerson(person.id, name.trim()),
-    onSuccess: () => {
-      setRenaming(false);
-      void qc.invalidateQueries({ queryKey: ["people"] });
-    },
-  });
-  // the span of their photos, for the header (FACE-UI-025)
-  const days = (photos.data?.items ?? []).map((h) => h.taken_at?.slice(0, 10)).filter((d): d is string => Boolean(d)).sort();
-  const span = days.length ? (days[0] === days[days.length - 1] ? days[0] : `${days[0]} – ${days[days.length - 1]}`) : null;
-  return (
-    <section aria-label={person.name ?? t("faces.unnamed")} className="space-y-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-4">
-      <div data-testid="person-header" className="person-header">
-        {person.cover?.bbox ? (
-          <FaceCrop assetId={person.cover.asset_id} ch={person.cover.ch} bbox={person.cover.bbox} />
-        ) : person.cover ? (
-          <img src={mediaUrl(person.cover.asset_id, "t256", person.cover.ch)} alt="" className="person-header-face" />
-        ) : null}
-        <div className="min-w-0 flex-1 space-y-1">
-      {person.name && !renaming ? (
-        // a named person: their name is the heading; renaming is a deliberate step (FACE-UI-022)
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="section-heading" translate="no">
-            {person.name}
-          </h2>
-          <button type="button" className="text-sm underline" onClick={() => setRenaming(true)}>
-            {t("faces.rename")}
-          </button>
-          <button type="button" className="ml-auto text-sm underline" onClick={onClose}>{t("dock.close")}</button>
-        </div>
-      ) : (
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-      >
-        <label className="flex flex-col gap-1 text-sm">
-          {person.name ? t("lightbox.faceName") : t("faces.whoIsThis")}
-          <input value={name} onChange={(e) => setName(e.target.value)} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
-        </label>
-        <Button type="submit" disabledReason={name.trim() ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
-          {t("faces.saveName")}
-        </Button>
-        <button type="button" className="ml-auto text-sm underline" onClick={onClose}>{t("dock.close")}</button>
-      </form>
-      )}
-          <p className="tnum text-sm text-[var(--text-muted)]">
-            {t("faces.count", { n: person.asset_count })}
-            {span ? ` · ${span}` : ""}
-          </p>
-        </div>
-      </div>
-      <h3 data-testid="person-photos-title" className="font-semibold">
-        {nMaybe
-          ? t("faces.photosWithMaybe", { n: shown.length, sure: shown.length - nMaybe, maybe: nMaybe })
-          : t("faces.photos", { n: photos.data?.total ?? 0 })}
-      </h3>
-      <div className="explore-grid photo-wall">
-        {shown.map((h, i) => (
-          <button
-            key={h.id}
-            type="button"
-            data-testid="person-photo"
-            data-maybe={h.maybe ? "true" : undefined}
-            className="explore-tile"
-            aria-label={h.maybe ? t("faces.maybePhoto") : (h.caption ?? t("faces.openPhoto"))}
-            onClick={() => setViewing(i)}
-          >
-            <img src={mediaUrl(h.id, "t256", h.ch)} alt="" loading="lazy" />
-            {h.maybe ? <span className="photo-maybe">{t("faces.maybe")}</span> : null}
-            <span className="explore-caption">{h.caption ?? ""}</span>
-          </button>
-        ))}
-      </div>
-      {viewing !== null ? <Lightbox start={viewing} grid={grid} onClose={() => setViewing(null)} /> : null}
-      <Candidates person={person} />
-    </section>
-  );
-}
 
 /** 「可能是同一人？」 one pair at a time, the likeliest first: the same child is often split into several groups. */
 function MergeSuggestion({ people, pair, onSkip }: { people: PersonRow[]; pair: { a: string; b: string; score: number }; onSkip: () => void }) {
@@ -356,34 +83,26 @@ function MoreFaces({ person, skip }: { person: PersonRow; skip?: string }) {
   );
 }
 
-export function PeoplePage({ initial }: { initial?: string } = {}) {
+export function PeoplePage() {
   const { t } = useTranslation();
   const nav = useNavigate();
   const q = useQuery({ queryKey: ["people"], queryFn: api.people, refetchInterval: 5000 });
   const settings = useFaceSettings();
-  const [open, setOpen] = useState<string | null>(initial ?? null);
-  useEffect(() => setOpen(initial ?? null), [initial]);
-  const selected = (q.data?.people ?? []).find((p) => p.id === open);
-  // a person is a page of their own (FACE-UI-023): their photos opened above the wall, under the other people
+  // a person is a page of their own (FACE-UI-023), the one 「找一個人」 leads to as well (FACE-UI-070)
   const openPerson = (id: string) => {
     try {
       window.sessionStorage.setItem(LAST_PERSON, id); // where to come back to, by 「← 人物」 or the browser's back
     } catch {
       /* not remembered: the wall opens at its top */
     }
-    setOpen(id);
     void nav({ to: "/people/$personId", params: { personId: id } });
-  };
-  const back = () => {
-    setOpen(null);
-    void nav({ to: "/people", search: { person: undefined } });
   };
   // the first pair whose two groups are on the wall (small groups are folded away)
   const onWall = new Set((q.data?.people ?? []).map((p) => p.id));
   const [later, setLater] = useState<Set<string>>(() => new Set()); // 「稍後再說」: this visit only, nothing written
   const pair = (q.data?.merge_suggestions ?? []).find((x) => onWall.has(x.a) && onWall.has(x.b) && !later.has(`${x.a}|${x.b}`));
   // back on the wall: the person you came from, in view and focused (FACE-UI-024: it jumped to the top)
-  const wallReady = !selected && q.isSuccess;
+  const wallReady = q.isSuccess;
   useEffect(() => {
     if (!wallReady) return;
     let id: string | null = null;
@@ -412,16 +131,6 @@ export function PeoplePage({ initial }: { initial?: string } = {}) {
       window.clearTimeout(unmark);
     };
   }, [wallReady]);
-  if (selected) {
-    return (
-      <PageShell width="wide" className="space-y-4" aria-label={selected.name ?? t("faces.unnamed")}>
-        <button type="button" className="text-sm text-[var(--text-muted)] underline" onClick={back}>
-          {t("faces.backToPeople")}
-        </button>
-        <PersonPanel key={selected.id} person={selected} onClose={back} />
-      </PageShell>
-    );
-  }
   return (
     <PageShell width="wide" className="space-y-4" aria-labelledby="people-h">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">

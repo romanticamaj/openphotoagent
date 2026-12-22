@@ -30,11 +30,11 @@ describe("a face out of a photo", () => {
 
   it("[FACE-UI-016] 回歸：人物頁的照片不在每張下面印說明，滑過或聚焦才顯示（驗證第 7 輪：像表格）", async () => {
     const { readFileSync } = await import("node:fs");
-    const css = readFileSync(`${process.cwd()}/src/styles.css`, "utf-8");
-    expect(css).toMatch(/\.photo-wall \.explore-caption\s*\{[^}]*position:\s*absolute[^}]*opacity:\s*0/);
-    expect(css).toMatch(/\.photo-wall \.explore-tile:(hover|focus-visible)[^{]*\.explore-caption[^{]*\{[^}]*opacity:\s*1/);
-    const page = readFileSync(`${process.cwd()}/src/features/people/PeoplePage.tsx`, "utf-8");
-    expect(page).toMatch(/className="explore-grid photo-wall"/);
+    // changed with FACE-UI-070: the person's page has no caption at all, only the photo with the face outlined; its
+    // name for a screen reader says which photo it is
+    const page = readFileSync(`${process.cwd()}/src/features/people/FoundPhotos.tsx`, "utf-8");
+    expect(page).not.toMatch(/explore-caption|caption/);
+    expect(page).toMatch(/aria-label=\{doubt \? .*label/);
   });
 });
 

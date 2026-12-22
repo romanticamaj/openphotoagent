@@ -30,6 +30,7 @@ QUERIES: dict[str, list[FaceSpec]] = {
     "ask_group.jpg": [FaceSpec(person=1, bbox=LEFT), FaceSpec(person=2, bbox=RIGHT)],
     "ask_one.jpg": [FaceSpec(person=1)],
     "ask_angle.jpg": [FaceSpec(person=ANGLE)],
+    "ask_two.jpg": [FaceSpec(person=2)],
     "ask_later.jpg": [FaceSpec(person=LATER)],
     "ask_landscape.jpg": [],
     "ask_far.jpg": [FaceSpec(person=1, min_side=12), FaceSpec(person=2, min_side=14)],

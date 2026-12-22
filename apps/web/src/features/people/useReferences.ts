@@ -32,12 +32,16 @@ export type Reference = {
   joining?: boolean;
   /** probably not the person of the other references (FACE-UI-050), until the person keeps it */
   unlike?: boolean;
+  /** it was said to belong: not asked again */
+  kept?: boolean;
+  /** being compared with the others: nothing is offered for all of them until that is known */
+  comparing?: boolean;
 };
 
 /** under this two faces are not even 「可能」 the same person (find_low, 07 §2.5) */
 const ALIKE = 0.42;
 /** how many of the other references' surest faces a new photo is compared with */
-const COMPARED = 5;
+const COMPARED = 3;
 
 function problemOf(e: unknown): Problem {
   const body = e instanceof ApiError ? (e.body as { code?: string; detail?: { code?: string } } | null) : null;
@@ -72,24 +76,32 @@ export function useReferences(start: LibraryFace | null) {
     return () => runs.current.get(id) === run && now.current.some((r) => r.id === id);
   }, []);
 
-  /** Is a photo just added the person of the others? Asked with the surest faces they found: a dropped photo itself is
-   * nowhere to compare with. */
+  /** Are the references of one person? Asked when a photo is added, with the surest faces the others found: a dropped
+   * photo itself is nowhere to compare with. The one that does not fit with most is the one asked about, which need not
+   * be the newest (FACE-UI-072); of two, the newest. */
   const compare = useCallback(async (id: number, live: () => boolean) => {
     const me = now.current.find((r) => r.id === id);
     if (!me?.handle) return;
-    const others = now.current.filter((r) => r.id !== id && r.result);
-    const known = others.flatMap((r) => r.result!.sure.slice(0, COMPARED).flatMap((f) => f.face_id ?? []));
-    if (!known.length) return;
-    const { references } = await api.findFaces({ query: me.handle, index: me.index ?? 0, face_ids: known }).catch(() => ({ references: undefined }));
+    const others = now.current.flatMap((r) => (r.id !== id && r.result?.sure.length ? [{ id: r.id, faces: r.result.sure.flatMap((f) => f.face_id ?? []) }] : []));
+    if (!others.length) return;
+    const each = Math.min(COMPARED, ...others.map((o) => o.faces.length)); // as many of each: no one outvotes the others
+    const whose = new Map(others.flatMap((o) => o.faces.slice(0, each).map((f) => [f, o.id] as const)));
+    if (!whose.size) return;
+    patch(id, { comparing: true });
+    const { references } = await api.findFaces({ query: me.handle, index: me.index ?? 0, face_ids: [...whose.keys()] }).catch(() => ({ references: undefined }));
+    if (!live()) return;
+    const odd = new Set((references ?? []).filter((x) => x.with_most === false).map((x) => (x.face_id === null ? id : whose.get(x.face_id))));
     const alike = references?.find((x) => x.face_id === null)?.alike;
-    if (live() && typeof alike === "number") patch(id, { unlike: alike < ALIKE });
-  }, [patch]);
+    if (!odd.size && typeof alike === "number" && alike < ALIKE) odd.add(id);
+    const settles = odd.size > 0;
+    put((all) => all.map((r) => ({ ...r, ...(r.id === id ? { comparing: false } : {}), ...(settles && !r.kept ? { unlike: odd.has(r.id) } : {}) })));
+  }, [patch, put]);
 
   const find = useCallback(async (id: number, index: number | null) => {
     const ref = now.current.find((r) => r.id === id);
     if (!ref) return;
     const live = begin(id);
-    patch(id, { step: "finding", index, result: null, problem: null, unlike: undefined });
+    patch(id, { step: "finding", index, result: null, problem: null, unlike: undefined, comparing: false });
     try {
       const { sure, maybe, looks_like } = await api.findFaces(bodyOf(ref, index));
       if (!live()) return;
@@ -162,7 +174,7 @@ export function useReferences(start: LibraryFace | null) {
     void find(id, null);
   }, [begin, find, patch, put]);
 
-  const keep = useCallback((id: number) => patch(id, { unlike: false }), [patch]);
+  const keep = useCallback((id: number) => patch(id, { unlike: false, kept: true }), [patch]);
 
   /** The library changed under the answers: ask again, and leave what is on screen until the new answer is here. */
   const refresh = useCallback(async () => {
