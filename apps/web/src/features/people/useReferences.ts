@@ -2,7 +2,7 @@
 // goes); the API keeps its faces in memory for 10 minutes and stores nothing. Each reference is searched once and keeps
 // its own answer, so one can be taken away again; the page joins them.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type FindBody, type QueryFace, type QueryReason } from "../../lib/api";
+import { api, ApiError, type FindBody, type LooksLike, type QueryFace, type QueryReason } from "../../lib/api";
 import type { FindResult } from "./findMerge";
 
 export type Problem = QueryReason | "WORKER_OFFLINE" | "QUERY_EXPIRED" | "FACES_DISABLED" | "OTHER";
@@ -22,6 +22,14 @@ export type Reference = {
   problem: Problem | null;
   /** too_small: how many faces there were */
   small?: number;
+  /** who in the library this may be; empty: nobody comes to mind */
+  looks?: LooksLike[];
+  /** searched together with this person's faces, once someone agreed it is them (FACE-UI-059)… */
+  person?: string;
+  /** …and what it found by itself, to go back to */
+  alone?: FindResult | null;
+  /** that search is on its way; the answer before it stays on screen */
+  joining?: boolean;
   /** probably not the person of the other references (FACE-UI-050), until the person keeps it */
   unlike?: boolean;
 };
@@ -39,8 +47,11 @@ function problemOf(e: unknown): Problem {
 
 const blank = { faces: [], index: null, result: null, problem: null };
 
-const bodyOf = (r: Reference, index: number | null): FindBody =>
-  !r.library ? { query: r.handle!, index: index ?? 0 } : r.library.person ? { person_id: r.library.person } : { face_ids: [r.library.face!] };
+function bodyOf(r: Reference, index: number | null): FindBody {
+  if (r.library?.person) return { person_id: r.library.person };
+  const own = r.library ? { face_ids: [r.library.face!] } : { query: r.handle!, index: index ?? 0 };
+  return r.person ? { ...own, person_id: r.person } : own;
+}
 
 export function useReferences(start: LibraryFace | null) {
   const [refs, setRefs] = useState<Reference[]>(() => (start ? [{ ...blank, id: 0, step: "finding", library: start }] : []));
@@ -80,9 +91,9 @@ export function useReferences(start: LibraryFace | null) {
     const live = begin(id);
     patch(id, { step: "finding", index, result: null, problem: null, unlike: undefined });
     try {
-      const { sure, maybe } = await api.findFaces(bodyOf(ref, index));
+      const { sure, maybe, looks_like } = await api.findFaces(bodyOf(ref, index));
       if (!live()) return;
-      patch(id, { step: "ready", result: { sure, maybe } });
+      patch(id, { step: "ready", result: { sure, maybe }, looks: looks_like ?? [] });
       void compare(id, live);
     } catch (e) {
       if (live()) patch(id, { step: "failed", problem: problemOf(e) });
@@ -109,6 +120,12 @@ export function useReferences(start: LibraryFace | null) {
     });
   }, [begin, find, patch]);
 
+  /** Not (or no longer) someone in the library: what each photo found by itself is back. */
+  const leave = useCallback(() => {
+    put((all) => all.filter((r) => !r.library?.person).map((r) => ({ ...r, person: undefined, joining: false, result: r.alone ?? r.result, alone: undefined })));
+    for (const r of now.current) runs.current.set(r.id, (runs.current.get(r.id) ?? 0) + (r.step === "ready" ? 1 : 0)); // answers on their way were theirs
+  }, [put]);
+
   const remove = useCallback((id: number) => {
     const url = now.current.find((r) => r.id === id)?.url;
     if (url) {
@@ -122,18 +139,28 @@ export function useReferences(start: LibraryFace | null) {
     const id = next.current++;
     const url = URL.createObjectURL(file);
     urls.current.add(url);
-    put((all) => [...all, { ...blank, id, step: "reading", file, url }]);
+    const person = now.current.find((r) => r.library?.person)?.library?.person;
+    put((all) => [...all, { ...blank, id, step: "reading", file, url, person }]);
     read(id);
   }, [put, read]);
 
-  /** The person the results were saved as: from here on theirs are the first reference. */
+  /** The person the results were saved as, or agreed to be: theirs are the first reference, and every other is searched
+   * again together with them. That answer replaces the photo's own, so what was said not to be them stays away. */
   const adopt = useCallback((person: string) => {
     const had = now.current.find((r) => r.library?.person === person);
     if (had) return void find(had.id, null);
     const id = next.current++;
-    put((all) => [{ ...blank, id, step: "finding", library: { person } }, ...all.filter((r) => !r.library?.person)]);
+    const others = now.current.filter((r) => !r.library?.person);
+    put(() => [{ ...blank, id, step: "finding", library: { person } }, ...others.map((r) => ({ ...r, person, alone: r.result, joining: r.step === "ready" }))]);
+    for (const r of others.filter((x) => x.step === "ready")) {
+      const live = begin(r.id);
+      void api.findFaces(bodyOf({ ...r, person }, r.index)).then(
+        ({ sure, maybe }) => live() && patch(r.id, { joining: false, result: { sure, maybe } }),
+        () => live() && patch(r.id, { joining: false, result: { sure: [], maybe: [] } }), // its 10 minutes are over: the person's own faces answer
+      );
+    }
     void find(id, null);
-  }, [find, put]);
+  }, [begin, find, patch, put]);
 
   const keep = useCallback((id: number) => patch(id, { unlike: false }), [patch]);
 
@@ -155,5 +182,5 @@ export function useReferences(start: LibraryFace | null) {
     };
     // once: another face or person is another page (the route's key)
   }, []);
-  return { refs, add, remove, read, find, adopt, keep, refresh };
+  return { refs, add, remove, read, find, adopt, leave, keep, refresh };
 }

@@ -79,6 +79,8 @@ test.describe("找一個人", () => {
     await page.getByRole("link", { name: "人物" }).click();
     // 5 + 2 + 4 + 1 + 2 faces, the last photo's included
     await expect.poll(async () => (await (await request.get("/__e2e/faces-found")).json()).faces, { timeout: 30_000 }).toBe(14);
+    // grouped now, not whenever the worker is next idle: whether the page has a guess must not depend on it
+    expect((await request.post("/api/v1/faces/cluster", { headers: { "X-OPA-UI": "1" } })).ok()).toBeTruthy();
     return (await made.json()) as People;
   }
   const choose = async (page: Page, button: string, file: string) => {
@@ -150,6 +152,13 @@ test.describe("找一個人", () => {
     await page.getByRole("button", { name: "第 1 張臉" }).click();
     await expect(page.getByTestId("found-summary")).toContainText("確定 6 張");
   }
+  /** 「是這個人嗎？」 is answered 不是: the search stands by itself, and can be saved under a name of its own */
+  async function someoneElse(page: Page) {
+    const card = page.getByTestId("find-guess");
+    await expect(card).toContainText("是這個人嗎？");
+    await card.getByRole("button", { name: "不是" }).click();
+    await expect(card).toHaveCount(0);
+  }
   const axe = async (page: Page, what: string) => {
     await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running"));
     const res = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -164,6 +173,7 @@ test.describe("找一個人", () => {
       ((await (await request.get(`/api/v1/assets/${lib.assets[name]}`)).json()).people as Array<{ name: string | null }>).map((p) => p.name).filter(Boolean);
     await findOne(page, lib);
     await axe(page, "results");
+    await someoneElse(page);
     await page.getByLabel("這個人是誰？").fill("小明");
     await page.getByRole("button", { name: "存成人物（6 張）" }).click();
     await expect(page.getByTestId("find-saved")).toContainText("存了 6 張給小明");
@@ -203,9 +213,39 @@ test.describe("找一個人", () => {
     await expect(summary).toContainText("可能 1 張");
   });
 
+  test("[FACE-UI-063] 照片單獨只找到 2 張 → 「這是 小明 嗎？」→ 是 → 確定 6 張，沒有替任何臉做確認 → 一下回到 2 張", async ({ page, request }) => {
+    const lib = await start(page, request);
+    const h = { "X-OPA-UI": "1" };
+    const { people } = await (await request.get(`/api/v1/assets/${lib.assets["one_0.jpg"]}`)).json();
+    const them = people[0].id as string;
+    expect((await request.post(`/api/v1/people/${them}/name`, { headers: h, data: { name: "小明" } })).ok()).toBeTruthy();
+    const faces = async () => ((await (await request.get(`/api/v1/people/${them}`)).json()).faces as Array<{ id: string; state: string }>).map((f) => `${f.id} ${f.state}`);
+    const before = await faces();
+
+    await page.goto("/people/find");
+    await choose(page, "選一張照片", join(lib.queries, "ask_angle.jpg"));
+    const summary = page.getByTestId("found-summary");
+    const card = page.getByTestId("find-guess");
+    await expect(card).toContainText("這是 小明 嗎？");
+    await expect(card).toContainText("圖庫裡已有 6 張");
+    await expect(summary).toContainText("確定 2 張");
+    await expect.poll(() => card.locator(".face-crop img").evaluateAll((els) => els.map((e) => (e as HTMLImageElement).naturalWidth > 0))).toEqual([true, true, true, true, true]);
+    await axe(page, "guess");
+    await card.getByRole("button", { name: "是", exact: true }).click();
+    await expect(page.getByTestId("find-agreed")).toContainText("確定 2 → 6 張");
+    await expect(summary).toContainText("確定 6 張");
+    expect((await shown(page)).slice(0, 6).sort()).toEqual(ids(lib, ONE));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+    expect(await faces()).toEqual(before); // agreeing confirms nothing
+    await page.getByRole("button", { name: "只看這張照片找到的" }).click();
+    await expect(summary).toContainText("確定 2 張");
+    await expect(page).not.toHaveURL(/person=/);
+  });
+
   test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {
     const lib = await start(page, request);
     await findOne(page, lib);
+    await someoneElse(page);
     await page.getByLabel("這個人是誰？").fill("小明");
     await page.getByRole("button", { name: "存成人物（6 張）" }).click();
     await page.getByTestId("find-saved").getByRole("button", { name: "復原" }).click();

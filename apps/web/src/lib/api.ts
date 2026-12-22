@@ -94,9 +94,13 @@ export type PersonRow = { id: string; name: string | null; status: string; face_
 export type FaceCandidate = { face_id: string; asset_id: string; ch: string | null; bbox: number[]; score: number; tier?: number; clear?: boolean; sure?: boolean; faint?: boolean; group: string | null };
 /** one face of a photo given to 「找一個人」: `bbox` is 0..1 of the photo the right way up */
 export type QueryFace = { index: number; bbox: number[]; quality_tier: number };
-export type FindBody = { query: string; index: number; face_ids?: string[] } | { face_ids: string[] } | { person_id: string };
+/** `person_id` beside a photo or a face: that person's faces and the one given, together */
+export type FindBody = { query: string; index: number; face_ids?: string[]; person_id?: string } | { face_ids: string[]; person_id?: string } | { person_id: string };
 /** `face_id`: the face of that photo which matched, the one to confirm (FACE-FIND-032) */
 type FindHit = { asset_id: string; score: number; ch: string | null; face_id: string; bbox: number[]; taken_at: string | null };
+type FaceAt = { asset_id: string; ch: string | null; bbox: number[] };
+/** someone in the library this may be, best first; nobody has agreed yet */
+export type LooksLike = { person_id: string; name: string | null; photos: number; /** null: whose the face asked with already is */ score: number | null; cover: FaceAt | null; faces: FaceAt[] };
 /** what was searched with, and how alike each is to the closest of the others; `face_id` null: the photo given */
 type FindReference = { face_id: string | null; alike: number | null };
 /** why a photo has no face to search with (FACE-FIND-033) */
@@ -497,7 +501,7 @@ export const api = {
     form.append("file", file, "photo"); // its name stays here: nothing needs it
     return req<{ handle: string; faces: QueryFace[]; reason?: QueryReason; found?: number }>("POST", "/faces/query-image", form);
   },
-  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[]; references?: FindReference[] }>("POST", "/faces/find", body),
+  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[]; references?: FindReference[]; looks_like?: LooksLike[] }>("POST", "/faces/find", body),
   /** 「存成人物」: every certain face of a search, for a new person or one already here (FACE-FIND-039) */
   saveFound: (body: { name?: string; person_id?: string; face_ids: string[]; reference_face_ids: string[] }) =>
     req<{ person_id: string; assigned: number; skipped: number; undo_token: string }>("POST", "/people/from-find", body),

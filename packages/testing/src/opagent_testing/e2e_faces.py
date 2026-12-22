@@ -16,6 +16,7 @@ from opagent_inference.fake_faces import FaceSpec, FakeFaceBackend, _gauss, _uni
 LEFT, RIGHT = (0.12, 0.25, 0.22, 0.4), (0.62, 0.25, 0.22, 0.4)
 LATER = 3  # person 1 at another age: nothing like the photos of person 1 (cosine about 0.1)
 BRIDGE = 13  # one small face between the two ages: about 0.5 to each, so 「可能」 and never 「確定」 (ADR-0036)
+ANGLE = 21  # person 1 from an unusual angle: close to two of their photos, only 「可能」 for the others
 
 LIBRARY: dict[str, list[FaceSpec]] = {
     **{f"one_{i}.jpg": [FaceSpec(person=1)] for i in range(5)},
@@ -28,6 +29,7 @@ LIBRARY: dict[str, list[FaceSpec]] = {
 QUERIES: dict[str, list[FaceSpec]] = {
     "ask_group.jpg": [FaceSpec(person=1, bbox=LEFT), FaceSpec(person=2, bbox=RIGHT)],
     "ask_one.jpg": [FaceSpec(person=1)],
+    "ask_angle.jpg": [FaceSpec(person=ANGLE)],
     "ask_later.jpg": [FaceSpec(person=LATER)],
     "ask_landscape.jpg": [],
     "ask_far.jpg": [FaceSpec(person=1, min_side=12), FaceSpec(person=2, min_side=14)],
@@ -44,12 +46,18 @@ class ByContent(FakeFaceBackend):
         self.names: dict[str, str] = {}
 
     def sample(self, person: int | None, i: int | str) -> list[float]:
+        if person == ANGLE:
+            two = [super(ByContent, self).sample(1, f"one_{k}.jpg#0") for k in range(2)]
+            return self._near(_unit([a + b for a, b in zip(*two, strict=True)]), 0.62, f"angle-{i}")
         if person != BRIDGE:
             return super().sample(person, i)
         ages = _unit([a + b for a, b in zip(self.base(1), self.base(LATER), strict=True)])
-        near = 0.74
-        noise = _unit(_gauss(f"bridge-{i}"))
-        return _unit([near * a + math.sqrt(1 - near**2) * n for a, n in zip(ages, noise, strict=True)])
+        return self._near(ages, 0.74, f"bridge-{i}")
+
+    @staticmethod
+    def _near(v: list[float], cosine: float, seed: str) -> list[float]:
+        noise = _unit(_gauss(seed))
+        return _unit([cosine * a + math.sqrt(1 - cosine**2) * n for a, n in zip(v, noise, strict=True)])
 
     def detect(self, rel: str, image: Any = None) -> list[dict[str, Any]]:
         return super().detect(self.names.get(_pixels(image), rel) if image is not None else rel, image)

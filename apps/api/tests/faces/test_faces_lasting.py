@@ -6,10 +6,11 @@ from datetime import UTC, datetime
 import numpy as np
 import pytest
 import sqlalchemy
+from opagent_inference.fake_faces import FaceSpec
 from opagent_testing.clock import FakeClock
 
 from .test_faces_api import Faces, _library, _small
-from .test_faces_scale import Statements
+from .test_faces_scale import Statements, stored
 
 
 @pytest.fixture
@@ -364,3 +365,223 @@ def test_find_042_answers_can_be_taken_back_one_after_another(f):
         assert f.post(f"/people/{p1}/review/undo", {}) == {"restored": 1}
         assert state().count("confirmed") == left and state()[:left] == ["confirmed"] * left
     f.post(f"/people/{p1}/review/undo", {}, status=404)
+
+
+def rule(f, refs):
+    """FACE-FIND-043 spelled out: per reference the mean of the 3 best cosines to a person's faces of 32 px and up in
+    other photos, then the lowest over the references."""
+    from opagent_core import faces as F
+
+    vecs = stored(f)
+    rows = f.sql(
+        "select f.id, f.asset_id, f.person_id from face f join person p on p.id = f.person_id"
+        " where p.status <> 'ignored' and p.merged_into is null and (f.quality->>'min_side_px')::float >= 32"
+    ).all()
+    out = {}
+    for pid in {r.person_id for r in rows}:
+        per = [
+            F.person_score([float(vecs[r.id] @ v) for r in rows if r.person_id == pid and r.asset_id != photo])
+            for v, photo in refs
+        ]
+        out[pid] = min(per)
+    return out
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-043")
+@pytest.mark.parametrize("sql_refs", [64, 0])
+def test_find_043_who_this_looks_like(f, monkeypatch, sql_refs):
+    import opagent_api.faces as faces_mod
+
+    f.enable()
+    ids = _library(f, people=(1, 2, 3, 4), per=6)
+    f.post("/faces/cluster")
+    p = {k: owner(f, ids[k][0])[0] for k in ids}
+    f.post(f"/people/{p[1]}/name", {"name": "小明"})
+    monkeypatch.setattr(faces_mod, "SQL_REFS", sql_refs)
+    aid, (new,) = f.photo("2026/n/IMG_p1.jpg", plan=[FaceSpec(person=1, min_side=40)])
+    f.sql("update face set person_id=null, state='unassigned' where id=:i", i=new)
+    f.sql("delete from face_assignment where face_id=:i", i=new)
+    # 1's faces: two like the reference, the rest far below what the search itself returns
+    for i, cos in zip(ids[1], (0.9, 0.7, 0.3, 0.2, 0.1, 0.1), strict=True):
+        turned(f, i, new, cos)
+    for i, cos in zip(ids[2], (0.8, 0.41, 0.2, 0.1, 0.1, 0.1), strict=True):  # one alike face is not a person
+        turned(f, i, new, cos)
+    for i in ids[3]:
+        turned(f, i, new, 0.6)
+    f.sql("update face set quality = quality || '{\"min_side_px\": 28}' where id=:i", i=ids[3][0])
+    with Statements(f) as s:
+        got = f.post("/faces/find", {"face_ids": [new]})["looks_like"]
+    assert len(s.scans()) == (1 if sql_refs else 0)
+    want = rule(f, [(stored(f)[new], aid)])
+    assert [(g["person_id"], g["name"]) for g in got] == [(p[1], "小明"), (p[3], None)]
+    assert [g["score"] for g in got] == pytest.approx([want[p[1]], want[p[3]]], abs=1e-3)
+    assert [g["score"] for g in got] == pytest.approx([1.9 / 3, 0.6], abs=1e-3) and want[p[2]] < 0.5
+    assert got[0]["photos"] == 6 and set(got[0]["cover"]) == {"asset_id", "ch", "bbox"}
+    for g in got:
+        assert len(g["faces"]) == 4 and all(set(x) == {"asset_id", "ch", "bbox"} for x in g["faces"])
+        mine = {r[0] for r in f.sql("select asset_id from face where person_id=:p", p=g["person_id"])}
+        assert len({x["asset_id"] for x in g["faces"]} & mine) == 4  # four photos, all theirs
+    two = f.post("/faces/find", {"face_ids": [new, ids[3][1]]})["looks_like"]
+    v = stored(f)
+    asset3 = f.sql("select asset_id from face where id=:i", i=ids[3][1]).scalar()
+    want = rule(f, [(v[new], aid), (v[ids[3][1]], asset3)])
+    assert two[0]["person_id"] == p[3]  # one of the references is already theirs
+    assert {g["person_id"]: g["score"] for g in two} == pytest.approx(
+        {k: want[k] for k in want if want[k] >= 0.5 or k == p[3]}, abs=1e-3
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-043")
+def test_find_043_not_the_photo_itself_nor_people_set_aside(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=4)
+    f.post("/faces/cluster")
+    p1, p2 = owner(f, ids[1][0])[0], owner(f, ids[2][0])[0]
+    alone = f.photo("2026/a/IMG_p9.jpg")[1][0]
+    pid = f.post(f"/faces/{alone}/name", {"name": "Solo"})["person_id"]
+    got = f.post("/faces/find", {"face_ids": [alone]})["looks_like"]
+    assert [(g["person_id"], g["score"], g["photos"]) for g in got] == [(pid, None, 1)]  # theirs; nothing to compare
+    assert [g["person_id"] for g in f.post("/faces/find", {"face_ids": [ids[1][0]]})["looks_like"]] == [p1]
+    st = f.client.app.state.opa
+    st.face_queries["q"] = {"faces": [{"vec": f.fb.sample(2, "q")}], "expires": st.clock.now().replace(year=2030)}
+    assert [g["person_id"] for g in f.post("/faces/find", {"query": "q"})["looks_like"]] == [p2]
+    f.post(f"/people/{p2}/ignore", {})
+    assert f.post("/faces/find", {"query": "q"})["looks_like"] == []
+    f.post(f"/people/{p1}/merge", {"into": pid})
+    assert {g["person_id"] for g in f.post("/faces/find", {"face_ids": [ids[1][0]]})["looks_like"]} == {pid}
+    assert "looks_like" not in f.post("/faces/find", {"person_id": pid})
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-044")
+def test_find_044_a_photo_and_a_person_together(f):
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1 = owner(f, ids[1][0])[0]
+    drop = f.fb.sample(1, "dropped")
+    kin, no = _small(f, 1, 2, "kid")
+    f.sql("update face set person_id=null, state='unassigned' where id = any(:i)", i=[kin, no])
+    f.sql("delete from face_assignment where face_id = any(:i)", i=[kin, no])
+    with f.eng.begin() as c:  # both are like the dropped photo and like none of the person's own
+        c.execute(sqlalchemy.text("SET LOCAL ROLE opagent_bio"))
+        far = np.random.default_rng(3).standard_normal(512)
+        base = np.array(drop)
+        mine = np.array([v for k, v in stored(f).items() if k in ids[1]])
+        away = base - mine.T @ np.linalg.lstsq(mine.T, base, rcond=None)[0]  # the part of it none of them shares
+        v = away / np.linalg.norm(away) * 0.95 + far / np.linalg.norm(far) * 0.05
+        for i in (kin, no):
+            c.execute(
+                sqlalchemy.text("update bio.face_embedding set vec = cast(:v as vector) where face_id=:i"),
+                {"v": str((v / np.linalg.norm(v)).tolist()), "i": i},
+            )
+    f.post(f"/faces/{no}/reject", {"person_id": p1})
+    st = f.client.app.state.opa
+    st.face_queries["q"] = {"faces": [{"vec": drop}], "expires": st.clock.now().replace(year=2030)}
+
+    def found(**b):
+        out = f.post("/faces/find", b)
+        return out, {h["face_id"] for h in out["sure"] + out["maybe"]}
+
+    out, both = found(person_id=p1, query="q")
+    _o, person_only = found(person_id=p1)
+    _o, photo_only = found(query="q")
+    assert kin in both and kin not in person_only and {kin, no} <= photo_only
+    assert both >= person_only and no not in both  # the answer about this person stands
+    assert {h["asset_id"] for h in out["sure"]} >= photos(f, ids[1])
+    assert [r["face_id"] for r in out["references"]] == [None]
+    _o, by_face = found(person_id=p1, face_ids=[kin])
+    assert kin in by_face and no not in by_face
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-045")
+def test_find_045_as_many_references_as_a_person_would_choose(f):
+    f.enable()
+    ids = _library(f, people=(1,), per=2)
+    f.post("/faces/find", {"face_ids": ids[1] + ["x"] * 198})
+    f.post("/faces/find", {"face_ids": ["x"] * 201}, status=422)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-FIND-045")
+def test_find_045_comparing_references_keeps_no_matrix_of_all_pairs():
+    import tracemalloc
+
+    from opagent_api.face_math import others_alike
+
+    x = np.random.default_rng(0).standard_normal((5000, 32))
+    tracemalloc.start()
+    got = others_alike(x)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 60_000_000  # all pairs: 200 MB
+    v = x[:40] / np.linalg.norm(x[:40], axis=1, keepdims=True)
+    sims = v @ v.T - 2 * np.eye(40)
+    assert others_alike(x[:40]) == pytest.approx(sims.max(1).tolist(), abs=1e-4)
+    assert len(got) == 5000 and others_alike(x[:1]) == [None] and others_alike(x[:0]) == []
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-CLU-014")
+@pytest.mark.parametrize("large", [50_000, 5])
+def test_clu_014_one_face_per_photo_in_a_group(f, monkeypatch, large):
+    import opagent_api.faces as faces_mod
+
+    monkeypatch.setattr(faces_mod, "LARGE_POOL", large)
+    f.enable()
+    ids = _library(f, people=(1, 2), per=8)
+    _aid, (a, b) = f.photo("2025/x/IMG_p1_p1.jpg")
+    hub = ids[1][0]
+    turned(f, a, hub, 0.95)
+    turned(f, b, hub, 0.6)
+    vecs = stored(f)
+    centre = sum(vecs[i] for i in [*ids[1], a, b])
+    keep, drop = (a, b) if vecs[a] @ centre > vecs[b] @ centre else (b, a)
+    # as an older version left it: both in one group
+    f.post("/faces/cluster")
+    p1 = owner(f, hub)[0]
+    f.sql("update face set person_id=:p, state='auto' where id = any(:i)", p=p1, i=[a, b])
+    run = f.post("/faces/cluster")
+    assert run["clusters"] == 2 and owner(f, keep) == (p1, "auto") and owner(f, drop) == (None, "unassigned")
+    assert (
+        f.sql("select count(*) from face_assignment where face_id=:i and superseded_at is null", i=drop).scalar() == 0
+    )
+    twice = "select count(*) from (select 1 from face where person_id is not null group by person_id, asset_id having count(*)>1) t"
+    assert f.sql(twice).scalar() == 0
+    assert f.sql("select person_ids from search_doc where asset_id=:a", a=_aid).scalar() == [p1]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-014")
+def test_clu_014_the_face_most_like_the_centre_stays_and_confirmed_ones_do():
+    from opagent_api.face_math import one_per_photo
+
+    x = np.eye(8, dtype=np.float32)[[0] * 6]
+    x[1] = [0.8, 0.6, 0, 0, 0, 0, 0, 0]
+    x[5] = [0.6, 0.8, 0, 0, 0, 0, 0, 0]
+    photo = np.array([0, 0, 1, 2, 3, 3])
+    said = np.zeros(6, dtype=bool)
+    assert one_per_photo(x, [[0, 1, 2, 3, 4, 5]], photo, said) == ([[0, 2, 3, 4]], [1, 5])
+    said[[1, 4, 5]] = True  # a person said so: both faces of photo 3 stay, and in photo 0 the one that was said
+    assert one_per_photo(x, [[0, 1, 2, 3, 4, 5]], photo, said) == ([[1, 2, 3, 4, 5]], [0])
+    # the same photo in two groups is two people; a group too small afterwards is none
+    assert one_per_photo(x, [[0, 2, 3], [1, 4, 5]], photo, np.zeros(6, dtype=bool)) == ([[0, 2, 3]], [1, 4, 5])
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-ASN-008")
+def test_asn_008_a_new_photo_gives_a_person_one_face(f):
+    """回歸：掃描新照片時，同一張照片裡長得像的兩張臉會都歸給同一個人（孩子和手足）。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=8)
+    f.post("/faces/cluster")
+    p1 = owner(f, ids[1][0])[0]
+    f.post(f"/people/{p1}/name", {"name": "Mei"})
+    _aid, (a, b) = f.photo("2026/x/IMG_p1_p1.jpg")
+    owners = [owner(f, a), owner(f, b)]
+    assert owners.count((p1, "auto")) == 1
+    other = a if owners[1] == (p1, "auto") else b
+    assert owner(f, other)[1] != "auto"

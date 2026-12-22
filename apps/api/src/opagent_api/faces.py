@@ -9,6 +9,7 @@ Detection and embedding happen only on the Worker (invariant 1); here is only ve
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import secrets
 import unicodedata
@@ -447,12 +448,17 @@ def _alike(st: AppState, ws: str, space: int, refs: list[Any], floor: float) -> 
     and an index may miss some. One pass whatever the number of references (FACE-PERF-001, 002)."""
     import numpy as np
 
-    from .face_math import best_cosine
+    from .face_math import best_cosine, each_cosine
 
     if not sum(len(r) for r in refs):
         return []
     if sum(len(r) for r in refs) > SQL_REFS:
         out = []
+        if all(len(r) == 1 for r in refs):  # each on its own: one product, not one for each
+            for ids, x in _stream(st, ws, space):
+                rows, cosines = each_cosine(x, np.concatenate(refs), floor)
+                out += [(ids[i], *cos) for i, cos in zip(rows, cosines.tolist(), strict=True)]
+            return out
         for ids, x in _stream(st, ws, space):
             best = np.full((len(refs), len(ids)), -1.0)
             for b, r in zip(best, refs, strict=True):
@@ -877,6 +883,16 @@ def assign_online(
                 )
             ).all()
         }
+        # one person has one face per photo: whoever is in this one already is not this face too (FACE-ASN-008)
+        here = select(face.c.asset_id).where(face.c.id == fid).scalar_subquery()
+        present = set(
+            c.execute(
+                select(face.c.person_id).where(
+                    face.c.asset_id == here, face.c.id != fid, face.c.state.in_(("auto", "confirmed"))
+                )
+            ).scalars()
+        )
+        rejected |= present
         scores: dict[str, list[float]] = {}
         for n in near:
             p = owners.get(n.face_id)
@@ -907,6 +923,9 @@ def assign_online(
                     ).all()
                 },
             )
+            closest = max(scores, key=lambda p: max(scores[p]))
+            if d.kind == "auto" and closest in present:  # most like someone who is beside them: a person decides
+                d = dataclasses.replace(d, kind="suggested")
             _write(
                 c,
                 st,
@@ -982,7 +1001,9 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
 
 
 def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
-    from .face_math import close_groups, density_labels, whisper_groups
+    import numpy as np
+
+    from .face_math import close_groups, density_labels, one_per_photo, whisper_groups
 
     with st.engine.begin() as c:
         s = fsettings(c, ws)
@@ -1021,23 +1042,30 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         pool += [f for fs in soft.values() for f in fs]
     ids, x = _load(st, ws, space, sorted(set(pool) - ignored_faces))
     run_id = uuid7(st.clock)
-    groups: list[set[str]] = []
-    noise = 0
+    parts: list[list[int]] = []
     algo = "hdbscan"
     if len(ids) > LARGE_POOL:
         algo = "knn_graph+chinese_whispers"
-        found = [{ids[i] for i in g} for g in whisper_groups(x)]
-        groups = [g for g in found if len(g) >= F.MIN_GROUP]
-        noise = sum(len(g) for g in found if len(g) < F.MIN_GROUP)
+        parts = [g for g in whisper_groups(x) if len(g) >= F.MIN_GROUP]
     elif len(ids) >= F.MIN_GROUP:
         labels = close_groups(x, density_labels(x))
-        by: dict[int, set[str]] = {}
-        for i, lab in zip(ids, labels, strict=True):
-            if lab < 0:
-                noise += 1
-            else:
-                by.setdefault(int(lab), set()).add(i)
-        groups = [by[k] for k in sorted(by)]
+        by: dict[int, list[int]] = {}
+        for i, lab in enumerate(labels.tolist()):
+            if lab >= 0:
+                by.setdefault(lab, []).append(i)
+        parts = [by[k] for k in sorted(by)]
+    left_out: list[str] = []
+    if parts:
+        with st.engine.begin() as c:
+            facts = {
+                r.id: r for r in c.execute(select(face.c.id, face.c.asset_id, face.c.state).where(_ids(face.c.id, ids)))
+            }
+        photo = np.unique([facts[i].asset_id if i in facts else i for i in ids], return_inverse=True)[1]
+        said = np.array([i in facts and facts[i].state == "confirmed" for i in ids])
+        parts, alone = one_per_photo(x, parts, photo, said)
+        left_out = [ids[i] for i in alone]
+    groups: list[set[str]] = [{ids[i] for i in g} for g in parts]
+    noise = len(ids) - sum(map(len, groups)) if len(ids) >= F.MIN_GROUP else 0
     del x
     # cannot-link: a face rejected for a person never joins that person's group again
     with st.engine.begin() as c:
@@ -1081,7 +1109,7 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
             r.id: r
             for r in c.execute(
                 select(face.c.id, face.c.asset_id, face.c.person_id, face.c.state)
-                .where(_ids(face.c.id, [f for g in groups for f in g]))
+                .where(_ids(face.c.id, [*left_out, *(f for g in groups for f in g)]))
                 .with_for_update()
             )
         }
@@ -1097,6 +1125,22 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         ]
         _write_many(c, st, moves, "auto", "cluster", "system", space_id=space)
         touched |= {now[fid].asset_id for fid, _ in moves}
+        # the other face of a photo their group already has: in no group, also when an older grouping put it there
+        out = [f for f in left_out if f in now and now[f].person_id in soft and now[f].state != "confirmed"]
+        if out:
+            c.execute(
+                update(face_assignment)
+                .where(
+                    _ids(face_assignment.c.face_id, out),
+                    face_assignment.c.superseded_at.is_(None),
+                    face_assignment.c.kind != "rejected",
+                )
+                .values(superseded_at=st.clock.now())
+            )
+            c.execute(
+                update(face).where(_ids(face.c.id, out)).values(person_id=None, state="unassigned", confidence=None)
+            )
+            touched |= {now[f].asset_id for f in out}
         c.execute(
             insert(face_cluster_run).values(
                 id=run_id,
@@ -2025,8 +2069,126 @@ def review_queue(req: Request) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- find this person (07 §2.5)
+LOOKS_LIKE = 3  # people offered for a photo
+
+
+def _rounded(s: float | None) -> float | None:
+    return None if s is None else round(s, 4)
+
+
+def _looks_like(
+    st: AppState, ws: str, space: int, near: dict[str, tuple[float, ...]], refs: Any, photos: list[str | None], own: Any
+) -> list[dict[str, Any]]:
+    """Who the reference faces may be, for a person to confirm: at most three, best first (FACE-FIND-043). For each
+    reference the mean of its 3 best cosines to a person's faces, in other photos and big enough to group; of several
+    references the lowest, since all are meant to be one person. ``near``: what the search just read, each face at least
+    ``find_low`` alike to one reference; only a person that leaves in doubt has the rest of their faces read.
+    ``photos``: the photo of each reference, None for one from outside. ``own``: whose the references are already."""
+    import numpy as np
+
+    from .face_math import unit_rows
+
+    low, floor = F.THRESHOLDS["find_low"], F.THRESHOLDS["looks_like"]
+
+    def faces_of(where: Any) -> Any:
+        q = (
+            select(face.c.id, face.c.person_id, face.c.asset_id)
+            .join(person, person.c.id == face.c.person_id)
+            .where(face.c.workspace_id == ws, person.c.status != "ignored", person.c.merged_into.is_(None), where)
+        )
+        with st.engine.begin() as c:
+            return c.execute(q.where(_clusterable())).all()
+
+    k = len(photos)
+    cosines: dict[str, list[list[float]]] = {}
+    for r in faces_of(_ids(face.c.id, near)):
+        mine = cosines.setdefault(r.person_id, [[] for _ in range(k)])
+        for i, s in enumerate(near[r.id]):
+            if s >= low and r.asset_id != photos[i]:
+                mine[i].append(s)
+    scores: dict[str, float | None] = {}
+    doubt = set(own)
+    for pid, each in cosines.items():
+        if all(len(s) >= 3 for s in each):  # the 3 best are all here
+            scores[pid] = min(map(F.person_score, each))
+        elif all(s and max(s) >= floor for s in each):  # the mean is never above the best
+            doubt.add(pid)
+    if doubt:
+        rows = {r.id: r for r in faces_of(_ids(face.c.person_id, doubt))}
+        have, x = _load(st, ws, space, list(rows))
+        cos = unit_rows(x.astype(np.float64)) @ unit_rows(refs.astype(np.float64)).T if have else np.empty((0, k))
+        whose = np.array([rows[f].person_id for f in have], dtype=object)
+        photo = np.array([rows[f].asset_id for f in have], dtype=object)
+        for pid in doubt:
+            means = [
+                F.person_score(cos[(whose == pid) & (photo != p), i].tolist())
+                for i, p in enumerate(photos)
+                if ((whose == pid) & (photo != p)).any()
+            ]
+            if len(means) == k or pid in own:
+                scores[pid] = min(means, default=None)
+    rank = sorted(
+        (pid for pid, s in scores.items() if pid in own or (s is not None and s >= floor)),
+        key=lambda pid: (pid not in own, -(scores[pid] or -1.0), pid),
+    )
+    if not rank:
+        return []
+    with st.engine.begin() as c:
+        cards = {r["id"]: r for r in _people(c, ws, only=rank)}
+    rank = [pid for pid in rank if pid in cards][:LOOKS_LIKE]  # a reference may be of someone set aside
+    typical = _typical_few(st, ws, space, rank)
+    return [
+        {
+            "person_id": pid,
+            "name": cards[pid]["name"],
+            "photos": cards[pid]["asset_count"],
+            "score": _rounded(scores[pid]),
+            "cover": cards[pid]["cover"],
+            "faces": typical.get(pid, []),
+        }
+        for pid in rank
+    ]
+
+
+def _typical_few(st: AppState, ws: str, space: int, pids: list[str], n: int = 4) -> dict[str, list[dict[str, Any]]]:
+    """Up to ``n`` faces to compare with, from different photos: the clear ones closest to the person's centre, the
+    others only when none is clear."""
+    import numpy as np
+
+    from .face_math import unit_rows
+
+    with st.engine.begin() as c:
+        rows = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.person_id, face.c.asset_id, face.c.bbox, face.c.quality, asset.c.content_hash)
+                .join(asset, asset.c.id == face.c.asset_id)
+                .where(face.c.workspace_id == ws, _ids(face.c.person_id, pids), _clusterable())
+            )
+        }
+    have, x = _load(st, ws, space, list(rows))
+    whose = np.array([rows[f].person_id for f in have], dtype=object)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for pid in pids:
+        at = np.flatnonzero(whose == pid)
+        if not len(at):
+            continue
+        part = unit_rows(x[at])
+        cos = part @ part.sum(0)
+        clear = {i: not F.hard_to_judge(**_measures(rows[have[i]].quality)) for i in at.tolist()}
+        order = [i for _s, i in sorted(zip((-cos).tolist(), at.tolist(), strict=True))]
+        shown: dict[str, dict[str, Any]] = {}
+        for i in [i for i in order if clear[i]] or order:
+            r = rows[have[i]]
+            shown.setdefault(r.asset_id, {"asset_id": r.asset_id, "ch": r.content_hash, "bbox": list(r.bbox)})
+            if len(shown) == n:
+                break
+        out[pid] = list(shown.values())
+    return out
+
+
 class FindIn(BaseModel):
-    face_ids: list[str] | None = None
+    face_ids: list[str] | None = Field(default=None, max_length=200)
     person_id: str | None = None
     query: str | None = None
     index: int = 0
@@ -2064,7 +2226,14 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
                     theirs.add(fid)
                     if state == "confirmed":
                         said_yes.add(fid)
-        here = set(c.execute(select(face.c.id).where(_ids(face.c.id, refs), face.c.workspace_id == ws)).scalars())
+        here = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.asset_id, face.c.person_id).where(
+                    _ids(face.c.id, refs), face.c.workspace_id == ws
+                )
+            )
+        }
         refs = [r for r in dict.fromkeys(refs) if r in here]
     import numpy as np
 
@@ -2085,7 +2254,10 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         row_of.append(len(qvecs) - 1)
     known = [i for i in row_of if i is not None]
     alike = dict(zip(known, others_alike(qvecs[known]), strict=True))  # can they be the same person?
-    best = {r[0]: float(r[1]) for r in _alike(st, ws, space, [qvecs], F.THRESHOLDS["find_low"]) if r[0] not in said_no}
+    # one pass; without a person each reference on its own too, to say who they look like (FACE-FIND-043)
+    each = [qvecs] if body.person_id else [qvecs[i : i + 1] for i in range(len(qvecs))]
+    near = {r[0]: r[1:] for r in _alike(st, ws, space, each, F.THRESHOLDS["find_low"])}
+    best = {f: float(max(s)) for f, s in near.items() if f not in said_no}
     if len(qvecs) and (rest := sorted(theirs - set(best))):  # already theirs, less alike than that: never missing
         from .face_math import best_cosine
 
@@ -2121,6 +2293,11 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
     out["references"] = [
         {"face_id": f, "alike": alike[i] if i is not None else None} for f, i in zip(asked, row_of, strict=True)
     ]
+    if not body.person_id:
+        shot: list[str | None] = [here[f].asset_id for f in with_vec]
+        shot += [None] * (len(qvecs) - len(shot))
+        own = {r.person_id for r in here.values() if r.person_id}
+        out["looks_like"] = _looks_like(st, ws, space, near, qvecs, shot, own) if len(qvecs) else []
     return out
 
 

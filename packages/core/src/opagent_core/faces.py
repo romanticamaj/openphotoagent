@@ -23,6 +23,7 @@ THRESHOLDS: dict[str, float] = {  # AuraFace starting values; per embedding spac
     "merge_ratio": 0.92,  # ADR-0033: cross-mean / min(intra-mean); one person split >= 0.959, two children <= 0.892
     "find_high": 0.55,
     "find_low": 0.42,
+    "looks_like": 0.50,  # naming the group a face belongs to, for a person to confirm (ADR-0084)
 }
 MIN_CORE = 2
 MAX_FACES = 50

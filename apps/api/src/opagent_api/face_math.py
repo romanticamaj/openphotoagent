@@ -41,9 +41,52 @@ def others_alike(x: Any) -> list[float | None]:
     if len(x) < 2:
         return [None] * len(x)
     v = unit_rows(np.asarray(x, dtype=np.float64))
-    sims = v @ v.T
-    np.fill_diagonal(sims, -1.0)
-    return [round(float(s), 4) for s in sims.max(1)]
+    out: list[float | None] = []
+    size = max(1, _block(len(v)) // 16)  # 16 MB of similarities at a time, not all the pairs
+    for at in range(0, len(v), size):
+        sims = v[at : at + size] @ v.T
+        sims[np.arange(len(sims)), np.arange(at, at + len(sims))] = -1.0
+        out += [round(float(s), 4) for s in sims.max(1)]
+    return out
+
+
+def each_cosine(x: Any, refs: Any, floor: float) -> tuple[Any, Any]:
+    """(rows, their cosine to every row of ``refs``) of the rows at least ``floor`` alike to one of them. As
+    ``best_cosine``: float32 chooses, float64 answers."""
+    near = (unit_rows(x) @ unit_rows(refs).T).max(1)
+    rows = np.flatnonzero(near >= floor - 1e-4)
+    cos = unit_rows(x[rows].astype(np.float64)) @ unit_rows(refs.astype(np.float64)).T
+    keep = cos.max(1) >= floor if len(rows) else np.zeros(0, dtype=bool)
+    return rows[keep], cos[keep]
+
+
+def one_per_photo(
+    x: Any, groups: list[list[int]], photo: Any, said: Any, min_size: int = F.MIN_GROUP
+) -> tuple[list[list[int]], list[int]]:
+    """(the groups with one face of each photo, the rows left out). A person is in a photo once: of two faces in one
+    group the one most like the group's centre stays (FACE-CLU-014), and every one a person confirmed (``said``). A
+    group with fewer than ``min_size`` left is none."""
+    kept: list[list[int]] = []
+    out: list[int] = []
+    for g in groups:
+        rows = np.asarray(g)
+        photos, times = np.unique(photo[rows], return_counts=True)
+        if len(photos) < len(rows):
+            centre = np.zeros(x.shape[1])
+            for at in range(0, len(rows), 8192):
+                centre += x[rows[at : at + 8192]].sum(0, dtype=np.float64)
+            twice = rows[np.isin(photo[rows], photos[times > 1])]
+            cos = unit_rows(x[twice].astype(np.float64)) @ centre
+            order = np.lexsort((twice, -cos, ~said[twice], photo[twice]))
+            twice = twice[order]
+            first = np.r_[True, photo[twice][1:] != photo[twice][:-1]]
+            rows = rows[~np.isin(rows, twice[~first & ~said[twice]])]
+        if len(rows) >= min_size:
+            kept.append(rows.tolist())
+            out += np.setdiff1d(g, rows).tolist()
+        else:
+            out += g
+    return kept, sorted(out)
 
 
 def spanning_tree(x: Any) -> tuple[Any, Any]:

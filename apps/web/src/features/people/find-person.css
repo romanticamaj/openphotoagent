@@ -48,6 +48,20 @@
 .find-note-failed button { color: var(--text); }
 .find-partial { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 14px; }
 
+/* 「這是 小明 嗎？」, 「存成人物」 and what came of them, in one place of one height */
+.find-who { display: grid; align-content: center; gap: 10px; }
+.find-who[data-tall] { min-height: 92px; }
+.who-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--surface); }
+.who-faces { display: flex; align-items: center; gap: 6px; }
+.who-face { flex: none; display: block; width: 56px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-md); background: var(--surface-2); }
+.who-face > img { width: 100%; height: 100%; object-fit: cover; }
+.who-gap { align-self: stretch; margin-inline: 4px; border-left: 1px solid var(--border); }
+.who-words { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.who-acts { display: flex; gap: 8px; }
+.who-acts .btn { min-width: 72px; }
+.find-note:focus { outline: none; }
+.find-more { margin-left: 12px; color: var(--text-muted); font-size: 14px; }
+
 /* 「存成人物」 */
 .find-save { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 14px 16px; border-radius: var(--radius-lg); background: var(--surface); }
 .find-save label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 550; }
@@ -107,6 +121,12 @@ span.found-count { display: inline-flex; align-items: center; }
   .find-ref .icon-button { width: var(--control-lg); height: var(--control-lg); }
   .find-for-mouse { display: none; }
   .found-count { min-height: var(--control-lg); }
+  .who-face { width: 48px; }
+  .find-who[data-tall] { min-height: 190px; }
+  /* one line, moved sideways: the person joining the references does not push the photos down */
+  .find-refs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .find-refs > li { flex: none; }
+  .find-more { display: block; max-width: 240px; margin: 6px 0 0; }
 }
 /* the counts and the actions a line each, moved sideways: stacked, they took 265 px while photos were chosen */
 @media (max-width: 720px) { /* one line each */

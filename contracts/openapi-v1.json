@@ -1245,6 +1245,7 @@
                 "items": {
                   "type": "string"
                 },
+                "maxItems": 200,
                 "type": "array"
               },
               {
@@ -9751,7 +9752,7 @@
     },
     "/api/v1/people/{pid}/review/undo": {
       "post": {
-        "description": "Take back this person's last 「送出」, once.",
+        "description": "Take back the newest answer about this person that still stands; again for the one before (FACE-FIND-042).",
         "operationId": "undo_review_api_v1_people__pid__review_undo_post",
         "parameters": [
           {

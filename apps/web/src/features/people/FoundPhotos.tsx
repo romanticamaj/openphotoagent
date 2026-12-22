@@ -89,15 +89,13 @@ function FaceTile({ photo, side }: { photo: Found; side: number }) {
   );
 }
 
-export function FoundPhotos({ found, answers, name, reference, children }: {
+export function FoundPhotos({ found, answers, name, reference }: {
   found: FindResult;
   /** 是／不是, once there is a person to say it about */
   answers: Answers | null;
   name: string | null;
   /** the face these were compared with, for 「一張一張確認」 */
   reference: ReactNode;
-  /** what can be done with the whole answer, above the bar */
-  children?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const n = (count: number) => count.toLocaleString(i18n.language);
@@ -330,7 +328,6 @@ export function FoundPhotos({ found, answers, name, reference, children }: {
   return (
     <section aria-labelledby="found-h" className="found" style={{ "--found-bar": `${barH}px` } as React.CSSProperties}>
       <h2 id="found-h" className="sr-only">{t("faces.find.results")}</h2>
-      {children}
       <div ref={bar} data-testid="found-bar" className="found-bar">
         <div className="found-bar-row">
           <div data-testid="found-summary" className="found-counts">
