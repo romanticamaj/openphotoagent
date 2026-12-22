@@ -4,35 +4,71 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FaceCrop } from "../../components/FaceCrop";
-import { api, type PersonChange } from "../../lib/api";
+import { api, ApiError, type PersonChange } from "../../lib/api";
 import { formatDate } from "../../lib/dates";
+import { codeOf, unlessGone } from "./codes";
+import { shortName } from "./names";
 
+type Undo = { item: PersonChange; /** whose change it is, when it is not this one's own entry */ of: string };
 export type History = {
   items: PersonChange[];
-  /** `of`: the person whose change it is, when it is not this one's own entry */
-  undo: (id: string, of?: string) => Promise<void>;
+  /** true once it is taken back; false when it was not, or is asked about first */
+  undo: (item: PersonChange) => Promise<boolean>;
+  /** several at once, the newest last */
+  undoAll: (list: Undo[]) => Promise<boolean>;
+  /** why the last one was not taken back, in words */
   failed: string | null;
+  /** an undo that takes a person away, waiting for a yes (FACE-UI-098) */
+  asking: Undo[] | null;
+  answer: (yes: boolean) => void;
 };
 
-/** `onUndone`: what is on screen is out of date: ask again */
-export function usePersonHistory(person: string | null, onUndone: () => void): History {
+/** `onUndone`: what is on screen is out of date: ask again. `onGone`: this page's person went with it; where to. */
+export function usePersonHistory(person: string | null, on: boolean, onUndone: () => void, onGone: (to: string | null) => void): History {
+  const { t } = useTranslation();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["person-history", person], queryFn: () => api.personHistory(person!), enabled: Boolean(person) });
+  const q = useQuery({ queryKey: ["person-history", person], queryFn: () => api.personHistory(person!), enabled: Boolean(person) && on, retry: unlessGone });
   const [failed, setFailed] = useState<string | null>(null);
-  const undo = async (id: string, of = person) => {
-    if (!of) return;
+  const [asking, setAsking] = useState<Undo[] | null>(null);
+  const refresh = () => {
+    for (const k of ["people", "people-named", "asset", "person", "person-history", "person-candidates", "split-suggestion"]) void qc.invalidateQueries({ queryKey: [k] });
+  };
+  const run = async (list: Undo[]) => {
     setFailed(null);
     try {
-      await api.undoPersonChange(of, id);
+      for (const { item, of } of [...list].reverse()) await api.undoPersonChange(of, item.id);
     } catch (e) {
-      setFailed(id);
-      if (of !== person) throw e; // said where it was pressed
-      return;
+      const nothing = e instanceof ApiError && (e.status === 404 || codeOf(e).code === "NOTHING_TO_UNDO");
+      setFailed(t(nothing ? "faces.find.already" : "faces.find.undoFailed"));
+      if (nothing) refresh(); // done elsewhere: the page is what is out of date
+      return false;
     }
-    for (const k of ["people", "people-named", "asset", "person", "person-history", "person-candidates", "split-suggestion"]) void qc.invalidateQueries({ queryKey: [k] });
-    onUndone();
+    const mine = list.find(({ item, of }) => item.removes_person && (item.into ? item.into.id === person : of === person));
+    if (mine) onGone(mine.item.from?.id ?? null);
+    else {
+      refresh();
+      onUndone();
+    }
+    return true;
   };
-  return { items: q.data?.items ?? [], undo, failed };
+  const undoAll = async (list: Undo[]) => {
+    if (!list.length) return false;
+    if (!list.some(({ item }) => item.removes_person)) return run(list);
+    setFailed(null);
+    setAsking(list);
+    return false;
+  };
+  return {
+    items: q.data?.items ?? [],
+    undo: (item) => (person ? undoAll([{ item, of: person }]) : Promise.resolve(false)),
+    undoAll,
+    failed,
+    asking,
+    answer: (yes) => {
+      setAsking(null);
+      if (yes && asking) void run(asking);
+    },
+  };
 }
 
 /** One change in words: 「已存「不是」：3 張」. */
@@ -40,6 +76,8 @@ export function useChangeText(): (c: PersonChange) => string {
   const { t, i18n } = useTranslation();
   const n = (x: number) => x.toLocaleString(i18n.language);
   return (c) => {
+    if (c.kind === "split") return t("faces.history.split", { n: n(c.assigned || c.no || c.yes), name: c.from?.name ? shortName(c.from.name) : t("faces.thisPerson") });
+    if (c.kind === "same") return t("faces.history.same");
     if (c.kind === "saved") return t("faces.history.saved", { n: n(c.assigned) });
     if (c.kind === "merged") return t("faces.history.merged", { n: n(c.assigned) });
     if (c.kind === "removed") return t("faces.history.removed", { n: n(c.no) });
@@ -70,11 +108,11 @@ export function RecentChanges({ history }: { history: History }) {
             ) : null}
             <span>{text(c)}</span>
             {c.undone ? <span className="text-[var(--text-muted)]">{t("faces.history.undone")}</span> : null}
-            {c.undoable ? <button type="button" className="underline" onClick={() => void history.undo(c.id)}>{t("faces.undoReview")}</button> : null}
-            {history.failed === c.id ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
+            {c.undoable ? <button type="button" className="underline" onClick={() => void history.undo(c)}>{t("faces.undoReview")}</button> : null}
           </li>
         ))}
       </ul>
+      {history.failed ? <p role="alert">{history.failed}</p> : null}
       {history.items.length > shown.length ? (
         <button type="button" className="underline" onClick={() => setAll(true)}>{t("faces.history.all", { n: history.items.length.toLocaleString(i18n.language) })}</button>
       ) : null}

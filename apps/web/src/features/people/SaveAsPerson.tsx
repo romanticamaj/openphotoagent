@@ -9,7 +9,7 @@ import { fitName, NAME_MAX, shortName } from "./names";
 
 export type SaveTo = { person_id: string; name: string } | { name: string };
 
-export function SaveAsPerson({ faces, save }: { /** every certain face of the search */ faces: string[]; save: (to: SaveTo) => Promise<unknown> }) {
+export function SaveAsPerson({ faces, save, would }: { /** every certain face of the search */ faces: string[]; /** how many of them a save would really take */ would: (to: string | null) => Promise<{ assigned: number }>; save: (to: SaveTo) => Promise<unknown> }) {
   const count = faces.length;
   const { t, i18n } = useTranslation();
   const n = (x: number) => x.toLocaleString(i18n.language);
@@ -30,7 +30,12 @@ export function SaveAsPerson({ faces, save }: { /** every certain face of the se
   // how many would be new to them: what is theirs already is no reason to press (FACE-UI-081)
   const them = useQuery({ queryKey: ["person", to?.id], queryFn: () => api.person(to!.id), enabled: Boolean(to) });
   const has = new Set((them.data?.faces ?? []).map((f) => f.id));
-  const fresh = to && them.data ? faces.filter((f) => !has.has(f)).length : null;
+  // some may be someone else's: only the API knows, and the button promises what it says (FACE-UI-105)
+  const told = useQuery({ queryKey: ["find-preview", to?.id ?? null, faces], queryFn: () => would(to?.id ?? null), retry: false });
+  const theirs = faces.filter((f) => has.has(f)).length;
+  const all = faces.length - theirs;
+  const fresh = to && !them.data ? null : told.data ? Math.max(0, told.data.assigned - theirs) : all;
+  const most = told.isError ? "Most" : ""; // it cannot be known: no more than this
   const choices = picked || !typed ? [] : named.filter((p) => p.name.toLowerCase().includes(typed.toLowerCase()) && p.name !== typed).slice(0, 5);
   const submit = async () => {
     if (!typed || state === "busy") return;
@@ -70,8 +75,8 @@ export function SaveAsPerson({ faces, save }: { /** every certain face of the se
           className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2"
         />
       </label>
-      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : fresh === 0 ? { code: "ALL_THEIRS", message: t("faces.find.allTheirs") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
-        {to ? t("faces.find.saveTo", { name: shortName(to.name), n: n(fresh ?? count) }) : t("faces.find.save", { n: n(count) })}
+      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : fresh === 0 && (to || told.data) ? { code: "ALL_THEIRS", message: t(all ? "faces.find.noneFree" : "faces.find.allTheirs") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
+        {to ? t(`faces.find.saveTo${most}`, { name: shortName(to.name), n: n(fresh ?? count) }) : t(`faces.find.save${most}`, { n: n(fresh ?? count) })}
       </Button>
       {choices.length ? (
         <ul aria-label={t("faces.find.someoneHere")}>

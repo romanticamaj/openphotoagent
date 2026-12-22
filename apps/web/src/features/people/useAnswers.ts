@@ -4,6 +4,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
+import { codeOf } from "./codes";
 import { mergeFinds, type FindResult, type Found } from "./findMerge";
 
 const AGAIN_MS = 1200;
@@ -151,7 +152,7 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
       return (id ? api.undoReview(pid, id) : api.undoReview(pid)).then(
         () => back(false),
         (e: unknown) => {
-          if (e instanceof ApiError && e.status === 404) return back(true); // done elsewhere: the page is what is out of date
+          if (e instanceof ApiError && (e.status === 404 || codeOf(e).code === "NOTHING_TO_UNDO")) return back(true); // done elsewhere: the page is what is out of date
           if (who.current === pid) setState((s) => ({ ...s, undoFailed: true }));
         },
       );

@@ -16,7 +16,9 @@ module-level function, which works from the relocatable venv (08 D3).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -25,6 +27,7 @@ from typing import Any
 from .downloads import GITHUB
 
 PROGRESS_EVERY_S = 0.25
+STOP_WAITING_S = 0.5
 
 
 def child_main(
@@ -41,14 +44,27 @@ def child_main(
 
     token = CancelToken()
 
+    def end_wait(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
+        """Pause and cancel are looked at after each piece; when none comes, stop waiting for it (DL-037)."""
+
+        def stop() -> None:
+            with contextlib.suppress(RuntimeError):  # it ended meanwhile
+                loop.call_soon_threadsafe(task.cancel)
+
+        t = threading.Timer(STOP_WAITING_S, stop)
+        t.daemon = True
+        t.start()
+
     def watch_control(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
         try:
             while True:
                 msg = control.recv()
                 if msg == "pause":
                     token.pause()
+                    end_wait(loop, task)
                 elif msg == "cancel":
                     token.cancel()
+                    end_wait(loop, task)
                 elif msg == "shutdown":
                     token.cancel(keep_part=True)
                     if not loop.is_closed():
@@ -82,7 +98,7 @@ def child_main(
         try:
             return await d.download(op_id, [DlFile.of(f) for f in files], token)
         except asyncio.CancelledError:
-            return Result(status="cancelled")
+            return d._stopped(op_id, token)
 
     try:
         res = asyncio.run(run())
@@ -124,6 +140,7 @@ class ChildDownload:
         self.proc.start()
         ev_w.close()
         ctl_r.close()
+        self._dir = Path(models_root) / ".downloads" / op_id
         self.cancel_sent_at: float | None = None
         self._control_lock = threading.Lock()
 
@@ -141,6 +158,7 @@ class ChildDownload:
             if self.proc.is_alive():  # the OS closes the socket at once: cancel stays within 2 s
                 self.proc.terminate()
                 self.proc.join(2)
+                shutil.rmtree(self._dir, ignore_errors=True)
             return ("result", {"status": "cancelled", "error_code": None, "warnings": [], "installed": []})
         if self._ev_r.poll(timeout_s):
             try:

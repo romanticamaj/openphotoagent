@@ -354,6 +354,10 @@ def test_find_051_a_sibling_does_not_bury_what_is_possible(f, meet):
     assert [(x["person_id"], x["name"], x["photos"] >= 8) for x in out["left_out"]] == (
         [(p2, None, True)] if meet else []
     )
+    of = dict(f.sql("select id, asset_id from face").all())
+    for x in out["left_out"]:  # exactly those photos, and which face it is in each
+        assert x["filed"] is False and [of[i] for i in x["face_ids"]] == x["asset_ids"]
+        assert len(set(x["asset_ids"])) == x["photos"] and set(ids[2]) <= set(x["face_ids"])
     if meet:  # said to be them: listed whoever they are like
         f.post(f"/people/{p1}/review", {"yes": [ids[2][0]], "no": []})
         assert ids[2][0] in {h["face_id"] for h in f.post("/faces/find", {"person_id": p1})["sure"]}
@@ -426,8 +430,11 @@ def test_mgt_023_two_children_under_one_name_are_pointed_out(f, seed):
     assert len(one & set(b)) + len(two & set(a)) <= 5
     of = dict(f.sql("select id, asset_id from face").all())
     for g in out["groups"]:
-        assert set(g["cover"]) == {"asset_id", "ch", "bbox"} and 1 < len(g["faces"]) <= 4
-        assert {x["asset_id"] for x in [g["cover"], *g["faces"]]} <= {of[i] for i in g["face_ids"]}
+        assert set(g["cover"]) == {"face_id", "asset_id", "ch", "bbox"} and 1 < len(g["faces"]) <= 4
+        assert all(
+            x["face_id"] in g["face_ids"] and x["asset_id"] == of[x["face_id"]] for x in [g["cover"], *g["faces"]]
+        )
+        assert g["photos"] == len({of[i] for i in g["face_ids"]})
     f.post(f"/people/{pid}/split", {"face_ids": out["groups"][1]["face_ids"]})
     # done: one child is left, and the other, still beside them in photos and in no group, does not make them two
     assert f.get(f"/people/{pid}/split-suggestion") is None
@@ -506,3 +513,158 @@ def test_mgt_025_a_suggested_split_confirms_nothing_by_itself(f):
     # faces someone picked out one by one are their word, as before
     f.post(f"/people/{p1}/split", {"face_ids": ids[1][3:5]})
     assert {f.sql("select state from face where id=:i", i=i).scalar() for i in ids[1][3:5]} == {"confirmed"}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-052")
+def test_find_052_what_was_filed_under_a_sibling_by_hand_is_told_too(f):
+    """回歸：手動歸到手足名下、其實比較像這個人的照片，搜尋時一句話也沒有。"""
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=8)
+    f.post("/faces/cluster")
+    p1, p2, p3 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2, 3))
+    f.post(f"/people/{p2}/name", {"name": "Lin"})
+    wrong = [f.photo(f"2026/w/IMG_{k}_p1.jpg")[1][0] for k in range(4)]
+    f.post(f"/people/{p2}/review", {"yes": wrong[:3], "no": []})
+    f.post(f"/people/{p3}/review", {"yes": [wrong[3]], "no": []})
+    f.post(f"/people/{p1}/review", {"yes": [], "no": [wrong[3]]})  # said about this very person: no need to ask
+    out = f.post("/faces/find", {"person_id": p1})
+    (row,) = out["left_out"]
+    assert (row["person_id"], row["name"], row["photos"], row["filed"]) == (p2, "Lin", 3, True)
+    assert set(row["face_ids"]) == set(wrong[:3])
+    assert not {h["face_id"] for k in ("sure", "maybe") for h in out[k]} & set(wrong)
+    mine = {i for x in f.post("/faces/find", {"person_id": p2})["left_out"] for i in x["face_ids"]}
+    assert not mine & {*wrong[:3], *ids[2]}  # never the ones that are this person's
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-026")
+def test_mgt_026_a_stale_tab_moves_nobody(f):
+    """回歸：舊分頁把已經不屬於這個人的 17 張臉搬走，另一個人就不見了。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2))
+    before = everything(f)
+    out = f.post(f"/people/{p1}/split", {"face_ids": [ids[1][0], *ids[2], "gone"], "suggested": True}, status=409)
+    assert (out["code"], out["moved"]) == ("FACES_MOVED", 7) and everything(f) == before
+    f.post("/people/nobody/split", {"face_ids": ids[1][:1]}, status=404)
+    assert everything(f) == before and p2
+
+
+def newest(f, pid):
+    return f.get(f"/people/{pid}/history")["items"][0]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-027")
+def test_mgt_027_a_split_is_said_as_one_on_both_sides(f):
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1, p2 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2))
+    f.post(f"/people/{p1}/name", {"name": "Mei"})
+    new = f.post(f"/people/{p1}/split", {"face_ids": ids[1][:3], "suggested": True})["person_id"]
+    a, b = newest(f, p1), newest(f, new)
+    assert a == b and a["kind"] == "split" and (a["yes"], a["no"], a["assigned"]) == (0, 0, 3)
+    assert (a["from"], a["into"]) == ({"id": p1, "name": "Mei"}, {"id": new, "name": None})
+    assert a["undoable"] and a["removes_person"] is True
+    f.post(f"/people/{new}/review", {"yes": ids[2][:1], "no": []})  # one more of them
+    assert newest(f, new)["removes_person"] is False  # those of the split stay
+    assert [i["removes_person"] for i in f.get(f"/people/{new}/history")["items"]] == [False, False]
+    f.post(f"/people/{new}/review", {"yes": [], "no": ids[1][:3]})
+    f.post(f"/people/{p2}/review", {"yes": ids[1][:3], "no": []})
+    stale = next(i for i in f.get(f"/people/{p1}/history")["items"] if i["kind"] == "split")
+    assert stale["undoable"] is False  # every face of it was decided on since
+    before = everything(f)
+    out = f.post(f"/people/{p1}/history/{stale['id']}/undo", status=409)
+    assert out["code"] == "NOTHING_TO_UNDO" and everything(f) == before
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-027")
+def test_mgt_027_undoing_a_no_or_an_answer_about_known_faces_removes_nobody(f):
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1 = f.sql("select person_id from face where id=:i", i=ids[1][0]).scalar()
+    f.post(f"/people/{p1}/review", {"yes": ids[1], "no": []})  # theirs already: they stay when it is undone
+    assert newest(f, p1)["removes_person"] is False
+    f.post(f"/people/{p1}/review", {"yes": [], "no": ids[1]})
+    assert newest(f, p1)["removes_person"] is False  # it brings them back
+    saved = f.post("/people/from-find", {"name": "B", "face_ids": ids[2]})["person_id"]
+    assert newest(f, saved)["removes_person"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-028")
+def test_mgt_028_the_same_person_can_be_taken_back(f):
+    f.enable()
+    pid, _a, _b = mixed(f, np.random.default_rng(1))
+    offered = f.get(f"/people/{pid}/split-suggestion")
+    for _ in range(2):
+        f.post(f"/people/{pid}/split-suggestion/dismiss")
+    (item,) = (i for i in f.get(f"/people/{pid}/history")["items"] if i["kind"] == "same")  # once
+    assert item["undoable"] and item["removes_person"] is False
+    assert f.get(f"/people/{pid}/split-suggestion") is None
+    assert f.get(f"/people/{pid}/split-suggestion?force=true") == offered  # asked for: answered
+    f.post(f"/people/{pid}/history/{item['id']}/undo")
+    assert f.get(f"/people/{pid}/split-suggestion") == offered
+    assert next(i for i in f.get(f"/people/{pid}/history")["items"] if i["kind"] == "same")["undone"]
+    f.post(f"/people/{pid}/history/{item['id']}/undo", status=404)
+    f.post(f"/people/{pid}/split-suggestion/dismiss")
+    assert f.get(f"/people/{pid}/split-suggestion") is None
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-028")
+def test_mgt_028_taking_someone_apart_by_hand(f):
+    f.enable()
+    pid, a, b = mixed(f, np.random.default_rng(2), together=0, like=0)
+    f.sql("update face set person_id=null, state='unassigned' where id = any(:i)", i=[*a[5:], *b[5:]])
+    assert f.get(f"/people/{pid}/split-suggestion") is None  # too few to bring it up
+    out = f.get(f"/people/{pid}/split-suggestion?force=true")
+    assert sorted(sorted(g["face_ids"]) for g in out["groups"]) == sorted([sorted(a[:5]), sorted(b[:5])])
+    # one of them confirmed: whoever is left over is still someone else, and the name stays with the confirmed
+    f.sql("update face set state='confirmed' where id = any(:i)", i=b[:5])
+    first, second = f.get(f"/people/{pid}/split-suggestion?force=true")["groups"]
+    assert (set(first["face_ids"]), set(second["face_ids"])) == (set(b[:5]), set(a[:5]))
+    f.sql("update face set person_id=null, state='unassigned' where id = any(:i)", i=a[:5])
+    assert f.get(f"/people/{pid}/split-suggestion?force=true") is None  # one person
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-053")
+def test_find_053_why_some_were_not_saved_and_the_same_before_as_after(f):
+    """回歸：按鈕說 18 張，存了 0 張，什麼也沒說。"""
+    f.enable()
+    ids = _library(f, people=(1, 2, 3, 4), per=6)
+    f.post("/faces/cluster")
+    p1, p2, p3, p4 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2, 3, 4))
+    f.post(f"/people/{p1}/name", {"name": "Mei"})
+    f.post(f"/people/{p2}/name", {"name": "Lin"})
+    f.post(f"/people/{p2}/review", {"yes": ids[2][:2], "no": []})
+    f.post(f"/people/{p4}/ignore")
+    f.post(f"/people/{p1}/review", {"yes": [], "no": ids[3][:1]})
+    listed = [*ids[2][:3], ids[3][0], ids[4][0], "gone"]
+    why = [
+        {"reason": "confirmed_elsewhere", "person_id": p2, "name": "Lin", "count": 2},
+        {"reason": "gone", "person_id": None, "name": None, "count": 1},
+        {"reason": "ignored", "person_id": p4, "name": None, "count": 1},
+        {"reason": "named_elsewhere", "person_id": p2, "name": "Lin", "count": 1},
+        {"reason": "rejected", "person_id": p1, "name": "Mei", "count": 1},
+    ]
+    for more, n in ((listed, 0), ([*listed, *ids[3][1:4], ids[1][0]], 4)):
+        body = {"person_id": p1, "face_ids": more, "confirm_mixed": True}
+        before, said = everything(f), len(f.get(f"/people/{p1}/history")["items"])
+        told = f.post("/people/from-find/preview", body)
+        assert everything(f) == before
+        assert told == {"assigned": n, "skipped": 6, "skipped_why": why}
+        out = f.post("/people/from-find", body)
+        assert {k: out[k] for k in told} == told and out["person_id"] == p1
+        assert len(f.get(f"/people/{p1}/history")["items"]) == said + bool(n)  # nothing happened: no entry
+    # for someone new: the page asks before there is a name
+    assert f.post("/people/from-find/preview", {"face_ids": ids[2]})["assigned"] == 0
+    f.post("/people/from-find/preview", {"person_id": "nobody", "face_ids": ids[2]}, status=404)
+    f.post("/faces/disable", {"delete": False})
+    f.post("/people/from-find/preview", {"face_ids": ids[2]}, status=409)

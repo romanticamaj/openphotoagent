@@ -302,7 +302,9 @@ def _lease_one(
                 "AND NOT (kind = ANY(CAST(:ex AS text[]))) "
                 "AND (CAST(:only AS text[]) IS NULL OR kind = ANY(CAST(:only AS text[]))) "
                 # paused before it began: it waits for 「繼續」 (DL-036)
-                "AND NOT EXISTS (SELECT 1 FROM operation o WHERE o.id = worker_task.id AND o.status = 'paused') "
+                # … and a download cancelled before it began never begins (DL-038)
+                "AND NOT EXISTS (SELECT 1 FROM operation o WHERE o.id = worker_task.id AND (o.status = 'paused' "
+                "OR (o.status = 'cancelled' AND worker_task.kind = 'download'))) "
                 "ORDER BY (kind = 'face_purge') DESC, (lane = 'interactive') DESC, created_at, id "
                 "LIMIT 1 FOR UPDATE SKIP LOCKED"
             ),

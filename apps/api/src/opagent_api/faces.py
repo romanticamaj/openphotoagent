@@ -1615,6 +1615,36 @@ def _margins(st: AppState, ws: str, space: int, pid: str, refs: Any, faces: dict
     return dict(zip(ids, rival_margins(x, own, mine, sums, counts).tolist(), strict=True)) if ids else {}
 
 
+def _misfiled(st: AppState, ws: str, space: int, refs: Any, faces: dict[str, str]) -> set[str]:
+    """Those of ``faces`` (face → the person someone filed it under) that are closer to this person than to the rest
+    of the one they are filed under. Nothing is said when there is no rest to compare with (FACE-FIND-052)."""
+    import numpy as np
+
+    from .face_math import rival_margins, unit_rows
+
+    if not len(refs) or not faces:
+        return set()
+    pids, sums, counts = _group_sums(
+        st,
+        ws,
+        space,
+        "p.id = ANY(CAST(:them AS text[])) AND p.status IS DISTINCT FROM 'ignored' AND p.merged_into IS NULL",
+        them=sorted(set(faces.values())),
+    )
+    with st.engine.begin() as c:  # a face too small for its group's centroid was never in it
+        inside = {r[0] for r in c.execute(select(face.c.id).where(_ids(face.c.id, faces), _clusterable()))}
+    ids, x = _load(st, ws, space, list(faces))
+    mine = unit_rows(unit_rows(refs.astype(np.float64)).mean(0))
+    out: set[str] = set()
+    for i, p in enumerate(pids):
+        at = [k for k, f in enumerate(ids) if faces[f] == p and counts[i] - (f in inside) >= 1]
+        if at:
+            own = np.array([0 if ids[k] in inside else -1 for k in at], dtype=np.int64)
+            m = rival_margins(x[at], own, mine, sums[i : i + 1], counts[i : i + 1])
+            out |= {ids[k] for k, v in zip(at, m.tolist(), strict=True) if v > 0}
+    return out
+
+
 def _beside(st: AppState, pid: str) -> set[str]:
     """The people who are certainly not this one: in more than one photo in fifty of the smaller one's they are there
     together, the rule grouping has (ADR-0086)."""
@@ -1874,7 +1904,7 @@ def merge(pid: str, body: MergeIn, req: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------- history: every decision can be taken back
 HISTORY_SHOWN = 50
 HISTORY_FACES = 4
-DECISIONS = {"person.review": "review", "person.from_find": "saved", "person.merge": "merged"}
+DECISIONS = {"person.review": "review", "person.from_find": "saved", "person.merge": "merged", "person.same": "same"}
 
 
 def _token(prefix: str) -> str:
@@ -1898,6 +1928,22 @@ def _held(c: Any, logs: Any) -> set[str]:
     return set(c.execute(q).scalars())
 
 
+def _would(c: Any, tokens: dict[str, str]) -> dict[str, tuple[bool, bool]]:
+    """For each decision (token → person): whether undoing it still does something, and whether it would leave that
+    person with no faces. A face that was theirs before the decision stays theirs."""
+    q = text(
+        "SELECT t.token, count(*) FILTER (WHERE a.kind IN ('auto', 'confirmed') AND a.person_id = t.who"
+        "  AND NOT coalesce(b.person_id = t.who AND b.kind IN ('auto', 'confirmed'), false)) AS lost,"
+        " bool_or(a.kind = 'rejected' AND coalesce(b.person_id = t.who, false)) AS back,"
+        " (SELECT count(*) FROM face f WHERE f.person_id = t.who) AS have"
+        " FROM unnest(CAST(:t AS text[]), CAST(:w AS text[])) t(token, who)"
+        " JOIN face_assignment a ON a.undo_of = t.token AND a.superseded_at IS NULL"
+        " LEFT JOIN face_assignment b ON b.id = a.replaces GROUP BY t.token, t.who"
+    )
+    rows = c.execute(q, {"t": list(tokens), "w": list(tokens.values())})
+    return {r.token: (True, r.lost > 0 and r.lost >= r.have and not r.back) for r in rows}
+
+
 def _about(pid: str) -> Any:
     """The decisions about this person: a merge is the one's it went into; a split is also the one's it came from."""
     d = audit_log.c.details
@@ -1919,6 +1965,14 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
             select(audit_log).where(_about(pid)).order_by(audit_log.c.id.desc()).limit(HISTORY_SHOWN)
         ).all()
         held = _held(c, logs)
+        # whom an entry is about: a split, the person it made (FACE-MGT-027)
+        about = {r.details["token"]: r.target if r.details.get("taken_from") else pid for r in logs}
+        undoing = _would(c, {t: who for t, who in about.items() if t in held})
+        ends = {x for r in logs if (x0 := r.details.get("taken_from")) for x in (x0, r.target)}
+        called = dict(
+            c.execute(select(person.c.id, person.c.display_name).where(_ids(person.c.id, ends))).tuples().all()
+        )
+        same = c.execute(_declined(pid)).first() is not None
         counts: dict[str, dict[str, int]] = {}  # an entry from before they were written down
         old = [r.details["token"] for r in logs if "yes" not in r.details]
         for token, kind, n in c.execute(
@@ -1949,10 +2003,16 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
             yes, no, assigned = k.get("confirmed", 0), k.get("rejected", 0), k.get("auto", 0)
             if kind == "merged":
                 yes, assigned = 0, d.get("faces", 0)
-        if d.get("taken_from") == pid:  # seen from the person they were taken out of
-            yes, no, assigned = 0, yes + assigned, 0
+        ends_of: dict[str, Any] = {}
+        if d.get("taken_from"):
+            kind, yes, no, assigned = "split", 0, 0, yes + assigned
+            sides = {"from": d["taken_from"], "into": r.target}
+            ends_of = {k: {"id": who, "name": called.get(who)} for k, who in sides.items()}
         if no and not yes and not assigned:
             kind = "removed"
+        can, removes = undoing.get(d["token"], (False, False))
+        if kind == "same":
+            can = same
         items.append(
             {
                 "id": str(r.id),
@@ -1961,8 +2021,10 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
                 "yes": yes,
                 "no": no,
                 "assigned": assigned,
-                "undoable": d["token"] in held and not d.get("undone"),
+                "undoable": can and not d.get("undone"),
                 "undone": bool(d.get("undone")),
+                "removes_person": removes and not d.get("undone"),
+                **ends_of,
                 "faces": few.get(d["token"], []),
             }
         )
@@ -1999,8 +2061,19 @@ def _by_token(c: Any, action: str, token: str) -> Any:
 
 
 def _take_back(c: Any, st: AppState, log: Any) -> int:
-    """Undo one decision of the audit log and mark it so. 404 when there is none, or it was undone."""
+    """Undo one decision of the audit log and mark it so. 404 when there is none, or it was undone; 409 when every
+    face of it was decided on since, and then nothing is changed (FACE-MGT-027)."""
     d = log.details if log is not None else {}
+    if log is not None and log.action == "person.same" and not d.get("undone"):  # may be asked again (FACE-MGT-028)
+        gone = delete(person_link).where(
+            person_link.c.person_a == log.target,
+            person_link.c.person_b == log.target,
+            person_link.c.kind == "split_suggestion",
+        )
+        if not c.execute(gone).rowcount:
+            raise HTTPException(409, detail={"code": "NOTHING_TO_UNDO"})
+        c.execute(update(audit_log).where(audit_log.c.id == log.id).values(details={**d, "undone": True}))
+        return 0
     rows = c.execute(select(face_assignment).where(face_assignment.c.undo_of == d.get("token"))).all() if d else []
     if d.get("undone") or not rows:
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
@@ -2012,6 +2085,8 @@ def _take_back(c: Any, st: AppState, log: Any) -> int:
                 raise HTTPException(409, detail={"code": "PERSON_NAME_TAKEN", "person_id": clash})
             c.execute(update(person).where(person.c.id == pid).values(merged_into=None))
     restored = _restore(c, st, rows)
+    if not restored:
+        raise HTTPException(409, detail={"code": "NOTHING_TO_UNDO"})
     c.execute(update(audit_log).where(audit_log.c.id == log.id).values(details={**d, "undone": True}))
     old = d.get("before")
     if old and not (old["display_name"] and _name_taken(c, old["display_name"], pid)):  # a name given since stays
@@ -2175,6 +2250,79 @@ def _mixed(st: AppState, ws: str, space: int, listed: list[str], refs: set[str],
     return first + sorted(out[len(first) :], key=lambda g: -g["faces"])
 
 
+def _choose(
+    c: Any, pid: str | None, listed: list[str], *, lock: bool = False
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Which of the listed faces ``from-find`` gives the person (face → its state now), and why not the others
+    (FACE-FIND-053)."""
+    q = (
+        select(face.c.id, face.c.state, face.c.person_id, person.c.display_name, person.c.status)
+        .outerjoin(person, person.c.id == face.c.person_id)
+        .where(face.c.workspace_id == DEFAULT_WS, _ids(face.c.id, listed))
+        .order_by(face.c.id)
+    )
+    rows = {r.id: r for r in c.execute(q.with_for_update(of=face) if lock else q)}
+    said_no = set(
+        c.execute(
+            select(face_assignment.c.face_id).where(
+                face_assignment.c.person_id == pid,
+                face_assignment.c.kind == "rejected",
+                face_assignment.c.superseded_at.is_(None),
+            )
+        ).scalars()
+    )
+    me = c.execute(select(person.c.display_name).where(person.c.id == pid)).scalar()
+    take: dict[str, str] = {}
+    left: dict[tuple[str, str | None, str | None], int] = {}
+    why: tuple[str, str | None, str | None]
+    for f in listed:
+        r = rows.get(f)
+        if r is None:
+            why = ("gone", None, None)
+        elif pid is not None and r.person_id == pid:
+            take[f] = r.state
+            continue
+        elif r.status == "ignored":
+            why = ("ignored", r.person_id, r.display_name)
+        elif r.state == "confirmed":
+            why = ("confirmed_elsewhere", r.person_id, r.display_name)
+        elif r.display_name is not None:
+            why = ("named_elsewhere", r.person_id, r.display_name)
+        elif f in said_no:
+            why = ("rejected", pid, me)
+        else:
+            take[f] = r.state
+            continue
+        left[why] = left.get(why, 0) + 1
+    order = sorted(left.items(), key=lambda x: (-x[1], x[0][0], x[0][1] or ""))
+    return take, [{"reason": w[0], "person_id": w[1], "name": w[2], "count": n} for w, n in order]
+
+
+def _joining(c: Any, pid: str | None) -> Any:
+    """The person faces are to be saved to, if it is one already here."""
+    if pid is None:
+        return None
+    was = c.execute(select(person).where(person.c.id == pid, person.c.workspace_id == DEFAULT_WS)).first()
+    if was is None or was.merged_into is not None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND"})
+    if was.status == "ignored":
+        raise HTTPException(409, detail={"code": "FACE_IGNORED"})
+    return was
+
+
+@router.post("/people/from-find/preview")
+def preview_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
+    """What ``from-find`` would save of these, for the number on the button. Writes nothing. A name that is taken and
+    faces that differ are only told when saving."""
+    listed = list(dict.fromkeys([*body.reference_face_ids, *body.face_ids]))
+    with _st(req).engine.begin() as c:
+        if not fsettings(c).get("enabled"):
+            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+        _joining(c, body.person_id)
+        take, why = _choose(c, body.person_id, listed)
+    return {"assigned": len(take), "skipped": len(listed) - len(take), "skipped_why": why}
+
+
 @router.post("/people/from-find")
 def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
     """「存成人物」: the results of a search become a person, or join one; the photos searched with are confirmed
@@ -2193,35 +2341,10 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
         if not settings.get("enabled"):
             raise HTTPException(409, detail={"code": "FACES_DISABLED"})
         pid = body.person_id
-        was = None
-        if pid is not None:
-            was = c.execute(select(person).where(person.c.id == pid, person.c.workspace_id == DEFAULT_WS)).first()
-            if was is None or was.merged_into is not None:
-                raise HTTPException(404, detail={"code": "NOT_FOUND"})
-            if was.status == "ignored":
-                raise HTTPException(409, detail={"code": "FACE_IGNORED"})
+        was = _joining(c, pid)
         if name is not None and (clash := _name_taken(c, name, pid)):
             raise HTTPException(409, detail={"code": "PERSON_NAME_TAKEN", "person_id": clash})
-        said_no = select(face_assignment.c.face_id).where(
-            face_assignment.c.person_id == pid,
-            face_assignment.c.kind == "rejected",
-            face_assignment.c.superseded_at.is_(None),
-        )
-        free = person.c.id.is_(None) | (person.c.display_name.is_(None) & (person.c.status != "ignored"))
-        take = {
-            r.id: r.state
-            for r in c.execute(
-                select(face.c.id, face.c.state)
-                .outerjoin(person, person.c.id == face.c.person_id)
-                .where(
-                    face.c.workspace_id == DEFAULT_WS,
-                    _ids(face.c.id, listed),
-                    (face.c.person_id == (pid or "-"))
-                    | (free & (face.c.state != "confirmed") & face.c.id.notin_(said_no)),
-                )
-                .with_for_update(of=face)
-            )
-        }
+        take, why = _choose(c, pid, listed, lock=True)
         if pid is None and not take:  # a person nobody could see
             raise HTTPException(409, detail={"code": "FACES_TAKEN"})
         if not body.confirm_mixed and settings.get("space_id") is not None:
@@ -2243,7 +2366,7 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
                     created_at=st.clock.now(),
                 )
             )
-        else:
+        elif name is not None or take:
             if name is not None:
                 c.execute(update(person).where(person.c.id == pid).values(display_name=name, status="named"))
             _freeze(c, st, pid)
@@ -2254,9 +2377,16 @@ def person_from_find(body: FromFindIn, req: Request) -> dict[str, Any]:
         details: dict[str, Any] = {"created": was is None}
         if was is not None and name is not None:
             details |= {"name": name, "before": {"display_name": was.display_name, "status": was.status}}
-        _log(c, "person.from_find", pid, token, yes=len(yes), assigned=len(found), **details)
-        _reindex(c, new)
-    return {"person_id": pid, "assigned": len(take), "skipped": len(listed) - len(take), "undo_token": token}
+        if new or name is not None:  # nothing happened: nothing in the history
+            _log(c, "person.from_find", pid, token, yes=len(yes), assigned=len(found), **details)
+            _reindex(c, new)
+    return {
+        "person_id": pid,
+        "assigned": len(take),
+        "skipped": len(listed) - len(take),
+        "skipped_why": why,
+        "undo_token": token,
+    }
 
 
 @router.post("/people/from-find/{token}/undo")
@@ -2276,7 +2406,13 @@ class SplitIn(BaseModel):
 def split(pid: str, body: SplitIn, req: Request) -> dict[str, Any]:
     st = _st(req)
     new = uuid7(st.clock)
+    listed = list(dict.fromkeys(body.face_ids))
     with st.engine.begin() as c:
+        _someone(c, pid)
+        still = select(face.c.id).where(_ids(face.c.id, listed), face.c.person_id == pid).order_by(face.c.id)
+        if moved_on := len(listed) - len(c.execute(still.with_for_update()).all()):
+            # what an old page lists may be someone else's by now: that person vanished (FACE-MGT-026)
+            raise HTTPException(409, detail={"code": "FACES_MOVED", "moved": moved_on})
         c.execute(
             insert(person).values(
                 id=new,
@@ -2288,7 +2424,7 @@ def split(pid: str, body: SplitIn, req: Request) -> dict[str, Any]:
                 created_at=st.clock.now(),
             )
         )
-        token, moved = _token("sp"), [(f, new) for f in dict.fromkeys(body.face_ids)]
+        token, moved = _token("sp"), [(f, new) for f in listed]
         # faces picked one by one are someone's word; a suggestion accepted as a whole has a few wrong ones now and
         # then, so its faces are assigned as a saved search's are and none is confirmed (FACE-MGT-025)
         kind, method = ("auto", "find") if body.suggested else ("confirmed", "split")
@@ -2308,12 +2444,23 @@ def _someone(c: Any, pid: str) -> None:
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
 
 
+def _declined(pid: str) -> Any:
+    return select(person_link.c.status).where(
+        person_link.c.workspace_id == DEFAULT_WS,
+        person_link.c.person_a == pid,
+        person_link.c.person_b == pid,
+        person_link.c.kind == "split_suggestion",
+    )
+
+
 @router.get("/people/{pid}/split-suggestion")
-def split_suggestion(pid: str, req: Request) -> dict[str, Any] | None:
+def split_suggestion(pid: str, req: Request, force: bool = False) -> dict[str, Any] | None:
     """Someone who seems to be two people: what an older grouping put under one name (ADR-0086, FACE-MGT-023). Their
     faces nobody confirmed, grouped again; only the groups that meet in photos or are not alike. A person has one face
     in a photo, so that two of them meet shows in the other faces of their photos: those are looked at too, and never
-    listed. First the group the confirmed faces are like, who the name belongs to, else the largest. Changes nothing."""
+    listed. First the group the confirmed faces are like, who the name belongs to, else the largest. Changes nothing.
+    ``force``, 「拆開」 by hand: also after 「是同一個人」, groups from three faces, and the confirmed faces are among
+    them, as whoever is left over may be someone else (FACE-MGT-028)."""
     import numpy as np
 
     from .face_math import closest, group_people, two_or_more, unit_rows
@@ -2322,15 +2469,11 @@ def split_suggestion(pid: str, req: Request) -> dict[str, Any] | None:
     with st.engine.begin() as c:
         space = _searchable(c)
         _someone(c, pid)
-        said = select(person_link.c.status).where(
-            person_link.c.workspace_id == DEFAULT_WS,
-            person_link.c.person_a == pid,
-            person_link.c.person_b == pid,
-            person_link.c.kind == "split_suggestion",
-        )
-        if space is None or c.execute(said).first() is not None:
+        if space is None or (not force and c.execute(_declined(pid)).first() is not None):
             return None
-        photos = select(face.c.asset_id).where(face.c.person_id == pid, face.c.state != "confirmed")
+        photos = select(face.c.asset_id).where(face.c.person_id == pid)
+        if not force:
+            photos = photos.where(face.c.state != "confirmed")
         rows = {
             r.id: r
             for r in c.execute(
@@ -2340,8 +2483,9 @@ def split_suggestion(pid: str, req: Request) -> dict[str, Any] | None:
                 .order_by(face.c.id)
             )
         }
-    own = {f for f, r in rows.items() if r.person_id == pid and r.state != "confirmed"}
-    if len(own) < 2 * SPLIT_MIN:
+    least = F.MIN_GROUP if force else SPLIT_MIN
+    own = {f for f, r in rows.items() if r.person_id == pid and (force or r.state != "confirmed")}
+    if len(own) < 2 * least:
         return None
     ids, x = _load(st, DEFAULT_WS, space, list(rows))
     if not ids:
@@ -2356,9 +2500,10 @@ def split_suggestion(pid: str, req: Request) -> dict[str, Any] | None:
     ids, x, asked = [f for f, u in zip(ids, use, strict=True) if u], x[use], asked[use]
     photo = np.unique([rows[f].asset_id for f in ids], return_inverse=True)[1]
     parts, _alone = group_people(x, photo, floor=t["group_floor"], join=t["group_join"], asked=asked)
-    parts = [g for g in parts if sum(ids[i] in own for i in g) >= SPLIT_MIN]
-    parts = [parts[i] for i in two_or_more(x, photo, parts, t["group_join"])]
-    if not parts:
+    parts = [g for g in parts if sum(ids[i] in own for i in g) >= least]
+    if not force:
+        parts = [parts[i] for i in two_or_more(x, photo, parts, t["group_join"])]
+    if len(parts) < 2:
         return None
     mine = [[i for i in g if ids[i] in own] for g in parts]
     mine.sort(key=lambda g: (-len(g), ids[g[0]]))
@@ -2392,20 +2537,26 @@ def _shown(st: AppState, groups: list[list[str]], vecs: list[Any], n: int = 4) -
             continue
         hard = {f: F.hard_to_judge(**_measures(rows[f].quality)) for f in there}
         order = sorted(there, key=lambda f: (hard[f], -cos[f], f))[:n]
-        few = [{"asset_id": rows[f].asset_id, "ch": rows[f].content_hash, "bbox": list(rows[f].bbox)} for f in order]
-        out.append({"face_ids": sorted(ids), "cover": few[0], "faces": few})
+        few = [
+            {"face_id": f, "asset_id": rows[f].asset_id, "ch": rows[f].content_hash, "bbox": list(rows[f].bbox)}
+            for f in order
+        ]
+        photos = len({rows[f].asset_id for f in there})
+        out.append({"face_ids": sorted(ids), "photos": photos, "cover": few[0], "faces": few})
     return out
 
 
 @router.post("/people/{pid}/split-suggestion/dismiss")
 def dismiss_split(pid: str, req: Request) -> dict[str, Any]:
-    """「是同一個人」: never asked about this person again (FACE-MGT-024)."""
+    """「是同一個人」: not asked about this person again (FACE-MGT-024), until it is undone in the history."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     with _st(req).engine.begin() as c:
         _someone(c, pid)
         row = {"workspace_id": DEFAULT_WS, "person_a": pid, "person_b": pid, "kind": "split_suggestion"}
-        c.execute(pg_insert(person_link).values(**row, status="dismissed").on_conflict_do_nothing())
+        new = pg_insert(person_link).values(**row, status="dismissed").on_conflict_do_nothing()
+        if c.execute(new.returning(person_link.c.person_a)).first() is not None:
+            _log(c, "person.same", pid, _token("sm"))
     return {"ok": True}
 
 
@@ -2617,6 +2768,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         said_no: set[str] = set()  # answered before, about this person: it stands (FACE-FIND-036)
         said_yes: set[str] = set()
         theirs: set[str] = set()
+        filed: dict[str, str] = {}  # confirmed as someone else, and nothing said about this person
         if body.person_id:
             stands = _assigned(c, body.person_id)
             # confirmed and seed, all of them: one yes must not make the search narrower (FACE-FIND-038)
@@ -2630,6 +2782,8 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
                 )
             ):
                 if pid != body.person_id:
+                    if fid not in said_no and pid is not None:
+                        filed[fid] = pid
                     said_no.add(fid)
                 else:
                     theirs.add(fid)
@@ -2678,6 +2832,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         rows, cos = best_cosine(x, qvecs, -1.0) if have else ([], [])
         best.update({have[i]: float(v) for i, v in zip(rows, cos, strict=True)})
         best.update({f: 0.0 for f in rest if f not in best})  # nothing to compare with, and still theirs (FACE-MDL-007)
+    wrong = _misfiled(st, ws, space, qvecs, {f: filed[f] for f in near if f in filed})
     with st.engine.begin() as c:
         found = c.execute(
             select(
@@ -2690,7 +2845,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
                 asset.c.taken_at,
             )
             .join(asset, asset.c.id == face.c.asset_id)
-            .where(_ids(face.c.id, best), face.c.workspace_id == ws)
+            .where(_ids(face.c.id, [*best, *wrong]), face.c.workspace_id == ws)
         ).all()
     owner = {r.id: r.asset_id for r in found}
     small = {r.id for r in found if F.small_face(_measures(r.quality)["min_side"])}
@@ -2726,15 +2881,25 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         for k, v in tiers.items()
     }
     if body.person_id:
-        who: dict[str, set[str]] = {}
-        for f in apart:
-            who.setdefault(of[f].person_id, set()).add(owner[f])
+        # photos not listed, and whose they are: people they are often beside, and are more like; and those someone
+        # filed under another person that are more like this one (``filed``, FACE-FIND-052)
+        who: dict[tuple[bool, str], dict[str, str]] = {}
+        for by_hand, some in ((False, apart), (True, wrong)):
+            for f in sorted(f for f in some if f in of):
+                who.setdefault((by_hand, of[f].person_id), {}).setdefault(owner[f], f)
         with st.engine.begin() as c:
-            q = select(person.c.id, person.c.display_name).where(_ids(person.c.id, who))
+            q = select(person.c.id, person.c.display_name).where(_ids(person.c.id, {p for _h, p in who}))
             called = dict(c.execute(q).tuples().all())
-        out["left_out"] = [  # photos of people they are often beside, and are more like
-            {"person_id": p, "name": called.get(p), "photos": len(a)}
-            for p, a in sorted(who.items(), key=lambda x: (-len(x[1]), x[0]))
+        out["left_out"] = [
+            {
+                "person_id": p,
+                "name": called.get(p),
+                "photos": len(a),
+                "asset_ids": list(a),
+                "face_ids": list(a.values()),  # which face it is, in the same order
+                "filed": by_hand,
+            }
+            for (by_hand, p), a in sorted(who.items(), key=lambda x: (x[0][0], -len(x[1]), x[0][1]))
         ]
     out["references"] = [
         {"face_id": f, "alike": alike[i] if i is not None else None, "with_most": i is None or fits[i]}

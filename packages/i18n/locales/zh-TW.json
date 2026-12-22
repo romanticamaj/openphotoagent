@@ -712,7 +712,8 @@
     "samplesLoading": "正在準備樣本",
     "emptyLibraryTitle": "圖庫裡還沒有照片",
     "emptyLibraryBody": "先匯入一個資料夾，之後就能從這裡整理。",
-    "emptyLibraryAction": "匯入照片"
+    "emptyLibraryAction": "匯入照片",
+    "backToPerson": "← 回到{name}"
   },
   "eta": {
     "slow": {
@@ -1740,7 +1741,9 @@
       "yes": "{n} 張是這個人",
       "no": "{n} 張不是這個人",
       "undone": "已復原",
-      "all": "全部 {n} 筆"
+      "all": "全部 {n} 筆",
+      "split": "從 {name} 拆出 {n} 張",
+      "same": "說過是同一個人"
     },
     "find": {
       "title": "找一個人",
@@ -1907,7 +1910,12 @@
           "body": "請再試一次。一直不行的話，看看環境檢查。",
           "action": "再試一次"
         }
-      }
+      },
+      "noneFree": "這些照片都已經是別人的，或你說過不是這個人。",
+      "saveMoreMost": "把最多 {n} 張確定的也存給{name}",
+      "saveMost": "存成人物（最多 {n} 張）",
+      "saveToMost": "存給{name}（最多新增 {n} 張）",
+      "savedNone": "沒有加入新的照片。"
     },
     "model": {
       "title": "加強孩子辨識",
@@ -1921,8 +1929,6 @@
       "agreeFirst": "請先勾選同意條款",
       "agreeDownload": "同意並下載",
       "agreeStart": "同意並開始",
-      "download": "下載",
-      "start": "開始重新計算",
       "no": "不用，維持原本的",
       "declined": "目前用原本的辨識方式。",
       "lookAgain": "再看看",
@@ -1960,28 +1966,64 @@
       "hint": "常常認錯小孩嗎？可以試試「加強孩子辨識」。",
       "look": "看看",
       "hintNo": "不用",
-      "time": "{n} 張照片，大約 {range}，在背景進行。"
+      "time": "{n} 張照片，大約 {range}，在背景進行。",
+      "held": "已暫停，按「繼續」才會接著做。照片照樣找得到。"
     },
     "leftOut": {
-      "start": "另外 ",
-      "like": "{n} 張比較像 ",
       "someone": "另一個人",
-      "others": "其他人",
-      "and": "、",
-      "end": "，沒有列出"
+      "open": "{n} 張比較像{name}",
+      "filed": "{n} 張你歸給了{name}，但比較像{me}",
+      "actually": "其實是{me}",
+      "moved": "已改成{me}",
+      "line": "另外 <list/>，沒有列出",
+      "rest": "{n} 張比較像其他人"
     },
     "split": {
       "title": "這裡看起來有兩個人",
-      "body": "兩群照片裡的臉不太像，常見於兄弟姊妹。照片不會被刪除，拆開後可以復原。",
+      "titleN": "這裡看起來有 {n} 個人",
+      "menu": "拆開這個人",
+      "body": "各群的臉不太像，常見於兄弟姊妹。照片不會被刪除，拆開後可以復原。",
       "other": "另一個人",
+      "nth": "第 {n} 個人",
+      "photos": "{n} 張照片",
       "more": "多看幾張",
+      "tap": "放錯邊的，點一下臉就換過去。",
+      "moveTo": "移到{name}",
+      "whole": "看整張照片",
+      "close": "關閉",
+      "swap": "交換",
+      "keep": "這群才是{name}",
+      "oneSide": "每一邊至少要有一張",
+      "looking": "正在看這個人的照片…",
+      "none": "看不出這裡有兩個人。可以選取不是這個人的照片，再按「不是」。",
+      "stale": "有 {n} 張剛才在別處改過，所以還沒有拆。內容已更新，請再看一次。",
       "name": "另一個人的名字（可以先不填）",
+      "nameN": "第 {n} 個人的名字（可以先不填）",
       "go": "拆開",
       "yes": "拆成兩個人",
+      "yesN": "拆成 {n} 個人",
       "same": "是同一個人",
+      "sameSaid": "好，不會再問這個人。",
       "failed": "沒有成功，請再試一次。",
-      "done": "已拆成兩個人，{n} 張臉移到 ",
+      "done": "已拆成兩個人：<list/>",
+      "doneN": "已拆成 {n} 個人：<list/>",
+      "went": "{n} 張移到 <who/>",
+      "taken": "已經有一個「{name}」。",
+      "merge": "合併",
       "unnamed": "名字沒有存成，可以到那一頁再取。"
+    },
+    "undoSplit": {
+      "title": "復原後，{name} 就不在人物裡了",
+      "body": "照片會回到{name}。照片不會刪除。",
+      "bodyPlain": "這個人物是那一次更動建立的。照片不會刪除。"
+    },
+    "why": {
+      "confirmed_elsewhere": "{n} 張你確認過是{name}。",
+      "named_elsewhere": "{n} 張已經是{name}的。",
+      "rejected": "{n} 張你說過不是{me}。",
+      "ignored": "{n} 張屬於你設為不顯示的人。",
+      "gone": "{n} 張已經不在圖庫裡。",
+      "other": "{n} 張不能加入。"
     }
   },
   "ask": {

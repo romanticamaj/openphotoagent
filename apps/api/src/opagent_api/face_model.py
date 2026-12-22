@@ -458,12 +458,12 @@ def _until(st: AppState, c: Any, s: dict[str, Any]) -> datetime | None:
 
 PHOTO_S = (0.2, 1.5)  # reading a photo and embedding its faces: 0.2 to 0.5 s on a 9900X, a laptop takes longer
 MEASURED = (0.7, 1.5)  # around this computer's own rate: photos differ, and it only works while nobody needs it
-ESTIMATE_FOR_S = 600.0
+ESTIMATE_FOR_S = 60.0
 
 
-def _estimate(st: AppState, c: Any, s: dict[str, Any], model_id: str) -> dict[str, int]:
+def _estimate(st: AppState, c: Any, s: dict[str, Any], model_id: str) -> dict[str, int] | None:
     """What changing to this model would compute, before it starts (invariant 9, FACE-MDL-014): the photos with a face
-    that has no vector of it, and a range of seconds. The download is not in it. Counted at most every ten minutes: the
+    that has no vector of it, and a range of seconds. The download is not in it. Counted at most once a minute: the
     settings are polled, and this reads every face."""
     import math
     import statistics
@@ -474,7 +474,7 @@ def _estimate(st: AppState, c: Any, s: dict[str, Any], model_id: str) -> dict[st
     space = find_space(c, fp) if fp else None
     key, now = (model_id, space, s.get("space_id"), str(s.get("sources"))), st.clock.monotonic()
     if key in st.face_estimates and now - st.face_estimates[key][0] < ESTIMATE_FOR_S:
-        told: dict[str, int] = st.face_estimates[key][1]
+        told: dict[str, int] | None = st.face_estimates[key][1]
         return told
     with fc.bio_session(st) as b:
         photos, faces = b.execute(MISSING_WORK, _q(s, space if space is not None else -1)).one()
@@ -487,11 +487,17 @@ def _estimate(st: AppState, c: Any, s: dict[str, Any], model_id: str) -> dict[st
     seen = c.execute(rates).scalars().all()
     each, (least, most) = (faces / statistics.median(seen), MEASURED) if seen else (photos, PHOTO_S)
     low = math.floor(each * least)
-    told = {"photos": int(photos), "low_s": low, "high_s": max(math.ceil(each * most), low + 1) if photos else 0}
+    told = {"photos": int(photos), "low_s": low, "high_s": max(math.ceil(each * most), low + 1)} if photos else None
     if len(st.face_estimates) > 20:
         st.face_estimates.clear()
     st.face_estimates[key] = (now, told)
     return told
+
+
+def _source(v: Any) -> str:
+    """Where its file comes from, to be read by a person: the site and the project on it."""
+    f = v.files[0]
+    return f"github.com/{f.archive.github}" if f.archive else f"huggingface.co/{f.repo}"
 
 
 def describe(st: AppState, c: Any, s: dict[str, Any]) -> dict[str, Any]:
@@ -526,6 +532,8 @@ def describe(st: AppState, c: Any, s: dict[str, Any]) -> dict[str, Any]:
             {
                 "id": m.key,
                 "name": m.spec.display_name,
+                "model_name": m.spec.display_name.partition("（")[0].strip(),
+                "source": _source(v),
                 "license": m.spec.license.spdx,
                 "license_url": m.spec.license.url,
                 "estimate": _estimate(st, c, s, m.key) if told else None,

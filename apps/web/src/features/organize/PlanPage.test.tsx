@@ -42,7 +42,24 @@ vi.mock("../../lib/api", async (orig) => ({
   },
 }));
 
+import { rememberPerson } from "./fromPerson";
 import { PlanPage } from "./PlanPage";
+
+it("[FACE-UI-107] 從某個人的照片來的計畫：可以回到那個人；別的計畫沒有", async () => {
+  const page = (id: string) => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <PlanPage planId={id} />
+    </QueryClientProvider>,
+  );
+  rememberPerson("p1", { id: "x1", name: "小明" });
+  const view = page("p1");
+  expect((await screen.findByRole("link", { name: "← 回到小明" })).getAttribute("href")).toBe("/people/$personId");
+  view.unmount();
+  sessionStorage.clear();
+  page("p1");
+  await screen.findByRole("button", { name: "捨棄計畫" });
+  expect(screen.queryByRole("link", { name: /回到小明/ })).toBeNull();
+});
 
 describe("a plan you do not want (ADR-0045)", () => {
   it("[ORG-020] 回歸：計畫頁可以「捨棄計畫」，之後說原檔沒有變更、不能再核准（驗證第 57 輪：只有核准）", async () => {

@@ -502,6 +502,14 @@ def test_mdl_014_what_a_switch_takes_is_told_before_it_starts(f):
     """不變量 9：開始前給預估，而且是範圍。"""
     assert choice(f)["license_url"] == REG.models[BUFFALO].spec.license.url
     assert choice(f)["estimate"] is None  # faces are off: nothing to switch
+    assert (choice(f)["model_name"], choice(f)["source"]) == (
+        "InsightFace buffalo_l",
+        "github.com/deepinsight/insightface",
+    )
+    assert (choice(f, AURA)["model_name"], choice(f, AURA)["source"]) == (
+        "AuraFace v1",
+        "huggingface.co/fal/AuraFace-v1",
+    )
     f.enable()
     _library(f, people=(1, 2), per=5)
     f.photo("2025/both_p1_p2.jpg", plan=[FaceSpec("p1"), FaceSpec("p2")])
@@ -519,10 +527,10 @@ def test_mdl_014_what_a_switch_takes_is_told_before_it_starts(f):
     f.fill()
     assert choice(f, BUFFALO)["estimate"] is None
     f.clock_on(1)
-    assert choice(f, AURA)["estimate"] == {"photos": 0, "low_s": 0, "high_s": 0}  # within seven days: at once
+    assert choice(f, AURA)["estimate"] is None  # within seven days: nothing to compute, so nothing to say
     f.fb = f.new  # the worker knows by now which model is in use
     f.photo("2025/9/new_p1.jpg")
-    f.clock_on(1)
+    f.client.app.state.opa.clock.advance(60)  # current within a minute
     e = choice(f, AURA)["estimate"]
     assert e["photos"] == 1 and e["low_s"] < e["high_s"]
 

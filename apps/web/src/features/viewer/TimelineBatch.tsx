@@ -9,10 +9,11 @@ import { AskSelection } from "../ask/AskSelection";
 import { readOnlyDemo } from "../../lib/demo";
 import { QuickSuggestions } from "../explore/QuickSuggestions";
 import { TrashButton } from "../../components/TrashButton";
+import type { FromPerson } from "../organize/fromPerson";
 import { countOf, type Selection } from "./selection";
 
 /** What chosen photos can do (VIEW-038): ★ and 加入相簿 at once, as on the search page (COL-015). */
-export default function TimelineBatch({ sel, onClear }: { sel: Selection; onClear: () => void }) {
+export default function TimelineBatch({ sel, person, onClear }: { sel: Selection; /** whose photos these are */ person?: FromPerson; onClear: () => void }) {
   const { t, i18n } = useTranslation();
   // the library's size, from the timeline's own months (already loaded): what 「全選」 counts
   const buckets = useQuery({ queryKey: ["timeline", "buckets"], queryFn: api.buckets });
@@ -32,7 +33,7 @@ export default function TimelineBatch({ sel, onClear }: { sel: Selection; onClea
       <QuickSuggestions ids={sel.all ? null : [...sel.ids]} />
       {!readOnlyDemo() && <>
         <ShareSelection ids={sel.all ? null : [...sel.ids]} count={n} check={api.facesPresent} />
-        <CopyToFolderButton select={select} />
+        <CopyToFolderButton select={select} person={person} />
         <TrashButton select={select} />
       </>}
       <button type="button" className="ml-auto text-sm underline" onClick={onClear}>

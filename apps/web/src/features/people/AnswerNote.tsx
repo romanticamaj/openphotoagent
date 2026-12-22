@@ -27,8 +27,8 @@ export function AnswerNote({ answers, history, listed = false }: {
         ) : older ? (
           <>
             <span className="older-what text-[var(--text-muted)]">{t("faces.history.last", { what: text(older) })}</span>
-            <button type="button" className="underline" onClick={() => void history!.undo(older.id)}>{t("faces.undoReview")}</button>
-            {history!.failed === older.id ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
+            <button type="button" className="underline" onClick={() => void history!.undo(older)}>{t("faces.undoReview")}</button>
+            {history!.failed ? <span role="alert">{history!.failed}</span> : null}
           </>
         ) : null}
       </div>

@@ -152,13 +152,14 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
       {moving ? (
         <Moving moving={moving} op={op} toKids={!using} acting={act.isPending} failed={act.isError} act={(what) => {
           pressed.current = what === "cancelOp";
+          if (what === "cancelOp") setAgree(false); // asked again from an empty box
           act.mutate(what);
         }} />
       ) : using ? (
         other ? (
           <div>
             <Button variant="ghost" disabledReason={busy} onClick={() => start(back?.id ?? other, false)}>{t(back ? "faces.model.back" : "faces.model.backAgain")}</Button>
-            {!back && first?.estimate ? <p className="tnum text-sm text-[var(--text-muted)]">{time(first.estimate)}</p> : null}
+            {!back && first?.estimate?.photos ? <p className="tnum text-sm text-[var(--text-muted)]">{time(first.estimate)}</p> : null}
           </div>
         ) : null
       ) : declined ? null : (
@@ -167,27 +168,26 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
             <li>{t("faces.model.limit")}</li>
             {kids.installed ? null : <li className="tnum">{t("faces.model.size", { size: formatBytes(kids.size_bytes, i18n.language) })}</li>}
             <li>{t("faces.model.cost")}</li>
-            {kids.estimate ? <li className="tnum">{time(kids.estimate)}</li> : null}
+            {kids.estimate?.photos ? <li className="tnum">{time(kids.estimate)}</li> : null}
             <li>
               <strong>{t("faces.model.terms")}</strong>{" "}
               {kids.license_url?.startsWith("https://") ? <a href={kids.license_url} target="_blank" rel="noreferrer" className="underline">{t("faces.model.termsLink")}</a> : null}
             </li>
           </ul>
-          {kids.accepted ? null : (
-            <label className="face-model-agree">
-              <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-              {t("faces.model.agree")}
-            </label>
-          )}
+          <label className="face-model-agree">
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+            {t("faces.model.agree")}
+          </label>
           <div className="flex flex-wrap items-start gap-2">
             <Button
-              disabledReason={busy ?? (kids.accepted || agree ? null : { code: "FACE_MODEL_LICENSE_REQUIRED", message: t("faces.model.agreeFirst") })}
-              onClick={() => start(KIDS, !kids.accepted)}
+              disabledReason={busy ?? (agree ? null : { code: "FACE_MODEL_LICENSE_REQUIRED", message: t("faces.model.agreeFirst") })}
+              onClick={() => start(KIDS, true)}
             >
-              {t(kids.accepted ? (kids.installed ? "faces.model.start" : "faces.model.download") : kids.installed ? "faces.model.agreeStart" : "faces.model.agreeDownload")}
+              {t(kids.installed ? "faces.model.agreeStart" : "faces.model.agreeDownload")}
             </Button>
             <Button variant="ghost" onClick={() => decline(true)}>{t("faces.model.no")}</Button>
           </div>
+          {kids.model_name || kids.source ? <p data-testid="face-model-source" className="text-xs text-[var(--text-muted)]" translate="no">{[kids.model_name, kids.source].filter(Boolean).join(" · ")}</p> : null}
         </>
       )}
     </section>
@@ -208,9 +208,11 @@ function Moving({ moving: m, op, toKids, acting, failed, act }: {
   const now = bytes ? 0 : 1;
   const mine = op ? fromApi(op) : null;
   const eta = !m.paused && mine?.eta ? etaText(mine.eta, i18n.language) : null;
+  // the operation hears from the worker first: the further of the two is where it is
+  const done = Math.max(m.done, Number((mine?.progress as { done?: number } | undefined)?.done ?? 0));
   const size = (x: number) => (bytes ? formatBytes(x, i18n.language) : n(x));
   // the operation is asked for apart from the settings: what it says of itself is late by one answer
-  const shown: Op = { ...(mine ?? { id: m.operation_id, type: "face.reembed" }), status: m.paused ? "paused" : mine && mine.status !== "paused" ? mine.status : "running", fraction: m.total ? m.done / m.total : 0 };
+  const shown: Op = { ...(mine ?? { id: m.operation_id, type: "face.reembed" }), status: m.paused ? "paused" : mine && mine.status !== "paused" ? mine.status : "running", fraction: m.total ? Math.min(1, done / m.total) : 0 };
   const why = shown.status === "waiting" ? mine?.waiting_reason : null;
   const waits = why ? t([`faces.model.wait.${why}`, "faces.model.wait.other"]) : null;
   return (
@@ -226,13 +228,13 @@ function Moving({ moving: m, op, toKids, acting, failed, act }: {
       </ol>
       {m.total ? (
         <p className="tnum">
-          {t(bytes ? "faces.model.bytes" : "faces.model.faces", { done: size(m.done), total: size(m.total) })}
+          {t(bytes ? "faces.model.bytes" : "faces.model.faces", { done: size(done), total: size(m.total) })}
           {eta ? t(mine?.eta?.state === "rough" ? "faces.model.left" : "faces.model.eta", { eta }) : null}
         </p>
       ) : null}
       <OperationProgress op={shown} eta={false} />
       {waits ? <p>{waits}</p> : null}
-      <p className="text-sm text-[var(--text-muted)]">{t("faces.model.meanwhile")}</p>
+      <p className="text-sm text-[var(--text-muted)]">{t(m.paused ? "faces.model.held" : "faces.model.meanwhile")}</p>
       <div className="flex flex-wrap gap-2" aria-busy={acting || undefined}>
         <Button variant="ghost" onClick={() => !acting && act(m.paused ? "resumeOp" : "pauseOp")}>{t(m.paused ? "faces.model.resume" : "faces.model.pause")}</Button>
         <Button variant="ghost" onClick={() => !acting && act("cancelOp")}>{t(toKids ? "faces.model.cancel" : "faces.model.cancelBack")}</Button>

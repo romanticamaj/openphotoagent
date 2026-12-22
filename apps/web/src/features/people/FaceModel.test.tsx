@@ -122,15 +122,48 @@ describe("an optional face model for children", () => {
     expect(c.textContent).toMatch(/95 MB／275 MB|100 MB／289 MB/);
   });
 
-  it("[FACE-UI-087] 已下載也同意過：不說要下載，不再要求勾選", async () => {
+  it("[FACE-UI-087] [FACE-UI-106] 已下載：不說要下載；同意過也重新勾選", async () => {
     s.settings.mockResolvedValue(settings({}, { installed: true, accepted: true }));
     s.choose.mockResolvedValue({ operation_id: "op1" });
     ui(<FaceSettingsPage />);
     const c = await card();
     expect(c.textContent).not.toMatch(/MB/);
-    expect(within(c).queryByRole("checkbox")).toBeNull();
-    fireEvent.click(within(c).getByRole("button", { name: "開始重新計算" }));
-    await waitFor(() => expect(s.choose).toHaveBeenCalledWith(KIDS, false));
+    expect(within(c).getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+    fireEvent.click(within(c).getByRole("checkbox"));
+    fireEvent.click(within(c).getByRole("button", { name: "同意並開始" }));
+    await waitFor(() => expect(s.choose).toHaveBeenCalledWith(KIDS, true));
+  });
+
+  it("[FACE-UI-106] 小字說是哪個模型、從哪裡來；沒有照片要算就不說時間；取消後勾選框是空的", async () => {
+    s.settings.mockResolvedValue(settings({}, { model_name: "InsightFace buffalo_l", source: "github.com/deepinsight/insightface", estimate: { photos: 0, low_s: 5, high_s: 40 } }));
+    s.choose.mockImplementation(async () => {
+      s.settings.mockResolvedValue(settings({ switching: moving({ phase: "downloading" }) }, { accepted: true }));
+      return { operation_id: "op1" };
+    });
+    s.cancel.mockImplementation(async () => void s.settings.mockResolvedValue(settings({}, { accepted: true })));
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    expect(within(c).getByTestId("face-model-source").textContent).toBe("InsightFace buffalo_l · github.com/deepinsight/insightface");
+    expect(c.textContent).not.toMatch(/0 張照片/);
+    await accept();
+    fireEvent.click(await within(c).findByRole("button", { name: "取消，維持原本的" }));
+    const box = await within(c).findByRole<HTMLInputElement>("checkbox");
+    expect(box.checked).toBe(false);
+    expect(within(c).getByRole("button", { name: "同意並下載" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("[FACE-UI-106] 暫停時不說「會在背景繼續」；下載的數字跟著工作走", async () => {
+    s.settings.mockResolvedValue(settings({ switching: moving({ phase: "downloading", done: 0, total: 288621354, paused: true }) }));
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    await within(c).findByRole("button", { name: "繼續" });
+    expect(c.textContent).not.toMatch(/會在背景繼續/);
+    expect(c.textContent).toMatch(/已暫停.*按「繼續」/);
+    cleanup();
+    s.settings.mockResolvedValue(settings({ switching: moving({ phase: "downloading", done: 0, total: 288621354 }) }));
+    listed = [op("running", { type: "model.download", subject: { id: `${KIDS}@onnx-fp32` }, progress: { done: 120e6, total: 288621354 } })];
+    ui(<FaceSettingsPage />);
+    await waitFor(() => expect(screen.getByTestId("face-model").textContent).toMatch(/120 MB／289 MB|114 MB／275 MB/));
   });
 
   it("[FACE-UI-088] 步驟、張數、剩餘時間；可以暫停、繼續、取消", async () => {

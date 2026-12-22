@@ -405,8 +405,10 @@ test.describe("找一個人", () => {
     await go.click();
     const now = card.locator("[aria-current=step]");
     await expect(now).toContainText("下載");
+    await expect(card).toContainText(/[1-9]\d* KB／1 MB/, { timeout: 15_000 }); // the counter moves (FACE-UI-106)
     await card.getByRole("button", { name: "暫停" }).click();
     await expect(card.getByRole("button", { name: "繼續" })).toBeVisible();
+    await expect(card).not.toContainText("會在背景繼續");
     await axe(page, "face model download");
     await page.reload(); // still right after a reload
     await expect(now).toContainText("下載");
@@ -431,19 +433,30 @@ test.describe("找一個人", () => {
     expect(await shown(page)).not.toContain(lib.assets["one_4.jpg"]);
   });
 
-  test("[FACE-UI-097] 兩個人混成一個：指出來 → 看幾張 → 拆開並取名 → 兩邊的照片都對 → 復原回到一個人", async ({ page, request }) => {
+  /** two people under one name: everything of the second was merged into 小明 by mistake */
+  async function mixedUp(page: Page, request: APIRequestContext) {
     const lib = await start(page, request, true);
     const h = { "X-OPA-UI": "1" };
     const who = async (name: string) => (await (await request.get(`/api/v1/assets/${lib.assets[name]}`)).json()).people[0].id as string;
     const [a, b] = [await who("one_0.jpg"), await who("two_0.jpg")];
     expect(a).not.toBe(b);
-    // merged by mistake: everything of the second is under the first one's name
     expect((await request.post(`/api/v1/people/${a}/name`, { headers: h, data: { name: "小明" } })).ok()).toBeTruthy();
     expect((await request.post(`/api/v1/people/${b}/merge`, { headers: h, data: { into: a } })).ok()).toBeTruthy();
     const photos = async (id: string) => {
       const p = await (await request.get(`/api/v1/people/${id}`)).json();
       return (p.faces as Array<{ asset_id: string }>).map((f) => f.asset_id).sort();
     };
+    return { lib, a, photos, h };
+  }
+  const splitNow = async (page: Page, name: string) => {
+    const card = page.getByTestId("split-suggestion");
+    await card.getByRole("button", { name: "拆成兩個人" }).click();
+    if (name) await card.getByLabel(/另一個人的名字/).fill(name);
+    await card.getByRole("button", { name: "拆開" }).click();
+  };
+
+  test("[FACE-UI-097] 兩個人混成一個：指出來 → 看幾張 → 拆開並取名 → 兩邊的照片都對 → 復原回到一個人", async ({ page, request }) => {
+    const { lib, a, photos } = await mixedUp(page, request);
     const all = await photos(a);
 
     await page.goto(`/people/${a}`);
@@ -470,10 +483,119 @@ test.describe("找一個人", () => {
     expect(theirs.filter((x) => keeps.includes(x))).toEqual([]);
 
     await done.getByRole("button", { name: "復原" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "復原" }).click(); // 小華 goes with it: asked first
     await expect(done).toHaveCount(0);
     expect(await photos(a)).toEqual(all);
     await page.getByRole("button", { name: "最近的更動" }).click();
     await expect(page.getByTestId("person-history")).toContainText("已復原");
+  });
+
+  test("[FACE-UI-108] 拆開記在兩個人的更動裡；在拆出來的人那一頁復原：先問，回到原本的人，不再詢問不在的人", async ({ page, request }) => {
+    const { a, photos } = await mixedUp(page, request);
+    const all = await photos(a);
+    await page.goto(`/people/${a}`);
+    await splitNow(page, "小華");
+    await page.getByTestId("split-done").getByRole("link", { name: "小華" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小華的所有照片");
+    const gone = page.url().split("/").at(-1)!;
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    const list = page.getByTestId("person-history");
+    await expect(list).toContainText(/從 小明 拆出 \d+ 張/);
+    await list.getByRole("button", { name: "復原" }).click();
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText("小華");
+    await axe(page, "undo a split");
+    await ask.getByRole("button", { name: "復原" }).click();
+    await expect(page).toHaveURL(new RegExp(`/people/${a}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
+    await expect(page.getByTestId("found-summary")).toBeVisible();
+    expect(await photos(a)).toEqual(all);
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    await expect(page.getByTestId("person-history")).toContainText(/從 小明 拆出 \d+ 張.*已復原/);
+
+    // an old address of someone gone: said once, and not asked about again and again
+    const asked: string[] = [];
+    page.on("request", (r) => void (r.url().includes(gone) && r.url().includes("/api/") && asked.push(r.url())));
+    await page.goto(`/people/${gone}`);
+    await expect(page.getByText("找不到這個人物")).toBeVisible();
+    const n = asked.length;
+    await page.waitForTimeout(2500);
+    expect(asked.length).toBe(n);
+  });
+
+  test("[FACE-UI-109] 拆之前：「是同一個人」有回應也能復原；自己要拆；看整張照片；點臉換到另一邊；名字已經有人用時合併", async ({ page, request }) => {
+    const { a, photos, h } = await mixedUp(page, request);
+    const all = await photos(a);
+    await page.goto(`/people/${a}`);
+    const card = page.getByTestId("split-suggestion");
+    await card.getByRole("button", { name: "是同一個人" }).click();
+    await expect(card).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("found-summary")).toBeVisible();
+    await expect(card).toHaveCount(0); // not asked again…
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    await page.getByTestId("person-history").locator("li").filter({ hasText: "說過是同一個人" }).getByRole("button", { name: "復原" }).click();
+    await expect(card).toBeVisible(); // …until that is taken back
+    await page.getByRole("button", { name: "拆開這個人" }).click();
+    await expect(card).toContainText("拆開這個人");
+
+    await card.getByRole("button", { name: "多看幾張" }).click();
+    await card.getByRole("button", { name: "看整張照片" }).first().click();
+    const large = page.getByRole("dialog", { name: "看整張照片" });
+    await expect.poll(() => large.locator("img").evaluateAll((els) => els.map((e) => (e as HTMLImageElement).naturalWidth > 0))).toEqual([true, true]);
+    await axe(page, "a face large");
+    await page.keyboard.press("Escape");
+    const [stays, leaves] = [card.getByRole("figure").first(), card.getByRole("figure").last()];
+    const count = async (f: typeof stays) => Number(/(\d+) 張照片/.exec((await f.textContent())!)![1]);
+    const [x, y] = [await count(stays), await count(leaves)];
+    await stays.getByRole("button", { name: "移到另一個人" }).first().click();
+    expect([await count(stays), await count(leaves)]).toEqual([x - 1, y + 1]);
+
+    // someone here is called 小華 already
+    const { sure } = await (await request.post("/api/v1/faces/find", { data: { person_id: a } })).json();
+    const one = sure.at(-1);
+    const taken = await (await request.post(`/api/v1/people/${a}/split`, { headers: h, data: { face_ids: [one.face_id] } })).json();
+    expect((await request.post(`/api/v1/people/${taken.person_id}/name`, { headers: h, data: { name: "小華" } })).ok()).toBeTruthy();
+    await page.goto(`/people/${a}`);
+    await page.getByRole("button", { name: "拆開這個人" }).click();
+    await splitNow(page, "小華");
+    const done = page.getByTestId("split-done");
+    await expect(done).toContainText("已經有一個「小華」");
+    await done.getByRole("button", { name: "合併" }).click();
+    await expect(done.getByRole("link", { name: "小華" })).toHaveAttribute("href", new RegExp(`/people/${taken.person_id}$`));
+    expect([...(await photos(a)), ...(await photos(taken.person_id))].sort()).toEqual(all);
+  });
+
+  test("[FACE-UI-110] 兩個分頁：一邊拆開後另一邊再拆，說改過、不拆出多的人；一邊復原後另一邊再復原，說已經復原過", async ({ page, request, context }) => {
+    const { a, photos } = await mixedUp(page, request);
+    const all = await photos(a);
+    const people = async () => (await (await request.get("/api/v1/people")).json()).people.length as number;
+    const other = await context.newPage();
+    await page.goto(`/people/${a}`);
+    await other.goto(`/people/${a}`);
+    await expect(page.getByTestId("split-suggestion")).toBeVisible();
+    await expect(other.getByTestId("split-suggestion")).toBeVisible();
+    await splitNow(other, "小華");
+    await expect(other.getByTestId("split-done")).toContainText("小華");
+    const n = await people();
+    await splitNow(page, "小美"); // from what this tab was shown before
+    await expect(page.getByTestId("split-moved")).toContainText("剛才在別處改過");
+    await expect(page.getByTestId("split-suggestion")).toHaveCount(0);
+    expect(await people()).toBe(n);
+
+    // both see the split; the other takes it back first
+    await page.reload();
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    const row = page.getByTestId("person-history").locator("li").filter({ hasText: "從 小明 拆出" });
+    await expect(row.getByRole("button", { name: "復原" })).toBeVisible();
+    await other.getByTestId("split-done").getByRole("button", { name: "復原" }).click();
+    await other.getByRole("alertdialog").getByRole("button", { name: "復原" }).click();
+    await expect(other.getByTestId("split-done")).toHaveCount(0);
+    await row.getByRole("button", { name: "復原" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "復原" }).click();
+    await expect(page.getByTestId("person-history").getByRole("alert")).toContainText("已經復原過");
+    await expect(row).toContainText("已復原");
+    expect(await photos(a)).toEqual(all);
   });
 
   test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {

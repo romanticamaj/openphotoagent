@@ -18,6 +18,8 @@ import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
 import { ApplyBoard, BoardGhost, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
 import { StudioIcon } from "../../components/StudioIcon";
+import { shortName } from "../people/names";
+import { planPerson } from "./fromPerson";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
 const MOVE_TEXT_ABOVE = 10_000;
@@ -124,6 +126,7 @@ function PlanContent({ planId }: { planId: string }) {
     );
   }
   const plat = platform();
+  const person = planPerson(p.id);
   const reveal = plat.kind === "desktop" ? plat.revealInFileManager : undefined;
   const target = p.actions?.[0]?.dst_alias ?? "";
   const status = p.status;
@@ -149,6 +152,7 @@ function PlanContent({ planId }: { planId: string }) {
   return (
     <PageShell width="narrow" className="org-plan space-y-6" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
       <PageTitle ref={pageTitle} tabIndex={-1}>{t(video ? "videoDraft.plan" : isTrash ? "organize.planTitleTrash" : "organize.planTitle")}</PageTitle>
+      {person && <Link to="/people/$personId" params={{ personId: person.id }} className="touch-row underline">{t("organize.backToPerson", { name: person.name ? shortName(person.name) : t("faces.thisPerson") })}</Link>}
       {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
       {statusLine && (
         <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">

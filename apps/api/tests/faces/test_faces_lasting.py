@@ -690,7 +690,7 @@ def test_mgt_018_the_older_undo_routes_mark_the_same_items(f):
     # taken from one person into a new one: both know, and either can take it back
     new = f.post(f"/people/{p1}/split", {"face_ids": ids[1][:2]})["person_id"]
     old = f.get(f"/people/{p1}/history")["items"][0]
-    assert (old["kind"], old["no"]) == ("removed", 2)
+    assert (old["kind"], old["assigned"]) == ("split", 2)  # FACE-MGT-027: said as what it was, no longer as a "no"
     assert f.get(f"/people/{new}/history")["items"][0]["assigned"] == 2
     undo_item(f, p1, old["id"])
     assert owner(f, ids[1][0]) == (p1, "auto") and f.sql("select 1 from person where id=:p", p=new).first() is None

@@ -28,6 +28,7 @@ from opagent_core.clock import Clock, SystemClock
 from opagent_fs.crash import crash_point
 
 CHUNK = 1024 * 1024
+PIECE = 64 * 1024  # written as it arrives: by the megabyte, a slow line showed 0 B until the end (DL-037)
 META_EVERY = 8 * CHUNK  # resume-state writes (ADR-0007: keeps the download's CPU cost low)
 BACKOFF_S = (2, 8, 30, 120, 300)  # 06 §2.9, ±20 % jitter
 MAX_TRIES = 5
@@ -498,6 +499,9 @@ class Downloader:
                     meta["etag"] = None
                     meta["segments"] = [{"start": 0, "end": f.fetch_size - 1, "written": 0}]
                     self._save_meta(meta_p, meta)
+        except asyncio.CancelledError:  # stopped while the server was silent: go on from here later
+            self._save_meta(meta_p, meta)
+            raise
         finally:
             os.close(fd)
 
@@ -551,8 +555,8 @@ class Downloader:
                     etag = r.headers.get("ETag")
                     if etag and not meta.get("etag"):
                         meta["etag"] = etag
-                    unsaved = 0
-                    async for chunk in r.aiter_bytes(CHUNK):
+                    unsaved = whole = 0
+                    async for chunk in r.aiter_bytes(PIECE):
                         off = seg["start"] + seg["written"]
                         _write_at(fd, chunk, off)
                         async with lock:
@@ -565,7 +569,10 @@ class Downloader:
                                 self._save_meta(meta_p, meta)
                                 unsaved = 0
                         self._emit(prog)
-                        crash_point("download_chunk")  # chaos: kill -9 mid-file (DL-014)
+                        whole += len(chunk)
+                        if whole >= CHUNK or seg["written"] >= seg["end"] - seg["start"] + 1:
+                            whole = 0
+                            crash_point("download_chunk")  # chaos: kill -9 mid-file (DL-014)
                         consecutive = 0
                         if token.requested:
                             async with lock:

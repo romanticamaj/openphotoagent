@@ -192,9 +192,41 @@ span.found-count { display: inline-flex; align-items: center; }
   .found-bar-row > *, .found-bar .timeline-batch > * { flex: none; white-space: nowrap; }
   .found-bar:has(.timeline-batch) .found-order { display: none; }
 }
+/* two people under one name (FACE-UI-096, FACE-UI-100) */
 .split-card { align-items: flex-start; }
-.split-groups { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 28px; flex-basis: 100%; }
-.split-groups figure { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--text-muted); }
-.split-groups .who-faces { flex-wrap: wrap; }
-.split-groups .who-face { width: 72px; }
-.split-card .find-save { padding: 0; border: 0; }
+.split-groups { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 28px; flex-basis: 100%; }
+.split-groups figure { display: grid; justify-items: start; gap: 4px; min-width: 0; font-size: 13px; color: var(--text-muted); }
+.split-groups .who-faces { flex-wrap: wrap; align-items: flex-start; }
+.split-face { position: relative; display: block; }
+.split-face > .who-face { width: 88px; padding: 0; border: 0; }
+.split-face > button.who-face:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+.split-look { position: absolute; right: 0; bottom: 0; display: grid; place-items: end; width: 32px; height: 32px; padding: 3px; color: #fff; }
+.split-look > svg { box-sizing: content-box; padding: 4px; border-radius: 999px; background: rgb(0 0 0 / 0.65); }
+.split-link { min-height: var(--control-sm); text-decoration: underline; font-size: 14px; }
+.split-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; flex-basis: 100%; color: var(--text-muted); font-size: 13px; }
+.split-card .find-save { flex-basis: 100%; padding: 0; border: 0; background: none; }
+.split-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--control-lg); font-weight: 600; text-align: start; }
+.split-line > :last-child { margin-left: auto; transform: rotate(90deg); }
+.split-line .who-face { width: 32px; border-radius: var(--radius-sm); }
+.split-card:not([data-open]) { padding: 0 12px; }
+.split-large { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; }
+.split-large .face-crop { width: 100%; aspect-ratio: 1; border-radius: var(--radius-md); }
+.split-large > img { width: 100%; max-height: 46vh; border-radius: var(--radius-md); object-fit: contain; }
+.confirm-no:has(.split-large) > div { width: min(640px, 100%); }
+
+/* photos more like someone else (FACE-UI-104) */
+.left-out button { min-height: 24px; }
+.left-photos { display: grid; gap: 12px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.left-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.left-head > .icon-button { margin-left: auto; }
+.left-head h3:focus { outline: none; }
+.left-photos ul { display: grid; grid-template-columns: repeat(auto-fill, 132px); gap: 14px 10px; padding: 0; list-style: none; }
+.left-photos li { display: grid; justify-items: start; align-content: start; gap: 6px; font-size: 13px; }
+.left-photos .tile { position: relative; display: block; width: 132px; height: 132px; overflow: hidden; border-radius: var(--tile-radius); background: var(--surface-2); }
+.left-photos .tile > img:not([style*="absolute"]) { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 720px), (pointer: coarse) {
+  .split-link, .split-look, .find-note button, .find-note a, .left-out button, .left-out a, .left-photos button:not(.tile), .left-photos a { min-height: var(--control-lg); }
+  .split-look { width: var(--control-lg); height: var(--control-lg); }
+  .find-note a, .left-out a, .left-photos a { display: inline-flex; align-items: center; }
+  .left-photos ul { justify-content: space-between; }
+}

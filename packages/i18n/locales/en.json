@@ -712,7 +712,8 @@
     "samplesLoading": "Preparing samples",
     "emptyLibraryTitle": "No photos in the library yet",
     "emptyLibraryBody": "Import a folder first, then organize it from here.",
-    "emptyLibraryAction": "Import photos"
+    "emptyLibraryAction": "Import photos",
+    "backToPerson": "← Back to {name}"
   },
   "eta": {
     "slow": {
@@ -1740,7 +1741,9 @@
       "yes": "{n} are this person",
       "no": "{n} are not this person",
       "undone": "Undone",
-      "all": "All {n}"
+      "all": "All {n}",
+      "split": "Split {n} from {name}",
+      "same": "Said to be one person"
     },
     "find": {
       "title": "Find a person",
@@ -1907,7 +1910,12 @@
           "body": "Please try again. If it keeps failing, see the environment check.",
           "action": "Try again"
         }
-      }
+      },
+      "noneFree": "These photos are all someone else’s, or you said they are not this person.",
+      "saveMoreMost": "Save up to {n} certain photos to {name}",
+      "saveMost": "Save as a person (up to {n} photos)",
+      "saveToMost": "Save to {name} (up to {n} more)",
+      "savedNone": "No new photos were added."
     },
     "model": {
       "title": "Better with children",
@@ -1921,8 +1929,6 @@
       "agreeFirst": "Tick the box to accept the terms first",
       "agreeDownload": "Accept and download",
       "agreeStart": "Accept and start",
-      "download": "Download",
-      "start": "Start computing",
       "no": "No thanks, keep the current one",
       "declined": "Using the original face recognition.",
       "lookAgain": "Look again",
@@ -1960,28 +1966,64 @@
       "hint": "Often wrong about children? Try “Better with children”.",
       "look": "Have a look",
       "hintNo": "No thanks",
-      "time": "{n} photos, about {range}, in the background."
+      "time": "{n} photos, about {range}, in the background.",
+      "held": "Paused. Press “Resume” to go on. Your photos can still be found."
     },
     "leftOut": {
-      "start": "Not listed: ",
-      "like": "{n} photos more like ",
       "someone": "someone else",
-      "others": "other people",
-      "and": ", ",
-      "end": ""
+      "open": "{n} photos more like {name}",
+      "filed": "{n} you put with {name} look more like {me}",
+      "actually": "It is {me}",
+      "moved": "Now {me}",
+      "line": "Not listed: <list/>",
+      "rest": "{n} photos more like other people"
     },
     "split": {
       "title": "This looks like two people",
-      "body": "The faces in these two groups are not much alike, which is common with siblings. No photo is deleted, and a split can be undone.",
+      "titleN": "This looks like {n} people",
+      "menu": "Split this person",
+      "body": "The faces in these groups are not much alike, which is common with siblings. No photo is deleted, and a split can be undone.",
       "other": "The other person",
+      "nth": "Person {n}",
+      "photos": "{n} photos",
       "more": "Show a few more",
+      "tap": "On the wrong side? Tap the face to move it.",
+      "moveTo": "Move to {name}",
+      "whole": "See the whole photo",
+      "close": "Close",
+      "swap": "Swap",
+      "keep": "This one is {name}",
+      "oneSide": "Each side needs at least one",
+      "looking": "Looking at this person’s photos…",
+      "none": "This does not look like two people. Select the photos that are not them, then press “Not”.",
+      "stale": "{n} were changed elsewhere, so nothing was split. This is up to date now; look again.",
       "name": "The other person’s name (optional)",
+      "nameN": "Name of person {n} (optional)",
       "go": "Split",
       "yes": "Split into two people",
+      "yesN": "Split into {n} people",
       "same": "Same person",
+      "sameSaid": "Got it. This person will not be asked about again.",
       "failed": "That did not work. Try again.",
-      "done": "Split into two people. {n} faces moved to ",
+      "done": "Split into two people: <list/>",
+      "doneN": "Split into {n} people: <list/>",
+      "went": "{n} photos moved to <who/>",
+      "taken": "There is already a “{name}”.",
+      "merge": "Merge",
       "unnamed": "The name was not saved. You can give it on that page."
+    },
+    "undoSplit": {
+      "title": "Undoing this removes {name} from People",
+      "body": "The photos go back to {name}. No photo is deleted.",
+      "bodyPlain": "This person was made by that change. No photo is deleted."
+    },
+    "why": {
+      "confirmed_elsewhere": "{n} you confirmed as {name}.",
+      "named_elsewhere": "{n} are already {name}’s.",
+      "rejected": "{n} you said are not {me}.",
+      "ignored": "{n} belong to someone you hid.",
+      "gone": "{n} are no longer in the library.",
+      "other": "{n} could not be added."
     }
   },
   "ask": {

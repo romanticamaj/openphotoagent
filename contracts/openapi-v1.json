@@ -9432,6 +9432,47 @@
         "summary": "Person From Find"
       }
     },
+    "/api/v1/people/from-find/preview": {
+      "post": {
+        "description": "What ``from-find`` would save of these, for the number on the button. Writes nothing. A name that is taken and\nfaces that differ are only told when saving.",
+        "operationId": "preview_from_find_api_v1_people_from_find_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FromFindIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview From Find Api V1 People From Find Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview From Find"
+      }
+    },
     "/api/v1/people/from-find/{token}/undo": {
       "post": {
         "description": "Every face back to who it was, once. The person made for them goes too, unless someone was added since.",
@@ -10112,7 +10153,7 @@
     },
     "/api/v1/people/{pid}/split-suggestion": {
       "get": {
-        "description": "Someone who seems to be two people: what an older grouping put under one name (ADR-0086, FACE-MGT-023). Their\nfaces nobody confirmed, grouped again; only the groups that meet in photos or are not alike. A person has one face\nin a photo, so that two of them meet shows in the other faces of their photos: those are looked at too, and never\nlisted. First the group the confirmed faces are like, who the name belongs to, else the largest. Changes nothing.",
+        "description": "Someone who seems to be two people: what an older grouping put under one name (ADR-0086, FACE-MGT-023). Their\nfaces nobody confirmed, grouped again; only the groups that meet in photos or are not alike. A person has one face\nin a photo, so that two of them meet shows in the other faces of their photos: those are looked at too, and never\nlisted. First the group the confirmed faces are like, who the name belongs to, else the largest. Changes nothing.\n``force``, 「拆開」 by hand: also after 「是同一個人」, groups from three faces, and the confirmed faces are among\nthem, as whoever is left over may be someone else (FACE-MGT-028).",
         "operationId": "split_suggestion_api_v1_people__pid__split_suggestion_get",
         "parameters": [
           {
@@ -10122,6 +10163,16 @@
             "schema": {
               "title": "Pid",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
             }
           }
         ],
@@ -10161,7 +10212,7 @@
     },
     "/api/v1/people/{pid}/split-suggestion/dismiss": {
       "post": {
-        "description": "「是同一個人」: never asked about this person again (FACE-MGT-024).",
+        "description": "「是同一個人」: not asked about this person again (FACE-MGT-024), until it is undone in the history.",
         "operationId": "dismiss_split_api_v1_people__pid__split_suggestion_dismiss_post",
         "parameters": [
           {

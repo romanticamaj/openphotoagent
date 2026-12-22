@@ -566,6 +566,8 @@
 | DL-034 | 測試用的下載來源只能在行程內設定 | `WorkerAgent.archive_base`；payload、環境變數帶別的位址 | 預設 `https://github.com`；payload 與環境變數無效；換了來源仍檢查大小與 SHA-256 | S | #20 |
 | DL-035 | 暫停後馬上繼續不會卡住（回歸） | Worker 還沒回報停止就按「繼續」 | 工作重新排入，從已下載的地方接著；不會停在進行中 | S | #20 |
 | DL-036 | 排隊中的下載可以暫停（回歸） | 還沒開始的下載按「暫停」，Worker 來領工作，再按「繼續」 | 狀態為已暫停、不會被領走；繼續後才開始 | S | #20 |
+| DL-037 | 取消與暫停在慢速、沒有回應的伺服器也有效（回歸：進度一直 0 B，取消後仍傳到完） | 換人臉模型與一般模型；2 MB/s、70 KB/s、停住不送 | 進度會動；2 秒內停止、暫存檔刪除、沒有安裝；暫停後從原位置繼續 | S | #20 |
+| DL-038 | 還沒開始就取消的下載不會開始 | 排隊中取消，再由 Worker 詢問 | 沒有工作 | S | #20 |
 
 ### 7.3 DOC：Environment Doctor（`hw:<profile>` 探針注入，09 §3.4）
 
@@ -1339,6 +1341,7 @@
 | PERF-007 | 暖啟動 | 桌面（Win／Linux tauri-driver） | < 5 s 可操作 | D/F | #3、DoD 5.1 |
 | PERF-008 | 釋放後的 app 不會留在記憶體（回歸） | 建立數個 `create_app`、放掉參考、`gc.collect()` | 不留下任何 FastAPI app 或 engine（端點不得是捕捉 app 的 closure，FastAPI 會把端點 callable 放在模組層級的快取裡）；這個洩漏曾讓長時間的測試行程 GC 變慢（洩漏已修正；VIEW-009 剩下的不穩定來自與整合測試共用行程，見 PERF-009） | I | DoD 5.4 |
 | PERF-009 | Python 效能測試不與整合測試共用行程（回歸） | `just test-int` 與 ci.yml 整合 job 的 `-m` 選擇式；`just perf-api` 與 CI 效能步驟 | 整合選擇式收集不到任何 `perf` 測試；獨立的效能呼叫一定會收集到 VIEW-009 與 PF-075（ADR-0018） | C | DoD 5.4 |
+| PERF-010 | 大量選取套用類別與標籤（回歸：3,214 張要 17～30 s，E2E-SEL-001 在 CI 超時） | 5,000 張，套用類別、再加標籤 | 各 < 5 s（參考機約 1.5 s；時間與張數成正比） | F | DoD 5.4 |
 | A11Y-001 | axe 全路由 | onboarding、照片、Lightbox、整理精靈、計畫核准、待確認、模型、環境醫生、Activity Center、設定 × light/dark × zh-TW/en | axe 0 serious／critical | A | #11、DoD 5.4 |
 | A11Y-002 | 網格語意 | 照片網格 | `role=grid/row/gridcell`；roving tabindex；`aria-rowcount`／`aria-rowindex` | A | #90 |
 | A11Y-003 | Lightbox | 開啟／切換 | `role=dialog aria-modal`；切換時 `aria-live` 播報「第 12 張，共 312 張」 | A | #90 |

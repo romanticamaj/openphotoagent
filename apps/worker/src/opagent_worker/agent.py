@@ -1331,6 +1331,12 @@ class WorkerAgent:
 
         return progress
 
+    def _ask_control(self, task_id: str, on_control: Any) -> None:
+        r = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={})
+        ctl = r.json().get("control") if r.status_code == 200 else None
+        if ctl in ("pause", "cancel"):
+            on_control(ctl)
+
     def _do_download(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
         """model.download (06 §2), in-process (one-shot runs and tests with an injected clock)."""
         import asyncio
@@ -1379,6 +1385,7 @@ class WorkerAgent:
             self._active_child = child
             self._dl_idle.clear()
         progress = self._progress_poster(task_id, child.send)
+        heard, waiting = self.clock.monotonic(), False
         try:
             while True:
                 if self._dl_abandon.is_set():
@@ -1387,9 +1394,19 @@ class WorkerAgent:
                 if self._dl_abandon.is_set():
                     raise _Abandoned()
                 if ev is None:
+                    # pause and cancel come back with a report: ask also while no byte arrives, or a file is being
+                    # checked. While it waits for the network it reports by itself (DL-037)
+                    if not waiting and self.clock.monotonic() - heard >= 0.5:
+                        heard = self.clock.monotonic()
+                        try:
+                            self._ask_control(task_id, child.send)
+                        except httpx.TransportError:
+                            raise _Abandoned() from None
                     continue
                 kind, data = ev
+                heard = self.clock.monotonic()
                 if kind == "progress":
+                    waiting = bool(data.get("waiting_reason"))
                     try:
                         progress(data)
                     except httpx.TransportError:

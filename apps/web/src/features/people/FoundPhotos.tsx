@@ -58,7 +58,7 @@ function layRows(tiers: Record<Tier, Found[]>, cols: number, byDate: boolean): R
 }
 
 /** The results as a Lightbox's list. */
-function lightboxList(list: Found[]): GridApi {
+export function lightboxList(list: Found[]): GridApi {
   return {
     total: list.length,
     ordinal: (p) => p.index,
@@ -70,7 +70,7 @@ function lightboxList(list: Found[]): GridApi {
 }
 
 /** The photo in its square, cut towards the face that matched, with that face outlined (FACE-UI-047). */
-function FaceTile({ photo, side }: { photo: Found; side: number }) {
+export function FaceTile({ photo, side }: { photo: Found; side: number }) {
   const [dims, setDims] = useState<[number, number] | null>(null);
   const crop = dims && photo.bbox ? cropToFace(photo.bbox, dims, side) : null;
   const large = side * (window.devicePixelRatio || 1) > 200;
@@ -91,16 +91,22 @@ function FaceTile({ photo, side }: { photo: Found; side: number }) {
   );
 }
 
-export function FoundPhotos({ found, answers, history, listed, doubts, name, reference }: {
+export function FoundPhotos({ found, answers, history, quiet, onUndo, listed, doubts, name, person, reference }: {
   found: FindResult;
   /** 是／不是, once there is a person to say it about */
   answers: Answers | null;
   history?: History;
+  /** the last change is said elsewhere on the page, with its 「復原」 */
+  quiet?: boolean;
+  /** …and this takes it back, for Ctrl+Z */
+  onUndo?: () => void;
   /** the list of changes is open, with its own 「復原」 */
   listed?: boolean;
   /** face → 「看不清」 or 「不太像」, where the API says so (ADR-0035) */
   doubts?: Map<string, string>;
   name: string | null;
+  /** whose page this is */
+  person: string | null;
   /** the face these were compared with, for 「一張一張確認」 */
   reference: ReactNode;
 }) {
@@ -288,7 +294,8 @@ export function FoundPhotos({ found, answers, history, listed, doubts, name, ref
   undoLast.current = () => {
     const older = history?.items.find((c) => c.undoable);
     if (answers?.last) answers.undo();
-    else if (older) void history!.undo(older.id);
+    else if (onUndo) onUndo();
+    else if (older) void history!.undo(older);
   };
   // the viewer asks the same question of the photo on screen
   const judge: Judge | undefined = answers
@@ -396,7 +403,7 @@ export function FoundPhotos({ found, answers, history, listed, doubts, name, ref
             {counted("sure", sure.length, 0)}
             {counted("maybe", maybe.length, sure.length)}
           </div>
-          {answers && !one ? <div className="found-note"><AnswerNote answers={answers} history={history} listed={listed} /></div> : null}
+          {answers && !one ? <div className="found-note"><AnswerNote answers={answers} history={quiet ? undefined : history} listed={listed} /></div> : null}
           <label className="found-order">
             <span className="sr-only">{t("faces.find.order")}</span>
             <select value={order} onChange={(e) => setOrder(e.target.value as Order)}>
@@ -412,7 +419,7 @@ export function FoundPhotos({ found, answers, history, listed, doubts, name, ref
           {choosing && sure.length ? <Button variant="ghost" onClick={() => chooseAll(sure)}>{t("faces.find.chooseSure", { n: n(sure.length) })}</Button> : null}
         </div>
         {sel.ids.size ? (
-          <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} onClear={clear} /></Suspense>
+          <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} person={person ? { id: person, name } : undefined} onClear={clear} /></Suspense>
         ) : null}
       </div>
       <div className="found-body">

@@ -7,8 +7,9 @@ import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
 import { Button } from "./Button";
 import { folderProblem, useDestination } from "../features/organize/destinationRules";
+import { folderFor, rememberPerson, type FromPerson } from "../features/organize/fromPerson";
 
-export function CopyToFolderButton({ select, count }: { count?: number; select: () => Promise<{ id: string }> }) {
+export function CopyToFolderButton({ select, count, person }: { count?: number; /** whose photos these are: the folder is named after them */ person?: FromPerson; select: () => Promise<{ id: string }> }) {
   const { t } = useTranslation();
   const nav = useNavigate();
   const [moving, setMoving] = useState(false);
@@ -23,6 +24,7 @@ export function CopyToFolderButton({ select, count }: { count?: number; select: 
       {moving && (
         <MoveToFolder
           count={count}
+          folder={person ? folderFor(person.name) : ""}
           onCancel={() => {
             setMoving(false);
             requestAnimationFrame(() => moveRef.current?.querySelector("button")?.focus()); // back where it opened
@@ -30,6 +32,7 @@ export function CopyToFolderButton({ select, count }: { count?: number; select: 
           onCreate={async (target) => {
             const s = await select();
             const r = await api.selectionOrganize(s.id, target);
+            if (person) rememberPerson(r.plan_id, person);
             void nav({ to: "/plans/$planId", params: { planId: r.plan_id } });
           }}
         />
@@ -38,11 +41,11 @@ export function CopyToFolderButton({ select, count }: { count?: number; select: 
   );
 }
 
-function MoveToFolder({ onCancel, onCreate, count }: { count?: number; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string }) => Promise<void> }) {
+function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; folder: string; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string }) => Promise<void> }) {
   const { t } = useTranslation();
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
   const { writable, alias, setChosen } = useDestination(roots.data);
-  const [sub, setSub] = useState("");
+  const [sub, setSub] = useState(folder);
   const problem = folderProblem(sub);
   const submitting = useRef(false);
   const create = useMutation({
