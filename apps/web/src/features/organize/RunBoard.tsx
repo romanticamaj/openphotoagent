@@ -58,7 +58,8 @@ export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLI
         <span>
           {frame.pileIds.map((id) => <img key={id} src={mediaUrl(id, "t256")} alt="" width={36} height={36} decoding="async" onError={hide} />)}
         </span>
-        {frame.pile > 0 && <span className="tnum">{frame.pile.toLocaleString(i18n.language)}</span>}
+        {/* a replay of a finished run states no count of what is left: nothing is (ORG-UI-097) */}
+        {frame.pile > 0 && truth === undefined && <span className="tnum">{frame.pile.toLocaleString(i18n.language)}</span>}
       </div>
       <ul aria-label={t("organize.doneFolders")} className="org-run-cards">
         {cards.map((card, i) => {

@@ -192,6 +192,14 @@ describe("the run board's styles", () => {
 });
 
 describe("the waiting pile, empty", () => {
+  it("[ORG-UI-097] 回歸：重播已完成的執行時，來源那一疊不寫還剩幾張；「已完成 20／20」旁邊不會有一個「14」（README 截圖時發現）", () => {
+    const board = boardOf(actions(FIVE));
+    const view = render(<RunBoard board={board} at={2} truth={5} held={false} />);
+    const pile = view.container.querySelector<HTMLElement>(".org-run-pile")!;
+    expect(pile.querySelectorAll("img").length).toBeGreaterThan(0); // the thumbnails still leave from it
+    expect(pile.textContent).toBe(""); // no number that contradicts the finished count
+  });
+
   it("[ORG-UI-092] 回歸：等待的那一疊空了就不畫，不留一個孤零零的「0」；位置仍保留，卡片不跳動（UX 稽核 156）", () => {
     const board = boardOf(actions(FIVE));
     const view = render(<RunBoard board={board} at={3} held={false} />);

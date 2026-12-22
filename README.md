@@ -38,6 +38,22 @@ You have 40,000 photos in `DCIM/`, `Downloads/` and old backup drives. Cloud pho
 
 **OpenPhotoAgent fills that gap.** Think of it as *Hazel + Label Studio for photos, with an MCP interface*. It is a **desktop app for Windows, macOS and Linux** (or a Docker stack for your home server) that runs today's best open vision-language models on **your own hardware**, previews every change before touching a file, tells you how long everything will take, and makes your whole library searchable by you and your AI agents.
 
+## 📸 Screens
+
+These screenshots use the synthetic colour-block library from the test suite (real photos never enter the repository).
+
+| Library | Viewer |
+|---|---|
+| ![Library timeline](docs/screenshots/library.png) | ![Photo viewer](docs/screenshots/viewer.png) |
+
+| A plan: preview first, nothing moves until you approve | Done: where the copies went, originals untouched, undo available |
+|---|---|
+| ![Organize plan](docs/screenshots/plan.png) | ![Organize done](docs/screenshots/done.png) |
+
+| Search | Phone width |
+|---|---|
+| ![Search results](docs/screenshots/search.png) | <img src="docs/screenshots/mobile.png" alt="Library at phone width" width="260"> |
+
 ## 🎞 Features
 
 <table>

@@ -1277,6 +1277,7 @@
 | IMP-044 | 空圖庫時選資料夾的區塊叫「加入資料夾」 | `sources` 回空陣列；回一個資料夾 | 空的時候標題是「加入資料夾」；已有資料夾時是「或加入新的資料夾」 | C | #— |
 | EMPTY-016 | 空狀態出現時不另寫「沒有位置：N 張」 | `/map/points` 回 0 個點、0 張；回 1 個點、0 張沒有位置 | 兩種情況都沒有 `map-no-location`；只有地圖顯示且有照片沒位置時才寫 | C | #— |
 | ORG-UI-096 | 整理完成後狀態那一列寫「已完成」 | 看板中執行完成；復原中完成 | `plan-status-hold` 的文字為「已完成」／「已復原」，樣式與原本的狀態列相同，aria-hidden（標題已說過） | C | #— |
+| ORG-UI-097 | 回歸：重播已完成的執行時，來源那一疊不寫還剩幾張 | 看板以 `truth` 重播（at=2、truth=5） | `.org-run-pile` 仍有縮圖，文字為空；「已完成 N／N」旁不會出現較小的數字 | C | #— |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

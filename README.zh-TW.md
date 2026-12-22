@@ -38,6 +38,22 @@
 
 **OpenPhotoAgent 就是來補這個缺口的。** 你可以把它想成「照片版的 Hazel + Label Studio，再加上一個 MCP 介面」：一個 **Windows、macOS、Linux 都能用的桌面 app**（也可以用 Docker 架在家裡的伺服器上），在**你自己的硬體**上跑目前最好的開源視覺語言模型。每個變更動到檔案之前都會先給你預覽，每件事都告訴你要花多久，整理完的照片庫你和你的 AI agent 都能搜尋。
 
+## 📸 畫面
+
+以下截圖用的是測試用的合成色塊圖庫（真實照片不會進 repo）。
+
+| 圖庫 | 看圖 |
+|---|---|
+| ![圖庫時間軸](docs/screenshots/library.png) | ![看圖器](docs/screenshots/viewer.png) |
+
+| 整理計畫：先預覽，核准才動手 | 完成：複製到哪裡、原檔沒有變動、可復原 |
+|---|---|
+| ![整理計畫](docs/screenshots/plan.png) | ![整理完成](docs/screenshots/done.png) |
+
+| 搜尋 | 手機寬度 |
+|---|---|
+| ![搜尋結果](docs/screenshots/search.png) | <img src="docs/screenshots/mobile.png" alt="手機寬度的圖庫" width="260"> |
+
 ## 🎞 功能
 
 <table>
