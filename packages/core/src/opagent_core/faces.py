@@ -23,6 +23,10 @@ THRESHOLDS: dict[str, float] = {  # AuraFace's; another model brings its own (re
     "merge_ratio": 0.92,  # ADR-0033: cross-mean / min(intra-mean); one person split >= 0.959, two children <= 0.892
     "find_high": 0.55,
     "find_low": 0.42,
+    # grouping (ADR-0086): faces this alike make a small group no two people share; such groups are one person when all
+    # their faces are on average this alike and they do not meet in photos
+    "group_floor": 0.55,
+    "group_join": 0.30,
     "looks_like": 0.50,  # naming the group a face belongs to, for a person to confirm (ADR-0084)
     # 「可能也是他」 asks a person to look. At 0.5, two faces in one photo (always two people) pass 1.76% of the time on
     # the reference library; at find_low about 6% (FACE-FIND-014)
@@ -307,11 +311,13 @@ def find_faces(
     small: set[str] | None = None,
     yes: set[str] | None = None,
     theirs: set[str] | None = None,
+    rival: set[str] | None = None,
 ) -> dict[str, list[tuple[str, float, str]]]:
     """``find_tiers`` with the face that gave each photo its score: (asset, score, face) (FACE-FIND-032).
     ``yes``: faces a person confirmed, 「確定」 whatever their score or size. ``theirs``: faces already assigned to
-    the person, 「確定」 too from ``find_low``, else 「可能」 (FACE-FIND-036, 037, 038)."""
-    small, theirs = small or set(), theirs or set()
+    the person, 「確定」 too from ``find_low``, else 「可能」 (FACE-FIND-036, 037, 038). ``rival``: faces more like
+    another group; like a small one, never 「確定」 on their own (FACE-FIND-050)."""
+    small, theirs = (small or set()) | (rival or set()), theirs or set()
     said = (yes or set()) | {f for f in theirs if f in faces and faces[f][1] >= t["find_low"]}
     ok = {faces[f][0] for f in said if f in faces}
     keep = {faces[f][0] for f in theirs if f in faces}

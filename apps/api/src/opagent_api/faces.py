@@ -54,7 +54,7 @@ VANISHED_AFTER = timedelta(days=30)
 K = 16
 SQL_REFS = 64  # up to this many references are compared inside PostgreSQL; more go through numpy
 ANN_FROM = 20_000  # faces: from here online assignment uses an approximate index; finding a person never does
-LARGE_POOL = 50_000  # above this, HDBSCAN gives way to a k-NN graph + Chinese Whispers (07 §2.3)
+GROUPING = "strict_groups_joined"  # how faces are grouped (07 §2.3, ADR-0086); another name means group again once
 
 
 def _st(req: Request) -> AppState:
@@ -1006,8 +1006,13 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
         s = fsettings(c)
         if not s.get("enabled"):
             return {"ran": False, "new": 0}
-        last = c.execute(select(func.max(face_cluster_run.c.id)).where(face_cluster_run.c.workspace_id == DEFAULT_WS))
-        since = last.scalar() or ""
+        last = c.execute(
+            select(face_cluster_run.c.id, face_cluster_run.c.algo)
+            .where(face_cluster_run.c.workspace_id == DEFAULT_WS)
+            .order_by(face_cluster_run.c.id.desc())
+            .limit(1)
+        ).first()
+        since = last.id if last is not None else ""
         new = c.execute(
             select(func.count())
             .select_from(face)
@@ -1019,7 +1024,9 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
             )
         ).scalar_one()
         total = c.execute(select(func.count()).select_from(face).where(face.c.workspace_id == DEFAULT_WS)).scalar_one()
-        if not enough_new(int(new), body.min_new, int(total)) and not s.get("regroup"):  # another model took over
+        # once more for everyone nobody decided on: another model took over, or an older version grouped them
+        again = s.get("regroup") or (last is not None and last.algo != GROUPING)
+        if not enough_new(int(new), body.min_new, int(total)) and not again:
             return {"ran": False, "new": int(new)}
         oid = uuid7(st.clock)
         ensure_operation(c, st.clock, oid, "face.cluster", {"kind": "faces", "id": DEFAULT_WS})
@@ -1038,7 +1045,7 @@ def cluster_due(body: ClusterDueIn, req: Request) -> dict[str, Any]:
 def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
     import numpy as np
 
-    from .face_math import close_groups, density_labels, one_per_photo, whisper_groups
+    from .face_math import group_people
 
     with st.engine.begin() as c:
         s = fsettings(c, ws)
@@ -1078,30 +1085,42 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
     t = _thresholds(st, space)
     ids, x = _load(st, ws, space, sorted(set(pool) - ignored_faces))
     run_id = uuid7(st.clock)
-    parts: list[list[int]] = []
-    algo = "hdbscan"
-    if len(ids) > LARGE_POOL:
-        algo = "knn_graph+chinese_whispers"
-        parts = [g for g in whisper_groups(x, floor=t["suggest"]) if len(g) >= F.MIN_GROUP]
-    elif len(ids) >= F.MIN_GROUP:
-        labels = close_groups(x, density_labels(x), t["find_low"])
-        by: dict[int, list[int]] = {}
-        for i, lab in enumerate(labels.tolist()):
-            if lab >= 0:
-                by.setdefault(lab, []).append(i)
-        parts = [by[k] for k in sorted(by)]
-    left_out: list[str] = []
-    if parts:
-        with st.engine.begin() as c:
-            facts = {
-                r.id: r for r in c.execute(select(face.c.id, face.c.asset_id, face.c.state).where(_ids(face.c.id, ids)))
-            }
-        photo = np.unique([facts[i].asset_id if i in facts else i for i in ids], return_inverse=True)[1]
-        said = np.array([i in facts and facts[i].state == "confirmed" for i in ids])
-        parts, alone = one_per_photo(x, parts, photo, said)
-        left_out = [ids[i] for i in alone]
+    with st.engine.begin() as c:
+        facts = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.asset_id, face.c.state, face.c.person_id).where(_ids(face.c.id, ids))
+            )
+        }
+        no = c.execute(
+            select(face_assignment.c.face_id, face_assignment.c.person_id).where(
+                face_assignment.c.kind == "rejected",
+                face_assignment.c.superseded_at.is_(None),
+                _ids(face_assignment.c.face_id, ids),
+            )
+        ).all()
+    who = {
+        p: k for k, p in enumerate(sorted({r.person_id for r in facts.values() if r.person_id} | {r[1] for r in no}))
+    }
+    held = [facts.get(i) for i in ids]
+    owner = np.array([who[r.person_id] if r is not None and r.person_id else -1 for r in held], dtype=np.int64)
+    yes = np.array([r is not None and r.state == "confirmed" for r in held], dtype=bool)
+    photo = np.unique(
+        [r.asset_id if r is not None else i for r, i in zip(held, ids, strict=True)], return_inverse=True
+    )[1]
+    at = {i: k for k, i in enumerate(ids)}
+    parts, alone = group_people(
+        x,
+        photo,
+        floor=t["group_floor"],
+        join=t["group_join"],
+        confirmed=np.where(yes, owner, -1),
+        owner=owner,
+        rejected=[(at[r[0]], who[r[1]]) for r in no],
+    )
+    left_out = [ids[i] for i in alone]
     groups: list[set[str]] = [{ids[i] for i in g} for g in parts]
-    noise = len(ids) - sum(map(len, groups)) if len(ids) >= F.MIN_GROUP else 0
+    noise = len(left_out)
     del x
     # cannot-link: a face rejected for a person never joins that person's group again
     with st.engine.begin() as c:
@@ -1161,7 +1180,7 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         ]
         _write_many(c, st, moves, "auto", "cluster", "system", space_id=space)
         touched |= {now[fid].asset_id for fid, _ in moves}
-        # the other face of a photo their group already has: in no group, also when an older grouping put it there
+        # like nobody enough, or a second face in a photo: in no group, also when an older grouping put it in one
         out = [f for f in left_out if f in now and now[f].person_id in soft and now[f].state != "confirmed"]
         if out:
             c.execute(
@@ -1182,8 +1201,8 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
                 id=run_id,
                 workspace_id=ws,
                 space_id=space,
-                algo=algo,
-                params={"min_cluster_size": F.MIN_GROUP, "min_samples": 2, "large_pool": LARGE_POOL},
+                algo=GROUPING,
+                params={"floor": t["group_floor"], "join": t["group_join"], "min_size": F.MIN_GROUP},
                 input_faces=len(ids),
                 clusters=len(groups),
                 noise=noise,
@@ -1198,7 +1217,7 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
         _drain(c)
     _merge_suggestions(st, ws, space)
     _ann_build(st, ws, space)
-    return {"run_id": run_id, "algo": algo, "clusters": len(groups), "noise": noise, "input_faces": len(ids)}
+    return {"run_id": run_id, "algo": GROUPING, "clusters": len(groups), "noise": noise, "input_faces": len(ids)}
 
 
 def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
@@ -2531,19 +2550,31 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         best.update({f: 0.0 for f in rest if f not in best})  # nothing to compare with, and still theirs (FACE-MDL-007)
     with st.engine.begin() as c:
         found = c.execute(
-            select(face.c.id, face.c.asset_id, face.c.quality, face.c.bbox, asset.c.content_hash, asset.c.taken_at)
+            select(
+                face.c.id,
+                face.c.asset_id,
+                face.c.person_id,
+                face.c.quality,
+                face.c.bbox,
+                asset.c.content_hash,
+                asset.c.taken_at,
+            )
             .join(asset, asset.c.id == face.c.asset_id)
             .where(_ids(face.c.id, best), face.c.workspace_id == ws)
         ).all()
     owner = {r.id: r.asset_id for r in found}
     small = {r.id for r in found if F.small_face(_measures(r.quality)["min_side"])}
     of = {r.id: r for r in found}
+    # more like another known group than like this person: a sibling is alike enough, and still not them (ADR-0034)
+    ask = {f: of[f].person_id for f, sc in best.items() if sc >= t["find_high"] and f in of and f not in theirs}
+    margins = _margins(st, ws, space, body.person_id, qvecs, ask) if body.person_id and ask else {}
     tiers = F.find_faces(
         {f: (owner[f], sc) for f, sc in best.items() if f in owner},
         t,
         small=small,
         yes=said_yes,
         theirs=theirs,
+        rival={f for f, m in margins.items() if m <= 0},
     )
     out: dict[str, Any] = {
         k: [

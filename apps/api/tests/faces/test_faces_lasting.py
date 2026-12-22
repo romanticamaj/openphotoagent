@@ -526,11 +526,7 @@ def test_find_045_comparing_references_keeps_no_matrix_of_all_pairs():
 
 @pytest.mark.integration
 @pytest.mark.tc("FACE-CLU-014")
-@pytest.mark.parametrize("large", [50_000, 5])
-def test_clu_014_one_face_per_photo_in_a_group(f, monkeypatch, large):
-    import opagent_api.faces as faces_mod
-
-    monkeypatch.setattr(faces_mod, "LARGE_POOL", large)
+def test_clu_014_one_face_per_photo_in_a_group(f):
     f.enable()
     ids = _library(f, people=(1, 2), per=8)
     _aid, (a, b) = f.photo("2025/x/IMG_p1_p1.jpg")

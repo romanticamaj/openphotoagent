@@ -1,0 +1,322 @@
+"""Grouping by strict groups that are then joined (07 §2.3, ADR-0086; 09b FACE-CLU-015..020). The people here are made
+to the numbers measured on a real family: two siblings 0.40 alike, each 0.46 to 0.50 alike to themselves from one
+occasion to the next, and beside each other in some seventy photos."""
+
+import tracemalloc
+from datetime import UTC, datetime
+
+import numpy as np
+import pytest
+import sqlalchemy
+from opagent_api import face_math
+from opagent_core.faces import THRESHOLDS
+from opagent_testing.clock import FakeClock
+
+from .test_faces_api import Faces, _library
+
+D = 512
+FLOOR, JOIN = THRESHOLDS["group_floor"], THRESHOLDS["group_join"]
+
+
+def unit(x):
+    return x / np.linalg.norm(x, axis=-1, keepdims=True)
+
+
+@pytest.fixture
+def f(embedded_pg, tmp_path):
+    x = Faces(embedded_pg.dsn, tmp_path, clock=FakeClock(datetime(2026, 12, 22, tzinfo=UTC)))
+    yield x
+    x.eng.dispose()
+
+
+def person(rng, base, days, per, own=0.48, day=0.72):
+    """``days`` occasions of ``per`` faces: two faces of one occasion are ``day`` alike, of two occasions ``own``."""
+    n = days * per
+    occasion = np.repeat(unit(rng.standard_normal((days, D))), per, axis=0)
+    noise = unit(rng.standard_normal((n, D)))
+    return unit(np.sqrt(own) * base + np.sqrt(day - own) * occasion + np.sqrt(1 - day) * noise)
+
+
+def siblings(rng, together=70, days=40, per=5):
+    """(rows, photos, who): two children, ``together`` photos showing both, each alone in the others."""
+    a = unit(rng.standard_normal(D))
+    b = unit(rng.standard_normal(D))
+    like = 0.40 / 0.48
+    b = like * a + np.sqrt(1 - like**2) * unit(b - (b @ a) * a)
+    x = np.r_[person(rng, a, days, per), person(rng, b, days, per)]
+    n = days * per
+    photo = np.arange(2 * n)
+    photo[n : n + together] = photo[:together]
+    return x, photo, np.repeat([0, 1], n)
+
+
+def strangers(rng, n, first):
+    return unit(rng.standard_normal((n, D))), np.arange(first, first + n), np.full(n, -1)
+
+
+def group(x, photo, order=None, **kw):
+    """The groups, as sets of the rows' original numbers."""
+    order = np.arange(len(x)) if order is None else order
+    kw = {"floor": FLOOR, "join": JOIN, **kw}
+    parts, out = face_math.group_people(x[order].astype(np.float32), photo[order], **kw)
+    assert sorted([i for p in parts for i in p] + out) == list(range(len(x)))
+    return sorted((sorted(order[p].tolist()) for p in parts), key=lambda g: (-len(g), g))
+
+
+def whole(groups, who, person):
+    """How many of a person's faces are in their largest group, and how many of anyone else's are in it with them."""
+    mine = [sum(who[i] == person for i in g) for g in groups]
+    g = groups[int(np.argmax(mine))]
+    return max(mine), sum(who[i] != person for i in g)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-015")
+def test_clu_015_siblings_who_meet_in_photos_stay_two_people():
+    """回歸：HDBSCAN 把兩個長得像的手足併成一組 366 張；加入更多照片後，其中 264 張又不在任何組裡。"""
+    rng = np.random.default_rng(1)
+    x, photo, who = siblings(rng)
+    between = np.median(x[who == 0] @ x[who == 1].T)
+    assert 0.37 < between < 0.43  # as measured, and far over the 0.30 that joins groups
+    found = group(x, photo)
+    assert len(found) == 2 and [whole(found, who, p) for p in (0, 1)] == [(200, 0), (200, 0)]
+    # and with a library around them: nobody drops out, nobody comes in
+    y, p2, w2 = strangers(rng, 3000, 10_000)
+    found = group(np.r_[x, y], np.r_[photo, p2])
+    who = np.r_[who, w2]
+    assert [whole(found, who, p) for p in (0, 1)] == [(200, 0), (200, 0)] and len(found) == 2
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-015")
+def test_clu_015_it_is_the_photos_that_keep_them_apart():
+    rng = np.random.default_rng(1)
+    x, photo, who = siblings(rng, together=0)
+    assert len(group(x, photo)) == 1  # nothing says they are two: one may be the other some years on
+    x, photo, who = siblings(np.random.default_rng(1), together=3)  # a mirror, a wrong box: 1.5% of 200 photos
+    (joined,) = group(x, photo)
+    assert len(joined) == 397  # one person now, once in each photo
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-016")
+def test_clu_016_someone_growing_up_stays_one_person():
+    rng = np.random.default_rng(3)
+    at, away = np.eye(D)[0], np.eye(D)[1]
+    years = []
+    for y in range(16):  # the first year and the last are 0.35 alike before any other difference
+        turn = np.arccos(0.35) * y / 15
+        years.append(person(rng, np.cos(turn) * at + np.sin(turn) * away, days=6, per=4, own=0.6, day=0.78))
+    x = np.concatenate(years)
+    assert np.median(x[:24] @ x[-24:].T) < THRESHOLDS["find_low"]  # a child and the adult are not alike
+    y, p2, _w = strangers(rng, 500, 10_000)
+    found = group(np.r_[x, y], np.r_[np.arange(len(x)), p2])
+    assert found == [list(range(len(x)))]
+
+
+@pytest.mark.property
+@pytest.mark.tc("FACE-CLU-017")
+@pytest.mark.parametrize("seed", range(3))
+def test_clu_017_the_order_of_the_rows_does_not_matter(seed):
+    rng = np.random.default_rng(seed)
+    x, photo, _who = siblings(rng, together=20, days=15, per=4)
+    y, p2, _w = strangers(rng, 200, 10_000)
+    # and faces that change little by little with nowhere to cut: where the vote starts decides where the groups end
+    turn = np.linspace(0, 2 * np.pi, 240, endpoint=False)
+    ring = np.zeros((240, D))
+    ring[:, 0], ring[:, 1] = np.cos(turn), np.sin(turn)
+    x, photo = np.r_[x, y, ring], np.r_[photo, p2, np.arange(20_000, 20_240)]
+    first = group(x, photo)
+    for _ in range(3):
+        assert group(x, photo, order=rng.permutation(len(x))) == first
+
+
+def slowly(sums, sizes, seen, floor, apart=()):
+    """The rule itself: every pair weighed again after every join."""
+    groups = [[i] for i in range(len(sizes))]
+    s, n = [v.copy() for v in sums], list(sizes)
+    photos = [int(r.sum()) for r in seen]
+    meet = (seen.astype(int) @ seen.astype(int).T).tolist()
+    while True:
+        best = None
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                mean = float(s[i] @ s[j]) / (n[i] * n[j])
+                if any((a in groups[i] and b in groups[j]) or (b in groups[i] and a in groups[j]) for a, b in apart):
+                    continue
+                if mean >= floor and meet[i][j] * 50 <= min(photos[i], photos[j]) and (best is None or mean > best[0]):
+                    best = (mean, i, j)
+        if best is None:
+            return sorted(sorted(g) for g in groups)
+        _m, i, j = best
+        s[i], n[i], photos[i] = s[i] + s[j], n[i] + n[j], photos[i] + photos[j]
+        groups[i] += groups[j]
+        for k in range(len(groups)):
+            meet[i][k] += meet[j][k]
+            meet[k][i] = meet[i][k]
+        for a in (groups, s, n, photos, meet):
+            del a[j]
+        for row in meet:
+            del row[j]
+
+
+@pytest.mark.property
+@pytest.mark.tc("FACE-CLU-018")
+@pytest.mark.parametrize("seed", range(12))
+def test_clu_018_the_quick_way_joins_exactly_what_the_rule_joins(seed, monkeypatch):
+    from scipy.sparse import csr_array
+
+    rng = np.random.default_rng(seed)
+    g = 45
+    base = unit(rng.standard_normal((6, 24)))
+    sizes = rng.integers(2, 90, g)
+    v = unit(base[rng.integers(0, 6, g)] + 0.9 * unit(rng.standard_normal((g, 24))))
+    sums = v * sizes[:, None] * rng.uniform(0.6, 0.95, (g, 1))
+    seen = np.zeros((g, 400), dtype=bool)
+    for i, n in enumerate(sizes):
+        seen[i, rng.choice(400, n, replace=False)] = True
+        if seed % 3:  # most of them never beside each other
+            seen[i, rng.random(400) < 0.8] = False
+    # some that would have become one person, and someone said they are not
+    free = slowly(sums, sizes, seen, JOIN)
+    together = [(m[0], m[-1]) for m in free if len(m) > 1]
+    apart = [together[k] for k in rng.permutation(len(together))[: seed % 4]]
+    said = [set() for _ in range(g)]
+    for k, (a, b) in enumerate(apart):
+        said[a].add(("is", k))
+        said[b].add(("not", k))
+    monkeypatch.setattr(face_math, "CELLS", 700)  # small blocks, and groups dropped as they go
+    got = face_math.join_groups(sums, sizes, csr_array(seen), JOIN, said)
+    want = slowly(sums, sizes, seen, JOIN, apart)
+    assert sorted(sorted(x) for x in got) == want and 1 < len(want) < g
+    assert (want != free) == bool(apart)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-019")
+def test_clu_019_what_people_said_keeps_groups_apart():
+    rng = np.random.default_rng(5)
+    x = person(rng, unit(rng.standard_normal(D)), days=2, per=6)
+    photo = np.arange(12)
+    assert len(group(x, photo)) == 1
+    confirmed = np.full(12, -1)
+    confirmed[0], confirmed[11] = 7, 8  # someone said who each is, and they are two people
+    assert [len(g) for g in group(x, photo, confirmed=confirmed)] == [6, 6]
+    confirmed[11] = 7
+    assert len(group(x, photo, confirmed=confirmed)) == 1
+    owner = np.where(np.arange(12) < 6, 3, -1)
+    assert [len(g) for g in group(x, photo, owner=owner, rejected=[(11, 3)])] == [6, 6]  # 「不是」 this group's person
+    assert len(group(x, photo, owner=owner, rejected=[(11, 4)])) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-013")
+def test_clu_013_a_group_holds_no_face_that_is_like_nobody_in_it():
+    """回歸：HDBSCAN 只看相對密度，臉很少時會把相似度 0.2 的陌生人放進別人的群組。"""
+    axis = np.eye(8)
+    one = [axis[0], 0.9 * axis[0] + 0.44 * axis[1], 0.9 * axis[0] + 0.44 * axis[2]]
+    stranger = 0.2 * axis[0] + 0.98 * axis[3]
+    two = [axis[4], 0.9 * axis[4] + 0.44 * axis[5], 0.9 * axis[4] + 0.44 * axis[6]]
+    pair = [axis[7], 0.95 * axis[7] + 0.3 * axis[3]]  # alike, but too few for a group of their own
+    x = unit(np.array([*one, stranger, *two, *pair]))
+    assert group(x, np.arange(9)) == [[0, 1, 2], [4, 5, 6]]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-CLU-013")
+def test_clu_013_one_person_in_thousands_of_photos_does_not_fill_memory():
+    """回歸（安全審查）：3,000 張同一人的臉有九百萬對相似，不能全部同時留在記憶體。"""
+    rng = np.random.default_rng(3)
+    x = person(rng, unit(rng.standard_normal(D)), days=1, per=3000, day=0.8).astype(np.float32)
+    tracemalloc.start()
+    parts, _out = face_math.group_people(x, np.arange(3000), floor=FLOOR, join=JOIN)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert [len(p) for p in parts] == [3000]
+    assert peak < face_math.CELLS * 4 * 2.5  # a block of similarities with its order; all pairs took 465 MB
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-CLU-020")
+def test_clu_020_an_older_library_is_grouped_again_once(f):
+    """升級後重新分組一次：沒有人決定過的才動。"""
+    f.enable()
+    rng = np.random.default_rng(1)
+    x, photo, who = siblings(rng, together=12, days=6, per=5)
+    ids = _library(f, people=(1, 2), per=30)
+    faces = ids[1] + ids[2]
+    named = _library(f, people=(9,), per=4)[9]
+    pid = f.post(f"/faces/{named[0]}/name", {"name": "Mei"})["person_id"]
+    f.post(f"/people/{pid}/review", {"yes": named[1:], "no": faces[:1]})
+    with f.eng.begin() as c:  # two siblings, as an older version left them: one group, with a stray in it
+        c.execute(
+            sqlalchemy.text(
+                "insert into person(id, workspace_id, origin, status, created_by) values"
+                " ('old', 'default', 'cluster', 'unnamed', 'system')"
+            )
+        )
+        c.execute(sqlalchemy.text("update face set person_id='old', state='auto' where id = any(:i)"), {"i": faces})
+        for k in range(12):
+            c.execute(
+                sqlalchemy.text("update face set asset_id=(select asset_id from face where id=:a) where id=:b"),
+                {"a": faces[k], "b": faces[30 + k]},
+            )
+        c.execute(
+            sqlalchemy.text(
+                "insert into face_cluster_run(id, workspace_id, algo, params) values"
+                " ((select max(id) from face) || 'z', 'default', 'hdbscan', '{}')"
+            )
+        )
+        c.execute(sqlalchemy.text("SET LOCAL ROLE opagent_bio"))
+        stray = unit(rng.standard_normal(D))
+        for k, i in enumerate(faces):
+            v = stray if k == 59 else x[k]
+            c.execute(
+                sqlalchemy.text("update bio.face_embedding set vec=cast(:v as vector) where face_id=:i"),
+                {"v": str(v.tolist()), "i": i},
+            )
+
+    def due():
+        return f.client.post("/worker-api/v1/faces/cluster-due", json={"min_new": 200}, headers=f.ui).json()["ran"]
+
+    before = f.sql("select face_id, person_id, kind from face_assignment where actor='user:local' order by 1, 3").all()
+    assert due() is True and due() is False
+    of = dict(f.sql("select id, person_id from face").all())
+    a, b = {of[i] for i in faces[:30]}, {of[i] for i in faces[30:59]}
+    assert len(a) == len(b) == 1 and a != b and None not in a | b
+    assert "old" in a | b  # the larger keeps its id
+    assert of[faces[59]] is None  # like nobody: in no group any more
+    assert {of[i] for i in named} == {pid}
+    after = f.sql("select face_id, person_id, kind from face_assignment where actor='user:local' order by 1, 3").all()
+    assert after == before
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-050")
+def test_find_050_a_face_more_like_someone_else_is_only_possible(f):
+    """手足之間：像這個人，但更像另一組的臉，不能列為「確定」。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=8)
+    f.post("/faces/cluster")
+    p1, p2 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2))
+    f.post(f"/people/{p1}/name", {"name": "A"})
+    new = [f.photo(f"2026/n/IMG_{k}_p1.jpg")[1][0] for k in range(2)]
+    f.sql("update face set person_id=null, state='unassigned' where id = any(:i)", i=new)
+    f.sql("delete from face_assignment where face_id = any(:i)", i=new)
+    with f.eng.begin() as c:
+        c.execute(sqlalchemy.text("SET LOCAL ROLE opagent_bio"))
+        rows = c.execute(sqlalchemy.text("select face_id, vec::text from bio.face_embedding")).all()
+        v = {r[0]: np.array([float(t) for t in r[1].strip("[]").split(",")]) for r in rows}
+        one, two = (unit(sum(v[i] for i in ids[k])) for k in (1, 2))
+        for i, mix in zip(new, (0.9 * one + 0.7 * two, 0.75 * one + 0.95 * two), strict=True):
+            c.execute(
+                sqlalchemy.text("update bio.face_embedding set vec=cast(:v as vector) where face_id=:i"),
+                {"v": str(unit(mix).tolist()), "i": i},
+            )
+    out = f.post("/faces/find", {"person_id": p1})
+    sure, maybe = ({h["face_id"]: h["score"] for h in out[k]} for k in ("sure", "maybe"))
+    assert new[0] in sure and new[1] in maybe and maybe[new[1]] >= THRESHOLDS["find_high"]  # it is alike enough
+    assert set(ids[1]) <= set(sure)
+    f.post(f"/people/{p1}/review", {"yes": [new[1]], "no": []})
+    assert new[1] in {h["face_id"] for h in f.post("/faces/find", {"person_id": p1})["sure"]}  # someone said so
+    assert p2

@@ -11,7 +11,7 @@ embedding: { dim: 512, normalize: true, similarity: cosine }
 defaults:
   bundled: false
   face_input: arcface-112
-  thresholds: { auto: 0.60, suggest: 0.45, margin: 0.08, margin_hard: 0.12, merge: 0.55, merge_ratio: 0.92, find_high: 0.55, find_low: 0.42, looks_like: 0.50, candidate: 0.50, candidate_unconfirmed: 0.55, candidate_small: 0.55, candidate_sure: 0.60 }
+  thresholds: { auto: 0.60, suggest: 0.45, margin: 0.08, margin_hard: 0.12, merge: 0.55, merge_ratio: 0.92, find_high: 0.55, find_low: 0.42, group_floor: 0.55, group_join: 0.30, looks_like: 0.50, candidate: 0.50, candidate_unconfirmed: 0.55, candidate_small: 0.55, candidate_sure: 0.60 }
 privacy: { local_only: true }
 variants:
   - id: onnx-fp32

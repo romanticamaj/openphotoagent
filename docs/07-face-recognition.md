@@ -141,12 +141,15 @@ flowchart LR
    - 其餘的臉進入**未指派池**。
 2. **批次分群**（`face.cluster`；掃描進行中，未指派的新臉達 200 張且達全部的 5% 時觸發；Worker 閒置時達 1 張且達全部的 0.1% 即觸發。每次分群都要讀全部的臉，所以間隔隨圖庫放大，ADR-0084）：
    - 輸入是未指派池中 `quality_tier ≥ 2` 的臉。
-   - n ≤ 50k 時，直接用 HDBSCAN（`min_cluster_size=3`、`min_samples=2`、`metric=euclidean`；向量已 L2 正規化，等價於 cosine）。
-   - n > 50k 時，先用 HNSW 建近似 k-NN 圖（k=32），再算 mutual reachability → MST → condensed tree（自寫，或用 `fast_hdbscan`【未驗證】）；失敗時退回 Chinese Whispers。
+   - 任何大小的圖庫都用同一種方法（ADR-0086，取代 HDBSCAN）：
+     1. **嚴格的小群組**：相似度 ≥ `group_floor`（AuraFace 0.55、buffalo_l 0.53）的 k-NN 圖（k=32）做 Chinese Whispers，保留 2 張以上的。這麼嚴的門檻下，一個小群組裡幾乎只有一個人。
+     2. **把同一人的小群組合起來**，最像的先合：兩組所有配對的平均 cosine ≥ `group_join`（0.30），**而且幾乎不同框**（兩組都出現的照片 ≤ 較小那組照片數的 2%）。確認為不同人、或說過「不是」的也不合。合併後總和、張數、照片數相加，再重新判斷。
+     3. 每張照片只留一張臉（FACE-CLU-014），3 張以上才成組；其餘不在任何組。
+   - 結果與臉的順序無關。舊版分的群組，升級後重新分組一次；人決定過的不動。
    - 新群組成為 `person(status=unnamed, origin=cluster, is_frozen=false)`，也就是「soft person」。下一次分群時，soft person 可以被重組；為了讓 UI 上的 ID 穩定，新舊群組用 Jaccard ≥ 0.5 對應，沿用舊 ID。
    - 任何人工動作（命名、確認、拒絕、合併、拆分、封面）都會讓 person `is_frozen=true`。**凍結的 person 與 `kind=confirmed/rejected` 的指派，演算法永遠不會改寫**。
-3. **冷啟動**：第一次執行時還沒有任何 person，所有臉都先進未指派池，跑一次 HDBSCAN 產生群組，使用者命名後就進入線上指派模式。
-4. **為什麼不全量重跑 HDBSCAN**：結果會跳動，使用者剛命名的群組可能被拆開。Immich 文件也指出，全量重跑等同 DBSCAN，會失去增量特性（[docs](https://docs.immich.app/features/facial-recognition)）。只有「換 embedding 模型」（§2.8）才全量重算，而且仍然保留人工決策。
+3. **冷啟動**：第一次執行時還沒有任何 person，所有臉都先進未指派池，分組一次產生群組，使用者命名後就進入線上指派模式。
+4. **為什麼不連已命名的人一起重分**：結果會跳動，使用者剛命名的群組可能被拆開。Immich 文件也指出，全量重跑等同 DBSCAN，會失去增量特性（[docs](https://docs.immich.app/features/facial-recognition)）。只有「換 embedding 模型」（§2.8）才全量重算，而且仍然保留人工決策。
 
 ### 2.4 Person 管理操作
 

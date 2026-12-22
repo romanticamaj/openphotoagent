@@ -170,21 +170,6 @@ def test_perf_004_margins_are_adr_0034s():
     assert rival_margins(x, own, mine, sums[:0], counts[:0]).tolist() == [1.0] * len(x)  # nobody to compare with
 
 
-@pytest.mark.property
-@pytest.mark.tc("FACE-PERF-005")
-@pytest.mark.parametrize("seed", range(6))
-def test_perf_005_groups_are_hdbscans(seed):
-    from opagent_api.face_math import density_labels
-    from sklearn.cluster import HDBSCAN
-    from sklearn.metrics import adjusted_rand_score
-
-    rng = np.random.default_rng(seed)
-    x, _ = crowd(rng, int(rng.integers(3, 25)), int(rng.integers(3, 25)), int(rng.integers(0, 150)))
-    want = HDBSCAN(min_cluster_size=3, min_samples=2, metric="euclidean", copy=True).fit_predict(x)
-    got = density_labels(x)
-    assert ((got < 0) == (want < 0)).all() and adjusted_rand_score(want, got) == 1.0
-
-
 @pytest.mark.unit
 @pytest.mark.tc("FACE-PERF-005")
 @pytest.mark.parametrize("cells", [50, 32_000_000])
@@ -434,28 +419,6 @@ def test_gate_007_a_grouping_under_way_writes_nothing_after_faces_are_off(f, mon
     assert f.sql("select count(*) from face_cluster_run").scalar() == 0
 
 
-@pytest.mark.unit
-@pytest.mark.tc("FACE-CLU-013")
-def test_clu_013_a_group_holds_no_face_that_is_like_nobody_in_it():
-    """回歸：HDBSCAN 只看相對密度，臉很少時會把相似度 0.2 的陌生人放進別人的群組。"""
-    from opagent_api.face_math import close_groups
-
-    axis = np.eye(8, dtype=np.float32)
-    one = [axis[0], 0.9 * axis[0] + 0.44 * axis[1], 0.9 * axis[0] + 0.44 * axis[2]]
-    stranger = 0.2 * axis[0] + 0.98 * axis[3]
-    two = [axis[4], 0.9 * axis[4] + 0.44 * axis[5], 0.9 * axis[4] + 0.44 * axis[6]]
-    pair = [axis[7], 0.95 * axis[7] + 0.3 * axis[3]]  # alike, but too few for a group of their own
-    x = np.array([*one, stranger, *two, *pair], dtype=np.float32)
-    x /= np.linalg.norm(x, axis=1, keepdims=True)
-    # everyone in one group: two people, a stranger and a pair
-    assert close_groups(x, np.zeros(9, dtype=int)).tolist() == [0, 0, 0, -1, 1, 1, 1, -1, -1]
-    # a chain of the same person ageing stays whole: each is like the next, the ends are not alike
-    turn = np.radians(np.arange(5) * 40)
-    chain = np.stack([np.cos(turn), np.sin(turn)], axis=1).astype(np.float32)
-    assert close_groups(chain, np.array([3] * 5)).tolist() == [0] * 5
-    assert close_groups(chain, np.array([-1] * 5)).tolist() == [-1] * 5
-
-
 @pytest.mark.integration
 @pytest.mark.tc("FACE-FIND-036")
 def test_find_036_what_was_answered_about_a_person_stands_in_the_next_search(f):
@@ -493,20 +456,3 @@ def test_find_037_a_photo_already_theirs_is_never_missing(f):
     out = f.post("/faces/find", {"person_id": p1})
     hit = [h for h in out["maybe"] if h["face_id"] == old]
     assert len(hit) == 1 and hit[0]["score"] < 0.42
-
-
-@pytest.mark.unit
-@pytest.mark.tc("FACE-CLU-013")
-def test_clu_013_one_person_in_thousands_of_photos_does_not_fill_memory():
-    """回歸（安全審查）：3,000 張同一人的臉有九百萬對相似，不能全部同時留在記憶體。"""
-    import tracemalloc
-
-    from opagent_api.face_math import CELLS, close_groups
-
-    x, _who = crowd(np.random.default_rng(3), 1, 3000, 0, like=(0.8, 0.95))
-    tracemalloc.start()
-    out = close_groups(x, np.zeros(len(x), dtype=int))
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
-    assert set(out.tolist()) == {0}
-    assert peak < CELLS * 4 * 1.5  # one block of similarities and its working copy; all the pairs took 465 MB

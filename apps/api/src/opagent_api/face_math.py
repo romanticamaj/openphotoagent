@@ -6,6 +6,7 @@ result of the exact rule it stands in for (FACE-PERF-004, 005, 006, 008). Rows a
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -145,22 +146,6 @@ def spanning_tree(x: Any) -> tuple[Any, Any]:
     return e, np.linalg.norm(x[e[:, 0]].astype(np.float64) - x[e[:, 1]], axis=1)
 
 
-def density_labels(x: Any, min_size: int = F.MIN_GROUP) -> Any:
-    """HDBSCAN(min_cluster_size=min_size, min_samples=2) labels, -1 for noise. With min_samples=2 the core distance is
-    the distance to the closest other row, never more than any distance from that row, so mutual reachability is the
-    plain distance and its minimum spanning tree is all HDBSCAN needs. scikit-learn builds that tree one row at a
-    time: 136 s for 16,000 faces, four times that for twice the faces."""
-    from scipy.sparse import coo_array
-    from sklearn.cluster import HDBSCAN
-
-    n = len(x)
-    e, d = spanning_tree(x)
-    e = e.astype(np.int32)  # the index type scikit-learn's compiled part takes
-    d = np.maximum(d, 1e-9)  # a stored zero would read as "no edge"
-    both = coo_array((np.r_[d, d], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
-    return HDBSCAN(min_cluster_size=min_size, min_samples=1, metric="precomputed", copy=True).fit_predict(both)
-
-
 def linked(x: Any, floor: float = F.THRESHOLDS["find_low"]) -> Any:
     """A label for each row; two rows share one when a chain of rows at least ``floor`` alike joins them."""
     from scipy.sparse import coo_array
@@ -219,44 +204,44 @@ def someone_else(
     return out
 
 
-def close_groups(x: Any, labels: Any, floor: float = F.THRESHOLDS["find_low"], min_size: int = F.MIN_GROUP) -> Any:
-    """Groups cut where nothing at least ``floor`` alike joins them; parts under ``min_size`` become noise (-1).
-    Density is relative: with few faces it put one 0.2 alike to everybody into someone's group, and joined two people
-    (FACE-CLU-013). A chain of small changes, one person ageing, stays whole."""
-    out = np.full(len(x), -1)
-    made = 0
-    for lab in np.unique(labels[labels >= 0]):
-        rows = np.flatnonzero(labels == lab)
-        piece = linked(x[rows], floor)
-        for k in range(int(piece.max()) + 1):
-            if (own := rows[piece == k]).size >= min_size:
-                out[own] = made
-                made += 1
-    return out
+def _closest(sims: Any, k: int, floor: float) -> tuple[Any, Any]:
+    """The ``k`` largest of one row's similarities from ``floor`` up, equals by position."""
+    at = np.flatnonzero(sims >= floor)
+    w = sims[at]
+    if len(at) > k:
+        least = np.partition(w, len(w) - k)[len(w) - k]
+        above, equal = np.flatnonzero(w > least), np.flatnonzero(w == least)
+        keep = np.sort(np.r_[above, equal[: k - len(above)]])
+        at, w = at[keep], w[keep]
+    return at, w
 
 
-def whisper_groups(x: Any, k: int = 32, floor: float = F.THRESHOLDS["suggest"]) -> list[list[int]]:
+def whisper_groups(
+    x: Any, k: int = 32, floor: float = F.THRESHOLDS["suggest"], order: Any | None = None
+) -> list[list[int]]:
     """Chinese Whispers on the graph of each row's ``k`` closest rows. Edges under ``floor`` carry no vote, so they
-    are left out before ranking and most rows have few to rank."""
+    are left out before ranking and most rows have few to rank. ``order``: the rows in the order they vote."""
     from scipy.sparse import csr_array
 
     n = len(x)
-    rows, cols, weights = [], [], []
+    if not n:
+        return []
+    cols, weights, count = [], [], np.zeros(n + 1, dtype=np.int64)
     size = _block(n)
     for at in range(0, n, size):
         sims = x[at : at + size] @ x.T
         sims[np.arange(len(sims)), np.arange(at, at + len(sims))] = -1  # itself
-        cells = np.flatnonzero(sims >= floor)
-        r, c = np.divmod(cells, n)
-        w = sims.reshape(-1)[cells]
-        rank = np.lexsort((-w, r))
-        r, c, w = r[rank], c[rank], w[rank]
-        top = np.arange(len(r)) - np.searchsorted(r, r) < k
-        rows.append((r[top] + at).astype(np.int32))
-        cols.append(c[top].astype(np.int32))
-        weights.append(w[top])
-    g = csr_array((np.concatenate(weights), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+        for r, row in enumerate(sims, at):
+            c, w = _closest(row, k, floor)
+            cols.append(c.astype(np.int32))
+            weights.append(w)
+            count[r + 1] = len(c)
+        del sims
+    g = csr_array((np.concatenate(weights), np.concatenate(cols), np.cumsum(count)), shape=(n, n))
     g = g.maximum(g.T).tocsr()
+    turn = np.arange(n) if order is None else np.asarray(order)
+    if order is not None:
+        g = g[turn][:, turn]
     g.sort_indices()
 
     def neighbours(i: int) -> tuple[list[int], list[float]]:
@@ -264,8 +249,183 @@ def whisper_groups(x: Any, k: int = 32, floor: float = F.THRESHOLDS["suggest"]) 
         return g.indices[s].tolist(), g.data[s].tolist()
 
     label = np.array(F.whisper(n, neighbours, seed=0))
-    order = np.argsort(label, kind="stable")
-    return [part.tolist() for part in np.split(order, np.flatnonzero(np.diff(label[order])) + 1)] if n else []
+    by = np.argsort(label, kind="stable")
+    return [turn[part].tolist() for part in np.split(by, np.flatnonzero(np.diff(label[by])) + 1)]
+
+
+MEET = 50  # groups that share more than one photo in fifty of the smaller one's are two people
+
+
+def join_groups(
+    sums: Any, sizes: Any, seen: Any, floor: float, said: list[set[tuple[str, Any]]] | None = None
+) -> list[list[int]]:
+    """Groups that are one person put together, the most alike first (ADR-0086): the mean cosine over all pairs of
+    their faces is at least ``floor`` and they hardly ever meet: photos with both, at most 2% of the smaller group's.
+    ``seen``: which photos each group is in (sparse, groups × photos). ``said``: what people decided, for each group,
+    as ("is", who) and ("not", who); groups that contradict each other stay apart. After a join sums, sizes and photo
+    counts add up and the rule is asked again.
+
+    Exact without a matrix of all pairs. The mean of a joined group with a third lies between the means of its two
+    parts with it, so a group with nobody at ``floor`` at the start never has one: it is left out. For the others the
+    closest partner is kept; when that partner is joined away its value stays as an upper bound, and the row is weighed
+    again only if it comes up as the best of all."""
+    total = len(sizes)
+    s, n = np.array(sums, dtype=np.float64), np.array(sizes, dtype=np.float64)
+    seen = seen.astype(np.int32).tocsr()
+    photos = np.asarray(seen.sum(1), dtype=np.int64).reshape(-1)
+    both = (seen @ seen.T).tocsr()
+    marks = [set(m) for m in said] if said else [set[tuple[str, Any]]() for _ in range(total)]
+    marked = np.array([bool(m) for m in marks], dtype=bool)
+
+    def contradict(a: set[tuple[str, Any]], b: set[tuple[str, Any]]) -> bool:
+        people = {who for kind, who in a | b if kind == "one"}
+        return len(people) > 1 or any(
+            (kind, other) in (("is", "not"), ("not", "is")) for kind, who in a for other, w2 in b if who == w2
+        )
+
+    members = [[i] for i in range(total)]
+    meet: list[dict[int, int]] = []
+    for i in range(total):
+        span = slice(both.indptr[i], both.indptr[i + 1])
+        row = dict(zip(both.indices[span].tolist(), both.data[span].tolist(), strict=True))
+        row.pop(i, None)
+        meet.append(row)
+    del both
+
+    def bar(i: int, row: Any) -> None:
+        """Whom group ``i`` may not join."""
+        if meet[i]:
+            other = np.fromiter(meet[i].keys(), dtype=np.int64, count=len(meet[i]))
+            times = np.fromiter(meet[i].values(), dtype=np.int64, count=len(meet[i]))
+            row[other[times * MEET > np.minimum(photos[other], photos[i])]] = -np.inf
+        if marked[i]:
+            for j in np.flatnonzero(marked).tolist():
+                if j != i and contradict(marks[i], marks[j]):
+                    row[j] = -np.inf
+
+    def weigh(i: int) -> Any:
+        row = (s @ s[i]) / (n * n[i])
+        row[~alive] = -np.inf
+        row[i] = -np.inf
+        bar(i, row)
+        return row
+
+    done: list[list[int]] = []
+    alive = np.ones(total, dtype=bool)
+    best, partner = np.full(total, -np.inf), np.zeros(total, dtype=np.int64)
+    size = max(1, _block(total) // 4)
+    for at in range(0, total, size):
+        rows = (s[at : at + size] @ s.T) / (n[at : at + size, None] * n)
+        rows[np.arange(len(rows)), np.arange(at, at + len(rows))] = -np.inf
+        alive[at : at + size] = rows.max(1, initial=-np.inf) >= floor
+        for i in (np.flatnonzero(alive[at : at + size]) + at).tolist():
+            bar(i, rows[i - at])
+        partner[at : at + size] = rows.argmax(1)
+        best[at : at + size] = rows[np.arange(len(rows)), partner[at : at + size]]
+    fresh = np.ones(total, dtype=bool)
+    best[~alive] = -np.inf
+    while True:
+        if alive.sum() < len(alive) * 0.7 or (not alive.all() and len(alive) < 512):  # let the finished ones go
+            keep = np.flatnonzero(alive)
+            to = np.full(len(alive), -1)
+            to[keep] = np.arange(len(keep))
+            done += [members[i] for i in np.flatnonzero(~alive).tolist() if members[i]]
+            members = [members[i] for i in keep.tolist()]
+            marks = [marks[i] for i in keep.tolist()]
+            meet = [{int(to[j]): c for j, c in meet[i].items() if to[j] >= 0} for i in keep.tolist()]
+            s, n, photos, best, fresh, marked = (v[keep] for v in (s, n, photos, best, fresh, marked))
+            partner = np.maximum(to[partner[keep]], 0)
+            alive = np.ones(len(keep), dtype=bool)
+        if not len(best) or best[i := int(best.argmax())] < floor:
+            return done + [m for m in members if m]
+        if not fresh[i]:
+            row = weigh(i)
+            partner[i] = row.argmax()
+            best[i], fresh[i] = row[partner[i]], True
+            continue
+        a, b = sorted((i, int(partner[i])))
+        s[a] += s[b]
+        n[a] += n[b]
+        photos[a] += photos[b]
+        members[a] += members[b]
+        marks[a] |= marks[b]
+        marked[a] = bool(marks[a])
+        members[b], marks[b], marked[b], alive[b], best[b] = [], set(), False, False, -np.inf
+        meet[a].pop(b, None)
+        for j, c in meet[b].items():
+            meet[j].pop(b, None)
+            if j != a:
+                meet[a][j] = meet[j][a] = meet[a].get(j, 0) + c
+        meet[b] = {}
+        row = weigh(a)
+        partner[a] = row.argmax()
+        best[a], fresh[a] = row[partner[a]], True
+        closer = alive & (row > best)
+        closer[a] = False
+        gone = alive & ((partner == a) | (partner == b)) & ~closer
+        gone[a] = False
+        fresh[gone] = False
+        best[closer], partner[closer], fresh[closer] = row[closer], a, True
+
+
+def group_people(
+    x: Any,
+    photo: Any,
+    *,
+    floor: float,
+    join: float,
+    confirmed: Any | None = None,
+    owner: Any | None = None,
+    rejected: Sequence[tuple[int, int]] = (),
+    min_size: int = F.MIN_GROUP,
+) -> tuple[list[list[int]], list[int]]:
+    """(the people in these faces, the rows that are in no group), ADR-0086. First small groups of faces so alike that
+    no two people share one, then those joined that are one person: a person changes too much for one strict group, and
+    siblings are too alike for a loose one, but siblings meet in photos. Then one face per photo.
+
+    ``photo``: which photo each row is of. ``confirmed``: who a person said it is, -1 for nobody. ``owner`` and
+    ``rejected``: whose group the row is in now, and the (row, person) someone said no to. The result does not depend
+    on the order of the rows: they vote in an order taken from their own values."""
+    from scipy.sparse import csr_array
+
+    n = len(x)
+    if n < min_size:
+        return [], list(range(n))
+    order = np.lexsort(tuple(x[:, c] for c in range(min(4, x.shape[1]))))
+    rank = np.empty(n, dtype=np.int64)
+    rank[order] = np.arange(n)
+    parts = [sorted(g, key=rank.__getitem__) for g in whisper_groups(x, floor=floor, order=order) if len(g) > 1]
+    parts.sort(key=lambda g: rank[g[0]])
+    if not parts:
+        return [], list(range(n))
+    size = np.array([len(g) for g in parts])
+    rows, of = np.concatenate([np.asarray(g) for g in parts]), np.repeat(np.arange(len(parts)), size)
+    sums = np.zeros((len(parts), x.shape[1]))
+    for i, g in enumerate(parts):
+        for at in range(0, len(g), 8192):
+            sums[i] += x[g[at : at + 8192]].sum(0, dtype=np.float64)
+    where = np.unique(photo, return_inverse=True)[1]
+    seen = csr_array((np.ones(n - (n - len(rows)), dtype=bool), (of, where[rows])), shape=(len(parts), where.max() + 1))
+    said: list[set[tuple[str, Any]]] = [set() for _ in parts]
+    group_of = np.full(n, -1)
+    group_of[rows] = of
+    if confirmed is not None:
+        for r in np.flatnonzero((np.asarray(confirmed) >= 0) & (group_of >= 0)).tolist():
+            said[group_of[r]].add(("one", int(confirmed[r])))
+    no = {p for _r, p in rejected}
+    if owner is not None and no:
+        for r in np.flatnonzero(np.isin(owner, list(no)) & (group_of >= 0)).tolist():
+            said[group_of[r]].add(("is", int(owner[r])))
+        for r, p in rejected:
+            if group_of[r] >= 0:
+                said[group_of[r]].add(("not", int(p)))
+    joined = [[r for i in g for r in parts[i]] for g in join_groups(sums, size, seen, join, said)]
+    settled = np.zeros(n, dtype=bool) if confirmed is None else np.asarray(confirmed) >= 0
+    kept, _alone = one_per_photo(x, [g for g in joined if len(g) >= min_size], photo, settled, min_size)
+    left = np.ones(n, dtype=bool)
+    for g in kept:
+        left[g] = False
+    return kept, np.flatnonzero(left).tolist()
 
 
 def cohesive_pairs(
