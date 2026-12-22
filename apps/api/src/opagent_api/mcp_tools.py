@@ -2047,6 +2047,9 @@ def get_capabilities(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             off["setting_off"].append(t.name)
         # a tool this server does not ship yet does not exist (ADR-0009)
     policy = (ctx.tok.media_policy or ctx.settings.media_policy) if "photos:media" in ctx.tok.scopes else "none"
+    from .security import approval_trust
+
+    trust = approval_trust(ctx.st.root)
     return {
         "scopes": [s for s in ALL_SCOPES if s in ctx.tok.scopes],
         "tools": tools,
@@ -2058,6 +2061,14 @@ def get_capabilities(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             "folder_restricted": bool(ctx.tok.folders) or ctx.tok.outputs is not None,
         },
         "apply_changes": "person_in_app",
+        "approval_trust": trust,
         "message": "套用、核准與復原檔案變更一律由使用者在 app 內親自操作，AI 助手只能提出預覽計畫並讀取結果。"
-        "需要其他權限或設定時，請使用者到 app 的「連接 AI 助手」頁面調整。",
+        "需要其他權限或設定時，請使用者到 app 的「連接 AI 助手」頁面調整。" + TRUST_NOTE.get(trust, ""),
     }
+
+
+# ADR-0082: said to the assistant as it is, not as a promise the run mode cannot keep
+TRUST_NOTE = {
+    "local-processes": "這個執行模式沒有登入也沒有啟動權杖：核准只靠「請求來自這台電腦的 app 頁面」來區分，"
+    "同一台電腦上的其他程式技術上也能送出同樣的請求。請不要代替使用者核准、套用或復原。",
+}

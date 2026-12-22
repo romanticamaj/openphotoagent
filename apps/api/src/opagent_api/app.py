@@ -4,6 +4,7 @@ all filesystem work is delegated to the Worker over the worker protocol (worker_
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -81,6 +82,7 @@ def create_app(
     public_url: str | None = None,
     oidc: dict[str, Any] | None = None,
     ws_id: str = "default",
+    allowed_hosts: Iterable[str] | None = None,
 ) -> FastAPI:
     from opagent_core.version import VERSION
 
@@ -92,6 +94,7 @@ def create_app(
         clock=clock or SystemClock(),
         launch_token=launch_token,
         lan_password_hash=lan_password_hash,
+        allowed_hosts=None if allowed_hosts is None else frozenset(h.lower() for h in allowed_hosts),
         backups_dir=Path(backups_dir) if backups_dir else None,
         pg_bin=Path(pg_bin) if pg_bin else None,
         dsn=dsn,

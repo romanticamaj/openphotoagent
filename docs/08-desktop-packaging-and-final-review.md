@@ -91,6 +91,8 @@ flowchart TB
 | 單一實例 | `tauri-plugin-single-instance`：第二次啟動只會把既有視窗帶到前景，並轉交參數或 deep link。另外在 data dir 放 `opagent.lock`（OS 檔案鎖），防止 AppImage 與 deb 兩種安裝同時開同一份資料；`postmaster.pid` 殘留時，確認該 PID 不存在才清除 |
 | Deep link | 註冊 `openphotoagent://`：`openphotoagent://approvals/{id}`（MCP 核准，取代 05 的瀏覽器 `approval_url`）、`openphotoagent://open?asset=…` |
 
+> **ADR-0082 補充**：`Host`／`Origin` 檢查適用於 CLI 啟動的所有單人模式，包含沒有 launch token 的 `opagent api`、`opagent dev` 與 Docker all-in-one（DESK-064）；反向代理的主機名稱用 `OPAGENT_ALLOWED_HOSTS`（逗號分隔）加入（DESK-065）。只要設定了區網密碼就強制登入，不論有沒有 launch token（DESK-067）；`opagent api --lan` 必須和 `--token-stdin` 一起使用，否則以 `LAN_NEEDS_LAUNCH_TOKEN` 結束（exit 2，DESK-068），因為沒有殼就沒有 worker 通道的憑證。
+
 > **ADR-0024 補充**：本文件與 02 中的「0600／0700」都是指 owner-only。POSIX 是該 mode；Windows 是受保護的 DACL，只有目前使用者與 SYSTEM，並在建立檔案時就設定。一律透過 `opagent_secure` 寫入。
 
 ### 1.4 啟動序列與崩潰重啟

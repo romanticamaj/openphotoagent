@@ -715,7 +715,7 @@ sequenceDiagram
 |------|-------|-----------------------------|
 | `list_operations` | `status`(`active`/`all`，預設 all), `limit`(≤50, 20) | `operations: [{id, type, status, waiting_reason, error_code, progress{done,total,unit}, eta{state,p10_s,p50_s,p90_s}, elapsed_ms, created_at, started_at, finished_at, job_id, job_status, plan_id, plan_status, folder: PathRef}]`，新的在前 |
 | `list_proposals` | `limit`(≤50, 20) | `proposals: [{plan_id, plan_uri, state, plan_status, action, total, target: PathRef, created_at, approval_url, expires_at, message}]`，新的在前 |
-| `get_capabilities` | （無） | `scopes[], tools[], unavailable{missing_scope[], setting_off[], local_only[]}, settings{faces_enabled, apply_requests_enabled, media_policy, folder_restricted}, apply_changes: "person_in_app", message` |
+| `get_capabilities` | （無） | `scopes[], tools[], unavailable{missing_scope[], setting_off[], local_only[]}, settings{faces_enabled, apply_requests_enabled, media_policy, folder_restricted}, apply_changes: "person_in_app", approval_trust: "launch-token"\|"login"\|"local-processes"（§3.6 第 7 點）, message` |
 
 - **`list_operations` 的可見範圍**（MCP-SCOPE-015、MCP-FOLD-017）：計畫相關的列（預覽工作、`output.plan`、`output.apply`、`output.undo`）只在該計畫依 `get_organize_plan` 的規則對這個 token 可見時列出；app 內建立的草稿（來源為內建助手或影片複製，ADR-0080）與 `video.*` 工作永不列出。掃描與分析只在其來源**整個**位於 token 的資料夾範圍內時列出（來源比授權資料夾大時，進度數字會包含看不到的檔案，因此不列）；token 自己用 `run_labeling_job` 啟動的工作一律可見。token 限定資料夾時，無法對應到授權資料夾的工作（模型下載、重建索引、沒有來源的分析等）不列出。人臉工作需要 `faces:read` 且 `mcp.faces_enabled`。
 - **不回絕對路徑與自由文字**（MCP-FOLD-018）：`progress` 只有三個計數欄位，`eta` 只有狀態與秒數，`waiting_reason`／`error_code` 只回 06 §4.7 的代碼；operation 的 `result`、`error.message`、task payload 都不輸出。位置一律是 `PathRef`（root 別名 + 相對路徑，路徑為 `UntrustedText`）；文字摘要只用 app 自己的字。
@@ -802,6 +802,11 @@ sequenceDiagram
 4. 可選「低風險自動核准」：workspace 設定 `mcp.auto_approve = {actions: ["copy","symlink","sidecar_xmp"], max_actions: 500, targets: [...]}`，僅對**非破壞性**且目標為 rw 輸出資料夾的計畫生效；`move`、`hardlink`、覆蓋類**永不**自動核准。
 5. 計畫執行仍走 02 的 copy → verify → (delete to `.opagent-trash`) → journal，全可 undo；`undo_organize` 同樣需核准。
 6. 每份計畫有 `plan_hash`（動作列表 hash）；核准綁定 hash，計畫在核准後若被重新產生/變更即失效。
+7. **（ADR-0082）核准靠什麼確認是使用者本人，依執行模式而不同**，`get_capabilities.approval_trust` 會回報：
+   - `launch-token`：桌面版。每次啟動的 launch token 或由它換來的 session cookie。
+   - `login`：control plane 的帳號登入，或桌面版「允許區網存取」的密碼登入。
+   - `local-processes`：`opagent api`（不帶 `--token-stdin`）、`opagent dev`、Docker all-in-one。**這些模式沒有憑證**：MCP token 仍然無法核准（403 `UI_SESSION_REQUIRED`），但同一台電腦上任何能連到 API 的程式，只要帶 `X-OPA-UI: 1` 就能核准；它也能直接用 REST 建立並核准一般工作，或建立 PAT。所以在這些模式下，不變量 5 擋得住 MCP 連線與網頁，擋不住有 shell 的 AI 助手。啟動時會印出一行警告。是否要在這些模式加上配對或登入，由專案擁有者決定（`docs/DECISIONS.md` ADR-0082）。
+   - 所有單人模式都擋瀏覽器端的攻擊：API 一律驗證 `Host`（loopback 名稱，或 `OPAGENT_ALLOWED_HOSTS` 列出的反向代理主機名稱）與 `Origin`（DESK-064／065）；只限 UI 的路由另外拒絕 `Origin` 不是 app 自己、或 `Sec-Fetch-Site` 不是 `same-origin`／`none` 的請求，回 403 `CSRF_CHECK_FAILED`（DESK-066）。帶 launch token 的桌面視窗不受後者限制（它本來就是跨來源）。
 
 ### 3.7 速率限制與資源預算
 

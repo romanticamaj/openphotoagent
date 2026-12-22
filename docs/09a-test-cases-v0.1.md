@@ -1417,6 +1417,12 @@
 | DESK-056 | 內建 Administrator 帳號的 ACL 回讀（回歸） | DACL 以 `LA` 別名列出 RID 500 帳號 | 視為本人；其他 SID 不算 | U | Windows |
 | DESK-060 | 秘密檔案從第一個 byte 起就是 owner-only（回歸，ADR-0024） | 上層資料夾權限寬鬆（Windows：Authenticated Users 可修改）；寫入、取代舊檔、寫入失敗；以 `icacls /save` 與 `whoami` 獨立檢查 | POSIX 為 0600；Windows 為受保護的 DACL，只有目前使用者與 SYSTEM；寫入第一個 byte 前就成立；失敗時舊檔不變、不留暫存檔 | U | #8 |
 | DESK-061 | 既有檔案與資料夾收緊為 owner-only（回歸，ADR-0024） | 寬鬆的既有檔案與資料夾；新檔放進私有資料夾；不支援 ACL 的磁碟區；ACL 沒有生效 | POSIX 為 0600／0700；Windows 同 DESK-060，資料夾的項目可繼承；不支援 ACL 時照寫並記錄 `SECRET_UNPROTECTED_VOLUME`；支援 ACL 卻沒生效時拒絕（不留下秘密或暫存檔） | U | #8 |
+| DESK-064 | 沒有 launch token 的模式也檢查 Host 與 Origin（ADR-0082） | `create_app(allowed_hosts=())`、`opagent api` 不帶 `--token-stdin`；Host 為 `evil.example`（DNS rebinding）、Origin 為其他網站；Host 為 loopback 的任意 port；未指定 `allowed_hosts` 的內嵌 app | 非 loopback 的 Host 與不允許的 Origin 回 403 `HOST_NOT_ALLOWED`（所有路徑，含 `/healthz`、`/mcp`）；`127.0.0.1`／`localhost`／`[::1]` 任意 port 照常；內嵌 app（測試用）不檢查 | I | 08 §1.3、05 §3.6 |
+| DESK-065 | `OPAGENT_ALLOWED_HOSTS` 加入反向代理的主機名稱 | 環境變數 `photos.example.org, nas.local`；含 port、scheme、大小寫、`*` | 列出的名稱（任意 port）與其 Origin 可用，其他仍 403；只留主機名稱，`*` 忽略 | U/I | 08 §1.3 |
+| DESK-066 | 只限 UI 的決定拒絕跨站的瀏覽器請求 | 帶 `X-OPA-UI`，另帶 Origin 為其他網站或 `null`、`Sec-Fetch-Site: cross-site`／`same-site`；同源、`none`、Vite 代理；桌面視窗帶 launch token；系統匣開的瀏覽器 session | 跨站一律 403 `CSRF_CHECK_FAILED`（核准與建立權杖都是）；同源照常；帶 launch token 的桌面視窗不受限；cookie session 受限 | I/S | 05 §3.6 |
+| DESK-067 | 有區網密碼就強制登入，不論有沒有 launch token（回歸） | `create_app(lan_password_hash=…)`，沒有 launch token | 未登入 401；登入後 `/api/v1` 可用；`/worker-api` 永遠 401；其他來源 403 | I/S | 08 §1.3 |
+| DESK-068 | `opagent api` 不經殼啟動：`--lan` 拒絕啟動，並說明誰能核准（回歸） | 已設定區網密碼，`opagent api --lan` 不帶 `--token-stdin`；`opagent api` 不帶任何旗標 | `--lan`：exit 2、`LAN_NEEDS_LAUNCH_TOKEN` 與做法，沒有監聽、沒有 `run/api.json`；一般啟動：印出一行 `approval_trust=local-processes` 警告 | I/S | 08 §1.3、ADR-0082 |
+| MCP-TOOL-042 | `get_capabilities` 說明核准靠什麼把關 | 沒有 launch token 的 app；桌面模式；多人與區網模式（單元） | `approval_trust` 分別為 `local-processes`、`launch-token`、`login`；`local-processes` 時訊息明說這台電腦的其他程式也送得出核准請求；符合 outputSchema | U/I | 05 §3.3.6、ADR-0082 |
 
 ### 13.2 PG：嵌入式 PostgreSQL 17 + pgvector（08 §2.3）
 

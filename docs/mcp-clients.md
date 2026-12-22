@@ -84,6 +84,12 @@ claude mcp add openphotoagent -- /Applications/OpenPhotoAgent.app/Contents/MacOS
 }
 ```
 
+Docker all-in-one、`opagent dev` 與直接執行 `opagent api` **沒有登入，也沒有桌面版的啟動權杖**。這代表：
+
+- AI 助手的權杖仍然無法核准或套用（一樣是 403）。但**同一台電腦上的其他程式可以**：核准的請求只需要帶一個標頭，不需要任何密碼。如果你讓 AI 助手在這台電腦上執行指令（有 shell），它技術上就能自己核准。要讓 AI 助手有 shell，請改用桌面版。
+- 啟動時會印出一行 `approval_trust=local-processes` 的警告；AI 助手呼叫 `get_capabilities` 也會看到同一個值（桌面版是 `launch-token`，多人版與區網模式是 `login`）。
+- 其他網站的網頁無法代你核准：API 只接受 `Host` 是 `127.0.0.1`、`localhost` 或 `[::1]` 的請求，並檢查來源網站。經由反向代理或其他主機名稱連線時，把名稱列在環境變數 `OPAGENT_ALLOWED_HOSTS`（逗號分隔，只寫主機名稱，例如 `photos.example.org,nas.local`），否則會得到 403 `HOST_NOT_ALLOWED`。這個設定不會加上登入；要從其他裝置使用，請用多人版（`docs/deploy/controlplane.md`）。
+
 ## `opagent mcp` 參數
 
 | 參數 | 說明 |
@@ -97,6 +103,7 @@ claude mcp add openphotoagent -- /Applications/OpenPhotoAgent.app/Contents/MacOS
 - AI 助手**不能套用、核准或復原任何檔案變更**，也拿不到做這些事的工具：`organize:apply` 權限永遠不會發給 AI 助手的權杖。它能做的是用 `propose_organize` 提出一份預覽計畫（不動任何檔案）；你在 app 的「連接 AI 助手」頁面檢查這份提案，由你親自核准、套用，之後也由你在 app 內復原。
 - 你處理完之後，AI 助手可以用 `get_organize_plan` 讀到計畫的狀態（`draft`、`applying`、`applied`、`undone` 等），所以可以請它確認結果，但它無法代替你按下核准。
 - AI 助手可以用三個唯讀工具了解現況：`get_capabilities`（這個權杖能做什麼、為什麼不能做其他事）、`list_operations`（app 正在掃描、分析、套用或下載什麼，進度與預估時間）、`list_proposals`（它提出的計畫你決定了沒有）。這些工具不會改變任何狀態；權杖限定資料夾時，只看得到與那些資料夾有關的工作，也看不到其他權杖或你在 app 內建立的計畫。
+- 上面這一點在桌面版與多人版成立。Docker all-in-one 與 `opagent dev` 沒有登入，這台電腦上的其他程式（包含有 shell 的 AI 助手）可以送出核准請求，見上方「Docker all-in-one」。
 - 沒有刪除照片、寫入 EXIF、新增根目錄或取得 embedding 的 tool。
 - 照片中的文字、檔名、EXIF 和人名一律標為不可信資料。即使如此，也請**不要讓同一個 AI 助手同時連接照片與能對外寄送的工具**（例如 email），並開啟自動核准。
 - 在「連接 AI 助手」頁可以看到每個權杖最近的呼叫與送出的縮圖數量，並可隨時撤銷。撤銷後，下一次呼叫就會失敗。

@@ -1020,9 +1020,15 @@ TOOLS: list[Tool] = [
                     ["faces_enabled", "apply_requests_enabled", "media_policy", "folder_restricted"],
                 ),
                 "apply_changes": {"const": "person_in_app"},
+                "approval_trust": {
+                    "enum": ["launch-token", "login", "local-processes"],
+                    "description": "app 用什麼確認核准來自使用者本人：launch-token＝桌面版每次啟動的權杖；"
+                    "login＝帳號或區網密碼登入；local-processes＝沒有登入（Docker 單機版、opagent dev），"
+                    "只能分辨請求是否來自這台電腦的 app 頁面，這台電腦上的其他程式也送得出同樣的請求",
+                },
                 "message": {"type": "string"},
             },
-            ["scopes", "tools", "unavailable", "settings", "apply_changes", "message"],
+            ["scopes", "tools", "unavailable", "settings", "apply_changes", "approval_trust", "message"],
         ),
         _RO,
         "photos:read",

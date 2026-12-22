@@ -1,6 +1,8 @@
 """People decide on agent requests here (05 §3.6). Only the app's own UI can reach these routes: the desktop launch
 token or browser session (``DesktopGuard``), plus the ``X-OPA-UI`` header a cross-site page cannot send without a
-CORS preflight; a PAT is never a UI credential (MCP-APPR-002).
+CORS preflight, and a browser that names another site in ``Origin`` or ``Sec-Fetch-Site`` is refused (DESK-066);
+a PAT is never a UI credential (MCP-APPR-002). Where there is no launch token and no login, none of this is a
+credential: any local program can send these headers (ADR-0082).
 """
 
 from __future__ import annotations
@@ -26,7 +28,9 @@ def ui_only(req: Request) -> None:
     auth = req.headers.get("authorization", "")
     if auth.casefold().startswith("bearer opagent_pat_"):
         raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
-    if req.headers.get("x-opa-ui") != "1":
+    from .security import browser_request_ok
+
+    if req.headers.get("x-opa-ui") != "1" or not browser_request_ok(req.app.state.opa, req.headers):
         raise HTTPException(403, detail={"code": "CSRF_CHECK_FAILED"})
 
 

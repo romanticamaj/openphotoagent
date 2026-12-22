@@ -2300,19 +2300,34 @@ SRCH-UI-056 的第二次 Esc 因此由「取消選取」改為「關彈出框」
 
 依「本週 UX 回合加入的測試可改被否決的斷言」的規則改了這些斷言（都附註原因）：IMP-043（空圖庫時的區塊名稱）、EMPTY-009（空狀態上方不再寫「沒有位置：20 張」）、ORG-UI-093（保留的那一列不是空的）、SHELL-003（narrow 不再 `margin-inline: auto`）、VIEW-115（facet chip 不再用疊上去的命中區）。
 
-## ADR-0082 沒有啟動權杖的執行模式下，「只限本機 UI」的路由沒有憑證（2026-12-21，提議中）
+## ADR-0082 沒有啟動權杖的執行模式下，「只限本機 UI」的路由沒有憑證（2026-12-21 提議；2026-12-22 部分採納，DESK-064～068、MCP-TOOL-042）
 
-**狀態**　提議中，尚未實作。由 MCP 對抗審查發現，另一個 sub-agent 讀程式碼確認。
+**狀態**　部分採納。擋瀏覽器端攻擊與如實告知的部分已實作（下方 1～4）；「在沒有 launch token 的模式要求配對或登入」仍待專案擁有者決定。由 MCP 對抗審查發現，另一個 sub-agent 讀程式碼確認；兩位審議者審議後定出這個範圍。
 
 **問題**　核准、捨棄、復原等決定只接受本機 UI。`ui_only`（`apps/api/src/opagent_api/approvals.py`）拒絕 PAT 並要求 `X-OPA-UI: 1`，但這個標頭不是憑證。桌面版另有每次啟動的 launch token 或 session cookie，加上 Host／Origin 檢查；control plane 有 session、CSRF 與 RBAC。沒有 launch token 的模式（`opagent api` 未帶 `--token-stdin`、`opagent dev`、Docker all-in-one、e2e stack）裡，`DesktopGuard` 全部放行，所以同一台機器上的任何程序只要帶這個標頭就能核准計畫。有 shell 的 AI 助手也算在內，這削弱了不變量 5 在這些模式下的保證。MCP token 本身仍然無法核准（審查實測為 403 `UI_SESSION_REQUIRED`）。
 
-**選項**
+**原本的選項**
 
 1. 沒有 launch token 且不是多人模式時，每次啟動產生一個密鑰，透過 HttpOnly、SameSite=Strict 的 cookie 交給網頁，`ui_only` 一併檢查。只帶標頭的程序會被擋；先抓頁面再帶 cookie 的本機程序仍然過得去。只送標頭的腳本與測試要改。
 2. Docker all-in-one 與 `opagent dev` 一律啟用單人登入（沿用區網模式的登入）。保護較完整，但第一次使用多一步。
 3. 維持現狀，在文件寫明這些模式信任本機所有程序，並建議要讓 AI 助手有 shell 的人使用桌面版。
 
-**暫定**　先採 3（`docs/mcp-clients.md` 已說明助手只能提議），1 與 2 需要再審議後決定；在那之前不要對外宣稱 Docker 模式下「AI 永遠無法自行套用」。
+**已實作（2026-12-22）**
+
+1. **Host／Origin 一律檢查**（DESK-064／065）。`DesktopGuard` 在沒有 launch token 的單人模式也驗證 `Host`（loopback 名稱，任意 port）與 `Origin`，不合回 403 `HOST_NOT_ALLOWED`。原本這些模式完全不檢查，DNS rebinding 的網頁會變成同源，`X-OPA-UI` 就擋不住它。反向代理的主機名稱用環境變數 `OPAGENT_ALLOWED_HOSTS`（逗號分隔、只收主機名稱、沒有萬用字元）加入。
+   - 開關是 `create_app(allowed_hosts=…)`：`None`（預設）不檢查，CLI 的 `opagent api`／`opagent dev` 一律傳入。原因：數百個既有測試用 TestClient 預設的 `Host: testserver`，把 `testserver` 放進允許清單等於在正式程式裡留一個測試用的名稱。e2e stack 與 `tools/demo_smoke.py` 直接呼叫 `create_app`，沒有改，所以不受這一項影響；CLI 路徑由 `apps/cli/tests/test_api_local_guard.py` 以真的子行程驗證。
+2. **只限 UI 的決定拒絕跨站的瀏覽器請求**（DESK-066）。`ui_only` 在請求沒有帶 launch token 時，`Origin` 存在但不是 app 自己的來源、或 `Sec-Fetch-Site` 存在但不是 `same-origin`／`none`，回 403 `CSRF_CHECK_FAILED`（沿用既有代碼）。帶 launch token 的桌面視窗本來就是跨來源（`http://tauri.localhost` → 127.0.0.1），不受限；control plane 在反向代理後面並有自己的 CSRF token，只套用 `Sec-Fetch-Site`。`_local_ui`（建立與撤銷 PAT、MCP 設定）共用同一個檢查。
+3. **`--lan` 沒有 launch token 時沒有強制登入**（DESK-067／068，審議者的懷疑屬實）。`opagent api --lan` 不帶 `--token-stdin` 時綁 `0.0.0.0`，而 `DesktopGuard` 因為沒有 launch token 直接放行；實測監聽 `0.0.0.0`、`/api/v1/capabilities` 不登入就回 200。桌面殼一律帶 `--token-stdin`，所以安裝版不受影響。修正兩層：guard 只要有區網密碼就強制登入；CLI 拒絕這個組合（exit 2、`LAN_NEEDS_LAUNCH_TOKEN`），因為沒有殼就沒有 worker 通道的憑證，啟動了也不能用。
+4. **如實告知**（MCP-TOOL-042）。`get_capabilities` 新增 `approval_trust`：`launch-token`、`login`、`local-processes`，後者的訊息明說這台電腦的其他程式也送得出核准請求。`opagent api`／`opagent dev` 在 `local-processes` 模式啟動時印出一行警告。05 §3.6 第 7 點、`docs/mcp-clients.md`、08 §1.3 已同步。
+
+**留給專案擁有者決定**
+
+- **是否在沒有 launch token 的模式要求配對或登入**（原本的選項 1 或 2）。以上 1～4 擋的是瀏覽器端的攻擊（其他網站、DNS rebinding）與誤綁區網，**沒有擋同一位使用者的本機程序**：它可以省略 `Origin` 與 `Sec-Fetch-Site`，照樣帶 `X-OPA-UI` 核准。
+- 審議者的發現：**只把核准這一步加上憑證是不夠的**。在這些模式裡，同一位使用者的程序可以直接用 REST 建立一般工作並核准它（那不是 MCP 提案，不經過 `ui_only`），也可以經 `_local_ui` 建立一個 PAT。要補這個洞，整個 `/api/v1` 都要有憑證（也就是登入或配對），不是只有核准。
+- **不變量 5 的適用範圍**。目前的文字是「MCP 和 AI 問照片都不能自行套用檔案變更」；在 `local-processes` 模式，MCP 連線與內建助手確實不能，但有 shell 的 AI 助手可以繞過 MCP 直接打 API。要改寫不變量的文字、還是把這些模式定義為「信任本機所有程序」，由擁有者決定；這次沒有改 CLAUDE.md §4。
+- 在決定之前，不要對外宣稱 Docker 模式下「AI 永遠無法自行套用」。
+
+**沒有驗證的事**　Docker 映像沒有在這台機器上建置；`opagent dev` 加 Vite 代理、Playwright e2e 沒有重跑（e2e stack 不啟用 Host 檢查；`ui_only` 的新檢查對同源的瀏覽器請求不生效，Playwright 的 `request` 不帶 `Sec-Fetch-Site`）。
 
 ## ADR-0083 SigLIP2 文字轉小寫；zero-shot 溫度放進模型目錄；只靠文字分數的舊結果不沿用（2026-12-22，INF-LOCAL-012～015、INF-CAS-019～022、CORE-THR-022）
 

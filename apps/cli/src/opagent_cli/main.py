@@ -35,6 +35,7 @@ def cmd_api(a: argparse.Namespace) -> None:
     ``<home>/run/api.json`` (0600) for the tray, the browser handoff and ``opagent mcp`` (DESK-010)."""
     import uvicorn
     from opagent_api.app import create_app
+    from opagent_api.security import approval_trust, parse_allowed_hosts
     from opagent_db.schema import create_all
 
     token = sys.stdin.readline().strip() if a.token_stdin else None
@@ -45,6 +46,15 @@ def cmd_api(a: argparse.Namespace) -> None:
     fp = data_fingerprint(home)
     lan_hash = None
     if getattr(a, "lan", False):  # "allow LAN access" (08 §1.3): only ever with login enforced
+        if not token:  # no shell: nothing would hold the worker channel's credential (DESK-068)
+            print(
+                "LAN_NEEDS_LAUNCH_TOKEN: --lan works only together with --token-stdin (the desktop app starts it"
+                " that way). To reach OpenPhotoAgent from other devices without the desktop app, run"
+                " `opagent controlplane` (accounts and login).",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(2)
         lan_hash = read_lan_password_hash(home)
         if lan_hash is None:
             print("LAN_PASSWORD_REQUIRED: set one with `opagent lan-password` first", file=sys.stderr, flush=True)
@@ -82,7 +92,17 @@ def cmd_api(a: argparse.Namespace) -> None:
         lan_password_hash=lan_hash,
         backups_dir=home / "backups" if a.token_stdin else None,  # Settings → Data on the desktop (08 §2.3)
         home=home,
+        # Host/Origin are checked in every mode started here (DNS rebinding); names behind a reverse proxy are added
+        allowed_hosts=parse_allowed_hosts(os.environ.get("OPAGENT_ALLOWED_HOSTS")),
     )
+    if approval_trust(app.state.opa) == "local-processes":
+        print(
+            "warning: approval_trust=local-processes: no login and no launch token in this mode, so any program on"
+            " this computer can approve file changes through the API (ADR-0082). The desktop app does not have"
+            " this gap.",
+            file=sys.stderr,
+            flush=True,
+        )
     # the socket is bound and listening before run/api.json names it (DESK-035): no check-then-bind race
     write_run_file(home, {"port": port, "pid": os.getpid(), "version": __version__, "data_fp": fp})
     if a.token_stdin:
@@ -561,7 +581,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--web-dist")
     p.add_argument("--token-stdin", action="store_true", help="desktop: read the launch token from stdin")
     p.add_argument("--home", help="data directory (the shell passes it; default OPAGENT_HOME or ~/.opagent)")
-    p.add_argument("--lan", action="store_true", help="allow LAN access (binds 0.0.0.0; password login enforced)")
+    p.add_argument(
+        "--lan",
+        action="store_true",
+        help="desktop (with --token-stdin): allow LAN access (binds 0.0.0.0; password login enforced)",
+    )
     p.set_defaults(fn=cmd_api)
     p = sub.add_parser("controlplane", help="self-hosted multi-user control plane (Docker / NAS)")
     p.add_argument("--dsn")

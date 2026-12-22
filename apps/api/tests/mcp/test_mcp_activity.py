@@ -478,3 +478,40 @@ def test_fold_019_categories_outside_the_folders_cannot_be_probed(m):
     assert m.ok(narrow, "update_labels", {"id": m.a, "category": "travel"})["updated"] == 1
     assert "secret-project" in [c["key"] for c in m.ok(wide, "list_categories", {})["categories"]]
     assert m.ok(wide, "update_labels", {"id": m.b, "category": "secret-project"})["updated"] == 1
+
+
+@pytest.mark.integration
+@pytest.mark.tc("MCP-TOOL-042")
+def test_tool_042_get_capabilities_names_what_guards_approval(m, embedded_pg, tmp_path):
+    """ADR-0082: without a launch token or a login, any local process can decide; the assistant is told so."""
+    pat = m.token(["photos:read"])
+    out = m.ok(pat, "get_capabilities", {})
+    _valid("get_capabilities", out)
+    assert out["approval_trust"] == "local-processes"
+    assert out["apply_changes"] == "person_in_app"
+    text = m.call(pat, "get_capabilities", {})["result"]["content"][0]["text"]
+    assert "本機" in text and "沒有登入" in text
+    desk = M(embedded_pg.dsn, tmp_path / "desk", launch_token="t" * 64)
+    try:
+        out = desk.ok(desk.token(["photos:read"]), "get_capabilities", {})
+        _valid("get_capabilities", out)
+        assert out["approval_trust"] == "launch-token"
+    finally:
+        desk.eng.dispose()
+
+
+@pytest.mark.unit
+@pytest.mark.tc("MCP-TOOL-042")
+def test_tool_042_trust_mode_by_run_mode():
+    from types import SimpleNamespace as S
+
+    from opagent_api.security import approval_trust
+
+    def mode(**kw):
+        return approval_trust(S(**{"launch_token": None, "lan_password_hash": None, "multi_user": False, **kw}))
+
+    assert mode() == "local-processes"
+    assert mode(launch_token="t" * 64) == "launch-token"
+    assert mode(multi_user=True) == "login"
+    assert mode(lan_password_hash="$argon2id$x") == "login"
+    assert mode(launch_token="t" * 64, lan_password_hash="$argon2id$x") == "login"  # remote browsers log in

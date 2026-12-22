@@ -32,6 +32,8 @@ class AppState:
     clock: Clock
     launch_token: str | None = None
     lan_password_hash: str | None = None  # set only when "allow LAN access" is on (08 §1.3)
+    # extra Host names (a reverse proxy); None: an embedded app that did not ask for the Host/Origin check (ADR-0082)
+    allowed_hosts: frozenset[str] | None = None
     backups_dir: Path | None = None  # desktop: Settings → Data backups (08 §2.3)
     pg_bin: Path | None = None
     dsn: str = ""

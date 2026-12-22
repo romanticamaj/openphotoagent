@@ -9,6 +9,11 @@ services:
     image: ghcr.io/romanticamaj/openphotoagent:edge
     ports:
       - "127.0.0.1:47800:47800"
+    environment:
+      # Host names a reverse proxy answers on, comma-separated. Anything but 127.0.0.1 / localhost is refused
+      # otherwise (403 HOST_NOT_ALLOWED). This adds no login: any program on this computer can still approve
+      # file changes through the API (docs/mcp-clients.md, ADR-0082).
+      - OPAGENT_ALLOWED_HOSTS=${OPAGENT_ALLOWED_HOSTS:-}
     volumes:
       - opagent-data:/data
       - ${OPAGENT_PHOTOS:-./photos}:/photos:ro
