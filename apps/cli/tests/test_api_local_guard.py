@@ -144,3 +144,21 @@ def test_dev_gives_the_worker_the_port_the_api_will_really_use():
         assert chosen != busy  # held by something that is not this app: another port, known before the worker starts
         with socket.socket() as s:
             s.bind(("127.0.0.1", chosen))  # and that port is free
+
+
+@pytest.mark.tc("DESK-070")
+def test_dev_does_not_hand_the_worker_to_a_stranger_that_answers(monkeypatch, tmp_path):
+    """回歸：佔用 port 的程式只要回應 /healthz 就被當成自己人，Worker 會連到它。只有同一個 app、同一個資料夾才保留。"""
+    from opagent_cli import main
+
+    monkeypatch.setattr(main, "_home", lambda: tmp_path)
+    mine = main.data_fingerprint(tmp_path)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        busy = taken.getsockname()[1]
+        for answer in ({"app": "something-else"}, {"app": "openphotoagent", "data_fp": "another-folder"}):
+            monkeypatch.setattr(main, "_probe", lambda _port, answer=answer: answer)
+            assert main._dev_port(busy, "127.0.0.1") != busy
+        monkeypatch.setattr(main, "_probe", lambda _port: {"app": "openphotoagent", "data_fp": mine})
+        assert main._dev_port(busy, "127.0.0.1") == busy  # this app, this folder: cmd_api reports it and exits

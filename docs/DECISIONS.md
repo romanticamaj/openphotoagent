@@ -2302,7 +2302,7 @@ SRCH-UI-056 的第二次 Esc 因此由「取消選取」改為「關彈出框」
 
 ## ADR-0082 沒有啟動權杖的執行模式下，「只限本機 UI」的路由沒有憑證（2026-12-21 提議；2026-12-22 部分採納，DESK-064～068、MCP-TOOL-042）
 
-**狀態**　部分採納。擋瀏覽器端攻擊與如實告知的部分已實作（下方 1～4）；「在沒有 launch token 的模式要求配對或登入」仍待專案擁有者決定。由 MCP 對抗審查發現，另一個 sub-agent 讀程式碼確認；兩位審議者審議後定出這個範圍。
+**狀態**　部分採納。擋瀏覽器端攻擊與如實告知的部分已實作（下方 1～4）；「在沒有 launch token 的模式要求配對或登入」由專案擁有者於 2026-12-22 決定：**維持現狀，不強制登入**；這些模式信任本機程式，啟動時印出警告，`get_capabilities` 回報 `approval_trust: local-processes`，需要程序隔離請用桌面版。由 MCP 對抗審查發現，另一個 sub-agent 讀程式碼確認；兩位審議者審議後定出這個範圍。
 
 **問題**　核准、捨棄、復原等決定只接受本機 UI。`ui_only`（`apps/api/src/opagent_api/approvals.py`）拒絕 PAT 並要求 `X-OPA-UI: 1`，但這個標頭不是憑證。桌面版另有每次啟動的 launch token 或 session cookie，加上 Host／Origin 檢查；control plane 有 session、CSRF 與 RBAC。沒有 launch token 的模式（`opagent api` 未帶 `--token-stdin`、`opagent dev`、Docker all-in-one、e2e stack）裡，`DesktopGuard` 全部放行，所以同一台機器上的任何程序只要帶這個標頭就能核准計畫。有 shell 的 AI 助手也算在內，這削弱了不變量 5 在這些模式下的保證。MCP token 本身仍然無法核准（審查實測為 403 `UI_SESSION_REQUIRED`）。
 

@@ -499,7 +499,11 @@ def _dev_port(port: int, host: str) -> int:
     be bound; the worker was started first with the one asked for and never found the API (DESK-069). Decided here,
     before either starts. A port held by this app for the same data folder is left alone: `cmd_api` reports it."""
     sock = _bind_loopback(port, host)
-    if sock is None and _probe(port) is None:
+    if sock is None:
+        other = _probe(port)
+        # the same test `cmd_api` makes: anything else that answers there is a stranger, not this app (DESK-070)
+        if other and other.get("app") == "openphotoagent" and other.get("data_fp") == data_fingerprint(_home()):
+            return port
         sock = _bind_loopback(0, host)
         assert sock is not None
         port = int(sock.getsockname()[1])
