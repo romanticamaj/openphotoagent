@@ -2269,6 +2269,7 @@ def undo_from_find(token: str, req: Request) -> dict[str, Any]:
 
 class SplitIn(BaseModel):
     face_ids: list[str] = Field(min_length=1)
+    suggested: bool = False  # the groups ``split-suggestion`` made, accepted as a whole
 
 
 @router.post("/people/{pid}/split")
@@ -2288,11 +2289,124 @@ def split(pid: str, body: SplitIn, req: Request) -> dict[str, Any]:
             )
         )
         token, moved = _token("sp"), [(f, new) for f in dict.fromkeys(body.face_ids)]
-        _write_many(c, st, moved, "confirmed", "split", "user:local", undo_of=token)
+        # faces picked one by one are someone's word; a suggestion accepted as a whole has a few wrong ones now and
+        # then, so its faces are assigned as a saved search's are and none is confirmed (FACE-MGT-025)
+        kind, method = ("auto", "find") if body.suggested else ("confirmed", "split")
+        _write_many(c, st, moved, kind, method, "user:local", undo_of=token)
         _log(c, "person.from_find", new, token, assigned=len(moved), created=True, taken_from=pid)
         _freeze(c, st, pid)
         _reindex(c, body.face_ids)
     return {"person_id": new}
+
+
+SPLIT_MIN = 10  # nobody is told that someone is two people for a few faces
+
+
+def _someone(c: Any, pid: str) -> None:
+    who = c.execute(select(person.c.status, person.c.merged_into).where(person.c.id == pid)).first()
+    if who is None or who.merged_into is not None or who.status == "ignored":
+        raise HTTPException(404, detail={"code": "NOT_FOUND"})
+
+
+@router.get("/people/{pid}/split-suggestion")
+def split_suggestion(pid: str, req: Request) -> dict[str, Any] | None:
+    """Someone who seems to be two people: what an older grouping put under one name (ADR-0086, FACE-MGT-023). Their
+    faces nobody confirmed, grouped again; only the groups that meet in photos or are not alike. A person has one face
+    in a photo, so that two of them meet shows in the other faces of their photos: those are looked at too, and never
+    listed. First the group the confirmed faces are like, who the name belongs to, else the largest. Changes nothing."""
+    import numpy as np
+
+    from .face_math import closest, group_people, two_or_more, unit_rows
+
+    st = _st(req)
+    with st.engine.begin() as c:
+        space = _searchable(c)
+        _someone(c, pid)
+        said = select(person_link.c.status).where(
+            person_link.c.workspace_id == DEFAULT_WS,
+            person_link.c.person_a == pid,
+            person_link.c.person_b == pid,
+            person_link.c.kind == "split_suggestion",
+        )
+        if space is None or c.execute(said).first() is not None:
+            return None
+        photos = select(face.c.asset_id).where(face.c.person_id == pid, face.c.state != "confirmed")
+        rows = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.asset_id, face.c.person_id, face.c.state)
+                .where(face.c.workspace_id == DEFAULT_WS, face.c.quality_tier >= 2)
+                .where((face.c.person_id == pid) | face.c.asset_id.in_(photos))
+                .order_by(face.c.id)
+            )
+        }
+    own = {f for f, r in rows.items() if r.person_id == pid and r.state != "confirmed"}
+    if len(own) < 2 * SPLIT_MIN:
+        return None
+    ids, x = _load(st, DEFAULT_WS, space, list(rows))
+    if not ids:
+        return None
+    sure = np.array([rows[f].person_id == pid and rows[f].state == "confirmed" for f in ids])
+    centre = unit_rows(x[sure].mean(0)) if sure.any() else None
+    t = _thresholds(st, space)
+    asked = np.array([f in own for f in ids])
+    if not asked.any():
+        return None
+    use = asked | (~sure & (closest(x, x[asked]) >= t["group_floor"]))  # the others in the photos: only look-alikes
+    ids, x, asked = [f for f, u in zip(ids, use, strict=True) if u], x[use], asked[use]
+    photo = np.unique([rows[f].asset_id for f in ids], return_inverse=True)[1]
+    parts, _alone = group_people(x, photo, floor=t["group_floor"], join=t["group_join"], asked=asked)
+    parts = [g for g in parts if sum(ids[i] in own for i in g) >= SPLIT_MIN]
+    parts = [parts[i] for i in two_or_more(x, photo, parts, t["group_join"])]
+    if not parts:
+        return None
+    mine = [[i for i in g if ids[i] in own] for g in parts]
+    mine.sort(key=lambda g: (-len(g), ids[g[0]]))
+    if centre is not None:
+        first = max(mine, key=lambda g: float(x[g].mean(0) @ centre))
+        mine = [first, *(g for g in mine if g is not first)]
+    return {"groups": _shown(st, [[ids[i] for i in g] for g in mine], [x[g] for g in mine])}
+
+
+def _shown(st: AppState, groups: list[list[str]], vecs: list[Any], n: int = 4) -> list[dict[str, Any]]:
+    """Each group with its most typical face as the cover and a few more, the clear ones before the others."""
+    from .face_math import unit_rows
+
+    near = []
+    for ids, x in zip(groups, vecs, strict=True):
+        part = unit_rows(x)
+        near.append(dict(zip(ids, (part @ part.sum(0)).tolist(), strict=True)))
+    with st.engine.begin() as c:
+        rows = {
+            r.id: r
+            for r in c.execute(
+                select(face.c.id, face.c.asset_id, face.c.bbox, face.c.quality, asset.c.content_hash)
+                .join(asset, asset.c.id == face.c.asset_id)
+                .where(_ids(face.c.id, [f for g in groups for f in g]))
+            )
+        }
+    out = []
+    for ids, cos in zip(groups, near, strict=True):
+        there = [f for f in ids if f in rows]
+        if not there:
+            continue
+        hard = {f: F.hard_to_judge(**_measures(rows[f].quality)) for f in there}
+        order = sorted(there, key=lambda f: (hard[f], -cos[f], f))[:n]
+        few = [{"asset_id": rows[f].asset_id, "ch": rows[f].content_hash, "bbox": list(rows[f].bbox)} for f in order]
+        out.append({"face_ids": sorted(ids), "cover": few[0], "faces": few})
+    return out
+
+
+@router.post("/people/{pid}/split-suggestion/dismiss")
+def dismiss_split(pid: str, req: Request) -> dict[str, Any]:
+    """「是同一個人」: never asked about this person again (FACE-MGT-024)."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    with _st(req).engine.begin() as c:
+        _someone(c, pid)
+        row = {"workspace_id": DEFAULT_WS, "person_a": pid, "person_b": pid, "kind": "split_suggestion"}
+        c.execute(pg_insert(person_link).values(**row, status="dismissed").on_conflict_do_nothing())
+    return {"ok": True}
 
 
 class IgnoreIn(BaseModel):

@@ -9,7 +9,8 @@ import { formatDate } from "../../lib/dates";
 
 export type History = {
   items: PersonChange[];
-  undo: (id: string) => Promise<void>;
+  /** `of`: the person whose change it is, when it is not this one's own entry */
+  undo: (id: string, of?: string) => Promise<void>;
   failed: string | null;
 };
 
@@ -18,15 +19,17 @@ export function usePersonHistory(person: string | null, onUndone: () => void): H
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["person-history", person], queryFn: () => api.personHistory(person!), enabled: Boolean(person) });
   const [failed, setFailed] = useState<string | null>(null);
-  const undo = async (id: string) => {
-    if (!person) return;
+  const undo = async (id: string, of = person) => {
+    if (!of) return;
     setFailed(null);
     try {
-      await api.undoPersonChange(person, id);
-    } catch {
-      return setFailed(id);
+      await api.undoPersonChange(of, id);
+    } catch (e) {
+      setFailed(id);
+      if (of !== person) throw e; // said where it was pressed
+      return;
     }
-    for (const k of ["people", "people-named", "asset", "person", "person-history", "person-candidates"]) void qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["people", "people-named", "asset", "person", "person-history", "person-candidates", "split-suggestion"]) void qc.invalidateQueries({ queryKey: [k] });
     onUndone();
   };
   return { items: q.data?.items ?? [], undo, failed };

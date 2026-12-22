@@ -368,6 +368,29 @@ def join_groups(
         best[closer], partner[closer], fresh[closer] = row[closer], a, True
 
 
+def closest(x: Any, refs: Any) -> Any:
+    """For each row the cosine to the closest of ``refs``, a block at a time."""
+    size = _block(len(refs))
+    return np.concatenate([(x[at : at + size] @ refs.T).max(1) for at in range(0, len(x), size)])
+
+
+def two_or_more(x: Any, photo: Any, groups: list[list[int]], join: float) -> list[int]:
+    """Which of these groups are not the same person as some other of them: on average less than ``join`` alike, or
+    together in more than one photo in ``MEET`` of the smaller one's (ADR-0086)."""
+    if len(groups) < 2:
+        return []
+    mean = np.stack([x[g].mean(0, dtype=np.float64) for g in groups])
+    where = [set(np.asarray(photo)[g].tolist()) for g in groups]
+    apart = [
+        any(
+            j != i and (mean[i] @ mean[j] < join or len(a & b) * MEET > min(len(a), len(b)))
+            for j, b in enumerate(where)
+        )
+        for i, a in enumerate(where)
+    ]
+    return [i for i, yes in enumerate(apart) if yes]
+
+
 def group_people(
     x: Any,
     photo: Any,
@@ -377,6 +400,7 @@ def group_people(
     confirmed: Any | None = None,
     owner: Any | None = None,
     rejected: Sequence[tuple[int, int]] = (),
+    asked: Any | None = None,
     min_size: int = F.MIN_GROUP,
 ) -> tuple[list[list[int]], list[int]]:
     """(the people in these faces, the rows that are in no group), ADR-0086. First small groups of faces so alike that
@@ -384,8 +408,9 @@ def group_people(
     siblings are too alike for a loose one, but siblings meet in photos. Then one face per photo.
 
     ``photo``: which photo each row is of. ``confirmed``: who a person said it is, -1 for nobody. ``owner`` and
-    ``rejected``: whose group the row is in now, and the (row, person) someone said no to. The result does not depend
-    on the order of the rows: they vote in an order taken from their own values."""
+    ``rejected``: whose group the row is in now, and the (row, person) someone said no to. ``asked``: the rows this is
+    about; the others only show who is in a photo together, so a small group of them alone joins nobody.
+    The result does not depend on the order of the rows: they vote in an order taken from their own values."""
     from scipy.sparse import csr_array
 
     n = len(x)
@@ -395,6 +420,8 @@ def group_people(
     rank = np.empty(n, dtype=np.int64)
     rank[order] = np.arange(n)
     parts = [sorted(g, key=rank.__getitem__) for g in whisper_groups(x, floor=floor, order=order) if len(g) > 1]
+    if asked is not None:
+        parts = [g for g in parts if asked[g].any()]
     parts.sort(key=lambda g: rank[g[0]])
     if not parts:
         return [], list(range(n))

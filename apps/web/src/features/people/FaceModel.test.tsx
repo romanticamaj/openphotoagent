@@ -27,7 +27,7 @@ const settings = (model: Model = {}, kids: Model = {}) => ({
     id: "auraface-v1", name: "AuraFace", license: "Apache-2.0", switching: null, previous: null,
     choices: [
       { id: "auraface-v1", name: "AuraFace", installed: true, accepted: true, size_bytes: 260e6 },
-      { id: KIDS, name: "InsightFace buffalo_l", installed: false, accepted: false, size_bytes: 288621354, ...kids },
+      { id: KIDS, name: "InsightFace buffalo_l", installed: false, accepted: false, size_bytes: 288621354, license_url: "https://github.com/deepinsight/insightface#from-the-api", estimate: { photos: 85220, low_s: 7300, high_s: 17000 }, ...kids },
     ],
     ...model,
   },
@@ -70,6 +70,9 @@ describe("an optional face model for children", () => {
     expect(c.textContent).toMatch(/不能用於商業用途/);
     expect(c.textContent).not.toMatch(/buffalo|onnx|w600k/i);
     expect(within(c).getByRole("link", { name: /條款/ }).getAttribute("href")).toMatch(/^https:\/\/github\.com\/deepinsight\/insightface/);
+    // [FACE-UI-094] the link is the API's, and how long it takes is said before anyone agrees
+    expect(within(c).getByRole("link", { name: /條款/ }).getAttribute("href")).toBe("https://github.com/deepinsight/insightface#from-the-api");
+    expect(c.textContent).toMatch(/85,220 張照片，大約 2～5 小時，在背景進行/);
     const go = within(c).getByRole("button", { name: "同意並下載" });
     expect(go.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(go);
@@ -82,6 +85,15 @@ describe("an optional face model for children", () => {
     expect(screen.getByRole("checkbox")).toBeTruthy();
     expect(s.choose).not.toHaveBeenCalled();
     });
+
+  it("[FACE-UI-094] 沒有估計就不說時間；不是 https 的連結不顯示", async () => {
+    s.settings.mockResolvedValue(settings({}, { estimate: null, license_url: "javascript:alert(1)" }));
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    expect(c.textContent).not.toMatch(/大約/);
+    expect(c.textContent).toMatch(/重新計算/);
+    expect(within(c).queryByRole("link", { name: /條款/ })).toBeNull();
+  });
 
   it("[FACE-UI-086] 人臉關閉，或沒有這個選擇時，沒有這張卡", async () => {
     s.settings.mockResolvedValue({ ...settings(), enabled: false });

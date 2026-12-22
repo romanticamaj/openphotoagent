@@ -285,9 +285,10 @@ class Stack:
             return self.face_library(**(body or {}))
 
         @ctl.post("/find-person-library")
-        def find_person_library() -> dict[str, Any]:
+        def find_person_library(body: dict[str, bool] | None = None) -> dict[str, Any]:
             """Photos of two people on disk, scanned, with a face backend on the worker; faces stay off until the test
-            turns them on. ``assets``: file name -> asset id; ``queries``: where the photos to search with are."""
+            turns them on. ``assets``: file name -> asset id; ``queries``: where the photos to search with are.
+            ``many``: more photos of the two."""
             from opagent_db.schema import engine_for
             from sqlalchemy import text
 
@@ -295,7 +296,7 @@ class Stack:
 
             backend = e2e_faces.ByContent()
             queries = self.base / "queries"
-            e2e_faces.write(self.photos / "people", queries, backend)
+            e2e_faces.write(self.photos / "people", queries, backend, **(body or {}))
             client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
             src = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "people"}).json()["id"]
             client.post(f"/api/v1/sources/{src}/scan").raise_for_status()

@@ -3188,6 +3188,11 @@
             "minItems": 1,
             "title": "Face Ids",
             "type": "array"
+          },
+          "suggested": {
+            "default": false,
+            "title": "Suggested",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10103,6 +10108,97 @@
           }
         },
         "summary": "Split"
+      }
+    },
+    "/api/v1/people/{pid}/split-suggestion": {
+      "get": {
+        "description": "Someone who seems to be two people: what an older grouping put under one name (ADR-0086, FACE-MGT-023). Their\nfaces nobody confirmed, grouped again; only the groups that meet in photos or are not alike. A person has one face\nin a photo, so that two of them meet shows in the other faces of their photos: those are looked at too, and never\nlisted. First the group the confirmed faces are like, who the name belongs to, else the largest. Changes nothing.",
+        "operationId": "split_suggestion_api_v1_people__pid__split_suggestion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Split Suggestion Api V1 People  Pid  Split Suggestion Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split Suggestion"
+      }
+    },
+    "/api/v1/people/{pid}/split-suggestion/dismiss": {
+      "post": {
+        "description": "「是同一個人」: never asked about this person again (FACE-MGT-024).",
+        "operationId": "dismiss_split_api_v1_people__pid__split_suggestion_dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "title": "Pid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Dismiss Split Api V1 People  Pid  Split Suggestion Dismiss Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Split"
       }
     },
     "/api/v1/preflight": {

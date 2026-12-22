@@ -490,3 +490,82 @@ def test_mdl_013_stopping_a_switch_takes_what_starting_one_does(f, action):
     no_ui = {k: v for k, v in f.ui.items() if k.lower() != "x-opa-ui"}
     r = f.client.post(f"/api/v1/operations/{op}/{action}", headers=no_ui)
     assert r.status_code == 403 and f.op()[0].status == was and f.switching() is not None
+
+
+def choice(f, model=BUFFALO):
+    return next(c for c in f.get("/faces/settings")["model"]["choices"] if c["id"] == model)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MDL-014")
+def test_mdl_014_what_a_switch_takes_is_told_before_it_starts(f):
+    """不變量 9：開始前給預估，而且是範圍。"""
+    assert choice(f)["license_url"] == REG.models[BUFFALO].spec.license.url
+    assert choice(f)["estimate"] is None  # faces are off: nothing to switch
+    f.enable()
+    _library(f, people=(1, 2), per=5)
+    f.photo("2025/both_p1_p2.jpg", plan=[FaceSpec("p1"), FaceSpec("p2")])
+    f.clock_on(1)
+    assert choice(f, AURA)["estimate"] is None  # in use
+    e = choice(f)["estimate"]
+    assert e["photos"] == 11 and 0 < e["low_s"] < e["high_s"]  # photos, not the 12 faces
+    assert e["low_s"] <= 11 * 0.2 and e["high_s"] >= 11 * 0.5  # nothing measured here: wide
+    # this computer's own rate, in faces: 12 of them at 0.1 a second
+    f.sql("insert into perf_observation(op_type, items_per_s) values ('face.reembed', 0.1), ('scan', 500)")
+    f.clock_on(1)
+    e = choice(f)["estimate"]
+    assert e["low_s"] < 120 < e["high_s"] and e["high_s"] < 120 * 3
+    f.switch()
+    f.fill()
+    assert choice(f, BUFFALO)["estimate"] is None
+    f.clock_on(1)
+    assert choice(f, AURA)["estimate"] == {"photos": 0, "low_s": 0, "high_s": 0}  # within seven days: at once
+    f.fb = f.new  # the worker knows by now which model is in use
+    f.photo("2025/9/new_p1.jpg")
+    f.clock_on(1)
+    e = choice(f, AURA)["estimate"]
+    assert e["photos"] == 1 and e["low_s"] < e["high_s"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MDL-014")
+def test_mdl_014_polling_does_not_count_again(f):
+    f.enable()
+    _library(f, people=(1,), per=3)
+    f.clock_on(1)
+    seen = []
+    sqlalchemy.event.listen(f.client.app.state.opa.engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+    first = choice(f)["estimate"]
+    counted = sum("count(DISTINCT f.asset_id)" in q for q in seen)
+    assert counted == 1 and [choice(f)["estimate"] for _ in range(5)] == [first] * 5
+    assert sum("count(DISTINCT f.asset_id)" in q for q in seen) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MDL-015")
+def test_mdl_015_the_measured_rate_counts_only_what_was_computed(f):
+    """回歸：換回去時大部分早就算好，卻被當成這次算的，之後的預估會快上好幾倍。"""
+    f.enable()
+    _library(f, people=(1, 2), per=10)
+    f.switch()
+    f.fill()
+    clock = f.client.app.state.opa.clock
+    f.fb = f.new
+    for i in range(6):
+        f.photo(f"2025/9/new{i}_p1.jpg")
+    f.sql("delete from perf_observation")
+    f.choose(AURA)
+    after, start = "", clock.monotonic()
+    while True:
+        clock.advance(10)  # one face in ten seconds
+        page = f.ask(after=after, limit=1)
+        if not page["items"]:
+            if not after:
+                break
+            after = ""
+            continue
+        f.answer(page)
+        after = page["next"]
+    assert f.op()[-1].status == "succeeded"
+    rate = f.sql("select items_per_s from perf_observation where op_type = 'face.reembed'").scalar()
+    assert rate == pytest.approx(6 / (clock.monotonic() - start), rel=0.4)

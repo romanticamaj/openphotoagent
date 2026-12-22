@@ -357,3 +357,152 @@ def test_find_051_a_sibling_does_not_bury_what_is_possible(f, meet):
     if meet:  # said to be them: listed whoever they are like
         f.post(f"/people/{p1}/review", {"yes": [ids[2][0]], "no": []})
         assert ids[2][0] in {h["face_id"] for h in f.post("/faces/find", {"person_id": p1})["sure"]}
+
+
+def mixed(f, rng, *, together=12, per=30, like=None, stray_beside=True):
+    """Someone named who holds two children, as the old grouping left them: one face of each photo. Where both are in
+    a photo, the second child's face there was left out. Returns (person, first child's faces, second child's)."""
+    x, _photo, _who = siblings(rng, together=0, days=per // 5, per=5)
+    if like is not None:  # two people with less in common than one person ever has
+        b = unit(rng.standard_normal(D))
+        x[per:] = person(rng, b, per // 5, 5)
+    ids = _library(f, people=(1, 2), per=per)
+    beside = [f.photo(f"2025/b/IMG_{k}_p3.jpg")[1][0] for k in range(together)] if stray_beside else []
+    faces = ids[1] + ids[2]
+    pid = f.post(f"/faces/{faces[0]}/name", {"name": "Mei"})["person_id"]
+    vec = dict(zip(faces, x, strict=True))
+    more = person(rng, unit(x[per:].sum(0)), 1, max(together, 1), own=0.8, day=0.9)
+    vec |= dict(zip(beside, more, strict=False))
+    with f.eng.begin() as c:
+        c.execute(sqlalchemy.text("delete from face_assignment"))
+        c.execute(
+            sqlalchemy.text("update face set person_id=:p, state='auto' where id = any(:i)"), {"p": pid, "i": faces}
+        )
+        c.execute(
+            sqlalchemy.text("update face set person_id=null, state='unassigned' where id = any(:i)"), {"i": beside}
+        )
+        for k, i in enumerate(beside):
+            c.execute(
+                sqlalchemy.text("update face set asset_id=(select asset_id from face where id=:a) where id=:b"),
+                {"a": faces[k], "b": i},
+            )
+        c.execute(sqlalchemy.text("SET LOCAL ROLE opagent_bio"))
+        for i, v in vec.items():
+            c.execute(
+                sqlalchemy.text("update bio.face_embedding set vec=cast(:v as vector) where face_id=:i"),
+                {"v": str(v.tolist()), "i": i},
+            )
+    return pid, faces[:per], faces[per:]
+
+
+def everything(f):
+    return [
+        f.sql(q).all()
+        for q in (
+            "select id, person_id, state from face order by 1",
+            "select id, display_name, is_frozen, status from person order by 1",
+            "select id, superseded_at from face_assignment order by 1",
+        )
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-023")
+@pytest.mark.parametrize("seed", range(1, 5))
+def test_mgt_023_two_children_under_one_name_are_pointed_out(f, seed):
+    """舊的分組把兩個小孩放在同一個名字下：指出來，由人拆。"""
+    f.enable()
+    pid, a, b = mixed(f, np.random.default_rng(seed))
+    before = everything(f)
+    out = f.get(f"/people/{pid}/split-suggestion")
+    assert out is not None
+    assert everything(f) == before  # asking changes nothing
+    listed = [set(g["face_ids"]) for g in out["groups"]]
+    assert len(listed) == 2 and set.union(*listed) <= set(a + b)  # only their own
+    # each child in a group of their own; one occasion of five photos without the other child may land wrongly, as
+    # nothing in the photos says whose it is (two seeds in ten)
+    one, two = listed if len(listed[0] & set(a)) > len(listed[0] & set(b)) else reversed(listed)
+    assert len(one & set(a)) >= 25 and len(two & set(b)) >= 25
+    assert len(one & set(b)) + len(two & set(a)) <= 5
+    of = dict(f.sql("select id, asset_id from face").all())
+    for g in out["groups"]:
+        assert set(g["cover"]) == {"asset_id", "ch", "bbox"} and 1 < len(g["faces"]) <= 4
+        assert {x["asset_id"] for x in [g["cover"], *g["faces"]]} <= {of[i] for i in g["face_ids"]}
+    f.post(f"/people/{pid}/split", {"face_ids": out["groups"][1]["face_ids"]})
+    # done: one child is left, and the other, still beside them in photos and in no group, does not make them two
+    assert f.get(f"/people/{pid}/split-suggestion") is None
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-023")
+def test_mgt_023_only_with_a_reason(f):
+    f.enable()
+    pid, a, _b = mixed(f, np.random.default_rng(1), together=0)
+    assert f.get(f"/people/{pid}/split-suggestion") is None  # alike, and never in one photo: maybe years apart
+    f.sql("update face set state='confirmed' where id = any(:i)", i=a[3:])  # too few left that nobody decided on
+    assert f.get(f"/people/{pid}/split-suggestion") is None
+    r = f.client.get("/api/v1/people/nobody/split-suggestion", headers=f.ui)
+    assert r.status_code == 404
+    f.client.post("/api/v1/faces/disable", json={"delete": False}, headers=f.ui)
+    r = f.client.get(f"/api/v1/people/{pid}/split-suggestion", headers=f.ui)
+    assert r.status_code == 409 and r.json()["code"] == "FACES_DISABLED"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-023")
+def test_mgt_023_two_people_with_nothing_in_common(f):
+    f.enable()
+    pid, a, b = mixed(f, np.random.default_rng(2), together=0, like=0)
+    out = f.get(f"/people/{pid}/split-suggestion")
+    assert sorted(sorted(g["face_ids"]) for g in out["groups"]) == sorted([sorted(a), sorted(b)])
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-023")
+def test_mgt_023_the_first_group_is_who_was_confirmed(f):
+    """名字跟著確認過的臉，不是跟著比較多的那一群。"""
+    f.enable()
+    pid, a, b = mixed(f, np.random.default_rng(1))
+    for mine, other in ((a, b), (b, a)):
+        f.sql("update face set state='auto' where person_id=:p", p=pid)
+        f.sql("update face set state='confirmed' where id = any(:i)", i=mine[-8:])
+        first, second = f.get(f"/people/{pid}/split-suggestion")["groups"]
+        assert set(first["face_ids"]) <= set(mine[:-8]) and set(second["face_ids"]) == set(other)
+        assert len(first["face_ids"]) < len(second["face_ids"])
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-024")
+def test_mgt_024_declined_is_never_asked_again(f):
+    f.enable()
+    pid, _a, _b = mixed(f, np.random.default_rng(1))
+    assert f.get(f"/people/{pid}/split-suggestion")
+    for _ in range(2):
+        f.post(f"/people/{pid}/split-suggestion/dismiss")
+    assert f.get(f"/people/{pid}/split-suggestion") is None
+    f.post("/faces/cluster")  # clears links about people who are gone, not this
+    assert f.get(f"/people/{pid}/split-suggestion") is None
+    f.post("/people/nobody/split-suggestion/dismiss", status=404)
+    assert all(m["a"] != m["b"] for m in f.get("/people")["merge_suggestions"])  # it is no pair of people
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-025")
+def test_mgt_025_a_suggested_split_confirms_nothing_by_itself(f):
+    """建議偶爾會分錯幾張：照建議拆開的臉只算自動歸屬，不能全標成「使用者確認過」，否則錯的會一直當參考臉。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1 = f.sql("select person_id from face where id=:i", i=ids[1][0]).scalar()
+    new = f.post(f"/people/{p1}/split", {"face_ids": ids[1][:3], "suggested": True})["person_id"]
+    rows = f.sql("select id, state from face where person_id=:p", p=new).all()
+    assert {r.id for r in rows} == set(ids[1][:3]) and {r.state for r in rows} == {"auto"}
+    # still enough to search with: they are what this person was made of
+    found = f.post("/faces/find", {"person_id": new})
+    assert set(ids[1][:3]) <= {h["face_id"] for h in found["sure"]}
+    item = next(i for i in f.get(f"/people/{new}/history")["items"] if i["undoable"])
+    f.post(f"/people/{new}/history/{item['id']}/undo")
+    assert {f.sql("select person_id from face where id=:i", i=i).scalar() for i in ids[1]} == {p1}
+    # faces someone picked out one by one are their word, as before
+    f.post(f"/people/{p1}/split", {"face_ids": ids[1][3:5]})
+    assert {f.sql("select state from face where id=:i", i=i).scalar() for i in ids[1][3:5]} == {"confirmed"}

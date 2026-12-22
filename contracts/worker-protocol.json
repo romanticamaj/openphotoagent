@@ -3188,6 +3188,11 @@
             "minItems": 1,
             "title": "Face Ids",
             "type": "array"
+          },
+          "suggested": {
+            "default": false,
+            "title": "Suggested",
+            "type": "boolean"
           }
         },
         "required": [

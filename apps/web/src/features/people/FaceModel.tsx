@@ -8,14 +8,13 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { StudioIcon } from "../../components/StudioIcon";
 import { api, ApiError, type FaceModel, type Operation } from "../../lib/api";
-import { etaText, formatBytes } from "../../lib/format";
+import { etaText, formatBytes, rangeText } from "../../lib/format";
 import { fromApi, type Op } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
 import "./find-person.css";
 import "./face-model.css";
 
 const KIDS = "insightface-buffalo-l";
-const TERMS = "https://github.com/deepinsight/insightface/tree/master/python-package#license";
 const DECLINED = "opa.faces.model.no";
 const HINTED = "opa.faces.model.hint";
 const SEEN = "opa.faces.model.seen";
@@ -73,7 +72,8 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
   const [declined, setDeclined] = useState(() => recall(DECLINED) !== null);
   const choose = useChoose();
   const using = model.id === KIDS;
-  const other = model.choices.find((c) => c.id !== KIDS)?.id;
+  const first = model.choices.find((c) => c.id !== KIDS);
+  const other = first?.id;
   const target = using ? other : KIDS;
   const moving = model.switching;
   const ops = useQuery({
@@ -108,6 +108,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
     if (pressed.current && document.activeElement === document.body) box.current?.focus({ preventScroll: true });
     pressed.current = false;
   }, [stage]);
+  const time = (e: { photos: number; low_s: number; high_s: number }) => t("faces.model.time", { n: e.photos.toLocaleString(i18n.language), range: rangeText(e.low_s, e.high_s, i18n.language) });
   const start = (id: string, accept: boolean) => {
     if (sent.current) return; // a second click comes before the button has changed
     sent.current = pressed.current = true;
@@ -157,6 +158,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
         other ? (
           <div>
             <Button variant="ghost" disabledReason={busy} onClick={() => start(back?.id ?? other, false)}>{t(back ? "faces.model.back" : "faces.model.backAgain")}</Button>
+            {!back && first?.estimate ? <p className="tnum text-sm text-[var(--text-muted)]">{time(first.estimate)}</p> : null}
           </div>
         ) : null
       ) : declined ? null : (
@@ -165,9 +167,10 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
             <li>{t("faces.model.limit")}</li>
             {kids.installed ? null : <li className="tnum">{t("faces.model.size", { size: formatBytes(kids.size_bytes, i18n.language) })}</li>}
             <li>{t("faces.model.cost")}</li>
+            {kids.estimate ? <li className="tnum">{time(kids.estimate)}</li> : null}
             <li>
               <strong>{t("faces.model.terms")}</strong>{" "}
-              <a href={TERMS} target="_blank" rel="noreferrer" className="underline">{t("faces.model.termsLink")}</a>
+              {kids.license_url?.startsWith("https://") ? <a href={kids.license_url} target="_blank" rel="noreferrer" className="underline">{t("faces.model.termsLink")}</a> : null}
             </li>
           </ul>
           {kids.accepted ? null : (

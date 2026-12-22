@@ -1,16 +1,16 @@
 // A person's page, whichever way it is opened (FACE-UI-070). These are the behaviours the old page on the wall had,
 // asserted on the one page there is now; what 「送出」 and 「全部都是」 did is done by answers saved as they are given.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { ApiError } from "../../lib/api";
 
-const s = vi.hoisted(() => ({ nav: vi.fn(), query: vi.fn(), find: vi.fn(), name: vi.fn(), asset: vi.fn(), person: vi.fn(), settings: vi.fn(), review: vi.fn(), undo: vi.fn(), save: vi.fn(), unsave: vi.fn(), rename: vi.fn(), history: vi.fn(), takeBack: vi.fn(), join: vi.fn(), cands: vi.fn(), people: vi.fn(), desktop: false }));
+const s = vi.hoisted(() => ({ nav: vi.fn(), query: vi.fn(), find: vi.fn(), name: vi.fn(), asset: vi.fn(), person: vi.fn(), settings: vi.fn(), review: vi.fn(), undo: vi.fn(), save: vi.fn(), unsave: vi.fn(), rename: vi.fn(), history: vi.fn(), takeBack: vi.fn(), join: vi.fn(), cands: vi.fn(), people: vi.fn(), hint: vi.fn(), part: vi.fn(), one: vi.fn(), desktop: false }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   mediaUrl: (id: string, v: string, ch?: string | null) => `/m/${id}/${v}/${ch ?? ""}`,
-  api: { faceQueryImage: s.query, findFaces: s.find, nameFace: s.name, asset: s.asset, person: s.person, faceSettings: s.settings, reviewPerson: s.review, undoReview: s.undo, saveFound: s.save, undoSaveFound: s.unsave, namePerson: s.rename, personHistory: s.history, undoPersonChange: s.takeBack, mergePeople: s.join, personCandidates: s.cands, peopleNamed: s.people },
+  api: { faceQueryImage: s.query, findFaces: s.find, nameFace: s.name, asset: s.asset, person: s.person, faceSettings: s.settings, reviewPerson: s.review, undoReview: s.undo, saveFound: s.save, undoSaveFound: s.unsave, namePerson: s.rename, personHistory: s.history, undoPersonChange: s.takeBack, mergePeople: s.join, personCandidates: s.cands, peopleNamed: s.people, splitSuggestion: s.hint, splitPerson: s.part, dismissSplit: s.one },
 }));
 vi.mock("../../lib/platform", async (orig) => ({
   ...(await orig<typeof import("../../lib/platform")>()),
@@ -69,6 +69,7 @@ beforeEach(async () => {
   s.people.mockResolvedValue({ people: [], others: 0 });
   s.history.mockResolvedValue({ items: [] });
   s.cands.mockResolvedValue({ items: [], references: 0 });
+  s.hint.mockResolvedValue(null);
   window.history.replaceState(null, "", "/people/find");
   made = [];
   revoked = [];
@@ -260,5 +261,99 @@ describe("one page for a person", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("[FACE-UI-095] 「可能」的最後說有多少張比較像別人，並連到那個人；沒有名字的說另一個人", async () => {
+    s.person.mockResolvedValue(them());
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [hit("c1", 0.5)], left_out: [{ person_id: "p2", name: "小華", photos: 1616 }, { person_id: "p3", name: null, photos: 20 }] });
+    ui({ person: "p1" });
+    const line = await screen.findByTestId("find-left-out");
+    expect(line.textContent).toBe("另外 1,616 張比較像 小華、20 張比較像 另一個人，沒有列出");
+    expect(line.getAttribute("role")).toBeNull(); // not a warning
+    expect([...line.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/people/p2", "/people/p3"]);
+    expect(screen.getByTestId("found-summary").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("[FACE-UI-095] 沒有漏掉的就不說", async () => {
+    s.person.mockResolvedValue(them());
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [], left_out: [] });
+    ui({ person: "p1" });
+    await screen.findByTestId("found-summary");
+    expect(screen.queryByTestId("find-left-out")).toBeNull();
+  });
+
+  const at = (id: string) => ({ asset_id: id, ch: null, bbox: [0.1, 0.1, 0.3, 0.3] });
+  const two = { groups: [
+    // the first is who the name belongs to, whatever its size (FACE-MGT-023)
+    { face_ids: ["f-b1"], cover: at("b1"), faces: [at("b1"), at("b2")] },
+    { face_ids: ["f-c1", "f-c2", "f-c3"], cover: at("c1"), faces: [at("c1"), at("c2"), at("c3")] },
+  ] };
+
+  it("[FACE-UI-096] 「這裡看起來有兩個人」：兩張臉並排、可以多看幾張；拆開第二群，第二個名字可以不填", async () => {
+    s.person.mockResolvedValue(them({ name: "小明" }));
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    s.hint.mockResolvedValue(two);
+    s.part.mockResolvedValue({ person_id: "p9" });
+    s.rename.mockResolvedValue({});
+    ui({ person: "p1" });
+    const card = await screen.findByTestId("split-suggestion");
+    expect(card.textContent).toContain("這裡看起來有兩個人");
+    expect(card.querySelectorAll(".face-crop").length).toBe(2);
+    fireEvent.click(within(card).getByRole("button", { name: "多看幾張" }));
+    expect(card.querySelectorAll(".face-crop").length).toBe(5);
+    fireEvent.click(within(card).getByRole("button", { name: "拆成兩個人" }));
+    expect(s.part).not.toHaveBeenCalled(); // who it is comes first
+    fireEvent.change(within(card).getByLabelText(/另一個人的名字/), { target: { value: " 小華 " } });
+    s.hint.mockResolvedValue(null);
+    const n = s.find.mock.calls.length;
+    fireEvent.click(within(card).getByRole("button", { name: "拆開" }));
+    await waitFor(() => expect(s.rename).toHaveBeenCalledWith("p9", "小華"));
+    expect(s.part).toHaveBeenCalledWith("p1", ["f-c1", "f-c2", "f-c3"]); // the first group stays, and keeps the name
+    const done = await screen.findByTestId("split-done");
+    expect(done.textContent).toMatch(/已拆成兩個人.*小華/);
+    expect(done.querySelector("a")?.getAttribute("href")).toBe("/people/p9");
+    expect(screen.queryByTestId("split-suggestion")).toBeNull();
+    await waitFor(() => expect(s.find.mock.calls.length).toBeGreaterThan(n)); // the page is without them
+    s.history.mockImplementation(async (id: string) => ({ items: id === "p9" ? [{ id: "77", at: "2026-12-23T00:00:00Z", kind: "saved", yes: 1, no: 0, assigned: 1, undoable: true, undone: false }] : [] }));
+    s.takeBack.mockResolvedValue({ restored: 1 });
+    fireEvent.click(within(done).getByRole("button", { name: "復原" }));
+    await waitFor(() => expect(s.takeBack).toHaveBeenCalledWith("p9", "77"));
+    await waitFor(() => expect(screen.queryByTestId("split-done")).toBeNull());
+  });
+
+  it("[FACE-UI-096] 名字空著也能拆；名字沒存成時，拆開仍算數並說明", async () => {
+    s.person.mockResolvedValue(them());
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    s.hint.mockResolvedValue(two);
+    s.part.mockResolvedValue({ person_id: "p9" });
+    ui({ person: "p1" });
+    fireEvent.click(await screen.findByRole("button", { name: "拆成兩個人" }));
+    fireEvent.click(screen.getByRole("button", { name: "拆開" }));
+    expect((await screen.findByTestId("split-done")).textContent).toContain("另一個人");
+    expect(s.rename).not.toHaveBeenCalled();
+    cleanup();
+    s.rename.mockRejectedValue(new ApiError(409, { detail: { code: "PERSON_NAME_TAKEN", person_id: "p4" } }));
+    ui({ person: "p1" });
+    fireEvent.click(await screen.findByRole("button", { name: "拆成兩個人" }));
+    fireEvent.change(screen.getByLabelText(/另一個人的名字/), { target: { value: "小華" } });
+    fireEvent.click(screen.getByRole("button", { name: "拆開" }));
+    expect((await screen.findByTestId("split-done")).textContent).toContain("名字沒有存成");
+  });
+
+  it("[FACE-UI-096] 「是同一個人」不再問；沒拆成時留在原地並說明", async () => {
+    s.person.mockResolvedValue(them());
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    s.hint.mockResolvedValue(two);
+    s.part.mockRejectedValue(new ApiError(500, null));
+    s.one.mockResolvedValue({});
+    ui({ person: "p1" });
+    const card = await screen.findByTestId("split-suggestion");
+    fireEvent.click(within(card).getByRole("button", { name: "拆成兩個人" }));
+    fireEvent.click(within(card).getByRole("button", { name: "拆開" }));
+    expect(await within(card).findByRole("alert")).toBeTruthy();
+    s.hint.mockResolvedValue(null);
+    fireEvent.click(within(card).getByRole("button", { name: "是同一個人" }));
+    await waitFor(() => expect(s.one).toHaveBeenCalledWith("p1"));
+    await waitFor(() => expect(screen.queryByTestId("split-suggestion")).toBeNull());
   });
 });

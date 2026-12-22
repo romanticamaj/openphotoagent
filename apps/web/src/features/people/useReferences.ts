@@ -2,7 +2,7 @@
 // goes); the API keeps its faces in memory for 10 minutes and stores nothing. Each reference is searched once and keeps
 // its own answer, so one can be taken away again; the page joins them.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type FindBody, type LooksLike, type QueryFace, type QueryReason } from "../../lib/api";
+import { api, ApiError, type FindBody, type LeftOut, type LooksLike, type QueryFace, type QueryReason } from "../../lib/api";
 import type { FindResult } from "./findMerge";
 
 export type Problem = QueryReason | "WORKER_OFFLINE" | "QUERY_EXPIRED" | "FACES_DISABLED" | "OTHER";
@@ -24,6 +24,8 @@ export type Reference = {
   small?: number;
   /** who in the library this may be; empty: nobody comes to mind */
   looks?: LooksLike[];
+  /** a person's: photos more like someone often beside them (FACE-UI-095) */
+  leftOut?: LeftOut[];
   /** searched together with this person's faces, once someone agreed it is them (FACE-UI-059)… */
   person?: string;
   /** …and what it found by itself, to go back to */
@@ -103,9 +105,9 @@ export function useReferences(start: LibraryFace | null) {
     const live = begin(id);
     patch(id, { step: "finding", index, result: null, problem: null, unlike: undefined, comparing: false });
     try {
-      const { sure, maybe, looks_like } = await api.findFaces(bodyOf(ref, index));
+      const { sure, maybe, looks_like, left_out } = await api.findFaces(bodyOf(ref, index));
       if (!live()) return;
-      patch(id, { step: "ready", result: { sure, maybe }, looks: looks_like ?? [] });
+      patch(id, { step: "ready", result: { sure, maybe }, looks: looks_like ?? [], leftOut: left_out });
       void compare(id, live);
     } catch (e) {
       if (live()) patch(id, { step: "failed", problem: problemOf(e) });
@@ -181,7 +183,7 @@ export function useReferences(start: LibraryFace | null) {
     for (const ref of now.current.filter((r) => r.step === "ready")) {
       const run = runs.current.get(ref.id);
       const fresh = await api.findFaces(bodyOf(ref, ref.index)).catch(() => null); // expired: the first answer stands
-      if (fresh && runs.current.get(ref.id) === run && now.current.some((r) => r.id === ref.id)) patch(ref.id, { result: { sure: fresh.sure, maybe: fresh.maybe } });
+      if (fresh && runs.current.get(ref.id) === run && now.current.some((r) => r.id === ref.id)) patch(ref.id, { result: { sure: fresh.sure, maybe: fresh.maybe }, leftOut: fresh.left_out });
     }
   }, [patch]);
 

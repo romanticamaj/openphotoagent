@@ -65,6 +65,21 @@ function roundedMinutes(s: number): number {
   return Math.round(m / 30) * 30;
 }
 
+/** A range of seconds before anything has run (06 §5.5): never narrower than the estimate it comes from. */
+export function rangeText(low: number, high: number, locale: string): string {
+  const zh = locale.startsWith("zh");
+  const say = (s: number, up: boolean) => {
+    const hours = s >= 3600;
+    const v = s / (hours ? 3600 : 60);
+    const n = Math.max(1, up ? Math.ceil(v) : Math.floor(v));
+    return { n, unit: zh ? (hours ? "小時" : "分鐘") : `${hours ? "hour" : "minute"}${n === 1 ? "" : "s"}`, hours };
+  };
+  const [a, b] = [say(low, false), say(high, true)];
+  const to = zh ? "～" : "–";
+  if (a.hours !== b.hours) return `${a.n} ${a.unit}${to}${b.n} ${b.unit}`;
+  return `${a.n === b.n ? "" : `${a.n}${to}`}${b.n} ${b.unit}`;
+}
+
 function roughDuration(mins: number, zh: boolean): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;

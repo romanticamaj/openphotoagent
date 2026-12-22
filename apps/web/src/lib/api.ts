@@ -93,7 +93,7 @@ export type FaceSettings = { enabled: boolean; prompt_dismissed: boolean; worksp
 /** what turns a face into numbers to compare (ADR-0085); PUT /faces/model downloads and switches by itself */
 export type FaceModel = {
   id: string; name: string; license: string;
-  choices: Array<{ id: string; name: string; installed: boolean; accepted: boolean; size_bytes: number }>;
+  choices: Array<{ id: string; name: string; installed: boolean; accepted: boolean; size_bytes: number; license_url?: string | null; /** computing every face again; null: nothing to go by */ estimate?: { photos: number; low_s: number; high_s: number } | null }>;
   /** bytes while downloading, faces while re-embedding */
   switching: { operation_id: string; phase: "downloading" | "reembedding"; done: number; total: number; paused: boolean } | null;
   /** the one before, which can come back at once until then */
@@ -107,7 +107,7 @@ export type QueryFace = { index: number; bbox: number[]; quality_tier: number };
 export type FindBody = { query: string; index: number; face_ids?: string[]; person_id?: string } | { face_ids: string[]; person_id?: string } | { person_id: string };
 /** `face_id`: the face of that photo which matched, the one to confirm (FACE-FIND-032) */
 type FindHit = { asset_id: string; score: number; ch: string | null; face_id: string; bbox: number[]; taken_at: string | null };
-type FaceAt = { asset_id: string; ch: string | null; bbox: number[] };
+export type FaceAt = { asset_id: string; ch: string | null; bbox: number[] };
 /** someone in the library this may be, best first; nobody has agreed yet */
 export type LooksLike = { person_id: string; name: string | null; photos: number; /** null: whose the face asked with already is */ score: number | null; cover: FaceAt | null; faces: FaceAt[] };
 /** what was searched with, and how alike each is to the closest of the others; `face_id` null: the photo given */
@@ -116,6 +116,8 @@ type FindReference = { face_id: string | null; alike: number | null; with_most?:
 /** one thing said or saved about a person, newest first */
 export type PersonChange = { id: string; at: string; kind: "review" | "saved" | "merged" | "removed"; yes: number; no: number; assigned: number; undoable: boolean; undone?: boolean; /** a few of the faces it was about */ faces?: FaceAt[] };
 /** FACES_DIFFER: the people the faces to save fall into; with a person, theirs are the first */
+/** photos left out of someone's results: they are more like a person often beside them */
+export type LeftOut = { person_id: string; name: string | null; photos: number };
 export type FaceGroup = { faces: number; cover: FaceAt };
 /** why a photo has no face to search with (FACE-FIND-033) */
 export type QueryReason = "no_face" | "too_small" | "unreadable" | "no_model" | "failed";
@@ -516,13 +518,17 @@ export const api = {
     form.append("file", file, "photo"); // its name stays here: nothing needs it
     return req<{ handle: string; faces: QueryFace[]; reason?: QueryReason; found?: number }>("POST", "/faces/query-image", form);
   },
-  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[]; references?: FindReference[]; looks_like?: LooksLike[] }>("POST", "/faces/find", body),
+  findFaces: (body: FindBody) => req<{ sure: FindHit[]; maybe: FindHit[]; left_out?: LeftOut[]; references?: FindReference[]; looks_like?: LooksLike[] }>("POST", "/faces/find", body),
   /** 「存成人物」: every certain face of a search, for a new person or one already here (FACE-FIND-039) */
   saveFound: (body: { name?: string; person_id?: string; face_ids: string[]; reference_face_ids: string[]; /** they were said to be one person, after FACES_DIFFER */ confirm_mixed?: boolean }) =>
     req<{ person_id: string; assigned: number; skipped: number; undo_token: string }>("POST", "/people/from-find", body),
   undoSaveFound: (token: string) => req<{ restored: number }>("POST", `/people/from-find/${encodeURIComponent(token)}/undo`, {}),
   personHistory: (id: string) => req<{ items: PersonChange[] }>("GET", `/people/${encodeURIComponent(id)}/history`),
   undoPersonChange: (id: string, item: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(id)}/history/${encodeURIComponent(item)}/undo`, {}),
+  /** two people grouped as one, if it looks like that */
+  splitSuggestion: (id: string) => req<{ groups: Array<{ face_ids: string[]; cover: FaceAt; faces: FaceAt[] }> } | null>("GET", `/people/${encodeURIComponent(id)}/split-suggestion`),
+  splitPerson: (id: string, face_ids: string[]) => req<{ person_id: string }>("POST", `/people/${encodeURIComponent(id)}/split`, { face_ids, suggested: true }),
+  dismissSplit: (id: string) => req<unknown>("POST", `/people/${encodeURIComponent(id)}/split-suggestion/dismiss`, {}),
   /** people whose name has these words in it */
   peopleNamed: (q: string) => req<{ people: PersonRow[] }>("GET", `/people?q=${encodeURIComponent(q)}`),
   /** `id`: the change to take back; without one, the newest. 404 when it was taken back already */

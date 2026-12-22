@@ -26,6 +26,12 @@ LIBRARY: dict[str, list[FaceSpec]] = {
     **{f"later_{i}.jpg": [FaceSpec(person=LATER)] for i in range(2)},
     "nobody.jpg": [],
 }
+# enough of each that 「這裡看起來有兩個人」 is worth asking (FACE-MGT-023), some with both in one photo
+MANY: dict[str, list[FaceSpec]] = {
+    **{f"more_one_{i}.jpg": [FaceSpec(person=1)] for i in range(8)},
+    **{f"more_two_{i}.jpg": [FaceSpec(person=2)] for i in range(8)},
+    **{f"more_both_{i}.jpg": [FaceSpec(person=1, bbox=LEFT), FaceSpec(person=2, bbox=RIGHT)] for i in range(4)},
+}
 QUERIES: dict[str, list[FaceSpec]] = {
     "ask_group.jpg": [FaceSpec(person=1, bbox=LEFT), FaceSpec(person=2, bbox=RIGHT)],
     "ask_one.jpg": [FaceSpec(person=1)],
@@ -43,7 +49,7 @@ def _pixels(image: Any) -> str:
 
 class ByContent(FakeFaceBackend):
     def __init__(self) -> None:
-        super().__init__(plan={**LIBRARY, **QUERIES})
+        super().__init__(plan={**LIBRARY, **MANY, **QUERIES})
         self.names: dict[str, str] = {}
 
     def sample(self, person: int | None, i: int | str) -> list[float]:
@@ -77,11 +83,11 @@ class Kids(ByContent):
         return v[7:] + v[:7]
 
 
-def write(library: Path, queries: Path, backend: ByContent) -> None:
+def write(library: Path, queries: Path, backend: ByContent, many: bool = False) -> None:
     """A plain picture for each file, no two alike, with a disc where each face is."""
     from PIL import Image, ImageDraw
 
-    for d, files in ((library, LIBRARY), (queries, QUERIES)):
+    for d, files in ((library, {**LIBRARY, **(MANY if many else {})}), (queries, QUERIES)):
         d.mkdir(parents=True, exist_ok=True)
         for name, faces in files.items():
             tint = hashlib.sha256(name.encode()).digest()

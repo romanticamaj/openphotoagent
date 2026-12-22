@@ -9,7 +9,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { FaceCrop, FaceCut } from "../../components/FaceCrop";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 import { StudioIcon } from "../../components/StudioIcon";
-import { api, ApiError, mediaUrl, type FaceGroup } from "../../lib/api";
+import { api, ApiError, mediaUrl, type FaceGroup, type LeftOut } from "../../lib/api";
 import { mergeFinds, type Found } from "./findMerge";
 import { sameVisit, waiting } from "./findVisit";
 import { AnswerNote } from "./AnswerNote";
@@ -21,6 +21,7 @@ import { SaveAsPerson, type SaveTo } from "./SaveAsPerson";
 import { useAnswers } from "./useAnswers";
 import { RecentChanges, usePersonHistory } from "./history";
 import { MixedFaces, NamePerson, WhoIsThis, whoIsIt } from "./WhoIsThis";
+import { SplitSuggestion, type Parted } from "./SplitPerson";
 import { useReferences, type Problem, type Reference } from "./useReferences";
 import "./find-person.css";
 
@@ -180,6 +181,29 @@ function PersonTitle({ name }: { name: string }) {
   return <>{before}<bdi translate="no">{name}</bdi>{after}</>;
 }
 
+/** 「另外 616 張比較像 小華，沒有列出」 (FACE-UI-095): why photos one may expect are not here, and where they are. */
+function LeftOutLine({ people }: { people: LeftOut[] }) {
+  const { t, i18n } = useTranslation();
+  const some = people.filter((p) => p.photos > 0);
+  const rest = some.slice(LEFT_OUT).reduce((n, p) => n + p.photos, 0);
+  const n = (x: number) => x.toLocaleString(i18n.language);
+  if (!some.length) return null;
+  return (
+    <p data-testid="find-left-out" className="tnum text-sm text-[var(--text-muted)]">
+      {t("faces.leftOut.start")}
+      {some.slice(0, LEFT_OUT).map((p, i) => (
+        <span key={p.person_id}>
+          {i ? t("faces.leftOut.and") : ""}{t("faces.leftOut.like", { n: n(p.photos) })}
+          <Link to="/people/$personId" params={{ personId: p.person_id }} className="underline">{p.name ? <bdi translate="no" title={p.name}>{shortName(p.name)}</bdi> : t("faces.leftOut.someone")}</Link>
+        </span>
+      ))}
+      {rest ? <>{t("faces.leftOut.and")}{t("faces.leftOut.like", { n: n(rest) })}{t("faces.leftOut.others")}</> : null}
+      {t("faces.leftOut.end")}
+    </p>
+  );
+}
+const LEFT_OUT = 3;
+
 /** 「不是」 for more than this many asks first */
 const ASK_OVER = 20;
 /** so many 「不是」 in a row, and the other face model is worth a word */
@@ -298,8 +322,30 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
       return false;
     },
   };
+  // ---- 「這裡看起來有兩個人」
+  const [parted, setParted] = useState<Parted | null>(null);
+  const [joinFailed, setJoinFailed] = useState(false);
+  const partedNote = useRef<HTMLParagraphElement>(null);
+  useEffect(() => partedNote.current?.focus({ preventScroll: true }), [parted]);
+  const onParted = (p: Parted) => {
+    setParted(p);
+    setJoinFailed(false);
+    open_?.forget(); // what was answered here may be about the other one now
+    for (const k of ["people", "people-named", "asset", "person", "person-history", "person-candidates"]) void qc.invalidateQueries({ queryKey: [k] });
+    void refresh();
+  };
+  const joinAgain = async () => {
+    try {
+      const made = (await api.personHistory(parted!.person)).items.find((c) => c.undoable);
+      if (!made) throw new Error("undone already");
+      await history.undo(made.id, parted!.person);
+    } catch {
+      setJoinFailed(true);
+    }
+  };
   const history = usePersonHistory(who, () => {
     open_?.forget();
+    setParted(null);
     if (who) adopt(who); // what was taken back is asked again
   });
   const cands = useQuery({ queryKey: ["person-candidates", who], queryFn: () => api.personCandidates(who!), enabled: Boolean(who) });
@@ -638,6 +684,15 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
               {undoFailed ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
             </p>
           ) : null}
+          {who && them.data && !off && !mixed ? <SplitSuggestion key={who} person={who} name={name} onParted={onParted} /> : null}
+          {parted ? (
+            <p ref={partedNote} tabIndex={-1} data-testid="split-done" role="status" className="find-note">
+              <span className="tnum">{t("faces.split.done", { n: n(parted.faces) })}<Link to="/people/$personId" params={{ personId: parted.person }} className="underline">{parted.name ? shortName(parted.name) : t("faces.leftOut.someone")}</Link></span>
+              {parted.unnamed ? <span>{t("faces.split.unnamed")}</span> : null}
+              {listed ? null : <button type="button" className="underline" onClick={() => void joinAgain()}>{t("faces.undoReview")}</button>}
+              {joinFailed ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
+            </p>
+          ) : null}
           {/* one place for who this is, of one height: an answer here does not move the photos under it */}
           {answered && (guess || mixed || together || (!who && (doubtful || comparing)) || (total && !who && found.sure.length)) ? (
             <div ref={whoBox} className="find-who" data-tall={!who || (together && joining) ? "" : undefined}>
@@ -668,7 +723,8 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
           ) : null}
           {answered && total ? (
             <div ref={results} tabIndex={-1} className="find-results">
-              <FoundPhotos found={found} answers={answers} history={saved && !answers?.last ? undefined : history} listed={listed} doubts={doubts} name={name} reference={refs[0] ? <ReferenceFace reference={refs[0]} /> : null} />
+              <FoundPhotos found={found} answers={answers} history={(saved || parted) && !answers?.last ? undefined : history} listed={listed} doubts={doubts} name={name} reference={refs[0] ? <ReferenceFace reference={refs[0]} /> : null} />
+              {personRef?.leftOut ? <LeftOutLine people={personRef.leftOut} /> : null}
             </div>
           ) : bare && them.data ? (
             // every photo was taken out: they are still here, and so is the way back (FACE-UI-077)

@@ -68,8 +68,8 @@ test.describe("找一個人", () => {
   test.use({ scenario: { photos: "empty" } });
 
   /** the photos on disk and scanned, faces turned on in Settings as a person does, every photo read */
-  async function start(page: Page, request: APIRequestContext): Promise<People> {
-    const made = await request.post("/__e2e/find-person-library", { timeout: 60_000 });
+  async function start(page: Page, request: APIRequestContext, many = false): Promise<People> {
+    const made = await request.post("/__e2e/find-person-library", { timeout: 60_000, data: { many } });
     expect(made.ok(), await made.text()).toBeTruthy();
     await page.goto("/settings/faces");
     await page.getByRole("button", { name: "開啟人臉辨識" }).click();
@@ -78,7 +78,7 @@ test.describe("找一個人", () => {
     await wiz.getByRole("button", { name: "同意並開啟" }).click();
     await page.getByRole("link", { name: "人物" }).click();
     // 5 + 2 + 4 + 1 + 2 faces, the last photo's included
-    await expect.poll(async () => (await (await request.get("/__e2e/faces-found")).json()).faces, { timeout: 30_000 }).toBe(14);
+    await expect.poll(async () => (await (await request.get("/__e2e/faces-found")).json()).faces, { timeout: 30_000 }).toBe(many ? 14 + 24 : 14);
     // grouped now, not whenever the worker is next idle: whether the page has a guess must not depend on it
     expect((await request.post("/api/v1/faces/cluster", { headers: { "X-OPA-UI": "1" } })).ok()).toBeTruthy();
     return (await made.json()) as People;
@@ -429,6 +429,51 @@ test.describe("找一個人", () => {
     await expect(summary).toContainText("確定 5 張");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("小明的所有照片");
     expect(await shown(page)).not.toContain(lib.assets["one_4.jpg"]);
+  });
+
+  test("[FACE-UI-097] 兩個人混成一個：指出來 → 看幾張 → 拆開並取名 → 兩邊的照片都對 → 復原回到一個人", async ({ page, request }) => {
+    const lib = await start(page, request, true);
+    const h = { "X-OPA-UI": "1" };
+    const who = async (name: string) => (await (await request.get(`/api/v1/assets/${lib.assets[name]}`)).json()).people[0].id as string;
+    const [a, b] = [await who("one_0.jpg"), await who("two_0.jpg")];
+    expect(a).not.toBe(b);
+    // merged by mistake: everything of the second is under the first one's name
+    expect((await request.post(`/api/v1/people/${a}/name`, { headers: h, data: { name: "小明" } })).ok()).toBeTruthy();
+    expect((await request.post(`/api/v1/people/${b}/merge`, { headers: h, data: { into: a } })).ok()).toBeTruthy();
+    const photos = async (id: string) => {
+      const p = await (await request.get(`/api/v1/people/${id}`)).json();
+      return (p.faces as Array<{ asset_id: string }>).map((f) => f.asset_id).sort();
+    };
+    const all = await photos(a);
+
+    await page.goto(`/people/${a}`);
+    const card = page.getByTestId("split-suggestion");
+    await expect(card).toContainText("這裡看起來有兩個人");
+    await card.getByRole("button", { name: "多看幾張" }).click();
+    await axe(page, "two people");
+    await card.getByRole("button", { name: "拆成兩個人" }).click();
+    await card.getByLabel(/另一個人的名字/).fill("小華");
+    await card.getByRole("button", { name: "拆開" }).click();
+    const done = page.getByTestId("split-done");
+    await expect(done).toContainText("已拆成兩個人");
+    await expect(card).toHaveCount(0);
+    await axe(page, "split");
+
+    const other = (await done.getByRole("link", { name: "小華" }).getAttribute("href"))!.split("/").at(-1)!;
+    const [mine, theirs] = [await photos(a), await photos(other)];
+    expect([...mine, ...theirs].sort()).toEqual(all);
+    // no photo of only one of them is on the wrong side
+    const ones = Object.keys(lib.assets).filter((n) => /^(more_)?one_/.test(n)).map((n) => lib.assets[n]);
+    const twos = Object.keys(lib.assets).filter((n) => /^(more_)?two_/.test(n)).map((n) => lib.assets[n]);
+    const [keeps, left] = ones.includes(mine.find((x) => ones.includes(x) || twos.includes(x))!) ? [ones, twos] : [twos, ones];
+    expect(mine.filter((x) => left.includes(x))).toEqual([]);
+    expect(theirs.filter((x) => keeps.includes(x))).toEqual([]);
+
+    await done.getByRole("button", { name: "復原" }).click();
+    await expect(done).toHaveCount(0);
+    expect(await photos(a)).toEqual(all);
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    await expect(page.getByTestId("person-history")).toContainText("已復原");
   });
 
   test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {

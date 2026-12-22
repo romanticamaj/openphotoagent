@@ -823,6 +823,7 @@ class FaceQualityAdapter(ModelAdapter, Protocol):
 | POST | `/workspaces/{ws}/faces/purge` `{confirm_name}` | face:admin |
 | GET | `/workspaces/{ws}/people?status=&q=&cursor=` · GET/PATCH `/people/{id}` | face:read / face:write |
 | POST | `/people/{id}/merge` `{into}` · `/people/{id}/split` `{face_ids}` · `/people/{id}/ignore` `{delete_biometrics}` | face:write |
+| GET | `/people/{id}/split-suggestion` → `{groups: [{face_ids, cover, faces}]}` 或 null；`POST …/split-suggestion/dismiss` 之後不再提 | face:read / face:write |
 | GET | `/people/{id}/faces?state=&order=least_similar` · `/people/{id}/co-occurrence` · `/people/{id}/photos` | face:read |
 | POST | `/faces/bulk-assign` `[{face_id, person_id, kind}]` | face:write |
 | POST | `/workspaces/{ws}/faces/find` `{face_ids[] \| person_ids[] \| query_handle}` · `/faces/query-image`（multipart → `query_handle`，TTL 10 分鐘） | face:read |

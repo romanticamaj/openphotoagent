@@ -334,7 +334,8 @@ def _record_observation(conn: Any, clock: Any, op_id: str, op_type: str, eta: di
         return
     row = conn.execute(select(operation.c.progress, operation.c.worker_id).where(operation.c.id == op_id)).first()
     prog = row.progress or {}
-    amount = float(prog.get("done") or 0) / actual
+    # ``before``: done before this operation began, so not its work (FACE-MDL-015)
+    amount = max(0.0, float(prog.get("done") or 0) - float(prog.get("before") or 0)) / actual
     is_bytes = prog.get("unit") == "bytes"
     conn.execute(
         insert(perf_observation).values(

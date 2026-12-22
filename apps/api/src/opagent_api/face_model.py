@@ -165,6 +165,7 @@ MISSING_PAGE = text(
     "SELECT f.id, f.bbox, f.asset_id, l.rel_path, s.root_alias" + MISSING + " ORDER BY f.asset_id, f.id LIMIT :n"
 )
 MISSING_COUNT = text("SELECT count(DISTINCT f.id)" + MISSING)
+MISSING_WORK = text("SELECT count(DISTINCT f.asset_id), count(DISTINCT f.id)" + MISSING)
 DONE_COUNT = text(
     "SELECT count(*) FROM face f WHERE f.workspace_id = :ws AND (coalesce(f.quality->'no_vec_in', '[]') @>"
     " to_jsonb(CAST(:t AS int)) OR EXISTS (SELECT 1 FROM bio.face_embedding e WHERE e.workspace_id = :ws"
@@ -188,7 +189,8 @@ def _wait(st: AppState, c: Any, op: Any, reason: str) -> None:
 
 
 def _progress(c: Any, st: AppState, oid: str, done: int, total: int) -> None:
-    p = {"done": min(done, total), "total": total, "unit": "items"}
+    had = c.execute(select(operation.c.progress).where(operation.c.id == oid)).scalar() or {}
+    p = {"done": min(done, total), "total": total, "unit": "items", "before": had.get("before", min(done, total))}
     c.execute(update(operation).where(operation.c.id == oid).values(progress=p, updated_at=st.clock.now()))
     if total:
         observe_progress(c, st.clock, oid, p)
@@ -454,6 +456,44 @@ def _until(st: AppState, c: Any, s: dict[str, Any]) -> datetime | None:
     return until if until > st.clock.now() else None
 
 
+PHOTO_S = (0.2, 1.5)  # reading a photo and embedding its faces: 0.2 to 0.5 s on a 9900X, a laptop takes longer
+MEASURED = (0.7, 1.5)  # around this computer's own rate: photos differ, and it only works while nobody needs it
+ESTIMATE_FOR_S = 600.0
+
+
+def _estimate(st: AppState, c: Any, s: dict[str, Any], model_id: str) -> dict[str, int]:
+    """What changing to this model would compute, before it starts (invariant 9, FACE-MDL-014): the photos with a face
+    that has no vector of it, and a range of seconds. The download is not in it. Counted at most every ten minutes: the
+    settings are polled, and this reads every face."""
+    import math
+    import statistics
+
+    from opagent_db.schema import perf_observation
+
+    fp = _registry(st.registry_dir).face_fingerprint(model_id)
+    space = find_space(c, fp) if fp else None
+    key, now = (model_id, space, s.get("space_id"), str(s.get("sources"))), st.clock.monotonic()
+    if key in st.face_estimates and now - st.face_estimates[key][0] < ESTIMATE_FOR_S:
+        told: dict[str, int] = st.face_estimates[key][1]
+        return told
+    with fc.bio_session(st) as b:
+        photos, faces = b.execute(MISSING_WORK, _q(s, space if space is not None else -1)).one()
+    rates = (
+        select(perf_observation.c.items_per_s)
+        .where(perf_observation.c.op_type == OP, perf_observation.c.items_per_s > 0)
+        .order_by(perf_observation.c.id.desc())
+        .limit(3)
+    )
+    seen = c.execute(rates).scalars().all()
+    each, (least, most) = (faces / statistics.median(seen), MEASURED) if seen else (photos, PHOTO_S)
+    low = math.floor(each * least)
+    told = {"photos": int(photos), "low_s": low, "high_s": max(math.ceil(each * most), low + 1) if photos else 0}
+    if len(st.face_estimates) > 20:
+        st.face_estimates.clear()
+    st.face_estimates[key] = (now, told)
+    return told
+
+
 def describe(st: AppState, c: Any, s: dict[str, Any]) -> dict[str, Any]:
     """The ``model`` part of ``GET /faces/settings``."""
     from opagent_registry.schema import download_size
@@ -477,7 +517,9 @@ def describe(st: AppState, c: Any, s: dict[str, Any]) -> dict[str, Any]:
             "paused": op.status in ("pausing", "paused"),
         }
     choices = []
+    running = (nxt or {}).get("model") if (nxt or {}).get("phase") == "reembedding" else None  # has its own ETA
     for m in models:
+        told = s.get("enabled") and m.key not in (current, running)
         v = m.spec.variants[0]
         size = download_size(m.pinned_files(v.id))
         choices.append(
@@ -485,6 +527,8 @@ def describe(st: AppState, c: Any, s: dict[str, Any]) -> dict[str, Any]:
                 "id": m.key,
                 "name": m.spec.display_name,
                 "license": m.spec.license.spdx,
+                "license_url": m.spec.license.url,
+                "estimate": _estimate(st, c, s, m.key) if told else None,
                 "installed": _installed(c, w, f"{m.key}@{v.id}"),
                 "accepted": _accepted(c, m),
                 "size_bytes": size if size is not None else int(v.vram_gb.weights * 1e9),

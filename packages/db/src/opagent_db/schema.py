@@ -557,7 +557,7 @@ person_link = Table(
     Column("workspace_id", Text, primary_key=True),
     Column("person_a", Text, primary_key=True),
     Column("person_b", Text, primary_key=True),
-    Column("kind", Text, primary_key=True),  # merge_suggestion | confusable
+    Column("kind", Text, primary_key=True),  # merge_suggestion | confusable | split_suggestion
     Column("score", Float),
     Column("status", Text, nullable=False, server_default="open"),
 )

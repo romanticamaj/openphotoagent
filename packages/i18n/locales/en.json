@@ -1959,7 +1959,29 @@
       "ok": "Got it",
       "hint": "Often wrong about children? Try “Better with children”.",
       "look": "Have a look",
-      "hintNo": "No thanks"
+      "hintNo": "No thanks",
+      "time": "{n} photos, about {range}, in the background."
+    },
+    "leftOut": {
+      "start": "Not listed: ",
+      "like": "{n} photos more like ",
+      "someone": "someone else",
+      "others": "other people",
+      "and": ", ",
+      "end": ""
+    },
+    "split": {
+      "title": "This looks like two people",
+      "body": "The faces in these two groups are not much alike, which is common with siblings. No photo is deleted, and a split can be undone.",
+      "other": "The other person",
+      "more": "Show a few more",
+      "name": "The other person’s name (optional)",
+      "go": "Split",
+      "yes": "Split into two people",
+      "same": "Same person",
+      "failed": "That did not work. Try again.",
+      "done": "Split into two people. {n} faces moved to ",
+      "unnamed": "The name was not saved. You can give it on that page."
     }
   },
   "ask": {
