@@ -261,6 +261,10 @@ def test_srch_sem_039_desktop_keeps_the_person_name_guard_in_the_pruned_package(
         tmp_path / "jieba",
         ignore=shutil.ignore_patterns(*ignore, "*.p", "__pycache__"),
     )
+    # Not under coverage: `patch = ["subprocess"]` would trace this child while it compiles the copied jieba and
+    # builds its dictionary without a cache (1.5 s plain, over 150 s traced: CI timed out at 45 s). What it runs is
+    # a third-party package and opagent_search, neither of which is in `[tool.coverage.run] source`.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COVERAGE_", "COV_CORE_"))}
     result = subprocess.run(
         [
             sys.executable,
@@ -274,5 +278,6 @@ def test_srch_sem_039_desktop_keeps_the_person_name_guard_in_the_pruned_package(
         capture_output=True,
         text=True,
         timeout=45,
+        env=env,
     )
     assert result.returncode == 0, result.stderr

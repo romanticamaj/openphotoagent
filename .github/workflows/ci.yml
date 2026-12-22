@@ -34,6 +34,7 @@ jobs:
       - run: uv sync
       - run: OPAGENT_TC_RESULTS=.tc/py-fast.json uv run pytest -q -m "not integration and not e2e and not chaos and not perf and not release_gate and not nightly" --cov --cov-branch --cov-report=xml
       - uses: actions/upload-artifact@v4
+        if: always()  # tc-status reads a red job's results too; without them every ID only this job runs fails rule 4
         with: { name: tc-py-fast, path: .tc/, include-hidden-files: true }
 
   unit-ts:
@@ -45,6 +46,7 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile && pnpm -r --if-present test
       - uses: actions/upload-artifact@v4
+        if: always()  # tc-status reads a red job's results too; without them every ID only this job runs fails rule 4
         with: { name: tc-ts, path: .tc/, include-hidden-files: true }
 
   unit-rust:
@@ -55,6 +57,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run --no-project python tools/cargo_tc.py
       - uses: actions/upload-artifact@v4
+        if: always()  # tc-status reads a red job's results too; without them every ID only this job runs fails rule 4
         with: { name: tc-rust, path: .tc/, include-hidden-files: true }
 
   integration-linux:
@@ -88,9 +91,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: PostgreSQL 17 (macOS)
+      - name: PostgreSQL 17 + pgvector (macOS)
         if: runner.os == 'macOS'
-        run: brew install postgresql@17 pgvector && echo "OPAGENT_PG_BIN=$(brew --prefix postgresql@17)/bin" >> $GITHUB_ENV
+        # Homebrew's pgvector bottle (1.0.0) no longer carries files for postgresql@17: CREATE EXTENSION failed
+        # with "vector.control: No such file" (PG-013). Built against this server, as on Windows and in the pg pack.
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          git clone --depth 1 --branch v0.8.1 https://github.com/pgvector/pgvector.git "$RUNNER_TEMP/pgvector"
+          make -C "$RUNNER_TEMP/pgvector" -s PG_CONFIG="$PG/pg_config" OPTFLAGS=""
+          make -C "$RUNNER_TEMP/pgvector" -s PG_CONFIG="$PG/pg_config" install
+          test -f "$("$PG/pg_config" --sharedir)/extension/vector.control"
+          echo "OPAGENT_PG_BIN=$PG" >> $GITHUB_ENV
       - name: PostgreSQL 17 + pgvector (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -174,6 +186,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: tc-e2e, path: .tc/, include-hidden-files: true }
+      # a journey that fails only here (E2E-S-003 on a788b33: banner said 4 of 30, the stack had kept 12) left no trace
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: e2e-traces, path: apps/web/test-results/, retention-days: 7, if-no-files-found: ignore }
 
   test-integrity:
     if: github.event_name == 'pull_request'

@@ -16,7 +16,12 @@ OUT="$(cd "$OUT" && pwd)"
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     curl -fsSL "https://get.enterprisedb.com/postgresql/postgresql-${PG_VERSION}-1-windows-x64-binaries.zip" -o "$WORK/pg.zip"
-    unzip -q "$WORK/pg.zip" -d "$WORK"
+    # Git Bash on the hosted runner no longer has unzip (exit 127 from 2026-12-19; fine on 11-18); Windows' own bsdtar reads zip
+    if command -v unzip >/dev/null 2>&1; then
+      unzip -q "$WORK/pg.zip" -d "$WORK"
+    else
+      "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$WORK/pg.zip")" -C "$(cygpath -w "$WORK")"
+    fi
     PREFIX="$WORK/pgsql"
     git clone -q --depth 1 --branch "$PGVECTOR_REF" https://github.com/pgvector/pgvector.git "$WORK/pgvector"
     (cd "$WORK/pgvector" && PGROOT="$(cygpath -w "$PREFIX")" nmake //NOLOGO //F Makefile.win && PGROOT="$(cygpath -w "$PREFIX")" nmake //NOLOGO //F Makefile.win install)

@@ -64,11 +64,11 @@ def output_space(c: Any, plan_id: str, worker_id: str | None, *, lock: bool = Fa
         c.execute(sizes.where(output_action.c.plan_id.in_(pending), output_action.c.plan_id != plan_id)).all()
     )
     rows = []
-    requests = {root: int(size or 0) for root, size in requested}
+    wanted = {root: int(size or 0) for root, size in requested}
     for root, size in requested:
         required = int(size or 0)
         peers = {k for k, v in volumes.items() if v == volumes.get(root)} or {root}
-        total = sum(requests.get(k, 0) for k in peers)
+        total = sum(wanted.get(k, 0) for k in peers)
         queued = sum(int(reservations.get(k) or 0) for k in peers)
         samples = [report.get(f"output:{k}") for k in peers] if isinstance(report, dict) else []
         free = min((n for n in samples if type(n) is int and n >= 0), default=None)
