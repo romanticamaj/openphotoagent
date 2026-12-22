@@ -1615,6 +1615,22 @@ def _margins(st: AppState, ws: str, space: int, pid: str, refs: Any, faces: dict
     return dict(zip(ids, rival_margins(x, own, mine, sums, counts).tolist(), strict=True)) if ids else {}
 
 
+def _beside(st: AppState, pid: str) -> set[str]:
+    """The people who are certainly not this one: in more than one photo in fifty of the smaller one's they are there
+    together, the rule grouping has (ADR-0086)."""
+    from .face_math import MEET
+
+    q = text(
+        "WITH mine AS (SELECT DISTINCT asset_id FROM face WHERE person_id = :p AND state IN ('auto', 'confirmed')),"
+        " met AS (SELECT f.person_id, count(DISTINCT f.asset_id) AS n FROM face f JOIN mine USING (asset_id)"
+        "  WHERE f.person_id <> :p AND f.state IN ('auto', 'confirmed') GROUP BY 1)"
+        " SELECT person_id FROM met WHERE n * :meet > least((SELECT count(*) FROM mine), (SELECT count(DISTINCT"
+        "  o.asset_id) FROM face o WHERE o.person_id = met.person_id AND o.state IN ('auto', 'confirmed')))"
+    )
+    with st.engine.begin() as c:
+        return set(c.execute(q, {"p": pid, "meet": MEET}).scalars())
+
+
 def person_aliases(c: Any) -> dict[str, str]:
     """Names people gave, for the query planner: {name: person id}. Empty while faces are off, so a name stays plain
     text (07 §3.3)."""
@@ -2566,8 +2582,13 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
     small = {r.id for r in found if F.small_face(_measures(r.quality)["min_side"])}
     of = {r.id: r for r in found}
     # more like another known group than like this person: a sibling is alike enough, and still not them (ADR-0034)
-    ask = {f: of[f].person_id for f, sc in best.items() if sc >= t["find_high"] and f in of and f not in theirs}
+    ask = {f: of[f].person_id for f in best if f in of and f not in theirs}
     margins = _margins(st, ws, space, body.person_id, qvecs, ask) if body.person_id and ask else {}
+    # …and when that other is certainly someone else, not possible either: a sibling's 600 faces buried the few to
+    # look at. A group they never met may be the same person at another age, so it stays listed (FACE-FIND-051)
+    met = _beside(st, body.person_id) if body.person_id else set()
+    apart = {f for f, m in margins.items() if m <= 0 and of[f].person_id in met}
+    best = {f: sc for f, sc in best.items() if f not in apart}
     tiers = F.find_faces(
         {f: (owner[f], sc) for f, sc in best.items() if f in owner},
         t,
@@ -2590,6 +2611,17 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
         ]
         for k, v in tiers.items()
     }
+    if body.person_id:
+        who: dict[str, set[str]] = {}
+        for f in apart:
+            who.setdefault(of[f].person_id, set()).add(owner[f])
+        with st.engine.begin() as c:
+            q = select(person.c.id, person.c.display_name).where(_ids(person.c.id, who))
+            called = dict(c.execute(q).tuples().all())
+        out["left_out"] = [  # photos of people they are often beside, and are more like
+            {"person_id": p, "name": called.get(p), "photos": len(a)}
+            for p, a in sorted(who.items(), key=lambda x: (-len(x[1]), x[0]))
+        ]
     out["references"] = [
         {"face_id": f, "alike": alike[i] if i is not None else None, "with_most": i is None or fits[i]}
         for f, i in zip(asked, row_of, strict=True)

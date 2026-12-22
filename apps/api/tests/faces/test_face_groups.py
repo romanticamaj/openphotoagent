@@ -320,3 +320,40 @@ def test_find_050_a_face_more_like_someone_else_is_only_possible(f):
     f.post(f"/people/{p1}/review", {"yes": [new[1]], "no": []})
     assert new[1] in {h["face_id"] for h in f.post("/faces/find", {"person_id": p1})["sure"]}  # someone said so
     assert p2
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-051")
+@pytest.mark.parametrize("meet", [True, False])
+def test_find_051_a_sibling_does_not_bury_what_is_possible(f, meet):
+    """實測搜尋弟妹時「可能」有 788 張，616 張是另一個孩子。常同框就是兩個人，更像對方的不列；沒同框過的可能是同一個人的另一個年紀，照樣列出。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=8)
+    f.post("/faces/cluster")
+    p1, p2 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2))
+    if meet:
+        for k in range(3):
+            _a, (x, y) = f.photo(f"2026/m/IMG_{k}_p1_p2.jpg")
+            f.sql("update face set person_id=:p, state='auto' where id=:i", p=p1, i=x)
+            f.sql("update face set person_id=:p, state='auto' where id=:i", p=p2, i=y)
+    with f.eng.begin() as c:
+        c.execute(sqlalchemy.text("SET LOCAL ROLE opagent_bio"))
+        rows = c.execute(sqlalchemy.text("select face_id, vec::text from bio.face_embedding")).all()
+        v = {r[0]: np.array([float(t) for t in r[1].strip("[]").split(",")]) for r in rows}
+        one = unit(sum(v[i] for i in ids[1]))
+        for i in ids[2]:  # alike enough to be possible, and still more like each other
+            c.execute(
+                sqlalchemy.text("update bio.face_embedding set vec=cast(:v as vector) where face_id=:i"),
+                {"v": str(unit(v[i] + 0.75 * one).tolist()), "i": i},
+            )
+    out = f.post("/faces/find", {"person_id": p1})
+    listed = {h["face_id"] for k in ("sure", "maybe") for h in out[k]}
+    assert set(ids[1]) <= listed
+    assert bool(listed & set(ids[2])) is not meet
+    # and the page can say whose they are
+    assert [(x["person_id"], x["name"], x["photos"] >= 8) for x in out["left_out"]] == (
+        [(p2, None, True)] if meet else []
+    )
+    if meet:  # said to be them: listed whoever they are like
+        f.post(f"/people/{p1}/review", {"yes": [ids[2][0]], "no": []})
+        assert ids[2][0] in {h["face_id"] for h in f.post("/faces/find", {"person_id": p1})["sure"]}
