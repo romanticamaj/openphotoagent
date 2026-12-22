@@ -1738,7 +1738,9 @@
       "removed": "{n} are not this person",
       "both": "{yes} yes, {no} no",
       "yes": "{n} are this person",
-      "no": "{n} are not this person"
+      "no": "{n} are not this person",
+      "undone": "Undone",
+      "all": "All {n}"
     },
     "find": {
       "title": "Find a person",
@@ -1789,7 +1791,7 @@
       "fresh": "Found {n} more.",
       "titleOf": "All photos of {name}",
       "partial": "{n} of {total} photos analysed; the results are not complete yet. They update by themselves.",
-      "saveTo": "Save to {name} ({n})",
+      "saveTo": "Save to {name} ({n} new)",
       "saveMore": "Save the other {n} certain ones to {name} too",
       "savedSkipped": "{n} already belong to someone else and were left alone.",
       "someoneHere": "People already here",
@@ -1843,6 +1845,22 @@
       "gone": "This person cannot be found",
       "goneBody": "They may have been merged with someone, or deleted.",
       "toPeople": "Back to People",
+      "already": "That change had already been undone; the page is up to date now.",
+      "manyNo": "None of these {n} are {name}?",
+      "allPhotos": "These {n} are all the photos of {name}",
+      "lastPhoto": "This is the last photo of {name}",
+      "lastPhotoBody": "Without it, {name} stays in People but has no photos. You can undo this.",
+      "takeOut": "Take it out",
+      "mixedSame": "Is this the same person?",
+      "foundNow": "Found now",
+      "allTheirs": "These photos are already saved to this person.",
+      "nameCut": "A name has at most {n} characters; the rest was left out.",
+      "possibleLeft": "{n} possible left",
+      "savedPhotos": "{n} photos saved",
+      "giveName": "Give a name",
+      "referencesN": "References ({n})",
+      "nobody": "{name} has no photos now",
+      "nobodyBody": "The changes above can be undone, or search again with a photo.",
       "problem": {
         "no_face": {
           "title": "No face found in this photo",

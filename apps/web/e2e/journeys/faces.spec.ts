@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../fixtures";
 
@@ -288,7 +288,7 @@ test.describe("找一個人", () => {
     await page.reload();
     await expect(summary).toContainText("確定 5 張");
     await expect(wrong).toHaveCount(0);
-    await page.getByTestId("person-history").locator("summary").click();
+    await page.getByRole("button", { name: "最近的更動" }).click();
     await axe(page, "person");
     await expect(page.getByTestId("person-history")).toContainText("1 張不是這個人");
     await page.getByTestId("person-history").getByRole("button", { name: "復原" }).first().click();
@@ -296,15 +296,84 @@ test.describe("找一個人", () => {
     await expect(page.getByTestId("person-history").getByRole("button", { name: "復原" })).toHaveCount(0);
 
     // in the viewer, and Ctrl+Z after a reload
+    await page.getByRole("button", { name: "最近的更動" }).click();
     await wrong.click();
     await page.getByTestId("lb-judge").getByRole("button", { name: "不是小明" }).click();
+    await expect(page.getByTestId("lb-judge")).toContainText("已存「不是」");
     await page.keyboard.press("Escape");
+    await expect(page.getByTestId("lightbox")).toHaveCount(0);
+    await page.waitForFunction(() => !(window.history.state as { opaOver?: string } | null)?.opaOver); // its step of history is gone too
     await expect(summary).toContainText("確定 5 張");
     await page.reload();
     await expect(page.getByTestId("answer-note")).toContainText("上次");
     await page.keyboard.press("Control+z");
     await expect(summary).toContainText("確定 6 張");
     await expect(wrong).toHaveCount(1);
+  });
+
+  test("[FACE-UI-085] 存給已有的人物時像另一個人：並排問，不是就不動他；兩個分頁：在這裡復原的是這裡的那一次", async ({ page, request, context }) => {
+    const lib = await start(page, request);
+    const h = { "X-OPA-UI": "1" };
+    const person = async (name: string) => (await (await request.get(`/api/v1/assets/${lib.assets[name]}`)).json()).people[0].id as string;
+    const them = await person("one_0.jpg");
+    expect((await request.post(`/api/v1/people/${them}/name`, { headers: h, data: { name: "小明" } })).ok()).toBeTruthy();
+    const count = async () => (await (await request.get(`/api/v1/people/${them}`)).json()).faces.length as number;
+    await page.goto("/people/find");
+    await choose(page, "選一張照片", join(lib.queries, "ask_two.jpg"));
+    const card = page.getByTestId("find-guess");
+    await expect(card).toBeVisible();
+    while (await card.count()) await card.getByRole("button", { name: "分開找" }).click();
+    await page.getByLabel("這個人是誰？").fill("小明");
+    await page.getByRole("button", { name: /^存給小明（新增/ }).click();
+    const mixed = page.getByTestId("find-mixed");
+    await expect(mixed).toContainText("這是同一個人嗎？");
+    await expect(mixed.locator("figcaption").first()).toContainText("小明 · 6 張");
+    await mixed.getByRole("button", { name: "不是，先不要存" }).click();
+    expect(await count()).toBe(6);
+
+    // two tabs, one 「不是」 in each: 復原 here takes back what was said here
+    const other = await context.newPage();
+    const tile = (p: Page, name: string) => p.locator(`[data-asset="${lib.assets[name]}"]`);
+    await page.goto(`/people/${them}`);
+    await tile(page, "one_1.jpg").focus();
+    await page.keyboard.press("n");
+    await expect(page.getByTestId("answer-note")).toContainText("已存「不是」");
+    await other.goto(`/people/${them}`);
+    await tile(other, "one_2.jpg").focus();
+    await other.keyboard.press("n");
+    await expect(other.getByTestId("answer-note")).toContainText("已存「不是」");
+    await page.bringToFront();
+    await page.getByTestId("answer-note").getByRole("button", { name: "復原" }).click();
+    await expect(tile(page, "one_1.jpg")).toHaveCount(1);
+    await expect(page.getByTestId("found-summary")).toContainText("確定 5 張");
+    await expect(tile(page, "one_2.jpg")).toHaveCount(0);
+  });
+
+  test("[FACE-UI-077] [FACE-UI-085] 拿掉最後一張：先說，之後這個人還在、有復原；重新整理也一樣", async ({ page, request }) => {
+    const lib = await start(page, request);
+    const h = { "X-OPA-UI": "1" };
+    // someone with one photo: a face saved by itself
+    const buffer = readFileSync(join(lib.queries, "ask_later.jpg"));
+    const { handle } = await (await request.post("/api/v1/faces/query-image", { multipart: { file: { name: "a.jpg", mimeType: "image/jpeg", buffer } } })).json();
+    const { sure } = await (await request.post("/api/v1/faces/find", { data: { query: handle, index: 0 } })).json();
+    const made = await (await request.post("/api/v1/people/from-find", { headers: h, data: { name: "阿姨", face_ids: [sure[0].face_id] } })).json();
+    await page.goto(`/people/${made.person_id}`);
+    await page.locator(`[data-asset="${sure[0].asset_id}"]`).focus();
+    await page.keyboard.press("n");
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText("最後一張");
+    await axe(page, "last photo");
+    await ask.getByRole("button", { name: "拿掉" }).click();
+    const empty = page.getByTestId("empty-state");
+    const summary = page.getByTestId("found-summary");
+    // the other photo at that age may still be offered as possible: the person is here either way
+    await expect(page.getByTestId("person-header")).toContainText("已存 0 張照片");
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("阿姨的所有照片");
+    await expect(empty.or(summary).first()).toBeVisible();
+    await expect(page.getByText("找不到這個人物")).toHaveCount(0);
+    await page.getByRole("button", { name: "復原" }).first().click();
+    await expect(page.getByTestId("person-header")).toContainText("已存 1 張照片");
   });
 
   test("[FACE-UI-042] 存成人物可以整個復原，回到剛才的搜尋", async ({ page, request }) => {

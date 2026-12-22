@@ -105,7 +105,7 @@ export function OneByOne({ name, reference, list, certain = false, answers, onCl
                 size="lg"
                 onClick={() => {
                   setAsking(false);
-                  answers.answer([], left);
+                  answers.answer([], left, true);
                 }}
               >
                 {t("faces.find.restSure", { n: n(left.length) })}

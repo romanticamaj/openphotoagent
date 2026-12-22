@@ -1738,7 +1738,9 @@
       "removed": "{n} 張不是這個人",
       "both": "{yes} 張是、{no} 張不是",
       "yes": "{n} 張是這個人",
-      "no": "{n} 張不是這個人"
+      "no": "{n} 張不是這個人",
+      "undone": "已復原",
+      "all": "全部 {n} 筆"
     },
     "find": {
       "title": "找一個人",
@@ -1789,7 +1791,7 @@
       "fresh": "又找到 {n} 張。",
       "titleOf": "{name}的所有照片",
       "partial": "已分析 {n}／{total} 張照片，結果還不完整。會自動更新。",
-      "saveTo": "存給{name}（{n} 張）",
+      "saveTo": "存給{name}（新增 {n} 張）",
       "saveMore": "把另外 {n} 張確定的也存給{name}",
       "savedSkipped": "有 {n} 張已經是別人，沒有動。",
       "someoneHere": "已有的人物",
@@ -1843,6 +1845,22 @@
       "gone": "找不到這個人物",
       "goneBody": "可能已經和別人合併，或已經刪除。",
       "toPeople": "回到人物",
+      "already": "這個更動已經復原過了，畫面已更新。",
+      "manyNo": "這 {n} 張都不是{name}？",
+      "allPhotos": "這 {n} 張是{name}的全部照片",
+      "lastPhoto": "這是{name}的最後一張照片",
+      "lastPhotoBody": "拿掉之後，{name}還會在人物裡，但沒有照片。可以復原。",
+      "takeOut": "拿掉",
+      "mixedSame": "這是同一個人嗎？",
+      "foundNow": "這次找到的",
+      "allTheirs": "這些照片都已經存在這個人物裡。",
+      "nameCut": "名字最多 {n} 個字，後面的沒有放進去。",
+      "possibleLeft": "還有 {n} 張可能",
+      "savedPhotos": "已存 {n} 張照片",
+      "giveName": "取名字",
+      "referencesN": "參考照片（{n}）",
+      "nobody": "{name}現在沒有照片",
+      "nobodyBody": "上面的更動可以復原，也可以用一張照片再找一次。",
       "problem": {
         "no_face": {
           "title": "這張照片裡沒有找到臉",

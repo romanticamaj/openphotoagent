@@ -168,7 +168,7 @@ export function PeoplePage() {
               ) : p.cover ? (
                 <img src={mediaUrl(p.cover.asset_id, "t256", p.cover.ch)} alt="" loading="lazy" />
               ) : null}
-              <span className="font-medium" translate="no">{p.name ?? t("faces.unnamed")}</span>
+              <span className="person-name font-medium" translate="no" title={p.name ?? undefined}>{p.name ?? t("faces.unnamed")}</span>
               <span className="text-xs text-[var(--text-muted)]">{t("faces.count", { n: p.asset_count })}</span>
             </button>
           </li>

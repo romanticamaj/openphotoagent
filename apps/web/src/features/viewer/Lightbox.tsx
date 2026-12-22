@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { FaceCrop } from "../../components/FaceCrop";
 import { StudioIcon } from "../../components/StudioIcon";
+import { shortName } from "../people/names";
 import { FaceBoxes, FoundFace } from "./faceBoxes";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -56,7 +57,11 @@ export type FaceMatch = { bbox: number[]; sure: boolean; label: string };
 export type Judge = {
   name: string | null;
   state: (assetId: string) => "possible" | "certain" | "yes" | "no" | null;
-  answer: (assetId: string, yes: boolean) => void;
+  /** gone: the photo left the list, the next one stands in its place; asked: nothing is saved yet */
+  answer: (assetId: string, yes: boolean) => "stay" | "gone" | "asked" | void;
+  /** possible photos still to be answered */
+  left: number;
+  undo?: () => void;
 };
 
 export function Lightbox({
@@ -135,6 +140,13 @@ export function Lightbox({
   }, []);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // what was just answered, said for a moment beside the question about the next photo (FACE-UI-079)
+  const [judgedNow, setJudgedNow] = useState<"yes" | "no" | null>(null);
+  useEffect(() => {
+    if (!judgedNow) return;
+    const id = window.setTimeout(() => setJudgedNow(null), 4000);
+    return () => window.clearTimeout(id);
+  }, [judgedNow, ord]);
   const dialog = useRef<HTMLDivElement>(null);
   const narrow = useNarrow();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -170,6 +182,12 @@ export function Lightbox({
     };
   }, [ord, grid]);
 
+  // the list became shorter under the photo on screen: its last one, or nothing left to show
+  useEffect(() => {
+    if (copies) return;
+    if (outer.total === 0) onClose(null);
+    else if (ord > outer.total - 1) setOrd(outer.total - 1);
+  }, [outer.total]);
   const atCb = useRef(onAt);
   atCb.current = onAt;
   useEffect(() => {
@@ -513,10 +531,17 @@ export function Lightbox({
   /** answered: on to the next photo, as in 「一張一張確認」 */
   const judged = (yes: boolean) => {
     if (!asset || !judge) return;
-    judge.answer(asset.id, yes);
-    if (ord < grid.total - 1) step(1);
+    const then = judge.answer(asset.id, yes);
+    if (then === "asked") return;
+    setJudgedNow(yes ? "yes" : "no");
+    if (then !== "gone" && ord < grid.total - 1) step(1);
   };
   const onKey = (e: KeyPress) => {
+    if (judge?.undo && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typingIn(e.target)) {
+      e.preventDefault();
+      judge.undo();
+      return;
+    }
     // Esc closes a panel first, then the view (10 §3.5, VIEW-105); from a field of the panel too, where no other key
     // is a shortcut
     const closeInfo = () => {
@@ -1295,7 +1320,7 @@ export function Lightbox({
         ) : null}
         {asset && showInfo && natural && scale === 1 && !rot ? <PhotoFaces id={asset.id} photo={natural} /> : null}
         {asset && !editing && natural && scale === 1 && !rot && match?.(asset.id) ? <FoundFace photo={natural} match={match(asset.id)!} /> : null}
-        {asset && judge && !editing && !ended && !playing ? <JudgeBar judge={judge} state={judge.state(asset.id)} onAnswer={judged} /> : null}
+        {asset && judge && !editing && !ended && !playing ? <JudgeBar judge={judge} state={judge.state(asset.id)} now={judgedNow} onAnswer={judged} /> : null}
         {/* how far in (VIEW-134): said to a screen reader on each change, and shown for a moment */}
         <span className="lb-zoom-level tnum" aria-live="polite" data-testid="lightbox-zoom" data-flip={zoomTick % 2}>
           {scale > 1 ? new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(scale) : null}
@@ -1840,14 +1865,19 @@ function NameFaces({
   );
 }
 
-function JudgeBar({ judge, state, onAnswer }: { judge: Judge; state: ReturnType<Judge["state"]>; onAnswer: (yes: boolean) => void }) {
-  const { t } = useTranslation();
-  const who = judge.name ?? t("faces.thisPerson");
+function JudgeBar({ judge, state, now, onAnswer }: { judge: Judge; state: ReturnType<Judge["state"]>; now: "yes" | "no" | null; onAnswer: (yes: boolean) => void }) {
+  const { t, i18n } = useTranslation();
+  const who = judge.name ? shortName(judge.name) : t("faces.thisPerson");
   if (!state) return null;
   return (
     <div data-testid="lb-judge" className="lb-judge" role="group" aria-label={t("faces.find.isThis", { name: who })}>
+      <p>
+        <span role="status">{now ? t(now === "yes" ? "faces.find.saidYes" : "faces.find.saidNo") : null}</span>
+        {judge.undo ? <button type="button" className="lb-judge-undo" onClick={judge.undo}>{t("faces.undoReview")}</button> : null}
+        {judge.left ? <span className="tnum">{t("faces.find.possibleLeft", { n: judge.left.toLocaleString(i18n.language) })}</span> : null}
+      </p>
       {state === "yes" || state === "no" ? (
-        <span role="status">{t(state === "yes" ? "faces.find.saidYes" : "faces.find.saidNo")}</span>
+        now ? null : <span>{t(state === "yes" ? "faces.find.saidYes" : "faces.find.saidNo")}</span>
       ) : state === "certain" ? (
         <button type="button" onClick={() => onAnswer(false)}>{t("faces.find.notName", { name: who })}</button>
       ) : (

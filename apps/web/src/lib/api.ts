@@ -105,8 +105,8 @@ export type LooksLike = { person_id: string; name: string | null; photos: number
 /** `with_most`: of the person most of them are of (FACE-FIND-048) */
 type FindReference = { face_id: string | null; alike: number | null; with_most?: boolean };
 /** one thing said or saved about a person, newest first */
-export type PersonChange = { id: string; at: string; kind: "review" | "saved" | "merged" | "removed"; yes: number; no: number; assigned: number; undoable: boolean };
-/** FACES_DIFFER: the people the faces to save fall into */
+export type PersonChange = { id: string; at: string; kind: "review" | "saved" | "merged" | "removed"; yes: number; no: number; assigned: number; undoable: boolean; undone?: boolean; /** a few of the faces it was about */ faces?: FaceAt[] };
+/** FACES_DIFFER: the people the faces to save fall into; with a person, theirs are the first */
 export type FaceGroup = { faces: number; cover: FaceAt };
 /** why a photo has no face to search with (FACE-FIND-033) */
 export type QueryReason = "no_face" | "too_small" | "unreadable" | "no_model" | "failed";
@@ -515,13 +515,14 @@ export const api = {
   undoPersonChange: (id: string, item: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(id)}/history/${encodeURIComponent(item)}/undo`, {}),
   /** people whose name has these words in it */
   peopleNamed: (q: string) => req<{ people: PersonRow[] }>("GET", `/people?q=${encodeURIComponent(q)}`),
-  undoReview: (pid: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(pid)}/review/undo`, {}),
+  /** `id`: the change to take back; without one, the newest. 404 when it was taken back already */
+  undoReview: (pid: string, id?: string) => req<{ restored: number }>("POST", `/people/${encodeURIComponent(pid)}/review/undo`, id ? { id } : {}),
   mergePeople: (from: string, into: string) => req<{ undo_token: string; moved: number }>("POST", `/people/${encodeURIComponent(from)}/merge`, { into }),
   dismissMerge: (a: string, b: string) => req<unknown>("POST", "/people/merge-suggestions/dismiss", { a, b }),
   namePerson: (id: string, name: string) => req<unknown>("POST", `/people/${encodeURIComponent(id)}/name`, { name }),
   personCandidates: (id: string) => req<{ items: FaceCandidate[]; references: number }>("GET", `/people/${encodeURIComponent(id)}/candidates`),
   reviewPerson: (id: string, body: { yes: string[]; no: string[] }) =>
-    req<{ confirmed: number; rejected: number }>("POST", `/people/${encodeURIComponent(id)}/review`, body),
+    req<{ id?: string; confirmed: number; rejected: number }>("POST", `/people/${encodeURIComponent(id)}/review`, body),
   faceReview: () => req<FaceSuggestion[]>("GET", "/faces/review"),
   confirmFace: (faceId: string, personId: string) => req<unknown>("POST", `/faces/${encodeURIComponent(faceId)}/confirm`, { person_id: personId }),
   rejectFace: (faceId: string, personId: string) => req<unknown>("POST", `/faces/${encodeURIComponent(faceId)}/reject`, { person_id: personId }),

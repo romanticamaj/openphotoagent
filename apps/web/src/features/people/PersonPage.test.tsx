@@ -116,6 +116,7 @@ describe("one page for a person", () => {
     s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
     s.rename.mockResolvedValue({});
     ui({ person: "p1" });
+    fireEvent.click(await screen.findByRole("button", { name: "取名字" }));
     fireEvent.change(await screen.findByLabelText("這個人是誰？"), { target: { value: "小明" } });
     fireEvent.click(screen.getByRole("button", { name: "儲存名字" }));
     await waitFor(() => expect(s.rename).toHaveBeenCalledWith("p1", "小明"));

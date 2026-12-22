@@ -21,6 +21,7 @@ import { tileOf, withCloseTransition, withTransition } from "../viewer/transitio
 import { AnswerNote } from "./AnswerNote";
 import { cropToFace } from "./faceCrop";
 import { inOrder, monthOf, type FindResult, type Found, type Order } from "./findMerge";
+import { shortName } from "./names";
 import { OneByOne } from "./OneByOne";
 import type { History } from "./history";
 import type { Answers } from "./useAnswers";
@@ -29,9 +30,9 @@ const TimelineBatch = lazy(() => withLanguage(import("../viewer/TimelineBatch"))
 
 const NARROW = 720;
 const NARROW_TILE = 92; // three across at 390 px: there may be thousands to go through
-const HEAD_H = 52;
-const HEAD_HINT_H = 76; // on a phone the line beside 「可能」 goes under it
-const MONTH_H = 40;
+const HEAD_H = 40;
+const HEAD_HINT_H = 64; // on a phone the line beside 「可能」 goes under it
+const MONTH_H = 34;
 
 type Tier = "sure" | "maybe";
 type Row = { kind: "head"; tier: Tier } | { kind: "month"; tier: Tier; month: string; count: number } | { kind: "tiles"; tier: Tier; from: number; n: number };
@@ -90,11 +91,13 @@ function FaceTile({ photo, side }: { photo: Found; side: number }) {
   );
 }
 
-export function FoundPhotos({ found, answers, history, doubts, name, reference }: {
+export function FoundPhotos({ found, answers, history, listed, doubts, name, reference }: {
   found: FindResult;
   /** 是／不是, once there is a person to say it about */
   answers: Answers | null;
   history?: History;
+  /** the list of changes is open, with its own 「復原」 */
+  listed?: boolean;
   /** face → 「看不清」 or 「不太像」, where the API says so (ADR-0035) */
   doubts?: Map<string, string>;
   name: string | null;
@@ -231,12 +234,16 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
   const chooseAll = (which: Found[]) => setSel((s) => ({ ids: new Set([...s.ids, ...which.map((f) => f.asset_id)]), anchor: s.anchor }));
 
   // ---- opening a photo; the list is as it was then, so an answer or another reference does not change what is on screen
-  const [viewing, setViewing] = useState<{ start: number; grid: GridApi } | null>(null);
+  const [viewing, setViewing] = useState<{ start: number; list: Found[] } | null>(null);
+  // a photo said not to be them while it is open leaves the list there too, and comes back with 「復原」 (FACE-UI-079)
+  const rejected = answers?.rejected;
+  const out = rejected ? [...rejected].sort().join() : "";
+  const grid = useMemo(() => (viewing ? lightboxList(viewing.list.filter((f) => !f.face_id || !rejected?.has(f.face_id))) : null), [viewing, out]);
   const seen = useRef<string | null>(null);
   const openPhoto = (i: number, from: Element | null) => {
     setAt({ id: ids[i] ?? null, index: i });
     seen.current = ids[i] ?? null;
-    withTransition(() => setViewing({ start: i, grid: lightboxList(list) }), from);
+    withTransition(() => setViewing({ start: i, list }), from);
   };
   const close = (id: string | null) =>
     withCloseTransition(() => {
@@ -266,8 +273,7 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
     // on to the next one of the same part, or the one before at its end
     const [from, to] = i < sure.length ? [0, sure.length] : [sure.length, list.length];
     const next = i + 1 < to ? list[i + 1] : i - 1 >= from ? list[i - 1] : undefined;
-    answers.answer(yes ? [f] : [], yes ? [] : [f]);
-    goTo(i, next?.asset_id);
+    if (answers.answer(yes ? [f] : [], yes ? [] : [f])) goTo(i, next?.asset_id);
   };
 
   // what 「復原」 brought back is where to go on from; its button is gone (FACE-UI-066)
@@ -276,8 +282,7 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
     if (restored?.at && restored.ids[0] && !one) goTo(ids.indexOf(restored.ids[0]), restored.ids[0]);
   }, [restored?.at]);
   const notThem = () => {
-    answers?.answer([], list.filter((f) => f.face_id && sel.ids.has(f.asset_id)));
-    clear();
+    if (answers?.answer([], list.filter((f) => f.face_id && sel.ids.has(f.asset_id)))) clear();
   };
   const undoLast = useRef(() => {});
   undoLast.current = () => {
@@ -289,6 +294,8 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
   const judge: Judge | undefined = answers
     ? {
         name,
+        left: maybe.length,
+        undo: answers.last ? answers.undo : undefined,
         state: (id) => {
           const m = opened.current.get(id);
           if (!m?.f.face_id) return null;
@@ -298,10 +305,20 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
         },
         answer: (id, yes) => {
           const m = opened.current.get(id);
-          if (m?.f.face_id) answers.answer(yes ? [m.f] : [], yes ? [] : [m.f]);
+          if (!m?.f.face_id) return "stay";
+          if (!answers.answer(yes ? [m.f] : [], yes ? [] : [m.f])) return "asked";
+          return yes ? "stay" : "gone";
         },
       }
     : undefined;
+
+  // photos that are no longer here are no longer chosen: 「不是」 for many is saved after its question
+  useEffect(() => {
+    if (![...sel.ids].some((id) => !ids.includes(id))) return;
+    const left = new Set([...sel.ids].filter((id) => ids.includes(id)));
+    setSel({ ids: left, anchor: null });
+    if (!left.size) setPicking(false);
+  }, [ids]);
 
   const state = useRef({ sure, maybe, tier });
   state.current = { sure, maybe, tier };
@@ -379,6 +396,7 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
             {counted("sure", sure.length, 0)}
             {counted("maybe", maybe.length, sure.length)}
           </div>
+          {answers && !one ? <div className="found-note"><AnswerNote answers={answers} history={history} listed={listed} /></div> : null}
           <label className="found-order">
             <span className="sr-only">{t("faces.find.order")}</span>
             <select value={order} onChange={(e) => setOrder(e.target.value as Order)}>
@@ -389,14 +407,13 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
           {answers && maybe.length && !choosing ? <Button ref={oneButton} variant="ghost" onClick={() => setOne("maybe")}>{t("faces.find.oneByOne")}</Button> : null}
           <Button variant="ghost" aria-pressed={choosing} onClick={() => (choosing ? clear() : setPicking(true))}>{t(choosing ? "photoDesk.reset" : "photoDesk.choose")}</Button>
           {answers && sel.ids.size ? (
-            <Button variant="ghost" data-not="" onClick={notThem}>{t("faces.find.notThem", { n: n(sel.ids.size), name: name ?? t("faces.thisPerson") })}</Button>
+            <Button variant="ghost" data-not="" onClick={notThem}>{t("faces.find.notThem", { n: n(sel.ids.size), name: name ? shortName(name) : t("faces.thisPerson") })}</Button>
           ) : null}
           {choosing && sure.length ? <Button variant="ghost" onClick={() => chooseAll(sure)}>{t("faces.find.chooseSure", { n: n(sure.length) })}</Button> : null}
         </div>
         {sel.ids.size ? (
           <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} onClear={clear} /></Suspense>
         ) : null}
-        {answers && !one ? <AnswerNote answers={answers} history={history} /> : null}
       </div>
       <div className="found-body">
         {rail ? (
@@ -507,7 +524,7 @@ export function FoundPhotos({ found, answers, history, doubts, name, reference }
       {viewing ? (
         // 「找這個人的所有照片」 for the search already on screen goes nowhere: the viewer closes on its results
         <div className="contents" onClick={(e) => (e.target as Element).closest('a[href*="/people/find"]') && setViewing(null)}>
-          <Lightbox start={viewing.start} grid={viewing.grid} onClose={close} onAt={(id) => (seen.current = id)} match={match} judge={judge} />
+          <Lightbox start={viewing.start} grid={grid!} onClose={close} onAt={(id) => (seen.current = id)} match={match} judge={judge} />
         </div>
       ) : null}
     </section>

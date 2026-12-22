@@ -3,16 +3,17 @@
 // again with what was confirmed, and its answer is joined to what was found, so nothing found before is lost.
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { mergeFinds, type FindResult, type Found } from "./findMerge";
 
 const AGAIN_MS = 1200;
-type Last = { yes: Found[]; no: Found[] };
-type State = { yes: Found[]; no: Found[]; more: FindResult | null; given: Last[]; failed: Last | null; undoFailed: boolean; fresh: number | null; searchFailed: boolean; restored: { at: number; ids: string[] } };
-const NOTHING: State = { yes: [], no: [], more: null, given: [], failed: null, undoFailed: false, fresh: null, searchFailed: false, restored: { at: 0, ids: [] } };
+type Last = { yes: Found[]; no: Found[]; /** the change it was saved as */ id?: string };
+type State = { yes: Found[]; no: Found[]; more: FindResult | null; given: Last[]; failed: Last | null; undoFailed: boolean; fresh: number | null; searchFailed: boolean; restored: { at: number; ids: string[] }; already: number };
+const NOTHING: State = { yes: [], no: [], more: null, given: [], failed: null, undoFailed: false, fresh: null, searchFailed: false, restored: { at: 0, ids: [] }, already: 0 };
 
 export type Answers = {
-  answer: (yes: Found[], no: Found[]) => void;
+  /** false: asked about first (many at once, or their last photo), so nothing is saved yet */
+  answer: (yes: Found[], no: Found[], agreed?: boolean) => boolean;
   /** faces said to be them, or not, here */
   confirmed: Set<string | undefined>;
   rejected: Set<string | undefined>;
@@ -20,6 +21,11 @@ export type Answers = {
   restored: { at: number; ids: string[] };
   /** something was taken back elsewhere: what was answered here no longer describes the page */
   forget: () => void;
+  /** the changes made here that still stand, and one that does not any more: taken back in another tab */
+  changes: string[];
+  drop: (id: string) => void;
+  /** how often 「復原」 found it taken back already (FACE-UI-075) */
+  already: number;
   undo: () => void;
   retry: () => void;
   last: { yes: number; no: number } | null;
@@ -34,6 +40,18 @@ export type Answers = {
 
 const minus = (list: Found[], gone: Found[]) => list.filter((f) => !gone.some((g) => g.face_id === f.face_id));
 
+/** one change off the list, and its photos as they were before it */
+const without = (s: State, gone: Last | undefined): State => ({
+  ...s,
+  yes: minus(s.yes, gone?.yes ?? []),
+  no: minus(s.no, gone?.no ?? []),
+  more: gone?.yes.length ? null : s.more,
+  given: s.given.filter((g) => g !== gone),
+  fresh: null,
+  searchFailed: false,
+  undoFailed: false,
+});
+
 export function useAnswers(person: string | null, first: FindResult): { found: FindResult; answers: Answers | null } {
   const qc = useQueryClient();
   const [state, setState] = useState<State>(NOTHING);
@@ -47,6 +65,8 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
     setState(NOTHING);
   }
   const line = useRef<Promise<unknown>>(Promise.resolve());
+  const given = useRef(state.given);
+  given.current = state.given;
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -87,15 +107,15 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
 
   const answer = useCallback((yes: Found[], no: Found[]) => {
     const pid = who.current;
-    if (!pid || !(yes.length + no.length)) return;
+    if (!pid || !(yes.length + no.length)) return true;
     if (yes.length) before.current ??= new Set([...shown.current.sure, ...shown.current.maybe].map((f) => f.asset_id));
     setState((s) => ({ ...s, searchFailed: false, yes: [...minus(s.yes, no), ...yes], no: [...minus(s.no, yes), ...no], failed: null, undoFailed: false }));
     const id = (f: Found) => f.face_id!;
     line.current = line.current.then(() =>
       api.reviewPerson(pid, { yes: yes.map(id), no: no.map(id) }).then(
-        () => {
+        (r) => {
           if (who.current !== pid) return;
-          setState((s) => ({ ...s, given: [...s.given, { yes, no }], fresh: null }));
+          setState((s) => ({ ...s, given: [...s.given, { yes, no, id: r?.id }], fresh: null }));
           refresh();
           if (yes.length) again();
         },
@@ -106,6 +126,7 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
         },
       ),
     );
+    return true;
   }, [again, refresh]);
 
   const undo = useCallback(() => {
@@ -113,20 +134,26 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
     if (!pid) return;
     window.clearTimeout(timer.current);
     before.current = null;
-    line.current = line.current.then(() =>
-      api.undoReview(pid).then(
-        () => {
-          if (who.current !== pid) return;
-          // the API takes back the newest answer that still stands, and so does this (FACE-UI-056)
-          setState((s) => {
-            const last = s.given.at(-1);
-            return { ...s, yes: minus(s.yes, last?.yes ?? []), no: minus(s.no, last?.no ?? []), more: last?.yes.length ? null : s.more, given: s.given.slice(0, -1), fresh: null, searchFailed: false, restored: { at: s.restored.at + 1, ids: [...(last?.yes ?? []), ...(last?.no ?? [])].map((f) => f.asset_id) }, undoFailed: false };
-          });
-          refresh();
+    line.current = line.current.then(() => {
+      const last = given.current.at(-1);
+      const id = last?.id;
+      const back = (already: boolean) => {
+        if (who.current !== pid) return;
+        setState((s) => ({
+          ...without(s, s.given.at(-1)),
+          already: s.already + (already ? 1 : 0),
+          restored: { at: s.restored.at + 1, ids: [...(last?.yes ?? []), ...(last?.no ?? [])].map((f) => f.asset_id) },
+        }));
+        refresh();
+      };
+      return (id ? api.undoReview(pid, id) : api.undoReview(pid)).then(
+        () => back(false),
+        (e: unknown) => {
+          if (e instanceof ApiError && e.status === 404) return back(true); // done elsewhere: the page is what is out of date
+          if (who.current === pid) setState((s) => ({ ...s, undoFailed: true }));
         },
-        () => who.current === pid && setState((s) => ({ ...s, undoFailed: true })),
-      ),
-    );
+      );
+    });
   }, [refresh]);
 
   const forget = useCallback(() => {
@@ -134,6 +161,8 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
     before.current = null;
     setState(NOTHING);
   }, []);
+
+  const drop = useCallback((id: string) => setState((s) => without(s, s.given.find((g) => g.id === id))), []);
 
   const last = state.given.at(-1);
   const answers: Answers | null = person
@@ -143,6 +172,9 @@ export function useAnswers(person: string | null, first: FindResult): { found: F
         rejected: new Set(state.no.map((f) => f.face_id)),
         restored: state.restored,
         forget,
+        changes: state.given.flatMap((g) => g.id ?? []),
+        drop,
+        already: state.already,
         undo,
         retry: () => state.failed && answer(state.failed.yes, state.failed.no),
         last: last ? { yes: last.yes.length, no: last.no.length } : null,

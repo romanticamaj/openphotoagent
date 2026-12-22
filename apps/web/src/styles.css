@@ -1660,7 +1660,11 @@ body {
 }
 
 /* 「這是小明嗎？」 on the photo itself (FACE-UI-071) */
-.lb-judge { position: absolute; bottom: 14px; left: 50%; z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 6px 8px 6px 14px; border-radius: var(--radius-lg); background: rgb(0 0 0 / 0.72); color: #fff; font-size: 14px; translate: -50% 0; white-space: nowrap; }
+.lb-judge { position: absolute; bottom: 14px; left: 50%; z-index: 3; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px 8px; width: max-content; max-width: calc(100% - 24px); padding: 6px 8px 6px 14px; border-radius: var(--radius-lg); background: rgb(0 0 0 / 0.72); color: #fff; font-size: 14px; translate: -50% 0; white-space: nowrap; }
 .lb-judge > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .lb-judge button { min-width: 64px; min-height: var(--control-lg); padding: 0 14px; border-radius: var(--radius-md); background: rgb(255 255 255 / 0.16); font-weight: 600; }
+.lb-judge > p { display: flex; justify-content: center; align-items: center; gap: 10px; flex: 1 0 100%; font-size: 13px; }
+.lb-judge > p:empty { display: none; }
+.lb-judge button.lb-judge-undo { min-width: 0; min-height: var(--control-sm); padding: 0 8px; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .lb-judge button[data-yes] { background: var(--accent); color: var(--accent-fg); }
+@media (pointer: coarse) { .lb-judge button.lb-judge-undo { min-height: var(--control-lg); } }

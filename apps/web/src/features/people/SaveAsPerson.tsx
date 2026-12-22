@@ -5,13 +5,16 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { api, ApiError } from "../../lib/api";
+import { fitName, NAME_MAX, shortName } from "./names";
 
 export type SaveTo = { person_id: string; name: string } | { name: string };
 
-export function SaveAsPerson({ count, save }: { count: number; save: (to: SaveTo) => Promise<unknown> }) {
+export function SaveAsPerson({ faces, save }: { /** every certain face of the search */ faces: string[]; save: (to: SaveTo) => Promise<unknown> }) {
+  const count = faces.length;
   const { t, i18n } = useTranslation();
   const n = (x: number) => x.toLocaleString(i18n.language);
   const [name, setName] = useState("");
+  const [cut, setCut] = useState(false);
   const [picked, setPicked] = useState<{ id: string; name: string } | null>(null);
   const [state, setState] = useState<"idle" | "busy" | "failed" | "taken">("idle");
   const typed = name.trim();
@@ -24,6 +27,10 @@ export function SaveAsPerson({ count, save }: { count: number; save: (to: SaveTo
   const named = (people.data?.people ?? []).flatMap((p) => (p.name ? [{ id: p.id, name: p.name, count: p.asset_count }] : []));
   // a name someone here already has is that person, picked or typed in full
   const to = picked ?? named.find((p) => p.name === typed) ?? null;
+  // how many would be new to them: what is theirs already is no reason to press (FACE-UI-081)
+  const them = useQuery({ queryKey: ["person", to?.id], queryFn: () => api.person(to!.id), enabled: Boolean(to) });
+  const has = new Set((them.data?.faces ?? []).map((f) => f.id));
+  const fresh = to && them.data ? faces.filter((f) => !has.has(f)).length : null;
   const choices = picked || !typed ? [] : named.filter((p) => p.name.toLowerCase().includes(typed.toLowerCase()) && p.name !== typed).slice(0, 5);
   const submit = async () => {
     if (!typed || state === "busy") return;
@@ -52,18 +59,19 @@ export function SaveAsPerson({ count, save }: { count: number; save: (to: SaveTo
         {t("faces.whoIsThis")}
         <input
           value={name}
-          maxLength={80}
           autoComplete="off"
           onChange={(e) => {
-            setName(e.target.value);
+            const fit = fitName(e.target.value);
+            setName(fit.name);
+            setCut(fit.cut);
             setPicked(null);
             setState("idle");
           }}
           className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2"
         />
       </label>
-      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
-        {to ? t("faces.find.saveTo", { name: to.name, n: n(count) }) : t("faces.find.save", { n: n(count) })}
+      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : fresh === 0 ? { code: "ALL_THEIRS", message: t("faces.find.allTheirs") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
+        {to ? t("faces.find.saveTo", { name: shortName(to.name), n: n(fresh ?? count) }) : t("faces.find.save", { n: n(count) })}
       </Button>
       {choices.length ? (
         <ul aria-label={t("faces.find.someoneHere")}>
@@ -77,12 +85,13 @@ export function SaveAsPerson({ count, save }: { count: number; save: (to: SaveTo
                   setPicked({ id: p.id, name: p.name });
                 }}
               >
-                {t("faces.find.personChoice", { name: p.name, n: n(p.count) })}
+                {t("faces.find.personChoice", { name: shortName(p.name), n: n(p.count) })}
               </button>
             </li>
           ))}
         </ul>
       ) : null}
+      {cut ? <p role="status">{t("faces.find.nameCut", { n: NAME_MAX })}</p> : null}
       {state === "failed" || state === "taken" ? <p role="alert">{t(state === "taken" ? "faces.find.nameTaken" : "faces.find.saveFailed")}</p> : null}
     </form>
   );

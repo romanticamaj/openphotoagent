@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FaceCrop } from "../../components/FaceCrop";
 import { api, type PersonChange } from "../../lib/api";
 import { formatDate } from "../../lib/dates";
 
@@ -44,23 +45,36 @@ export function useChangeText(): (c: PersonChange) => string {
   };
 }
 
+const NEWEST = 3;
+const FACES = 4;
+
+/** The newest first, three of them until asked for all. */
 export function RecentChanges({ history }: { history: History }) {
   const { t, i18n } = useTranslation();
   const text = useChangeText();
-  if (!history.items.length) return null;
+  const [all, setAll] = useState(false);
+  const shown = all ? history.items : history.items.slice(0, NEWEST);
   return (
-    <details data-testid="person-history" className="person-history">
-      <summary>{t("faces.history.title")}</summary>
+    <div data-testid="person-history" className="person-history">
       <ul>
-        {history.items.map((c) => (
-          <li key={c.id}>
+        {shown.map((c) => (
+          <li key={c.id} data-undone={c.undone || undefined}>
             <time dateTime={c.at} className="tnum">{formatDate(c.at, "dateTime", i18n.language)}</time>
+            {c.faces?.length ? (
+              <span className="history-faces" aria-hidden="true">
+                {c.faces.slice(0, FACES).map((f, i) => <span key={i}><FaceCrop assetId={f.asset_id} ch={f.ch} bbox={f.bbox} /></span>)}
+              </span>
+            ) : null}
             <span>{text(c)}</span>
+            {c.undone ? <span className="text-[var(--text-muted)]">{t("faces.history.undone")}</span> : null}
             {c.undoable ? <button type="button" className="underline" onClick={() => void history.undo(c.id)}>{t("faces.undoReview")}</button> : null}
             {history.failed === c.id ? <span role="alert">{t("faces.find.undoFailed")}</span> : null}
           </li>
         ))}
       </ul>
-    </details>
+      {history.items.length > shown.length ? (
+        <button type="button" className="underline" onClick={() => setAll(true)}>{t("faces.history.all", { n: history.items.length.toLocaleString(i18n.language) })}</button>
+      ) : null}
+    </div>
   );
 }
