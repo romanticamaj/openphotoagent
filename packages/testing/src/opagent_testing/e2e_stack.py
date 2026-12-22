@@ -222,7 +222,12 @@ class Stack:
                     {"k": keep},
                 )
                 have = c.execute(text("SELECT count(*) FROM asset_embedding")).scalar_one()
+                spaces = c.execute(text("SELECT space_id, count(*) FROM asset_embedding GROUP BY 1 ORDER BY 1")).all()
             eng.dispose()
+            if len(spaces) > 1:
+                # the page counts one space and this counts them all. Seen once in CI (4 shown, 12 kept) and never
+                # reproduced: say which spaces there were, instead of failing later on a number
+                raise RuntimeError(f"drop-embeddings: vectors in more than one space (id, rows): {spaces}")
             return {"searchable": int(have), "total": int(total)}
 
         @ctl.post("/bulk-library")
