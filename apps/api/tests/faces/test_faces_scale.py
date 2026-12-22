@@ -389,3 +389,45 @@ def test_perf_011_grouping_waits_longer_the_larger_the_library(f, monkeypatch):
 def test_the_stand_is_what_it_says():
     x, who = crowd(np.random.default_rng(0), 3, 4, 2)
     assert x.shape == (14, D) and math.isclose(float(np.linalg.norm(x[0])), 1, abs_tol=1e-6) and (who == -1).sum() == 2
+
+
+@pytest.mark.security
+@pytest.mark.tc("FACE-GATE-006")
+def test_gate_006_candidates_and_covers_read_no_vectors_once_faces_are_off(f):
+    """回歸（安全審查）：關閉人臉但保留資料後，「可能也是他」與人物封面仍會讀臉部向量。"""
+    f.enable()
+    ids = _library(f, people=(1, 2), per=6)
+    f.post("/faces/cluster")
+    p1 = f.sql("select person_id from face where id=:i", i=ids[1][0]).scalar()
+    f.sql("update person set cover_face_id = null")
+    f.post("/faces/disable", {"delete": False})
+    with Statements(f) as s:
+        r = f.client.get(f"/api/v1/people/{p1}/candidates", headers=f.ui)
+        assert f.client.get("/api/v1/people", headers=f.ui).status_code == 200
+    assert r.status_code == 409 and r.json()["code"] == "FACES_DISABLED"
+    assert not [q for q in s.sent if "bio." in q]
+
+
+@pytest.mark.security
+@pytest.mark.tc("FACE-GATE-007")
+@pytest.mark.parametrize("how", ["disable", "purge", "purge and enable"])
+def test_gate_007_a_grouping_under_way_writes_nothing_after_faces_are_off(f, monkeypatch, how):
+    """回歸（安全審查）：大圖庫的分群要好幾分鐘；期間關閉或清除人臉，分群結束時仍會寫回人物。"""
+    f.enable()
+    _library(f, people=(1, 2), per=6)
+    real = faces_mod._load
+
+    def meanwhile(*a, **kw):
+        got = real(*a, **kw)
+        monkeypatch.setattr(faces_mod, "_load", real)
+        name = f.sql("select name from workspace where id='default'").scalar()
+        f.post("/faces/disable", {"delete": how != "disable", "confirm": name})
+        if how == "purge and enable":
+            f.enable()
+        return got
+
+    monkeypatch.setattr(faces_mod, "_load", meanwhile)
+    f.post("/faces/cluster")
+    assert f.sql("select count(*) from person").scalar() == 0
+    assert f.sql("select count(*) from face_assignment").scalar() == 0
+    assert f.sql("select count(*) from face_cluster_run").scalar() == 0

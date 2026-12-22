@@ -121,6 +121,29 @@ def _put(c: Any, ws: str, faces: dict[str, Any]) -> None:
     write_setting(c, ws, "faces", faces, merge=True)
 
 
+def _searchable(c: Any, ws: str = DEFAULT_WS) -> int | None:
+    """The space to compare faces in, None when nothing was ever analysed. Turned off, maybe with the vectors kept:
+    409, and nothing is read (FACE-FIND-034, FACE-GATE-006)."""
+    s = fsettings(c, ws)
+    if s.get("enabled") is False:
+        raise HTTPException(409, detail={"code": "FACES_DISABLED"})
+    space: int | None = s.get("space_id")
+    return space
+
+
+def _hold(c: Any, ws: str) -> dict[str, Any]:
+    """The face settings, unable to change until this transaction ends. Turning faces off and a purge update the same
+    row, so each happens wholly before or wholly after what is written here (FACE-GATE-007)."""
+    c.execute(select(workspace.c.id).where(workspace.c.id == ws).with_for_update())
+    return fsettings(c, ws)
+
+
+def _still(c: Any, ws: str, space: int) -> bool:
+    """Whether what was computed for ``space`` may be written: faces are on, and not started over since."""
+    s = _hold(c, ws)
+    return bool(s.get("enabled")) and s.get("space_id") == space
+
+
 def enabled_for(c: Any, source_id: str | None, ws: str = DEFAULT_WS) -> bool:
     s = fsettings(c, ws)
     if not s.get("enabled"):
@@ -345,6 +368,9 @@ def _ann_build(st: AppState, ws: str, space: int) -> None:
     Built by a grouping run, which takes long anyway, never while a photo waits. Needs pgvector 0.7 (halfvec)."""
     part = f"bio.face_embedding_{_part(ws)}"
     with bio_session(st) as c:
+        s = fsettings(c, ws)
+        if not s.get("enabled") or s.get("space_id") != space:
+            return
         size, half, there, dim = c.execute(
             text(
                 "SELECT (SELECT count(*) FROM bio.face_embedding WHERE workspace_id = :ws AND space_id = :s),"
@@ -951,6 +977,8 @@ def run_cluster(st: AppState, ws: str) -> dict[str, Any]:
     del x
     # cannot-link: a face rejected for a person never joins that person's group again
     with st.engine.begin() as c:
+        if not _still(c, ws, space):  # turned off or purged while this ran: nothing about anyone is written back
+            return {"clusters": 0, "noise": 0, "input_faces": 0}
         rejected = {
             (r[0], r[1])
             for r in c.execute(
@@ -1040,6 +1068,8 @@ def _merge_suggestions(st: AppState, ws: str, space: int) -> None:
     covers = _typical_faces(st, ws, space, pids, sums)
 
     with st.engine.begin() as c:
+        if not _still(c, ws, space):
+            return
         # open cards are recomputed every time; an answered pair (dismissed) stays answered (ADR-0033)
         c.execute(
             delete(person_link).where(
@@ -1156,7 +1186,8 @@ def _fill_covers(st: AppState, ws: str) -> None:
     """Groups with no cover chosen yet (a library grouped by an older version): the most typical face of each
     (FACE-UI-017). Once; the next grouping keeps them current."""
     with st.engine.begin() as c:
-        space = fsettings(c).get("space_id")
+        settings = fsettings(c)
+        space = settings.get("space_id") if settings.get("enabled") else None
         missing = [
             r[0]
             for r in c.execute(
@@ -1170,7 +1201,8 @@ def _fill_covers(st: AppState, ws: str) -> None:
     pids, sums, _n = _group_sums(st, ws, space, "p.id = ANY(CAST(:missing AS text[]))", side=0, missing=missing)
     covers = _typical_faces(st, ws, space, pids, sums, side=0)
     with st.engine.begin() as c:
-        _set_covers(c, covers)
+        if _still(c, ws, space):
+            _set_covers(c, covers)
 
 
 @router.get("/people")
@@ -1426,7 +1458,7 @@ def person_candidates(pid: str, req: Request, limit: int = Query(60, ge=1, le=20
     first. Only confirmed faces widen the search, so look-alike children do not pull it astray (FACE-FIND-003)."""
     st = _st(req)
     with st.engine.begin() as c:
-        space = fsettings(c).get("space_id")
+        space = _searchable(c)
         who = c.execute(select(person.c.status, person.c.merged_into).where(person.c.id == pid)).first()
         if space is None or who is None or who.status == "ignored" or who.merged_into is not None:
             return {"items": [], "references": 0}
@@ -1767,10 +1799,7 @@ def find(body: FindIn, req: Request) -> dict[str, Any]:
     st = _st(req)
     ws = body.workspace
     with st.engine.begin() as c:
-        s = fsettings(c, ws)
-        if s.get("enabled") is False:  # turned off, maybe with the vectors kept: they are not searched (FACE-FIND-034)
-            raise HTTPException(409, detail={"code": "FACES_DISABLED"})
-        space = s.get("space_id")
+        space = _searchable(c, ws)
         if space is None:  # never set up, or nothing analysed yet
             return {"sure": [], "maybe": []}
         refs: list[str] = list(body.face_ids or [])
@@ -2032,6 +2061,7 @@ def purge(body: PurgeIn, req: Request) -> dict[str, Any]:
 def purge_workspace(st: AppState, ws: str) -> dict[str, Any]:
     p = _part(ws)
     with bio_session(st) as c:
+        _hold(c, ws)  # first: a grouping about to write finishes before the deleting starts, or does not start
         emb = c.execute(text("SELECT count(*) FROM bio.face_embedding WHERE workspace_id = :w"), {"w": ws}).scalar()
         protos = c.execute(
             text("SELECT count(*) FROM bio.person_prototype WHERE workspace_id = :w"), {"w": ws}
