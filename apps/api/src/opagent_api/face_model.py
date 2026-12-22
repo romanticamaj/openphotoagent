@@ -14,6 +14,7 @@ before there was a space), ``next`` (a switch under way) and ``previous``. Every
 from __future__ import annotations
 
 import functools
+import hmac
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,22 @@ LONG_AGO = datetime(2000, 1, 1, tzinfo=UTC)
 
 def _st(req: Request) -> AppState:
     return req.app.state.opa  # type: ignore[no-any-return]
+
+
+def may_control(c: Any, req: Request, op: Any, *, tray: bool = False) -> None:
+    """Pausing or cancelling a switch takes what starting one does (PUT /faces/model): the app itself, and where there
+    are roles the one that manages faces. Cancelling deletes what was computed (FACE-MDL-013)."""
+    if op.type != OP and op.id != (fc.fsettings(c).get("next") or {}).get("operation_id"):
+        return  # some other model's download
+    st = _st(req)
+    if st.multi_user:
+        from .multiuser import require_role
+
+        require_role(req, "face:admin")
+    auth = req.headers.get("authorization", "")
+    if tray and st.launch_token and hmac.compare_digest(auth.encode(), f"Bearer {st.launch_token}".encode()):
+        return  # 「全部繼續」 in the tray has the launch token alone
+    ui_only(req)
 
 
 # ---------------------------------------------------------------- spaces and their thresholds

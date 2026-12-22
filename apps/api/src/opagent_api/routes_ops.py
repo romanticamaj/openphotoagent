@@ -233,6 +233,10 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        if op.type in ("face.reembed", "model.download"):
+            from .face_model import may_control
+
+            may_control(c, req, op, tray=req.url.path.endswith("/operations/resume-all"))
         if action == "resume":
             blockers = _resume_blockers(c, op)
             if blockers:

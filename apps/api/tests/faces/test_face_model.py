@@ -472,3 +472,21 @@ def test_thr_001_every_question_uses_the_thresholds_of_the_model_in_use(f):
     f.sql("update face set person_id=null, state='unassigned'")
     f.sql("delete from face_assignment")
     assert f.post("/faces/cluster")["clusters"] == 0
+
+
+@pytest.mark.security
+@pytest.mark.tc("FACE-MDL-013")
+@pytest.mark.parametrize("action", ["pause", "resume", "cancel"])
+def test_mdl_013_stopping_a_switch_takes_what_starting_one_does(f, action):
+    """回歸（安全審查）：換模型只能從畫面上按，但取消或暫停這個工作不必，會把算到一半的結果刪掉。"""
+    f.enable()
+    _library(f, people=(1, 2), per=6)
+    f.switch()
+    f.answer(f.ask())
+    op = f.op()[0].id
+    was = "paused" if action == "resume" else "running"
+    if action == "resume":
+        f.post(f"/operations/{op}/pause")
+    no_ui = {k: v for k, v in f.ui.items() if k.lower() != "x-opa-ui"}
+    r = f.client.post(f"/api/v1/operations/{op}/{action}", headers=no_ui)
+    assert r.status_code == 403 and f.op()[0].status == was and f.switching() is not None

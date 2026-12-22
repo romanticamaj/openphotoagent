@@ -406,6 +406,8 @@ class Downloader:
                 found = [i for i in z.infolist() if i.filename == f.member]
                 if len(found) != 1 or found[0].file_size != f.size or found[0].flag_bits & 1:
                     return False
+                if found[0].compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    return False  # the others unpack a whole block whatever is asked for: no bound on memory
                 written = 0
                 with z.open(found[0]) as src, out.open("wb") as dst:
                     while chunk := src.read(min(CHUNK, f.size - written + 1)):

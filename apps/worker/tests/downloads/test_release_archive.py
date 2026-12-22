@@ -133,6 +133,19 @@ def test_dl_032_anything_but_the_pinned_member_is_refused(release, tmp_path, cas
     assert sum(p.stat().st_size for p in tmp_path.rglob("*") if p.is_file()) < 1_000_000  # nothing big was written
 
 
+@pytest.mark.security
+@pytest.mark.tc("DL-032")
+@pytest.mark.parametrize("how", ["ZIP_BZIP2", "ZIP_LZMA"])
+def test_dl_032_only_packing_that_unpacks_piece_by_piece(release, tmp_path, how):
+    """回歸（安全審查）：bzip2 與 lzma 解壓時不受每次讀取量限制，一小段就能吃掉所有記憶體。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", getattr(zipfile, how)) as z:
+        z.writestr("w.onnx", GOOD)
+    d = mk(release(buf.getvalue()), tmp_path)
+    res = asyncio.run(d.download("op", [ref(buf.getvalue())], CancelToken()))
+    assert (res.status, res.error_code) == ("failed", "DL_CHECKSUM_MISMATCH") and not res.installed
+
+
 @pytest.mark.integration
 @pytest.mark.tc("DL-033")
 def test_dl_033_a_paused_archive_goes_on_where_it_stopped(release, tmp_path):
