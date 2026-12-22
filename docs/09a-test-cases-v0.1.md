@@ -1297,6 +1297,13 @@
 | VIEW-144 | 滑動途中再滑一次不被吃掉 | 3 張，開在第 1 張；左滑 60 px 放開後立刻再按下、左滑 60 px 放開 | 第二次按下時前一次立即完成（第 2 張，沒有 `data-settle`）；之後到第 3 張，250 ms 後仍是第 3 張 | C | #— |
 | VIEW-145 | 觸控螢幕不畫照片兩側的 ‹ › | 開啟燈箱；讀 styles.css | 「上一張」「下一張」帶 `lb-step`，按下仍換張；`@media (pointer: coarse)` 內 `.lightbox .stage > .lb-step { display: none; }`，別處不隱藏 | C | #— |
 | VIEW-146 | 下滑時燈箱的工具列跟著淡出 | 舞台高 600；下滑 75、400 px，回到 100 px 後放開；左滑 | `--lb-pull` 為 0.5、1，放開後移除；左右滑動不設；`.lb-bar`、`.filmstrip`、`.lb-step`、`.lb-zoom-level` 的不透明度為 `1 − --lb-pull`；回復的過渡只在不減少動態的區塊 | C | #— |
+| VIEW-147 | 下滑的甩動也關閉（10 §3.1 第 5 點的速度條件） | 舞台高 600；以事件的 timeStamp 模擬：400 ms 拖 100 px、40 ms 甩 40 px、下拉 140 px 後快速往回、甩 100 px 後停 340 ms 才放、70 ms 甩 100 px | 前四種不關閉；最後一種關閉（放開前 80 ms 的向下速度 > 0.5 px/ms 且位移 ≥ 60 px）；速度只讀事件的 timeStamp | C | #— |
+| VIEW-148 | 左右滑動的門檻與甩動一致 | 25 ms 甩 40 px；45 ms 甩 60 px | 40 px 不換張；60 px 換到第 2 張，不關閉 | C | #— |
+| VIEW-149 | 橫放的手機不畫縮圖列 | 讀 styles.css | `@media (max-height: 479px)` 內 `.lightbox` 的列為 `48px 1fr`、`.filmstrip` 為 `display: none`、提示訊息 `bottom: 16px`；不動 `.lb-bar`；位置在原本的規則之後 | C | #— |
+| VIEW-150 | 回歸：燈箱關在同月份還沒畫出來的照片上 | 400 張的月份；開第 1 張，以 `focusAsset` 回到第 301 張 | 時間軸捲到那一列（scrollTop > 1000），那張的格子出現並取得焦點、`tabIndex` 為 0；之後不再要求影格 | C | #— |
+| VIEW-151 | 那張照片在還沒掛上的月份 | 兩個月份，只掛第一個；`gridApi.at(405)` 讀過第二個月份後以 `focusAsset` 回到 b5 | 先 `scrollToIndex(1, { align: "start" })`，此時沒有格子；月份掛上後格子取得焦點 | C | #— |
+| VIEW-152 | 格子一直沒出現時有上限 | 同上，但月份始終不掛上；再給一張不在時間軸裡的照片 | 59 個影格內焦點不變，約 60 個影格後焦點落在時間軸本身，不再要求影格；不認得的照片不捲動 | C | #— |
+| VIEW-153 | 回歸：同一張照片上關第二次也會返回 | PhotosPage（PhotoGrid 與 Lightbox 為替身）：開啟、關在 p19、再開啟、再關在 p19 | 開啟時 `focusAsset` 清空，每次關閉都重新給 p19 | C | #— |
 | SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
 | SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 

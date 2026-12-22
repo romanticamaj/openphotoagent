@@ -106,7 +106,8 @@ export function PhotosPage() {
         }
         onPickAll={() => setSel(all())}
         onScrolledAway={setScrolledAway}
-        onOpen={(pos, grid) => withTransition(() => setOpen({ ord: grid.ordinal(pos), grid }), document.activeElement)}
+        // (the photo the viewer last closed on is forgotten: closing on it again is a new return, VIEW-153)
+        onOpen={(pos, grid) => withTransition(() => (setBack(null), setOpen({ ord: grid.ordinal(pos), grid })), document.activeElement)}
       />
       </div>
       {open && (

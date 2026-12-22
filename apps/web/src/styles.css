@@ -1659,3 +1659,11 @@ body {
 @media (pointer: coarse) { /* lightbox swipe */
   .lightbox .stage > .lb-step { display: none; }
 }
+/* a phone on its side (VIEW-149): with the bar and the filmstrip the photo had 206 of 390 px. The filmstrip is not
+   drawn there; a swipe, the keys and the bar's own ‹ › still change the photo */
+@media (max-height: 479px) { /* lightbox landscape */
+  .lightbox { grid-template-rows: 48px 1fr; }
+  .lightbox .filmstrip { display: none; }
+  .lightbox .toast { bottom: 16px; }
+  /* end lightbox landscape */
+}

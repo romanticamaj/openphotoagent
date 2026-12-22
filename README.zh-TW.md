@@ -50,6 +50,10 @@
 |---|---|
 | ![整理計畫](docs/screenshots/plan.png) | ![整理完成](docs/screenshots/done.png) |
 
+整理的過程：選資料夾與方式 → 預覽 → 核准 → 照片進到各資料夾 → 完成摘要。
+
+![整理流程](docs/screenshots/organize.gif)
+
 | 搜尋 | 手機寬度 |
 |---|---|
 | ![搜尋結果](docs/screenshots/search.png) | <img src="docs/screenshots/mobile.png" alt="手機寬度的圖庫" width="260"> |

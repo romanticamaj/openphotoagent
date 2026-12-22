@@ -50,6 +50,10 @@ These screenshots use the synthetic colour-block library from the test suite (re
 |---|---|
 | ![Organize plan](docs/screenshots/plan.png) | ![Organize done](docs/screenshots/done.png) |
 
+Organizing, start to finish: pick a folder and a method → preview → approve → photos land in their folders → summary.
+
+![Organize flow](docs/screenshots/organize.gif)
+
 | Search | Phone width |
 |---|---|
 | ![Search results](docs/screenshots/search.png) | <img src="docs/screenshots/mobile.png" alt="Library at phone width" width="260"> |

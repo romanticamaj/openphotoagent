@@ -71,6 +71,8 @@ const FAST_SCREENS_PER_S = 4;
 // the tiles below come from React state, a frame behind the browser's scroll: a wheel flick moves three screens in that
 // frame. Only ThumbHash backgrounds are painted while scrolling fast, so reaching further ahead is cheap (VIEW-003).
 const FAST_OVERSCAN_ROWS = 30;
+/** how many animation frames (about a second) the timeline waits for the tile of the photo the viewer closed on */
+const RETURN_FRAMES = 60;
 
 function aspect(a: TimelineAsset): number {
   return a.w && a.h ? Math.min(Math.max(a.w / a.h, 0.25), 4) : 1.5;
@@ -307,17 +309,50 @@ export function PhotoGrid({
     [list, model, qc],
   );
 
-  // keep the Lightbox's current photo in view when it closes (focus restore)
+  // keep the Lightbox's current photo in view when it closes (focus restore). The viewer may have gone on to a photo
+  // whose row, or whose month, the timeline is not drawing (VIEW-150/151): its month was read by the viewer, so it
+  // is found there; the timeline scrolls to its row, and the tile is focused once it is drawn. Not for ever
+  // (VIEW-152): after RETURN_FRAMES the timeline itself takes focus, so the keyboard still has a place.
+  const drawn = useRef({ layoutOf, model });
+  drawn.current = { layoutOf, model };
+  const seeking = useRef(0);
+  const stopSeeking = () => {
+    cancelAnimationFrame(seeking.current);
+    seeking.current = 0;
+  };
   useEffect(() => {
     if (!focusAsset) return;
-    for (let b = 0; b < list.length; b++) {
-      const idx = assetsOf(b)?.findIndex((a) => a.id === focusAsset) ?? -1;
-      if (idx >= 0) {
-        setFocus({ bucket: b, index: idx });
-        requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-asset="${focusAsset}"]`)?.focus());
-        return;
-      }
+    let bucket = -1;
+    let index = -1;
+    for (let b = 0; b < list.length && index < 0; b++) {
+      const assets = assetsOf(b) ?? qc.getQueryData<{ assets: TimelineAsset[] }>(["timeline", "bucket", list[b].month])?.assets;
+      index = assets?.findIndex((a) => a.id === focusAsset) ?? -1;
+      if (index >= 0) bucket = b;
     }
+    if (index < 0) return;
+    setFocus({ bucket, index });
+    let sent: number | null = null;
+    let asked = false;
+    const seek = (left: number) => {
+      seeking.current = 0;
+      const tile = document.querySelector<HTMLElement>(`[data-asset="${focusAsset}"]`);
+      if (tile) return tile.focus();
+      const el = scrollRef.current;
+      if (left <= 0 || !el) return el?.focus({ preventScroll: true });
+      const now = drawn.current;
+      const row = now.layoutOf(bucket)?.rows.find((r) => r.tiles.some((x) => x.index === index));
+      if (row) {
+        // its row in the middle of the window; again only when the months above it changed height
+        const top = Math.max(0, Math.round(now.model.anchor(bucket) + HEADER_H + row.y - (el.clientHeight - row.height) / 2));
+        if (top !== sent) el.scrollTop = sent = top;
+      } else if (!asked) {
+        asked = true;
+        virt.scrollToIndex(now.model.lead(bucket), { align: "start" });
+      }
+      seeking.current = requestAnimationFrame(() => seek(left - 1));
+    };
+    seeking.current = requestAnimationFrame(() => seek(RETURN_FRAMES));
+    return stopSeeking;
   }, [focusAsset]);
 
   let moved: string | undefined; // the photo the last moveFocus went to (Shift+arrow, VIEW-043)
@@ -439,8 +474,9 @@ export function PhotoGrid({
         ref={scrollRef}
         className="timeline"
         onScroll={onScroll}
-        onWheelCapture={() => setJumped(null)}
-        onPointerDownCapture={() => setJumped(null)}
+        // …and a hand on the timeline ends the way back to the viewer's photo: it is not scrolled under it
+        onWheelCapture={() => (setJumped(null), stopSeeking())}
+        onPointerDownCapture={() => (setJumped(null), stopSeeking())}
         role="grid"
         aria-label={t("viewer.grid")}
         aria-rowcount={rows}

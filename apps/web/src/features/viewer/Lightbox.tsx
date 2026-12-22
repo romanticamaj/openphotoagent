@@ -628,6 +628,16 @@ export function Lightbox({
     let pinch: { d: number; scale: number } | null = null;
     // one finger on a photo at 1×: which way it went once it had moved 8 px, and where it is now
     let swiping: { id: number; x: number; y: number; w: number; h: number; axis: "x" | "y" | null; dx: number; dy: number } | null = null;
+    // where that finger was and when, by the events' own clocks: how fast it was going when it let go (VIEW-147)
+    let trail: Array<{ t: number; y: number }> = [];
+    /** px/ms downwards over the last FLICK_WINDOW_MS before `now`; 0 when the finger had stopped, or was not timed */
+    const speedDown = (now: number) => {
+      const from = trail.find((p) => p.t >= now - FLICK_WINDOW_MS);
+      const to = trail[trail.length - 1];
+      // under a frame between them is no measurement
+      if (!from || from === to || now - from.t < 16) return 0;
+      return (to.y - from.y) / (now - from.t);
+    };
     // a swipe let go and still on its way (VIEW-143); `to` is the photo it ends on, 0 when it goes back
     let settling: { timer: number; to: number } | null = null;
     /** the swipe on its way is over now: a finger is down again, and it starts from where that one ended (VIEW-144) */
@@ -670,6 +680,7 @@ export function Lightbox({
       }
       if (!zoomed) {
         swiping = { id: e.pointerId, x: e.clientX, y: e.clientY, w: at.w, h: at.h, axis: null, dx: 0, dy: 0 };
+        trail = [{ t: e.timeStamp, y: e.clientY }];
         inHand.current = true;
         return;
       }
@@ -694,6 +705,8 @@ export function Lightbox({
       if (swiping && swiping.id === e.pointerId) {
         swiping.dx = e.clientX - swiping.x;
         swiping.dy = e.clientY - swiping.y;
+        trail.push({ t: e.timeStamp, y: e.clientY });
+        if (trail.length > 32) trail.shift();
         if (!swiping.axis && Math.hypot(swiping.dx, swiping.dy) >= 8) swiping.axis = Math.abs(swiping.dx) > Math.abs(swiping.dy) ? "x" : "y";
         // sideways it follows the finger; down it follows and shrinks (10 §3.1); up is not a gesture here
         // …and past the first or the last photo it resists: a third of the finger's way (VIEW-140)
@@ -726,7 +739,10 @@ export function Lightbox({
           g.step(to); // the photo stays where the finger left it until the next one is in
           return;
         }
-        if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && s.dy >= s.h * CLOSE_AT) {
+        // far enough, or flicked: a quarter of the stage is a long way for a thumb (VIEW-147). Sideways 48 px is
+        // already less than a flick's 60, so one rule holds for both: a flick of 60 px or more always counts
+        const flicked = s.dy >= FLICK_PX && speedDown(e.timeStamp) > FLICK_SPEED;
+        if (e.type === "pointerup" && s.axis === "y" && s.h > 0 && (s.dy >= s.h * CLOSE_AT || flicked)) {
           g.close();
           return;
         }
@@ -1374,6 +1390,11 @@ const NEIGHBOUR_GAP = 16;
 const NO_SWIPE = { x: 0, y: 0, k: 0 };
 /** how far down, as a share of the stage's height, a finger goes before letting go closes the viewer */
 const CLOSE_AT = 0.25;
+
+/** a flick down closes too: faster than this (px/ms) over the last FLICK_WINDOW_MS, having gone FLICK_PX (VIEW-147) */
+const FLICK_SPEED = 0.5;
+const FLICK_WINDOW_MS = 80;
+const FLICK_PX = 60;
 
 type KeyPress = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "defaultPrevented"> & { target: EventTarget | null; currentTarget: EventTarget | null; preventDefault: () => void };
 

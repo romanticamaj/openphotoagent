@@ -2,13 +2,16 @@
 // reviewer measured them (UX round 156-8): a pinch from 1× zoomed the whole page, a swipe did nothing, a 4:3 photo
 // could be panned until an empty band showed, and → at 3.4× left the photo.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 
 beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
+  // events fired one after another here happen at the same moment: only `timed` below says when (VIEW-147). The
+  // real clock between two lines of a test is not part of what they check
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockReturnValue(0);
 });
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
@@ -69,6 +72,12 @@ const swipe = (on: Element, dx: number, dy: number) => {
   fireEvent.pointerMove(on, { ...finger, clientX: 500 + dx, clientY: 350 + dy });
 };
 const lift = (on: Element) => fireEvent.pointerUp(on, finger);
+/** a finger's event at `t` ms, `dx`, `dy` from the stage's centre */
+const timed = (type: "pointerDown" | "pointerMove" | "pointerUp", on: Element, t: number, dx = 0, dy = 0) => {
+  const ev = createEvent[type](on, { ...finger, clientX: 500 + dx, clientY: 350 + dy });
+  Object.defineProperty(ev, "timeStamp", { value: t });
+  fireEvent(on, ev);
+};
 const position = () => screen.getByTestId("lightbox-position").textContent;
 const css = () => readFileSync(`${process.cwd()}/src/styles.css`, "utf-8").replace(/\s+/g, " ");
 /** the lightbox's rules that only apply when motion is welcome */
@@ -551,5 +560,73 @@ describe("Lightbox swipes, carried through", () => {
     lift(stage);
     expect(css()).toContain(".lightbox[data-pull] :is(.lb-bar, .filmstrip, .lb-step, .lb-zoom-level) { opacity: calc(1 - var(--lb-pull, 0)); }");
     expect(moving()).toContain(".lightbox:not([data-pull]) :is(.lb-bar, .filmstrip, .lb-step) { transition: opacity 140ms var(--ease); }");
+  });
+
+  it("[VIEW-147] 下滑的甩動也關閉：放開前 80 ms 內向下的速度超過 0.5 px/ms 且已移動 60 px 以上就關，不必到舞台高度的 25%；慢慢拖同樣距離、甩得快但不到 60 px、最後往回拉都不關", async () => {
+    const { stage, onClose } = open();
+    const img = await photo(stage);
+    // slow: 100 of 600 px in 400 ms, the last 80 ms at 0.17 px/ms
+    timed("pointerDown", stage, 1000);
+    timed("pointerMove", stage, 1200, 0, 60);
+    timed("pointerMove", stage, 1340, 0, 90);
+    timed("pointerMove", stage, 1380, 0, 100);
+    timed("pointerUp", stage, 1400, 0, 100);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(placed(img)).toEqual({ x: 0, y: 0, s: 1 });
+    // fast but short: 40 px in 40 ms
+    timed("pointerDown", stage, 2000);
+    timed("pointerMove", stage, 2020, 0, 20);
+    timed("pointerMove", stage, 2040, 0, 40);
+    timed("pointerUp", stage, 2045, 0, 40);
+    expect(onClose).not.toHaveBeenCalled();
+    // down 140 px, then back up fast: the finger was leaving the other way
+    timed("pointerDown", stage, 3000);
+    timed("pointerMove", stage, 3200, 0, 140);
+    timed("pointerMove", stage, 3230, 0, 120);
+    timed("pointerMove", stage, 3260, 0, 100);
+    timed("pointerUp", stage, 3265, 0, 100);
+    expect(onClose).not.toHaveBeenCalled();
+    // held still before letting go: what it did 300 ms ago is not a flick
+    timed("pointerDown", stage, 4000);
+    timed("pointerMove", stage, 4030, 0, 50);
+    timed("pointerMove", stage, 4060, 0, 100);
+    timed("pointerUp", stage, 4400, 0, 100);
+    expect(onClose).not.toHaveBeenCalled();
+    // a flick: 100 px in 70 ms (1.4 px/ms), under the 150 px a slow drag needs
+    timed("pointerDown", stage, 5000);
+    timed("pointerMove", stage, 5030, 0, 50);
+    timed("pointerMove", stage, 5060, 0, 100);
+    timed("pointerUp", stage, 5070, 0, 100);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("[VIEW-148] 左右的規則不變且與甩動一致：甩得再快，不到 48 px 不換張；60 px 的甩動換張", async () => {
+    const { stage, onClose } = open();
+    await photo(stage);
+    timed("pointerDown", stage, 1000);
+    timed("pointerMove", stage, 1010, -20, 0);
+    timed("pointerMove", stage, 1020, -40, 0);
+    timed("pointerUp", stage, 1025, -40, 0);
+    expect(position()).toBe("第 1 張，共 3 張");
+    timed("pointerDown", stage, 2000);
+    timed("pointerMove", stage, 2020, -30, 0);
+    timed("pointerMove", stage, 2040, -60, 0);
+    timed("pointerUp", stage, 2045, -60, 0);
+    await waitFor(() => expect(position()).toBe("第 2 張，共 3 張"));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("[VIEW-149] 橫放的手機（視窗高度不到 480 px）不畫縮圖列：照片用到工具列以下的全部高度，提示訊息回到底邊；工具列照舊", () => {
+    const sheet = css();
+    const from = sheet.indexOf("@media (max-height: 479px) { /* lightbox landscape */");
+    expect(from).toBeGreaterThan(-1);
+    const rule = sheet.slice(from, sheet.indexOf("/* end lightbox landscape */", from));
+    expect(rule).toContain(".lightbox { grid-template-rows: 48px 1fr; }");
+    expect(rule).toContain(".lightbox .filmstrip { display: none; }");
+    expect(rule).toContain(".lightbox .toast { bottom: 16px; }");
+    expect(rule).not.toContain(".lb-bar");
+    // after the sheet's own rows and toast, so it wins at the same specificity
+    expect(from).toBeGreaterThan(sheet.indexOf("grid-template-rows: 48px 1fr 88px;"));
+    expect(from).toBeGreaterThan(sheet.indexOf(".lightbox .toast { bottom: 104px; }"));
   });
 });
