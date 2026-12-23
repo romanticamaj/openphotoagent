@@ -9,14 +9,16 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { StudioIcon } from "../../components/StudioIcon";
 import { api, ApiError, mediaUrl, type Review } from "../../lib/api";
+import { waitingOf } from "./pages";
 import { Asked } from "../people/ConfirmNo";
 import "../people/find-person.css"; // the small window's look
 
-const SHOWN = 48;
+/** about four screens of them, on a phone too */
+const shown = () => (window.matchMedia?.("(max-width: 640px)").matches ? 24 : 48);
 
-type Done = { ids: string[]; category: string; /** tapped away with it */ off: string[]; /** where that batch began */ from: string | null };
-type Kept = { category: string | null; after: Record<string, string>; later: Record<string, string[]>; done: Done[] };
-const NOTHING: Kept = { category: null, after: {}, later: {}, done: [] };
+type Done = { ids: string[]; category: string; /** tapped away with it */ off: string[] };
+type Kept = { category: string | null; later: Record<string, string[]>; done: Done[] };
+const NOTHING: Kept = { category: null, later: {}, done: [] };
 const HISTORY = 40;
 
 /** Where someone was in this job, for as long as the window is open: a reload or a look at the other mode keeps it. */
@@ -49,7 +51,10 @@ function Tile({ r, n, name, off, tab, onToggle, onSeen, onBroken, onLarge }: {
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (inView || !box.current) return;
-    const o = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setInView(true), { threshold: 0.6 });
+    // most of the photo, or a window full of it where the window is lower than a photo
+    const enough = (x: IntersectionObserverEntry) =>
+      x.isIntersecting && (x.intersectionRatio >= 0.6 || x.intersectionRect.height >= 0.5 * (x.rootBounds?.height ?? window.innerHeight));
+    const o = new IntersectionObserver((e) => e.some(enough) && setInView(true), { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6] });
     o.observe(box.current);
     return () => o.disconnect();
   }, [inView]);
@@ -60,7 +65,7 @@ function Tile({ r, n, name, off, tab, onToggle, onSeen, onBroken, onLarge }: {
     if (seen) told.current();
   }, [seen]);
   return (
-    <span ref={box} className="review-tile">
+    <span ref={box} className="review-tile" data-seen={seen || undefined}>
       <button type="button" data-tile tabIndex={tab ? 0 : -1} aria-pressed={!off} aria-label={t("review.batch.photo", { n, name })} onClick={onToggle}>
         <img src={mediaUrl(r.asset_id, "t512", r.ch)} alt="" onLoad={() => setDrawn(true)} onError={onBroken} />
         {off ? <span aria-hidden="true"><StudioIcon name="x" /></span> : null}
@@ -90,22 +95,30 @@ export function ReviewBatch({ jobId, names, onOne, onConfirmed }: {
   const grid = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const groups = useQuery({ queryKey: ["review-groups", jobId], queryFn: () => api.reviewGroups(jobId), refetchInterval: 3000 });
+  // in the order they were first told: the buttons do not change places under the finger
+  const order = useRef<string[]>([]);
   const all = (groups.data?.groups ?? []).filter((g) => g.category !== "other");
+  for (const g of all) if (!order.current.includes(g.category)) order.current.push(g.category);
+  all.sort((a, b) => order.current.indexOf(a.category) - order.current.indexOf(b.category));
   // it stays until someone chooses another, however the numbers change
   const category = kept.category ?? all[0]?.category ?? null;
   useEffect(() => {
     if (!kept.category && all[0]) keep((k) => ({ ...k, category: all[0].category }));
   }, [kept.category, all, keep]);
-  const after = category ? (kept.after[category] ?? null) : null;
-  const later = category ? (kept.later[category] ?? []) : [];
+  const put = category ? (kept.later[category] ?? []) : [];
+  // answered since, one at a time or in another window: they do not wait any more
+  const still = useQuery({ queryKey: ["review-later", jobId, put], queryFn: () => api.waitingReviews(put), enabled: put.length > 0, refetchInterval: 3000 });
+  const later = still.data && put.length ? put.filter((x) => still.data.waiting.includes(x)) : put;
+  const [turn, setTurn] = useState(0); // every batch is asked for anew
   const batch = useQuery({
-    queryKey: ["review-batch", jobId, category, after],
-    queryFn: () => api.reviewBatch(jobId, category!, SHOWN, after),
+    queryKey: ["review-batch", jobId, category, turn],
+    queryFn: () => waitingOf(jobId, category!, (r) => !put.includes(r.id), shown()),
+    gcTime: 0,
     enabled: Boolean(category) && !between,
     staleTime: Infinity, // a batch does not change under the finger…
-    refetchInterval: (q) => (q.state.data && !q.state.data.items.length ? 3000 : false), // …but an empty one is filled as photos arrive
+    refetchInterval: (q) => (q.state.data && !q.state.data.length ? 3000 : false), // …but an empty one is filled as photos arrive
   });
-  const items = between ? [] : (batch.data?.items ?? []);
+  const items = between ? [] : (batch.data ?? []);
   const good = items.filter((r) => !broken.has(r.id));
   const yes = good.filter((r) => !off.has(r.id));
   const unseen = good.filter((r) => !seen.has(r.id)).length;
@@ -121,16 +134,16 @@ export function ReviewBatch({ jobId, names, onOne, onConfirmed }: {
     setSeen(new Set());
     setBroken(new Set());
     setAt(0);
+    setTurn((x) => x + 1);
   };
-  const again = () => Promise.all(["review-groups", "reviews", "job"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+  const again = () => Promise.all(["review-groups", "review-later", "reviews", "job"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
   const busy = useRef(false); // two taps can come before anything is drawn
-  type Batch = { category: string; ids: string[]; off: string[]; end: string; from: string | null };
+  type Batch = { category: string; ids: string[]; off: string[] };
   const passed = (b: Batch, ids: string[]) =>
     keep((k) => ({
       ...k,
-      after: { ...k.after, [b.category]: b.end },
       later: { ...k.later, [b.category]: [...new Set([...(k.later[b.category] ?? []), ...b.off])] },
-      done: ids.length ? [...k.done, { ids, category: b.category, off: b.off, from: b.from }].slice(-HISTORY) : k.done,
+      done: ids.length ? [...k.done, { ids, category: b.category, off: b.off }].slice(-HISTORY) : k.done,
     }));
   const confirm = useMutation({
     mutationFn: async (b: Batch) => (b.ids.length ? (await api.confirmReviews(b.category, b.ids)).confirmed : []),
@@ -149,26 +162,22 @@ export function ReviewBatch({ jobId, names, onOne, onConfirmed }: {
     mutationFn: (d: Done) => api.reopenReviews(d.ids),
     onSuccess: (_, d) => {
       confirm.reset();
-      keep((k) => {
-        const after = { ...k.after };
-        if (d.from) after[d.category] = d.from;
-        else delete after[d.category];
-        // the batches of this category after it are seen again as well: their photos that still wait come up once more
-        return { category: d.category, after, later: { ...k.later, [d.category]: (k.later[d.category] ?? []).filter((x) => !d.off.includes(x)) }, done: k.done.filter((x) => x !== d) };
-      });
-      qc.removeQueries({ queryKey: ["review-batch", jobId] });
+      // its photos wait again, those tapped away with it too: the next batch begins with them
+      keep((k) => ({ category: d.category, later: { ...k.later, [d.category]: (k.later[d.category] ?? []).filter((x) => !d.off.includes(x)) }, done: k.done.filter((x) => x !== d) }));
       setBetween(false);
       fresh();
       window.setTimeout(() => top.current?.focus(), 0);
       void again();
     },
+    // copied already: there is nothing left to press
+    onError: (e, d) => void (e instanceof ApiError && e.status === 409 && keep((k) => ({ ...k, done: k.done.filter((x) => x !== d) }))),
     onSettled: () => void (busy.current = false),
   });
   const working = confirm.isPending || undo.isPending;
   const go = () => {
     if (busy.current || !category || !items.length || unseen) return;
     busy.current = true;
-    confirm.mutate({ category, ids: yes.map((r) => r.id), off: [...items.filter((r) => off.has(r.id) || broken.has(r.id)).map((r) => r.id)], end: items[items.length - 1].id, from: after });
+    confirm.mutate({ category, ids: yes.map((r) => r.id), off: items.filter((r) => off.has(r.id) || broken.has(r.id)).map((r) => r.id) });
   };
   const take = () => {
     if (busy.current || !last) return;
@@ -210,7 +219,7 @@ export function ReviewBatch({ jobId, names, onOne, onConfirmed }: {
     : unseen ? { code: "NOT_SEEN", message: t("review.batch.unseen", { n: n(unseen) }) } : null;
   return (
     <div className="review-batch">
-      <p className="review-what">{t("review.batch.what")}</p>
+      {applied ? null : <p className="review-what">{t("review.batch.what")}</p>}
       <div role="group" aria-label={t("review.batch.categories")} className="review-kinds">
         {all.map((g) => (
           <button key={g.category} type="button" className="facet-chip tnum" aria-pressed={g.category === category} aria-disabled={working || undefined} onClick={() => choose(g.category)}>
@@ -237,7 +246,7 @@ export function ReviewBatch({ jobId, names, onOne, onConfirmed }: {
       {items.length ? (
         <>
           <p className="text-sm text-[var(--text-muted)]">{t("review.batch.hint", { name })}</p>
-          <div ref={grid} role="group" aria-label={t("review.batch.photos", { name })} aria-busy={working || undefined} className="review-tiles" key={`${category} ${after}`} onKeyDown={keys}>
+          <div ref={grid} role="group" aria-label={t("review.batch.photos", { name })} aria-busy={working || undefined} className="review-tiles" key={`${category} ${turn}`} onKeyDown={keys}>
             {items.map((r, i) => (
               <Tile
                 key={r.id} r={r} n={i + 1} name={name} off={off.has(r.id) || broken.has(r.id)} tab={i === at}
@@ -251,8 +260,11 @@ export function ReviewBatch({ jobId, names, onOne, onConfirmed }: {
           {broken.size ? <p className="text-sm">{t("review.batch.broken", { n: n(broken.size) })}</p> : null}
           <div className="review-go">
             <Button size="lg" disabledReason={reason} onClick={go}>
-              {yes.length ? t(yes.length === 1 ? "review.batch.confirmOne" : "review.batch.confirm", { n: n(yes.length), name }) : t("review.batch.none", { name })}
+              {!good.length ? t("review.batch.passBroken") : yes.length ? t(yes.length === 1 ? "review.batch.confirmOne" : "review.batch.confirm", { n: n(yes.length), name }) : t("review.batch.none", { name })}
             </Button>
+            {unseen && !working ? (
+              <Button size="lg" variant="ghost" onClick={() => grid.current?.querySelector(".review-tile:not([data-seen])")?.scrollIntoView({ block: "center" })}>{t("review.batch.show")}</Button>
+            ) : null}
           </div>
         </>
       ) : null}

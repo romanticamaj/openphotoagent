@@ -123,3 +123,14 @@ def test_rev_102_not_taken_back_once_the_files_are_copied(embedded_pg, sandbox_t
         r = client.post("/api/v1/reviews/reopen", json={"review_ids": food})
         assert r.status_code == 409 and r.json()["code"] == "REVIEW_ALREADY_APPLIED"
     assert client.get(f"/api/v1/reviews?job_id={j['id']}&status=approved").json()["count"] == 8
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-107")
+def test_rev_107_which_of_them_still_wait(embedded_pg, sandbox_tree, tmp_path):
+    client, j, _ = _asked(embedded_pg, sandbox_tree, tmp_path)
+    ids = [r["id"] for r in client.get(f"/api/v1/reviews?job_id={j['id']}").json()["items"]]
+    client.post(f"/api/v1/reviews/{ids[0]}", json={"action": "skip"})
+    out = client.post("/api/v1/reviews/waiting", json={"review_ids": [*ids[:3], "nope"]}).json()
+    assert out == {"waiting": ids[1:3]}
+    assert client.post("/api/v1/reviews/waiting", json={"review_ids": []}).json() == {"waiting": []}

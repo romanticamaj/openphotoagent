@@ -102,6 +102,18 @@ def confirm(body: ConfirmIn, req: Request) -> dict[str, Any]:
     return {"confirmed": confirmed}
 
 
+class WaitingIn(BaseModel):
+    review_ids: list[str] = Field(max_length=5000)
+
+
+@router.post("/reviews/waiting")
+def waiting(body: WaitingIn, req: Request) -> dict[str, Any]:
+    """Which of these still wait for an answer: they may have been answered on another page (REV-107). Reads only."""
+    with _st(req).engine.begin() as c:
+        q = select(review.c.id).where(review.c.id.in_(body.review_ids), review.c.status == "pending")
+        return {"waiting": sorted(c.execute(q).scalars())}
+
+
 APPLIED = ("applying", "completed", "undoing", "undone")
 
 

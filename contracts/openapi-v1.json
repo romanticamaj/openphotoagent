@@ -3618,6 +3618,23 @@
         "title": "VisualSuggestionsIn",
         "type": "object"
       },
+      "WaitingIn": {
+        "properties": {
+          "review_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Review Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "review_ids"
+        ],
+        "title": "WaitingIn",
+        "type": "object"
+      },
       "WatchIn": {
         "properties": {
           "approval_policy": {
@@ -10974,6 +10991,47 @@
           }
         },
         "summary": "Reopen"
+      }
+    },
+    "/api/v1/reviews/waiting": {
+      "post": {
+        "description": "Which of these still wait for an answer: they may have been answered on another page (REV-107). Reads only.",
+        "operationId": "waiting_api_v1_reviews_waiting_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaitingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Waiting Api V1 Reviews Waiting Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Waiting"
       }
     },
     "/api/v1/reviews/{review_id}": {

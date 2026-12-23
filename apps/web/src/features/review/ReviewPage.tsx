@@ -9,6 +9,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type Review } from "../../lib/api";
 import { waitForJob } from "../organize/OrganizeWizard";
 import { ReviewBatch } from "./ReviewBatch";
+import { waitingOf } from "./pages";
 import "./review.css";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -47,9 +48,8 @@ export function ReviewPage({ jobId }: { jobId: string }) {
     queryKey: ["reviews", jobId, only?.category, only?.ids],
     queryFn: async () => {
       if (!only) return api.reviews(jobId);
-      const all = await api.reviewBatch(jobId, only.category, 200, null);
-      const items = all.items.filter((r) => only.ids.includes(r.id));
-      return { count: items.length, items };
+      const { waiting } = await api.waitingReviews(only.ids);
+      return { count: waiting.length, items: waiting.length ? await waitingOf(jobId, only.category, (r) => waiting.includes(r.id), 50) : [] };
     },
     refetchInterval: 1000,
   });

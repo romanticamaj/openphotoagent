@@ -136,7 +136,7 @@ test.describe("reviews", () => {
     // not before every photo was on screen (REV-103)
     const go = page.getByRole("button", { name: new RegExp(`^這 ${big.count - 1} 張都是`) });
     await expect(go).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByText(/還有 \d+ 張沒看到，往下捲/)).toBeVisible();
+    await expect(page.getByText(/還有 \d+ 張沒看到/)).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
     for (let i = 0; i < big.count; i += 2) await tiles.nth(i).scrollIntoViewIfNeeded();
     await tiles.last().scrollIntoViewIfNeeded();
@@ -160,8 +160,15 @@ test.describe("reviews", () => {
 
     await expect(tiles).toHaveCount(big.count);
     await tiles.first().click();
-    for (let i = 0; i < big.count; i += 2) await tiles.nth(i).scrollIntoViewIfNeeded();
-    await tiles.last().scrollIntoViewIfNeeded();
+    // a window lower than a photo, and the way to what was not seen yet
+    await page.setViewportSize({ width: 640, height: 180 });
+    const show = page.getByRole("button", { name: "帶我去看" });
+    for (let i = 0; i < 40 && (await show.count()); i++) {
+      await show.click({ timeout: 2_000 }).catch(() => {}); // gone with the last one
+      await page.waitForTimeout(80);
+    }
+    await expect(go).not.toHaveAttribute("aria-disabled", "true");
+    await page.setViewportSize({ width: 1280, height: 720 });
     await go.click();
     await expect(page.getByText(/都看過了/)).toBeVisible();
     // the one tapped away, by itself, and back again
@@ -169,6 +176,7 @@ test.describe("reviews", () => {
     await expect(page.getByTestId("review-remaining")).toHaveText("剩 1 張");
     await expect(page.getByTestId("review-photo")).toBeVisible();
     await page.keyboard.press("Enter");
+    await expect(page.getByText(/還在等你決定/)).toHaveCount(0); // answered: said no more (REV-107)
     await expect.poll(async () => (await groups()).reduce((n, g) => n + g.count, 0)).toBe(0);
     await page.getByRole("button", { name: "回到整理" }).click();
     await expect(page.getByTestId("plan-summary")).toBeVisible();

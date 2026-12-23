@@ -1325,7 +1325,7 @@
       "confirm": "These {n} are all {name}",
       "confirmOne": "This one is {name}",
       "none": "None of these is {name}",
-      "unseen": "{n} not seen yet; scroll down",
+      "unseen": "{n} not seen yet",
       "done": "{n} confirmed as {name}.",
       "undo": "Undo",
       "undoLast": "Undo this batch",
@@ -1336,7 +1336,9 @@
       "lookLater": "Look at them one by one",
       "loose": "{n} more have no suggested category; use “One at a time”.",
       "broken": "{n} could not be shown and will not be confirmed.",
-      "applied": "The files have been copied already, so this cannot be undone here. To change that, press Undo on that plan."
+      "applied": "The files have been copied already, so this cannot be undone here. To change that, press Undo on that plan.",
+      "show": "Take me there",
+      "passBroken": "Pass over these for now"
     }
   },
   "batch": {

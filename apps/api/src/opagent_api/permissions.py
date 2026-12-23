@@ -161,6 +161,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/previews/{preview_id}/try"): J,
     ("POST", "/api/v1/reviews/confirm"): RV,
     ("POST", "/api/v1/reviews/reopen"): RV,
+    ("POST", "/api/v1/reviews/waiting"): RV,
     ("POST", "/api/v1/reviews/{review_id}"): RV,
     ("POST", "/api/v1/search"): R,
     ("POST", "/api/v1/search/visual-suggestions"): R,
