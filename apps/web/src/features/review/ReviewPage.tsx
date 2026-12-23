@@ -184,7 +184,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
     );
   }
   return (
-    <PageShell width={together ? "wide" : "narrow"} className="review-page" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+    <PageShell width="narrow" className="review-page" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
       {/* the title is where every page's title is; the photo and the choices share the row under it (SHELL-001) */}
       <PageTitle id="review-h">
         {t("review.title")} <span data-testid="review-remaining" className="tnum text-[var(--text-muted)]">{t("review.remaining", { n: remaining })}</span>

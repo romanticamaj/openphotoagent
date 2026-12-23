@@ -108,7 +108,7 @@ APPLIED = ("applying", "completed", "undoing", "undone")
 @router.post("/reviews/reopen")
 def reopen(body: ReopenIn, req: Request) -> dict[str, Any]:
     """Takes a ``confirm`` back: those photos wait again. What was answered one by one is not touched. Not once the
-    plan was carried out: the files are where they were confirmed to go, and undoing that is the plan's own (REV-102)."""
+    plan was carried out: the files are where they were confirmed to go, and undoing that is the plan's (REV-102)."""
     st = _st(req)
     with st.engine.begin() as c:
         jobs = select(review.c.job_id).where(review.c.id.in_(body.review_ids))

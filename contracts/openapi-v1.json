@@ -10937,7 +10937,7 @@
     },
     "/api/v1/reviews/reopen": {
       "post": {
-        "description": "Takes a ``confirm`` back: those photos wait again. What was answered one by one is not touched. Not once the\nplan was carried out: the files are where they were confirmed to go, and undoing that is the plan's own (REV-102).",
+        "description": "Takes a ``confirm`` back: those photos wait again. What was answered one by one is not touched. Not once the\nplan was carried out: the files are where they were confirmed to go, and undoing that is the plan's (REV-102).",
         "operationId": "reopen_api_v1_reviews_reopen_post",
         "requestBody": {
           "content": {
