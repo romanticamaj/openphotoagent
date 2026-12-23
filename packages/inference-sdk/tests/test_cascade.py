@@ -348,11 +348,16 @@ def test_inf_cas_024_the_quick_head_only_answers_what_it_was_trained_for():
 @pytest.mark.unit
 @pytest.mark.tc("INF-CAS-025")
 def test_inf_cas_025_the_shipped_head_is_the_one_that_was_measured(tmp_path):
+    from pathlib import Path
+
+    from opagent_inference import quick_head
     from opagent_inference.quick_head import load_quick_head, read_head
 
     h = load_quick_head("siglip2-so400m-384")
     assert h.classes == BUILTIN and h.weight.shape == (12, 1152)
     assert h.id == "siglip2-so400m-384@06b4aae7a220"  # docs/research/classifier-eval-openimages-2026-12.md
+    credits = (Path(quick_head.__file__).parent / "_data/quick-head-attribution.csv").read_text(encoding="utf-8")
+    assert len(credits.splitlines()) == 1141  # CC BY: every photo it was trained on is credited where it ships
     assert load_quick_head("no-such-model") is None and load_quick_head("../x") is None
     bad = tmp_path / "x.safetensors"
     for raw in (b"", b"\xff" * 8, b"\x80\x04pickle" * 10, (10**9).to_bytes(8, "little") + b"{}"):

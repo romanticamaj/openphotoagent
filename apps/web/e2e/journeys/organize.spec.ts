@@ -1,5 +1,6 @@
 import { mkdirSync, renameSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import { snapshot, tree } from "../fsutil";
@@ -115,6 +116,45 @@ test.describe("reviews", () => {
     expect(by[ids[1]].final!.category).toBe("other");
     expect(by[ids[2]].status).toBe("approved");
     expect(by[ids[3]].status).toBe("skipped");
+  });
+
+  test("[REV-099] 一類一類看：點掉一張、確認其餘、復原；計畫跟著變，檔案都還沒動；最後一批之後可以回到計畫", async ({ page, request }) => {
+    const t = tree();
+    const before = snapshot(t.sorted);
+    const src = (await (await request.post("/api/v1/sources", { data: { root_alias: "photos", sub_path: "trip" } })).json()).id;
+    const j = await (await request.post("/api/v1/jobs", { data: { kind: "organize", preset: "by-content-12", source_id: src, target: { root_alias: "sorted", sub_path: "" } } })).json();
+    await expect.poll(async () => (await (await request.get(`/api/v1/jobs/${j.id}`)).json()).status as string, { timeout: 60_000 }).toMatch(/^awaiting/);
+    const groups = async () => (await (await request.get(`/api/v1/reviews?job_id=${j.id}&groups=true`)).json()).groups as Array<{ category: string; count: number }>;
+    const big = (await groups())[0];
+    expect(big.count).toBeGreaterThan(1);
+    await page.goto(`/review?job=${j.id}`);
+    await page.getByRole("button", { name: "一類一類看" }).click();
+    const tiles = page.locator(".review-tiles button");
+    await expect(tiles).toHaveCount(big.count);
+    await tiles.first().click();
+    await expect(tiles.first()).toHaveAttribute("aria-pressed", "false");
+    expect((await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+    await page.getByRole("button", { name: new RegExp(`^這 ${big.count - 1} 張都是`) }).click();
+    const done = page.getByTestId("batch-done");
+    await expect(done).toContainText(`已確認 ${big.count - 1} 張`);
+    const left = async () => (await groups()).find((g) => g.category === big.category)?.count ?? 0;
+    expect(await left()).toBe(1);
+    await done.getByRole("button", { name: "復原" }).click();
+    await expect(done).toHaveCount(0);
+    expect(await left()).toBe(big.count);
+    for (let i = 0; i < 12 && (await tiles.count()); i++) {
+      const n = await page.getByTestId("review-remaining").textContent();
+      await page.getByRole("button", { name: /^這 \d+ 張都是/ }).click();
+      await expect(page.getByTestId("review-remaining")).not.toHaveText(n!);
+      await page.waitForTimeout(300);
+    }
+    // the one tapped away is still asked about, one at a time
+    await page.getByRole("button", { name: "一張一張看" }).first().click();
+    await expect(page.getByTestId("review-photo")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "回到整理" }).click();
+    await expect(page.getByTestId("plan-summary")).toBeVisible();
+    expect(snapshot(t.sorted)).toEqual(before);
   });
 
   test("[REV-005] 執行中即可覆核：已產生的 review 可處理，新的即時加入", async ({ page, request }) => {

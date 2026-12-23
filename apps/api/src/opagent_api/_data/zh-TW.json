@@ -1308,6 +1308,20 @@
       "low_confidence": "AI 對這張的分類把握不夠，請你決定。",
       "conflict": "兩個模型看法不同，請你決定。",
       "shortlist": "類別太多，AI 只比對了最像的幾個，請你確認。"
+    },
+    "batch": {
+      "how": "怎麼看",
+      "one": "一張一張看",
+      "title": "一類一類看",
+      "categories": "建議的類別",
+      "hint": "點掉不是{name}的照片，留下的再一起確認。",
+      "photos": "建議為{name}的照片",
+      "photo": "建議為{name}，點一下拿掉或放回",
+      "confirm": "這 {n} 張都是{name}",
+      "keepOne": "至少留一張",
+      "done": "已確認 {n} 張是{name}。",
+      "later": "點掉的 {n} 張還在等你決定。",
+      "undo": "復原"
     }
   },
   "batch": {

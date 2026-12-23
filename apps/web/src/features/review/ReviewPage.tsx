@@ -8,6 +8,7 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type Review } from "../../lib/api";
 import { waitForJob } from "../organize/OrganizeWizard";
+import { ReviewBatch } from "./ReviewBatch";
 import "./review.css";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -21,6 +22,19 @@ function candidateKeys(r: Review): string[] {
 // why a photo is asking (decide.py): the model was unsure, the two models disagreed, or the category list was cut
 const REASONS = new Set(["low_confidence", "conflict", "shortlist"]);
 
+/** this many waiting: a category at a time is the way to begin (ADR-0087) */
+const MANY = 50;
+const HOW = "opa.review.how";
+type How = "one" | "batch";
+const recall = (): How | null => {
+  try {
+    const v = window.localStorage.getItem(HOW);
+    return v === "one" || v === "batch" ? v : null;
+  } catch {
+    return null;
+  }
+};
+
 export function ReviewPage({ jobId }: { jobId: string }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
@@ -29,6 +43,18 @@ export function ReviewPage({ jobId }: { jobId: string }) {
   const [handled, setHandled] = useState<Set<string>>(() => new Set());
   const list = useQuery({ queryKey: ["reviews", jobId], queryFn: () => api.reviews(jobId), refetchInterval: 1000 });
   const preset = useQuery({ queryKey: ["preset", "by-content-12", i18n.language], queryFn: () => api.preset("by-content-12", i18n.language) });
+  const [how, setHow] = useState<How | null>(recall);
+  if (!how && list.data) setHow(list.data.count >= MANY ? "batch" : "one"); // once: it does not change as they are answered
+  const look = (h: How) => {
+    setHow(h);
+    try {
+      window.localStorage.setItem(HOW, h);
+    } catch {
+      /* asked by the number again next time */
+    }
+  };
+  const together = how === "batch";
+  const [batched, setBatched] = useState(false); // the last batch still says what it did, with its 「復原」
   // Global reviews can cross jobs. Resolve each local category key against the current job.
   // The next photo and its count are the keyboard user's signal to act. Keep both on the
   // current item through the save and list refresh, including any intermediate polling result.
@@ -100,7 +126,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
 
   useLayoutEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!cur || askSkip || e.repeat || e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!cur || together || askSkip || e.repeat || e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,select,textarea") ||
         (e.key === "Enter" && e.target.closest("button,a,summary,[role=button]")))) return;
       if (e.key === "Enter") submit({ r: cur, action: "accept" });
@@ -121,20 +147,23 @@ export function ReviewPage({ jobId }: { jobId: string }) {
     return <p role="alert">{t("review.loadError")} <Button onClick={() => void job.refetch()}>{t("organize.checkAgain")}</Button></p>;
   }
   if (loadingNames || (!cur && (list.isPending || saving))) return <p role="status" className="org-busy">{t("common.working")}</p>;
-  if (list.isSuccess && !cur) {
+  const nothing = (
+    <EmptyState
+        icon="review"
+        title={t("review.none")}
+        body={t("review.noneBody")}
+        action={job.isError
+          ? { label: t("organize.checkAgain"), onClick: () => void job.refetch() }
+          : !job.isFetching && job.data?.plan_id
+            ? { label: t("review.backToPlan"), onClick: () => void nav({ to: "/plans/$planId", params: { planId: job.data!.plan_id! } }) }
+            : undefined}
+      />
+  );
+  if (list.isSuccess && !cur && !(together && batched)) {
     return (
       <PageShell width="narrow" className="space-y-4">
         <PageTitle>{t("review.title")}</PageTitle>
-        <EmptyState
-          icon="review"
-          title={t("review.none")}
-          body={t("review.noneBody")}
-          action={job.isError
-            ? { label: t("organize.checkAgain"), onClick: () => void job.refetch() }
-            : !job.isFetching && job.data?.plan_id
-              ? { label: t("review.backToPlan"), onClick: () => void nav({ to: "/plans/$planId", params: { planId: job.data!.plan_id! } }) }
-              : undefined}
-        />
+        {nothing}
       </PageShell>
     );
   }
@@ -144,6 +173,14 @@ export function ReviewPage({ jobId }: { jobId: string }) {
       <PageTitle id="review-h">
         {t("review.title")} <span data-testid="review-remaining" className="tnum text-[var(--text-muted)]">{t("review.remaining", { n: remaining })}</span>
       </PageTitle>
+      {remaining > 1 || together ? (
+        <div role="group" aria-label={t("review.batch.how")} className="flex gap-2 mt-3">
+          {(["one", "batch"] as const).map((h) => (
+            <button key={h} type="button" className="facet-chip" aria-pressed={how === h} onClick={() => look(h)}>{t(h === "one" ? "review.batch.one" : "review.batch.title")}</button>
+          ))}
+        </div>
+      ) : null}
+      {together ? <ReviewBatch jobId={jobId} names={names} onOne={() => look("one")} onConfirmed={() => setBatched(true)} /> : (
       <div className="review-studio">
       <div className="flex items-center justify-center bg-[var(--canvas)]">
         {cur && (
@@ -201,6 +238,8 @@ export function ReviewPage({ jobId }: { jobId: string }) {
         )}
       </aside>
       </div>
+      )}
+      {cur ? null : nothing}
       {askSkip && (
         <div role="dialog" aria-modal="true" aria-labelledby="skip-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && !submitting.current && setAskSkip(false)}>
           <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">

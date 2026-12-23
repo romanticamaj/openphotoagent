@@ -2,7 +2,7 @@
 
 Used only without a VLM, and only to suggest: a person confirms every answer. It was measured on photos from one public
 source (docs/research/classifier-eval-openimages-2026-12.md) and is clearly less right on photos from elsewhere.
-Trained on CC BY photos: docs/research/quick-head-attribution.csv.
+Trained on CC BY photos: _data/quick-head-attribution.csv, which ships with it.
 """
 
 from __future__ import annotations

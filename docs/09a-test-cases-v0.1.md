@@ -121,6 +121,7 @@
 | CORE-THR-020 | 接近均勻的 embedding 不算意見（ADR-0030） | E=pets 0.17、V=food 0.97；V=people 0.6 | 前者 `accepted`（vlm）；後者 `needs_review` | U | — |
 | CORE-THR-021 | 候選被截斷時 other 不是定論（ADR-0030） | 截斷、V=other | `needs_review`、reason=`shortlist`；重算結果相同 | U | — |
 | CORE-THR-022 | 沒有 VLM 時，只有路由判定可採用的才自動採用（回歸，ADR-0001 的表、ADR-0083） | 無範例、無 VLM：E=food 0.85（低於 τ 0.90）；0.91；3 張範例時的 0.85；0.40 | `needs_review`（low_confidence、category=food）；`accepted`；`accepted`；`other` | U | #45 |
+| CORE-THR-023 | 只供建議的分數不自動採用（ADR-0087） | `suggest_only`、food 0.99；門檻調低到 0.5／0.6；other 最高 | 一律 `needs_review`；other 最高或低於下限為 `other`；沒有這個旗標時行為不變 | U | — |
 
 ### 1.4 CORE-SM：狀態機（02 §4.2 Job、06 §5.3 Operation、02 §3.2 output_plan）
 
@@ -464,6 +465,10 @@
 | INF-CAS-020 | zero-shot 分數用 embedding 模型自己的溫度（ADR-0083） | embedder 的 `describe().zero_shot_temperature=0.02` 與沒有這個值的 embedder；某一類有範例圖；全庫預估 | `stages.temperature` 分別為 0.02 與 0.05，`stages.sim` 相同，`softmax(sim/T)` 等於 `stages.emb`；有範例圖時維持 0.05；預估的送審張數與實際路由一致 | I | #45、不變量 7 |
 | INF-CAS-021 | SigLIP2 的溫度來自模型目錄（ADR-0083） | 內建 `siglip2-so400m-384`；`load_local` 建出的 embedder；目錄沒有這個值的模型 | 目錄值 0.02，embedder 回報 0.02；不在 fingerprint 與 `INFERENCE_FIELDS` 內；沒有值時為 None（沿用 0.05） | U | 不變量 7 |
 | INF-CAS-022 | 只靠文字分數決定的結果不沿用（ADR-0083） | 只有 embedder 的 Worker；embedder 加 VLM 的 Worker | 沒有 VLM 的 cascade fingerprint 與修正前不同（舊結果不是快取命中）；有 VLM 的不變；embedder 的 fingerprint 不變（影像向量照用） | U | 不變量 7 |
+| INF-CAS-023 | 沒有 VLM 時由小分類頭給建議（ADR-0087） | 內建 12 類、向量指向 food／pets／other | 前兩張待確認並帶建議，第三張其他；`stages` 有 `suggest_only`、`head` 與原本的 `sim`；全庫預估用同一規則 | I | #43 |
+| INF-CAS-024 | 小分類頭只用在它學過的範圍 | 少一類、有範例圖、有 VLM、模型目錄沒有指定 | 都走原本的路徑，`stages` 不變 | I | #43 |
+| INF-CAS-025 | 隨附的權重就是量過的那一份 | 讀取隨附檔；壞檔、pickle、過大的標頭 | id 含雜湊 06b4aae7a220；壞檔為 ValueError | U | #43 |
+| INF-CAS-026 | 小分類頭只在由它決定時進快取鍵（不變量 7） | 沒有 VLM／有 VLM，各有無小分類頭 | 沒有 VLM 時鍵不同；有 VLM 時鍵不變 | U | #43 |
 
 ### 6.5 INF-CAL、INF-VRAM、INF-OOM、INF-RT：校準、資源、降級、runtime 選擇
 

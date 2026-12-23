@@ -410,6 +410,30 @@
         "title": "CompleteIn",
         "type": "object"
       },
+      "ConfirmIn": {
+        "properties": {
+          "category": {
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "review_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Review Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "category",
+          "review_ids"
+        ],
+        "title": "ConfirmIn",
+        "type": "object"
+      },
       "ConnectIn": {
         "properties": {
           "folders": {
@@ -2685,6 +2709,24 @@
           "files"
         ],
         "title": "RemoteCodeIn",
+        "type": "object"
+      },
+      "ReopenIn": {
+        "properties": {
+          "review_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Review Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "review_ids"
+        ],
+        "title": "ReopenIn",
         "type": "object"
       },
       "ReorderIn": {
@@ -10743,6 +10785,7 @@
     },
     "/api/v1/reviews": {
       "get": {
+        "description": "``category``: only those suggested as it. ``groups``: also how many there are of each (REV-094).",
         "operationId": "list_reviews_api_v1_reviews_get",
         "parameters": [
           {
@@ -10780,6 +10823,32 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "groups",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Groups",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -10807,6 +10876,88 @@
           }
         },
         "summary": "List Reviews"
+      }
+    },
+    "/api/v1/reviews/confirm": {
+      "post": {
+        "description": "「這些都是美食」 (REV-095): the listed photos, which were on screen, and no others. One answered since, or that\nis suggested as something else by now, is left alone. The files wait for the plan's approval as before.",
+        "operationId": "confirm_api_v1_reviews_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Api V1 Reviews Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm"
+      }
+    },
+    "/api/v1/reviews/reopen": {
+      "post": {
+        "description": "Takes a ``confirm`` back: those photos wait again. What was answered one at a time is not touched.",
+        "operationId": "reopen_api_v1_reviews_reopen_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reopen Api V1 Reviews Reopen Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reopen"
       }
     },
     "/api/v1/reviews/{review_id}": {

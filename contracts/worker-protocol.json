@@ -410,6 +410,30 @@
         "title": "CompleteIn",
         "type": "object"
       },
+      "ConfirmIn": {
+        "properties": {
+          "category": {
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "review_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Review Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "category",
+          "review_ids"
+        ],
+        "title": "ConfirmIn",
+        "type": "object"
+      },
       "ConnectIn": {
         "properties": {
           "folders": {
@@ -2685,6 +2709,24 @@
           "files"
         ],
         "title": "RemoteCodeIn",
+        "type": "object"
+      },
+      "ReopenIn": {
+        "properties": {
+          "review_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Review Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "review_ids"
+        ],
+        "title": "ReopenIn",
         "type": "object"
       },
       "ReorderIn": {

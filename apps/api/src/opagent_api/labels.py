@@ -534,6 +534,9 @@ def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, d
     return out
 
 
+BATCHED = "review_batch"  # confirmed together with others of its category (REV-095)
+
+
 def review_view(r: Any, c: Any) -> dict[str, Any]:
     final = None
     if r.status in ("corrected", "approved"):

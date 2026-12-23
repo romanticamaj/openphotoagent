@@ -6,8 +6,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_location, job, result, review, source
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
 
 from . import labels
 from .organize import rebuild_draft_plan
@@ -21,15 +21,86 @@ def _st(req: Request) -> AppState:
 
 
 @router.get("/reviews")
-def list_reviews(req: Request, job_id: str | None = None, status: str = "pending", limit: int = 200) -> dict[str, Any]:
+def list_reviews(
+    req: Request,
+    job_id: str | None = None,
+    status: str = "pending",
+    limit: int = 200,
+    category: str | None = None,
+    groups: bool = False,
+) -> dict[str, Any]:
+    """``category``: only those suggested as it. ``groups``: also how many there are of each (REV-094)."""
+    of = review.c.suggested["category"].astext
     with _st(req).engine.begin() as c:
         q, cnt = select(review), select(func.count()).select_from(review)
         if status != "all":
             q, cnt = q.where(review.c.status == status), cnt.where(review.c.status == status)
         if job_id:
             q, cnt = q.where(review.c.job_id == job_id), cnt.where(review.c.job_id == job_id)
+        told: dict[str, Any] = {}
+        if groups:
+            n = func.count()
+            by = cnt.with_only_columns(of.label("category"), n.label("n")).group_by(of).order_by(n.desc(), of)
+            told["groups"] = [{"category": r.category, "count": r.n} for r in c.execute(by) if r.category]
+        if category is not None:
+            q, cnt = q.where(of == category), cnt.where(of == category)
         rows = c.execute(q.order_by(review.c.created_at, review.c.id).limit(limit)).all()
-        return {"count": c.execute(cnt).scalar_one(), "items": [labels.review_view(r, c) for r in rows]}
+        return {"count": c.execute(cnt).scalar_one(), "items": [labels.review_view(r, c) for r in rows], **told}
+
+
+BATCH = 200
+
+
+class ConfirmIn(BaseModel):
+    category: str = Field(min_length=1)
+    review_ids: list[str] = Field(min_length=1, max_length=BATCH)
+
+
+class ReopenIn(BaseModel):
+    review_ids: list[str] = Field(min_length=1, max_length=BATCH)
+
+
+def _settled(st: AppState, c: Any, rows: list[Any], kind: str) -> None:
+    labels.enqueue(c, [r.asset_id for r in rows])
+    labels.drain_index(c)
+    for job_id in sorted({r.job_id for r in rows if r.job_id}):
+        labels.emit(c, kind, {"job_id": job_id, "n": sum(r.job_id == job_id for r in rows)})
+        rebuild_draft_plan(st, c, job_id)
+
+
+@router.post("/reviews/confirm")
+def confirm(body: ConfirmIn, req: Request) -> dict[str, Any]:
+    """「這些都是美食」 (REV-095): the listed photos, which were on screen, and no others. One answered since, or that
+    is suggested as something else by now, is left alone. The files wait for the plan's approval as before."""
+    st = _st(req)
+    with st.engine.begin() as c:
+        rows = c.execute(
+            update(review)
+            .where(
+                review.c.id.in_(body.review_ids),
+                review.c.status == "pending",
+                review.c.suggested["category"].astext == body.category,
+            )
+            .values(status="approved", source=labels.BATCHED, resolved_at=st.clock.now())
+            .returning(review.c.id, review.c.asset_id, review.c.job_id)
+        ).all()
+        _settled(st, c, list(rows), "review.confirmed")
+    return {"confirmed": sorted(r.id for r in rows)}
+
+
+@router.post("/reviews/reopen")
+def reopen(body: ReopenIn, req: Request) -> dict[str, Any]:
+    """Takes a ``confirm`` back: those photos wait again. What was answered one at a time is not touched."""
+    st = _st(req)
+    with st.engine.begin() as c:
+        rows = c.execute(
+            update(review)
+            .where(review.c.id.in_(body.review_ids), review.c.status == "approved", review.c.source == labels.BATCHED)
+            .values(status="pending", source=None, resolved_at=None)
+            .returning(review.c.id, review.c.asset_id, review.c.job_id)
+        ).all()
+        _settled(st, c, list(rows), "review.reopened")
+    return {"reopened": sorted(r.id for r in rows)}
 
 
 class ReviewAction(BaseModel):

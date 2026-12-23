@@ -1308,6 +1308,20 @@
       "low_confidence": "The AI isn't sure enough about this one. Your call.",
       "conflict": "The two models disagree on this one. Your call.",
       "shortlist": "With this many categories the AI compared only the closest few. Please check."
+    },
+    "batch": {
+      "how": "How to look",
+      "one": "One at a time",
+      "title": "By category",
+      "categories": "Suggested categories",
+      "hint": "Tap away the photos that are not {name}, then confirm the rest together.",
+      "photos": "Photos suggested as {name}",
+      "photo": "Suggested as {name}; press to leave it out or put it back",
+      "confirm": "These {n} are all {name}",
+      "keepOne": "Leave at least one",
+      "done": "{n} confirmed as {name}.",
+      "later": "{n} you tapped away still wait for you.",
+      "undo": "Undo"
     }
   },
   "batch": {
