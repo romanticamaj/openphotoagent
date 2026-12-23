@@ -10,6 +10,7 @@ import { StudioIcon } from "../../components/StudioIcon";
 import { VisualReferences } from "../../components/VisualReferences";
 import { api, type Operation, type VideoClip } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
+import { useActivity } from "../activity/ActivityHost";
 import { fromApi } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
 import { DecoderHelp } from "./DecoderHelp";
@@ -31,6 +32,18 @@ function Issue({ message, retry, label }: { message: string; retry?: () => void;
     {retry ? <Button variant="ghost" onClick={retry}>{label ?? t("film.retry")}</Button> : null}
     {!readOnlyDemo() && <Link to="/system/doctor">{t("film.check")}</Link>}
   </div>;
+}
+
+const CHOSEN = "opa.videos.chosen";
+/** The selection of this tab, after a reload. Checked again by version when the copy is prepared. */
+function remembered(): VideoClip[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(CHOSEN) ?? "[]") as VideoClip[];
+    return Array.isArray(list) && list.length <= 20 && list.every((v) => typeof v?.id === "string" && typeof v.generation === "string" &&
+      typeof v.name === "string" && Array.isArray(v.frames_ms) && typeof v.size_bytes === "number") ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 /** One index at work, or resting: how far it is, and the ways to stop it or go on (VID-UI-023). */
@@ -142,7 +155,20 @@ function LocalVideos(filters: Filters) {
   const [manage, setManage] = useState(false);
   const [adding, setAdding] = useState(false);
   const [folded, setFolded] = useState(true); // the filters, on a narrow screen
-  const [chosen, setChosen] = useState<VideoClip[]>([]);
+  const [chosen, setChosen] = useState<VideoClip[]>(remembered);
+  useEffect(() => {
+    try {
+      if (chosen.length) sessionStorage.setItem(CHOSEN, JSON.stringify(chosen));
+      else sessionStorage.removeItem(CHOSEN);
+    } catch { /* private mode: it lasts until the reload */ }
+  }, [chosen]);
+  // a video that was being prepared is ready, or not: its tile asks again
+  const plays = (useActivity().data ?? []).filter((o) => o.type === "video.play").map((o) => o.id).sort().join();
+  const before = useRef(plays);
+  useEffect(() => {
+    if (before.current.split(",").some((id) => id && !plays.includes(id))) void client.invalidateQueries({ queryKey: ["videos"] });
+    before.current = plays;
+  }, [plays, client]);
   const [selected, select] = useState<{ clip: VideoClip; trigger: HTMLButtonElement } | null>(null);
   const change = (patch: Filters) => void nav({ to: "/videos", search: { ...filters, ...patch } });
   const clear = () => void nav({ to: "/videos", search: {} });

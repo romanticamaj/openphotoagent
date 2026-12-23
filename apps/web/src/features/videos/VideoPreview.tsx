@@ -7,12 +7,22 @@ import { formatBytes } from "../../lib/format";
 import { platform } from "../../lib/platform";
 import { DecoderHelp } from "./DecoderHelp";
 import { formatDate, isoDay } from "../../lib/dates";
+import { useActivity } from "../activity/ActivityHost";
 import { Frame, lengthCode, timeCode } from "./VideoFrame";
 import { type PlayerKeys, VideoPlayer } from "./VideoPlayer";
 
 // These are dates in the source calendar. A different browser timezone must not move a hit across midnight.
 const when = (s: string, locale: string) => formatDate(isoDay(s), "day", locale, "UTC");
 const location = (v: VideoClip) => v.root_alias + "/" + v.rel_path;
+
+/** Closed while it was being prepared, a video says on its tile how that goes (VID-UI-032). */
+function PlayState({ clip }: { clip: VideoClip }) {
+  const { t } = useTranslation();
+  const op = useActivity().data?.find((o) => o.type === "video.play" && (o.subject as { video_id?: string } | null)?.video_id === clip.id);
+  if (!op && !clip.play_ready) return null;
+  const pct = Math.round((op?.fraction ?? 0) * 100);
+  return <span className="film-play-state" data-ready={!op}>{op ? (pct ? t("videoPlay.tilePreparingPct", { n: pct }) : t("videoPlay.tilePreparing")) : t("videoPlay.tileReady")}</span>;
+}
 
 export function VideoTile({ clip, open }: { clip: VideoClip; open: (button: HTMLButtonElement) => void }) {
   const { t, i18n } = useTranslation();
@@ -31,6 +41,7 @@ export function VideoTile({ clip, open }: { clip: VideoClip; open: (button: HTML
       <span className="film-image">
         <Frame key={at} id={clip.id} at={at} issue={clip.preview_issue} lazy />
         {clip.duration_ms !== null ? <span className="film-duration">{lengthCode(clip)}</span> : null}
+        <PlayState clip={clip} />
         {clip.match !== "all" ? <span className="film-match" data-match={clip.match}>
           {badge}
         </span> : null}

@@ -219,7 +219,7 @@ export type VideoQuery = {
   suggest?: boolean;
 };
 export type VideoClip = {
-  worker_id?: string; generation?: string; copy_ready?: boolean;
+  worker_id?: string; generation?: string; copy_ready?: boolean; play_ready?: boolean;
   id: string; source_id: string; root_alias: string; rel_path: string; name: string; size_bytes: number;
   modified_at: string; duration_ms: number | null; frames_ms: number[]; at_ms: number | null;
   created_at?: string | null;
@@ -259,7 +259,7 @@ export type VideoDraftStatus = {
 export type VideoPlayback = {
   status: "none" | "preparing" | "ready" | "failed";
   url: string | null; error: string | null; operation: Operation | null;
-  estimate_s: number | null; duration_ms: number | null;
+  estimate_s: number | null; duration_ms: number | null; mode?: "copy" | "convert" | null;
 };
 export async function videoFrame(id: string, at: number, signal: AbortSignal, snapshot?: VideoSnapshot): Promise<Blob> {
   const query = snapshot ? "?" + new URLSearchParams({ generation: snapshot.generation, frame_hash: snapshot.frame_hash }) : "";

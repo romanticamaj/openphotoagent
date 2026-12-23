@@ -41,6 +41,7 @@ const release = vi.fn();
 beforeEach(async () => {
   await i18n.changeLanguage("zh-TW");
   vi.resetAllMocks();
+  sessionStorage.clear();
   m.sources.mockResolvedValue([{ id: "s1", root_alias: "Travel", sub_path: "sea" }]);
   m.videos.mockResolvedValue(results);
   m.operations.mockResolvedValue([]);
@@ -531,7 +532,37 @@ it("[STUDIO-GRID-006] a single scene stands out without changing its match or in
   expect(await screen.findByRole("dialog")).toBeTruthy();
 });
 
+describe("a video that is being prepared", () => {
+  it("[VID-UI-032] its tile says how far it is, and then that it can be watched", async () => {
+    const op = { id: "o", type: "video.play", status: "running", subject: { video_id: "v1" }, progress: { done: 40, total: 100 } };
+    m.operations.mockImplementation(async (q: string) => q.startsWith("status=active") ? [op] : []);
+    show();
+    const tile = await screen.findByRole("button", { name: /a\.mp4/ });
+    await waitFor(() => expect(tile.textContent).toContain("準備播放中 40%"));
+    m.videos.mockResolvedValue({ ...results, items: [{ ...clip, play_ready: true }] });
+    m.operations.mockResolvedValue([]);
+    await waitFor(() => expect(screen.getByRole("button", { name: /a\.mp4/ }).textContent).toContain("可以播放"), { timeout: 4000 });
+    expect(screen.getByRole("button", { name: /a\.mp4/ }).textContent).not.toContain("準備播放中");
+  });
+});
+
 describe("while and after an index runs (VID-IDX)", () => {
+  it("[VID-DRAFT-UI-014] the selection is still there after a reload, and gone once it is cleared", async () => {
+    const ready = { ...clip, worker_id: "local", generation: "g1", copy_ready: true };
+    m.videos.mockResolvedValue({ ...results, items: [ready] });
+    const first = show();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /選取影片.*a.mp4/ }));
+    first.unmount();
+    const second = show();
+    expect(await screen.findByRole("button", { name: /複製 1 支影片/ })).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: /選取影片.*a.mp4/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "清除影片選取" }));
+    second.unmount();
+    sessionStorage.setItem("opa.videos.chosen", "[{\"id\":5}]"); // something else wrote there
+    show();
+    await screen.findByRole("checkbox", { name: /選取影片.*a.mp4/ });
+    expect(screen.queryByRole("button", { name: /複製 1 支影片/ })).toBeNull();
+  });
   const op = (status: string, more = {}) => ({ id: "op1", type: "video.index", status, subject: { source_id: "s1" },
     progress: { done: 12, total: 40, fraction: 0.2 }, active_ms: 65_000, paused_ms: 0, ...more });
   it("[VID-UI-023] a running index says how far it is and can be paused or cancelled here", async () => {

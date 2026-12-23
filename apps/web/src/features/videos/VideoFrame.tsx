@@ -7,7 +7,8 @@ function clock(ms: number, tenths = false) {
   const secs = Math.floor(ms / 1000);
   const digits = (n: number) => n.toString().padStart(2, "0");
   const h = secs >= 3600 ? digits(Math.floor(secs / 3600)) + ":" : "";
-  const fraction = tenths && ms % 1000 ? "." + String(ms % 1000).padStart(3, "0").replace(/0+$/, "") : "";
+  const tenth = Math.floor((ms % 1000) / 100);
+  const fraction = tenths && tenth ? "." + tenth : "";
   return h + digits(Math.floor(secs / 60) % 60) + ":" + digits(secs % 60) + fraction;
 }
 
