@@ -660,3 +660,37 @@ describe("saving to someone already here: why some are left out, before it is pr
     expect((await screen.findByTestId("save-why")).textContent).toBe("2 張已經存在小明裡。1 張你確認過是小華。");
   });
 });
+
+describe("one at a time, to the end (review round 166)", () => {
+  it("[FACE-UI-115] 看完後，回答「是」多找到的可以接著看；只剩一張時不說「其餘 1 張都不是」", async () => {
+    s.person.mockResolvedValue({ id: "p1", name: "小明", asset_count: 1, cover: null, faces: [{ id: "f-b1" }] });
+    s.review.mockResolvedValue({ id: "9", confirmed: 1, rejected: 0 });
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [hit("m1", 0.5)] });
+    ui({ person: "p1" });
+    fireEvent.click(await screen.findByRole("button", { name: "一張一張確認" }));
+    const box = await screen.findByRole("dialog");
+    expect(within(box).queryByRole("button", { name: /^其餘/ })).toBeNull(); // 「不是」 says the same
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9), hit("m1", 0.9)], maybe: [hit("m2", 0.5), hit("m3", 0.45)] });
+    fireEvent.keyDown(box, { key: "y" });
+    expect(await within(box).findByText("都看完了。")).toBeTruthy();
+    fireEvent.click(await within(box).findByRole("button", { name: "接著看新找到的 2 張" }, { timeout: 4000 }));
+    expect(within(box).getByTestId("one-progress").textContent).toMatch(/2.*3/);
+    expect(document.activeElement).toBe(box); // the keys go on working
+    fireEvent.keyDown(box, { key: "s" });
+    fireEvent.keyDown(box, { key: "s" });
+    expect(within(box).getByText("都看完了。")).toBeTruthy();
+    expect(within(box).queryByRole("button", { name: /接著看/ })).toBeNull(); // passed over is seen
+  });
+
+  it("[FACE-UI-116] 「多看幾張」旁邊寫還有幾張，看完就不寫", async () => {
+    const at = (id: string) => ({ asset_id: id, ch: null, bbox: [0.1, 0.1, 0.3, 0.3] });
+    s.person.mockResolvedValue({ id: "p1", name: "小明", asset_count: 5, cover: null, faces: ["b1", "b2", "c1", "c2", "c3"].map((x) => ({ id: `f-${x}`, ...at(x) })) });
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    s.hint.mockResolvedValue({ groups: [{ face_ids: ["f-b1", "f-b2"], cover: at("b1"), faces: [at("b1")] }, { face_ids: ["f-c1", "f-c2", "f-c3"], cover: at("c1"), faces: [at("c1")] }] });
+    ui({ person: "p1" });
+    const card = await screen.findByTestId("split-suggestion");
+    expect(within(card).getByTestId("split-left").textContent).toBe("還有 3 張");
+    fireEvent.click(within(card).getByRole("button", { name: "多看幾張" }));
+    expect(within(card).queryByTestId("split-left")).toBeNull();
+  });
+});

@@ -26,12 +26,14 @@ export function OneByOne({ name, reference, list, certain = false, answers, onCl
   const n = (x: number) => x.toLocaleString(i18n.language);
   const box = useRef<HTMLDivElement>(null);
   // the photos there were when this opened: ones found meanwhile do not move the end away
-  const [all] = useState(() => list.map((f) => f.asset_id));
+  const [all, setAll] = useState(() => list.map((f) => f.asset_id));
   const [skipped, setSkipped] = useState<string[]>([]);
   const [asking, setAsking] = useState(false); // 「其餘都不是」 for many: once more
   const open = all.flatMap((id) => list.find((f) => f.asset_id === id && f.bbox && f.face_id) ?? []);
   const left = open.filter((f) => !skipped.includes(f.asset_id));
   const now = left[0];
+  // found since, by an answer given here: offered at the end (FACE-UI-115)
+  const since = certain ? [] : list.filter((f) => f.bbox && f.face_id && !all.includes(f.asset_id)).map((f) => f.asset_id);
   const at = all.length - left.length + 1;
   useEffect(() => box.current?.focus(), []);
   const who = name ?? t("faces.thisPerson");
@@ -98,7 +100,7 @@ export function OneByOne({ name, reference, list, certain = false, answers, onCl
             <Button size="lg" onClick={act.y}>{t("faces.yes")} <kbd aria-hidden="true" className="find-for-mouse">Y</kbd></Button>
             <Button size="lg" variant="ghost" onClick={act.s}>{t("faces.skip")} <kbd aria-hidden="true" className="find-for-mouse">S</kbd></Button>
           </div>
-          {certain ? null : asking ? (
+          {certain || (left.length === 1 && !asking) ? null : asking ? (
             <div className="one-acts" role="group" aria-label={t("faces.find.restNo", { n: n(left.length) })}>
               <Button autoFocus size="lg" variant="ghost" onClick={() => setAsking(false)}>{t("faces.find.restNotYet")}</Button>
               <Button
@@ -118,7 +120,18 @@ export function OneByOne({ name, reference, list, certain = false, answers, onCl
       ) : (
         <div className="one-done">
           <p>{t("faces.find.allSeen")}</p>
-          <Button size="lg" onClick={onClose}>{t("faces.find.oneClose")}</Button>
+          {since.length ? (
+            <Button
+              size="lg"
+              onClick={() => {
+                setAll((x) => [...x, ...since]);
+                box.current?.focus(); // this button goes; the keys go on
+              }}
+            >
+              {t("faces.find.seeNew", { n: n(since.length) })}
+            </Button>
+          ) : null}
+          <Button size="lg" variant={since.length ? "ghost" : undefined} onClick={onClose}>{t("faces.find.oneClose")}</Button>
         </div>
       )}
       <AnswerNote answers={answers} />

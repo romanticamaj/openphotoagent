@@ -108,8 +108,9 @@ export function SplitPeople({ person, name, faces, forced, onParted, onSame }: {
     const ids = [...g.face_ids.filter((f) => !out.includes(f)), ...came];
     const rest = [...new Set([cover[i], ...shownFirst[i], ...g.face_ids])].filter((f) => known.has(f) && !out.includes(f) && !came.includes(f));
     const limit = more === 0 ? 1 : more === 1 ? SOME : SOME + (more - 1) * MORE;
-    return { i, ids, photos: (g.photos ?? g.face_ids.length) - out.length + came.length, faces: [...came.filter((f) => known.has(f)), ...rest.slice(0, limit)], left: rest.length > limit };
+    return { i, ids, photos: (g.photos ?? g.face_ids.length) - out.length + came.length, faces: [...came.filter((f) => known.has(f)), ...rest.slice(0, limit)], left: Math.max(0, rest.length - limit) };
   });
+  const unseen = groups.reduce((x, g) => x + g.left, 0);
   const order = [...groups.filter((g) => g.i === keeper), ...groups.filter((g) => g.i !== keeper)];
   const people = groups.length;
   const called = (i: number) => {
@@ -230,7 +231,8 @@ export function SplitPeople({ person, name, faces, forced, onParted, onSame }: {
             </div>
             <p className="split-hint">
               <span>{t("faces.split.tap")}</span>
-              {groups.some((g) => g.left) ? <button type="button" className="split-link" onClick={() => setMore((x) => x + 1)}>{t("faces.split.more")}</button> : null}
+              {unseen ? <button type="button" className="split-link" onClick={() => setMore((x) => x + 1)}>{t("faces.split.more")}</button> : null}
+              {unseen ? <span data-testid="split-left" className="tnum">{t("faces.split.left", { n: n(unseen) })}</span> : null}
             </p>
             {asking ? (
               <form

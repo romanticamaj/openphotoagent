@@ -1919,7 +1919,8 @@
       "saveToMost": "Save to {name} (up to {n} more)",
       "savedNone": "No new photos were added.",
       "noneNew": "There is nothing new to save. The reasons are below.",
-      "theirsAlready": "{n} are already saved to {name}."
+      "theirsAlready": "{n} are already saved to {name}.",
+      "seeNew": "See the {n} just found"
     },
     "model": {
       "title": "Better with children",
@@ -2018,7 +2019,8 @@
       "went": "{n} photos moved to <who/>",
       "taken": "There is already a “{name}”.",
       "merge": "Merge",
-      "unnamed": "The name was not saved. You can give it on that page."
+      "unnamed": "The name was not saved. You can give it on that page.",
+      "left": "{n} more"
     },
     "undoSplit": {
       "title": "Undoing this removes {name} from People",

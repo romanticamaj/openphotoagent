@@ -1919,7 +1919,8 @@
       "saveToMost": "存給{name}（最多新增 {n} 張）",
       "savedNone": "沒有加入新的照片。",
       "noneNew": "沒有可以新增的照片，原因寫在下面。",
-      "theirsAlready": "{n} 張已經存在{name}裡。"
+      "theirsAlready": "{n} 張已經存在{name}裡。",
+      "seeNew": "接著看新找到的 {n} 張"
     },
     "model": {
       "title": "加強孩子辨識",
@@ -2018,7 +2019,8 @@
       "went": "{n} 張移到 <who/>",
       "taken": "已經有一個「{name}」。",
       "merge": "合併",
-      "unnamed": "名字沒有存成，可以到那一頁再取。"
+      "unnamed": "名字沒有存成，可以到那一頁再取。",
+      "left": "還有 {n} 張"
     },
     "undoSplit": {
       "title": "復原後，{name}就不在人物裡了",
