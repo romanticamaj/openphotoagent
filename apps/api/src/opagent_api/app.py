@@ -3,8 +3,10 @@ all filesystem work is delegated to the Worker over the worker protocol (worker_
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import os
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -62,6 +64,18 @@ def metrics(req: Request) -> Any:
     return PlainTextResponse("".join(f"{n} {v}\n" for n, v in rows))
 
 
+@contextlib.asynccontextmanager
+async def _settled(_app: FastAPI) -> AsyncIterator[None]:
+    """What start-up loaded stays for good, so the garbage collector need not go through it again: about 190,000
+    objects, 45 ms every few dozen requests, felt as a hitch while scrolling (PERF-011)."""
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
+
+
 def create_app(
     dsn: str,
     clock: Clock | None = None,
@@ -87,7 +101,7 @@ def create_app(
 ) -> FastAPI:
     from opagent_core.version import VERSION
 
-    app = FastAPI(title="OpenPhotoAgent API", version=VERSION)
+    app = FastAPI(title="OpenPhotoAgent API", version=VERSION, lifespan=_settled)
     from pathlib import Path
 
     st = AppState(
