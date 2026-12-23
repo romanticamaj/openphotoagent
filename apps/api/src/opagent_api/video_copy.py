@@ -145,7 +145,15 @@ def _selection(c: Any, items: list[dict[str, Any]]) -> tuple[str, list[dict[str,
     return owners.pop(), out
 
 
-def capable(c: Any, st: AppState, wid: str, *, lock: bool = False) -> Any:
+def capable(
+    c: Any,
+    st: AppState,
+    wid: str,
+    *,
+    lock: bool = False,
+    needs: tuple[str, ...] = ("video_copy_v1", "output_replay"),
+    code: str = "VIDEO_COPY_UNSUPPORTED",
+) -> Any:
     """Only the same local desktop process family may prepare, apply and undo a video copy."""
     stmt = select(worker).where(worker.c.id == wid)
     w = c.execute(stmt.with_for_update() if lock else stmt).first()
@@ -154,11 +162,10 @@ def capable(c: Any, st: AppState, wid: str, *, lock: bool = False) -> Any:
         st.multi_user
         or w is None
         or caps.get("deployment") != "desktop"
-        or caps.get("video_copy_v1") is not True
-        or caps.get("output_replay") is not True
+        or any(caps.get(need) is not True for need in needs)
         or not caps.get("boot_id")
     ):
-        raise _conflict("VIDEO_COPY_UNSUPPORTED")
+        raise _conflict(code)
     hb = w.last_heartbeat_at
     if hb is not None and hb.tzinfo is None:
         from datetime import UTC
@@ -230,10 +237,11 @@ def draft_status(op_id: str, req: Request) -> dict[str, Any]:
     }
 
 
-def control(c: Any, st: AppState, oid: str, action: str) -> None:
+def control(c: Any, st: AppState, oid: str, action: str, *, kind: str = KIND, ready: Any = None) -> None:
     """Same lock order as Worker progress and completion. A held lease must acknowledge a stop itself."""
+    ready = ready or (lambda wid: capable(c, st, wid))
     task = c.execute(
-        select(worker_task).where(worker_task.c.id == oid, worker_task.c.kind == KIND).with_for_update()
+        select(worker_task).where(worker_task.c.id == oid, worker_task.c.kind == kind).with_for_update()
     ).first()
     op = c.execute(select(operation).where(operation.c.id == oid).with_for_update()).one()
     if task is None or action not in ("pause", "resume", "cancel"):
@@ -268,7 +276,7 @@ def control(c: Any, st: AppState, oid: str, action: str) -> None:
         set_op_status(c, st.clock, oid, "paused", "PAUSED_BY_USER")
         park("done")
     elif action == "resume" and op.status == "paused" and not held:
-        capable(c, st, task.worker_id)
+        ready(task.worker_id)
         set_op_status(c, st.clock, oid, "queued")
         park("pending")
 

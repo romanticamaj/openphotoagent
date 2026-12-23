@@ -2683,6 +2683,11 @@
             "title": "Video Copy V1",
             "type": "boolean"
           },
+          "video_play_v1": {
+            "default": false,
+            "title": "Video Play V1",
+            "type": "boolean"
+          },
           "worker_id": {
             "title": "Worker Id",
             "type": "string"
@@ -5476,6 +5481,7 @@
     "video_copy_prepare",
     "video_estimate",
     "video_index",
+    "video_play",
     "vlm_ask"
   ],
   "x-welcome": {

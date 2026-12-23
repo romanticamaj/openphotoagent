@@ -234,6 +234,14 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             return with_clock(
                 c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
             )[0]
+        if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.play":
+            from . import video_index, video_play
+
+            video_index.local_ui(req)
+            video_play.control(c, st, op_id, action)
+            return with_clock(
+                c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
+            )[0]
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})

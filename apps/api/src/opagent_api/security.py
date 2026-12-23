@@ -131,9 +131,15 @@ class DesktopGuard:
         path = scope.get("path", "")
         if lan and path == LOGIN_PATH:
             return await self.app(scope, receive, send)  # the one unauthenticated call in LAN mode
-        if path.startswith(PROTECTED) and not self._authorized(headers, path):
+        if path.startswith(PROTECTED) and not (self._authorized(headers, path) or self._watching(scope, path)):
             return await _deny(scope, receive, send, 401, "AUTH_REQUIRED")
         return await self.app(scope, receive, send)
+
+    def _watching(self, scope: Scope, path: str) -> bool:
+        """A ``<video>`` cannot send the launch token. The page that has it was given this address (ADR-0088)."""
+        from .video_play import ticket_ok
+
+        return scope.get("method") in ("GET", "HEAD") and ticket_ok(self.state, path)
 
     def _authorized(self, headers: dict[str, str], path: str) -> bool:
         if is_launch_bearer(self.state, headers.get("authorization", "")):

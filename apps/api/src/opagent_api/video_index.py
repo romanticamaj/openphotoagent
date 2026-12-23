@@ -22,11 +22,12 @@ from .state import DEFAULT_WS, AppState
 
 ACTIVE = ("queued", "waiting", "running", "pausing", "paused", "cancelling", "interrupted")
 HASH = re.compile("[0-9a-f]{64}")
+LOOPBACK = ("127.0.0.1", "::1", "localhost", "testclient")
 
 
 def local_ui(req: Request, *, tray: bool = False) -> AppState:
     st: AppState = req.app.state.opa
-    if st.multi_user or req.client is None or req.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+    if st.multi_user or req.client is None or req.client.host not in LOOPBACK:
         raise HTTPException(403, detail={"code": "LOCAL_ONLY"})
     auth = req.headers.get("authorization", "")
     if auth.casefold().startswith("bearer opagent_pat_"):

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import false, func, insert, or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from . import model_selection, organize, video_index
+from . import model_selection, organize, video_index, video_play
 from . import queue as q
 from .db import set_job_status, to_aware
 from .operations import ensure_operation, observe_job, observe_progress, set_op_status
@@ -36,6 +36,7 @@ TASK_OP_TYPES = {
     "scan": "scan",
     "video_index": "video.index",
     "video_copy_prepare": "video.copy.prepare",
+    "video_play": "video.play",
     "apply": "output.apply",
     "undo": "output.undo",
     "download": "model.download",
@@ -78,6 +79,7 @@ class RegisterIn(BaseModel):
     boot_id: str | None = None  # one per worker process: a new value means the previous process is gone
     output_replay: bool = False  # can reconcile a lost apply/undo with the local journal
     video_copy_v1: bool = Field(default=False, strict=True)
+    video_play_v1: bool = Field(default=False, strict=True)
     app_version: str | None = None  # the product version the worker was built as (desktop bundles must match)
     quick_suggest: bool = False
 
@@ -114,6 +116,7 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         "boot_id": body.boot_id,
         "output_replay": body.output_replay,
         "video_copy_v1": body.video_copy_v1,
+        "video_play_v1": body.video_play_v1,
         "app_version": body.app_version,
         "quick_suggest": body.quick_suggest,
     }
@@ -144,6 +147,7 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         new_process = body.boot_id is None or prev.get("boot_id") != body.boot_id
         _recover_downloads(c, st, body.worker_id, body.boot_id)
         video_index.recover(c, st.clock, body.worker_id, body.boot_id)
+        video_play.recover(c, st.clock, body.worker_id, body.boot_id)
         _recover_jobs(c, st, body.worker_id, body.boot_id, interrupt_running=new_process and bool(prev))
         if changed:  # preflight results depending on these checks must be recomputed (DOC-019)
             c.execute(
@@ -262,7 +266,11 @@ def _recover_jobs(
 
 
 # A local-only task with a capability contract may only run on the exact process chosen by the API.
-LOCAL_CAPABILITY_TASKS = {"quick_suggest": "quick_suggest", "video_copy_prepare": "video_copy_v1"}
+LOCAL_CAPABILITY_TASKS = {
+    "quick_suggest": "quick_suggest",
+    "video_copy_prepare": "video_copy_v1",
+    "video_play": "video_play_v1",
+}
 
 
 def _lease_one(
@@ -656,6 +664,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             from . import video_copy
 
             body.ok, body.result = video_copy.finish(st, c, t, body.ok, body.result)
+        if t.kind == "video_play":
+            body.ok, body.result = video_play.finish(st, c, t, body.ok, body.result)
         if t.kind == "video_index":
             if body.result.get("generation") != t.payload.get("generation"):
                 return {"status": "ignored"}
@@ -672,6 +682,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
                 c.execute(
                     update(operation).where(operation.c.id == t.id).values(error={"code": "VIDEO_INDEX_INCOMPLETE"})
                 )
+            elif body.result.get("status") not in ("paused", "cancelled", "waiting"):
+                video_play.sweep(st, c)
         # 繼續 pressed before the worker had stopped for 暫停: there was no finished task to queue again then, so it is
         # queued here, and goes on from its .part (DL-035)
         if (

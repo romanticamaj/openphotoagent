@@ -178,8 +178,8 @@
     "reveal": "在檔案總管中顯示",
     "revealFail": "找不到原始檔，請檢查來源資料夾。",
     "close": "關閉影片預覽",
-    "frames": "預覽畫面",
-    "help": "使用 ← → 切換預覽畫面，按 Esc 關閉。",
+    "frames": "跳到這個時間點",
+    "help": "空白鍵播放或暫停，← → 移動，Esc 關閉。",
     "noFrame": "尚無預覽畫面",
     "frameError": "無法載入這個預覽畫面。",
     "sample": "擷取畫面",
@@ -814,7 +814,9 @@
       "waiting": "等待中",
       "interrupted": "已中斷",
       "cancelled": "已取消",
-      "awaitingApproval": "等你核准"
+      "awaitingApproval": "等你核准",
+      "cancelling": "正在取消",
+      "pausing": "正在暫停"
     },
     "eta": {
       "rough": "大約",
@@ -841,7 +843,8 @@
       "preview.stage": "準備預覽",
       "model.load": "載入模型",
       "job.planWaiting": "整理計畫待核准",
-      "job.discarded": "已捨棄整理計畫（未變更檔案）"
+      "job.discarded": "已捨棄整理計畫（未變更檔案）",
+      "video.play": "準備播放影片"
     },
     "open": "活動",
     "resume": "繼續",
@@ -2456,5 +2459,38 @@
     "reverted": "已還原原圖",
     "undo": "復原",
     "open": "編輯"
+  },
+  "videoPlay": {
+    "play": "播放",
+    "playFrom": "從 {at} 播放",
+    "first": "第一次播放要先準備，最多約 {time}",
+    "firstUnknown": "第一次播放要先準備一下",
+    "preparing": "正在準備播放。可以先關閉，完成後再回來看。",
+    "starting": "正在開始…",
+    "stopping": "正在取消…",
+    "cancel": "取消準備",
+    "paused": "準備已暫停。",
+    "resume": "繼續準備",
+    "retry": "再試一次",
+    "player": "影片 {name}",
+    "muted": "目前靜音，按播放器上的喇叭開啟聲音。",
+    "checking": "正在檢查…",
+    "broken": "這個視窗無法播放準備好的影片。可以在檔案總管中用其他程式開啟原檔。",
+    "storage": "查看儲存空間",
+    "update": "更新影片索引",
+    "VIDEO_DECODER_MISSING": "找不到 FFmpeg，無法準備播放。",
+    "VIDEO_DECODER_UNSUPPORTED": "FFmpeg 版本過舊，無法安全讀取影片。更新後再試一次。",
+    "VIDEO_ENCODER_MISSING": "這支影片需要轉檔，但這套 FFmpeg 沒有 H.264 編碼器。請換用完整版 FFmpeg。",
+    "VIDEO_FORMAT_UNSUPPORTED": "這支影片的格式或畫面大小不支援播放。可以用其他程式開啟原檔。",
+    "VIDEO_UNREADABLE": "檔案損壞或不完整，讀不出畫面。請確認原檔能否用其他程式開啟。",
+    "VIDEO_NO_SPACE": "磁碟空間不足，無法準備播放。釋出空間後再試一次。",
+    "VIDEO_TOO_LONG": "影片太長，準備後會超過播放暫存的上限。可以用其他程式開啟原檔。",
+    "VIDEO_PLAY_TIMEOUT": "準備時間過長，已停止。可以再試一次。",
+    "VIDEO_PLAY_INTERRUPTED": "上次準備被中斷了。可以再試一次。",
+    "VIDEO_PLAY_FAILED": "準備播放時發生問題。可以再試一次。",
+    "VIDEO_PLAY_UNSUPPORTED": "本機引擎需要更新才能播放影片。",
+    "VIDEO_SOURCE_CHANGED": "原檔有變動。更新影片索引後再播放。",
+    "VIDEO_SOURCE_UNAVAILABLE": "找不到原檔。請確認磁碟已連接、檔案仍在原處。",
+    "WORKER_OFFLINE": "本機引擎沒有回應。稍後再試一次。"
   }
 }

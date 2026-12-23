@@ -178,8 +178,8 @@
     "reveal": "Show in file manager",
     "revealFail": "Could not find the original. Check the source folder.",
     "close": "Close video preview",
-    "frames": "Preview frames",
-    "help": "Use ← → to change frames. Press Esc to close.",
+    "frames": "Jump to this moment",
+    "help": "Space plays or pauses, ← → move, Esc closes.",
     "noFrame": "No preview available",
     "frameError": "Could not load this frame.",
     "sample": "Sampled frame",
@@ -814,7 +814,9 @@
       "waiting": "Waiting",
       "interrupted": "Interrupted",
       "cancelled": "Cancelled",
-      "awaitingApproval": "Waiting for you"
+      "awaitingApproval": "Waiting for you",
+      "cancelling": "Cancelling",
+      "pausing": "Pausing"
     },
     "eta": {
       "rough": "About",
@@ -841,7 +843,8 @@
       "preview.stage": "Preparing the preview",
       "model.load": "Loading a model",
       "job.planWaiting": "Organize plan waiting for approval",
-      "job.discarded": "Organize plan discarded (no files changed)"
+      "job.discarded": "Organize plan discarded (no files changed)",
+      "video.play": "Prepare a video for playing"
     },
     "open": "Activity",
     "resume": "Resume",
@@ -2456,5 +2459,38 @@
     "reverted": "Back to the original",
     "undo": "Undo",
     "open": "Edit"
+  },
+  "videoPlay": {
+    "play": "Play",
+    "playFrom": "Play from {at}",
+    "first": "The first time takes a moment to prepare: up to about {time}",
+    "firstUnknown": "The first time takes a moment to prepare",
+    "preparing": "Getting it ready to play. You can close this and come back later.",
+    "starting": "Starting…",
+    "stopping": "Cancelling…",
+    "cancel": "Cancel",
+    "paused": "Preparation is paused.",
+    "resume": "Continue",
+    "retry": "Try again",
+    "player": "Video {name}",
+    "muted": "Muted. Use the speaker button to turn sound on.",
+    "checking": "Checking…",
+    "broken": "This window could not play the prepared copy. You can open the original in another program.",
+    "storage": "See storage",
+    "update": "Update the video index",
+    "VIDEO_DECODER_MISSING": "FFmpeg was not found, so the video cannot be prepared.",
+    "VIDEO_DECODER_UNSUPPORTED": "This FFmpeg is too old to read videos safely. Update it and try again.",
+    "VIDEO_ENCODER_MISSING": "This video has to be converted, and this FFmpeg has no H.264 encoder. Install a full build of FFmpeg.",
+    "VIDEO_FORMAT_UNSUPPORTED": "This format or picture size cannot be played here. You can open the original in another program.",
+    "VIDEO_UNREADABLE": "The file is damaged or incomplete. Check whether another program can open the original.",
+    "VIDEO_NO_SPACE": "There is not enough disk space. Free some space and try again.",
+    "VIDEO_TOO_LONG": "This video is too long for the playback cache. You can open the original in another program.",
+    "VIDEO_PLAY_TIMEOUT": "Preparing took too long and was stopped. You can try again.",
+    "VIDEO_PLAY_INTERRUPTED": "The last preparation was interrupted. You can try again.",
+    "VIDEO_PLAY_FAILED": "Something went wrong while preparing. You can try again.",
+    "VIDEO_PLAY_UNSUPPORTED": "The local engine must be updated to play videos.",
+    "VIDEO_SOURCE_CHANGED": "The original has changed. Update the video index, then play it.",
+    "VIDEO_SOURCE_UNAVAILABLE": "The original was not found. Check that the disk is connected and the file is still there.",
+    "WORKER_OFFLINE": "The local engine is not responding. Try again in a moment."
   }
 }
