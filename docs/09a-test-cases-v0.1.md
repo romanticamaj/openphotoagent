@@ -92,6 +92,8 @@
 | CORE-TPL-023 | casefold 鍵 | `Food` 與 `food` 兩個類別 | 渲染結果附 `casefold_key` 相同，供 OUT 在大小寫不敏感檔系統合併為同一資料夾 | U | #38 |
 | CORE-TPL-024 | 性質：段永遠安全 | Hypothesis／fast-check：任意 Unicode 字串（含 surrogate 邊界、控制字元、保留名、超長）作為所有變數值 | 每段：不含 `/` `\` NUL、≠ `.`／`..`、≤ 255 bytes、為 NFC、不是保留名；渲染不拋例外 | P | #38、DoD 5.3 |
 | CORE-TPL-025 | Python ↔ TS 一致 | `fixtures/golden/path_template/*.json` ≥ 200 筆（含 001–023 所有案例） | Python 與 TS 實作逐筆輸出相同（CI 兩邊都跑同一份 golden） | C | #38、DoD 5.3 |
+| CORE-TPL-026 | 回歸：樣板本身的名稱在寫下時就檢查 | `CON/{stem}{ext}`、`Lpt1.old/`、換行、`:`、`?`、結尾空白或句點、雙向與零寬字元、`{taken_at:..}`、`.opagent-trash/`；`家族👨‍👩‍👧/`、`{date:YYYY}-CON/` | 前者 `TEMPLATE_NAME_INVALID` 或 `TEMPLATE_PATH_ESCAPE`，後者通過；Python 與 TS 讀同一份 `names.json`；匯入 preset、建立工作（含舊版存下的 preset、自訂類別名稱、目的資料夾）都在讀照片之前拒絕 | U/C/I/S | #3 |
+| CORE-TPL-027 | 組合後的名稱一定被沙箱接受 | `COM{stem}{ext}`＋`1`、`CON .x`、截斷後以空白或句點結尾、副檔名含 `:`；property：任意樣板片段 × 任意值 | 輸出通過 `opagent_fs.check_rel(windows=True)` 且不變 | U/P/S | #3 |
 
 ### 1.3 CORE-THR：門檻判定與信心（03 §3.3、§3.3.3；純函式 `decide()`）
 
@@ -224,6 +226,11 @@
 | OUT-EXE-021 | CSV 匯出 | 3 張照片，caption 含逗號、換行、`=SUM(A1)` | RFC 4180 引號；以 `=`、`+`、`-`、`@` 開頭的值前置 `'`（防公式注入）；UTF-8（選項帶 BOM） | U/S | #50 |
 | OUT-EXE-022 | 計畫摘要句 | 28,412 copy 到 13 個資料夾 | zh-TW「將複製 28,412 張到 13 個資料夾，原檔不動。可隨時復原」；en 對應句；move 時措辭不同 | U | DoD 5.3 |
 | OUT-EXE-023 | 冪等重放 | 同一 plan 執行兩次（第二次在完成後） | 第二次全部 `skipped(exists_same)`，不產生新檔 | I | #47 |
+| OUT-EXE-024 | 回歸：被沙箱拒絕的一項只影響它自己 | 8 個動作，其中目的地 `CON/`、`..`、來源逃逸、未知 root、sidecar 與 trash 的壞路徑 | 其餘照常完成；壞的為 `failed`＋代碼；可復原 | I/S | #47 |
+| OUT-EXE-025 | 動作中途中斷不留下未關閉的 journal | 提交時同名檔出現且加後綴後名稱過長；讀取 hash 時 EACCES | 該項 `failed`、暫存檔已移除、`open_intents` 為空、別人的檔案不變、後面的動作繼續 | X | #47 |
+| OUT-EXE-026 | 回歸：含壞路徑的計畫會結束（曾永遠「整理中」） | 舊計畫的一項或全部改為 `CON/…` 後核准 | 部分：`partially_applied`，可復原；全部：計畫 `failed`、工作 `completed`＋`PATH_VIOLATION`、Operation 也有代碼 | I/S | #47 |
+| OUT-EXE-027 | worker 中斷時仍說得出做了什麼 | 第 3 個動作丟出未預期的例外；worker 直接回報 `ok:false` | 已完成的由 journal 讀回並可復原，其餘 `APPLY_INTERRUPTED`；例外訊息（可能含路徑）不保存；沒有任何狀態停在 applying | X/I | #47 |
+| OUT-EXE-028 | 舊版卡住的計畫在 worker 重新啟動時收尾 | 任務 failed、計畫與工作 applying、磁碟上已有 2 個檔案 | 讀回 journal → `partially_applied`，不再複製任何檔案，可復原 | I | #47 |
 
 ### 3.2 OUT-JRN：journal
 
@@ -1296,6 +1303,7 @@
 | EMPTY-016 | 空狀態出現時不另寫「沒有位置：N 張」 | `/map/points` 回 0 個點、0 張；回 1 個點、0 張沒有位置 | 兩種情況都沒有 `map-no-location`；只有地圖顯示且有照片沒位置時才寫 | C | #— |
 | ORG-UI-096 | 整理完成後狀態那一列寫「已完成」 | 看板中執行完成；復原中完成 | `plan-status-hold` 的文字為「已完成」／「已復原」，樣式與原本的狀態列相同，aria-hidden（標題已說過） | C | #— |
 | ORG-UI-097 | 回歸：重播已完成的執行時，來源那一疊不寫還剩幾張 | 看板以 `truth` 重播（at=2、truth=5） | `.org-run-pile` 仍有縮圖，文字為空；「已完成 N／N」旁不會出現較小的數字 | C | #— |
+| ORG-UI-098 | 全部失敗的計畫也說明結果（回歸） | 計畫狀態 `failed`，2 項失敗 | 顯示失敗張數，沒有「復原」按鈕（沒有寫入任何檔案） | C | #— |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

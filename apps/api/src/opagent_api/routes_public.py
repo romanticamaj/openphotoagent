@@ -260,6 +260,8 @@ def start_job(st: AppState, c: Any, body: JobIn, extra: dict[str, Any] | None = 
         organize.preset(body.preset, body.categories, c)
     except KeyError:  # found only when the scan ended, it left a job nothing could finish or cancel (ORG-011)
         raise HTTPException(404, detail={"code": "PRESET_NOT_FOUND", "preset": body.preset}) from None
+    organize.check_rules(c, body.preset, body.categories)
+    organize.check_target(body.target.sub_path)
     from .preflight import enforce
 
     enforce(c, st, "job.start", body.model_dump())  # server-side enforcement (PF-073)
@@ -675,10 +677,12 @@ def rerender_preview(preview_id: str, body: RerenderIn, req: Request) -> dict[st
         if body.path_template:
             from opagent_core.path_template import TemplateError, compile_template
 
+            from .organize import template_refused
+
             try:
                 compile_template(body.path_template)
             except TemplateError as e:
-                raise HTTPException(422, detail={"code": e.code, "pos": e.pos}) from None
+                raise template_refused(e) from None
         return {"id": preview_id, "items": _preview_items(c, j, body.thresholds, body.path_template)}
 
 

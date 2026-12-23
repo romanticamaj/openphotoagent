@@ -1,4 +1,10 @@
 {
+  "APPLY_INTERRUPTED": {
+    "cta": "Check the plan status",
+    "message": "Applying broke off and some items were not carried out; the rest can be undone, no file is lost",
+    "severity": "B",
+    "title": "Applying broke off and some items were not carried out"
+  },
   "APPROVAL_EXPIRED": {
     "cta": "Ask the assistant to request again",
     "message": "The approval request expired (30 minutes)",
@@ -478,6 +484,12 @@
     "message": "A path must be relative and stay inside its root",
     "severity": "B",
     "title": "A path must be relative and stay inside its root"
+  },
+  "PATH_VIOLATION": {
+    "cta": "Make a new plan",
+    "message": "The destination name cannot be used (reserved, illegal characters or outside the root); skipped",
+    "severity": "B",
+    "title": "The destination name cannot be used (reserved, illegal characters or outside the root)"
   },
   "PERF_CPU_ONLY_SLOW": {
     "cta": "Use external endpoint (continue anyway)",

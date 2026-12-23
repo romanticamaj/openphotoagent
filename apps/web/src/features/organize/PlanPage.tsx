@@ -217,7 +217,7 @@ function PlanContent({ planId }: { planId: string }) {
           </Button>
         </div>
       )}
-      {(status === "applied" || status === "partially_applied" || status === "cancelled") && (
+      {(status === "applied" || status === "partially_applied" || status === "cancelled" || status === "failed") && (
         <div className={recap?.kind === "apply" ? "space-y-3" : "space-y-4"}>
           {status === "applied" && (
             <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className={`section-heading org-done-title${held ? " org-run-head" : ""}`}>
@@ -251,7 +251,7 @@ function PlanContent({ planId }: { planId: string }) {
                 {t("organize.trySearch")}
               </Link>
             )}
-            {status !== "cancelled" && !undoBlocker && (
+            {status !== "cancelled" && status !== "failed" && !undoBlocker && (
               // a video copy keeps its one-step undo (VID-DRAFT-UI-010); an organize run asks first
               <Button ref={undoButton} variant="ghost" data-primary="false" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => (video ? undo.mutate() : setAskUndo(true))}>
                 {t(video ? "videoDraft.undo" : "organize.undo")}

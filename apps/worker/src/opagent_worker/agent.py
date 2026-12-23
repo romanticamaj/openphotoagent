@@ -1246,11 +1246,24 @@ class WorkerAgent:
         from .video_lease import output
 
         with output(self, p, task_id) as (executor, lease):
-            return self._apply_output(p, task_id, executor, lease)
+            try:
+                return self._apply_output(p, task_id, executor, lease)
+            except (_Abandoned, _InvalidVideoCopy):
+                raise
+            except Exception:
+                _log.exception("applying a plan broke off")
+                from .output_resume import settle
+
+                # the plan was half carried out and nobody could undo it: say what the journal knows (OUT-EXE-027)
+                rep = settle(executor, p["plan_id"], self._actions(p), bool(p.get("move_confirmed")))
+                return {"results": [r.__dict__ for r in rep.results], "status": rep.status, "waiting_reason": None}
+
+    def _actions(self, p: dict[str, Any]) -> list[Action]:
+        eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
+        return [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
 
     def _apply_output(self, p: dict[str, Any], task_id: str, executor: Executor, lease: Any) -> dict[str, Any]:
-        eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
-        actions = [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
+        actions = self._actions(p)
         done = [0]
 
         def control() -> str | None:

@@ -975,11 +975,15 @@ def update_labels(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- organize
 def _writable_target(ctx: Ctx, c: Any, target: dict[str, Any]) -> tuple[str, str]:
+    from opagent_core.path_template import segment_ok
+
     from .routes_mcp import valid_grant
 
     alias, path = target["source"], target.get("path") or ""
-    if not valid_grant(alias, path):
-        raise ToolError("PATH_INVALID", "target.path 只能是根目錄內的相對路徑")
+    if not valid_grant(alias, path) or (path and not all(segment_ok(s) for s in path.split("/"))):
+        raise ToolError(
+            "PATH_INVALID", "target.path 只能是根目錄內的相對路徑，不能含系統保留名稱、看不見的字元或 .opagent-trash"
+        )
     allowed = [f for f in list_folders(ctx, {"kind": "output"})["folders"] if f["source"] == alias]
     if not any(_inside(path, f["path"]["text"] if f["path"] else "") for f in allowed):
         raise ToolError("TARGET_NOT_WRITABLE", "目標必須是 list_folders 中 writable=true 的輸出資料夾")
@@ -1014,7 +1018,7 @@ def _file_template(tpl: Any) -> None:
 
 
 def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
-    from opagent_core.path_template import TemplateError, compile_template
+    from opagent_core.path_template import TemplateError, compile_template, hidden_char
     from opagent_core.planner import PlanItem, assign_collisions, plan, summarize
 
     from .ask import AssistantToken
@@ -1032,9 +1036,10 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     try:
         _file_template(compile_template(args["path_template"]))
     except TemplateError as e:
-        raise ToolError(
-            "TEMPLATE_INVALID", f"{e}。{TEMPLATE_HINT}", hint=TEMPLATE_HINT, example=TEMPLATE_EXAMPLE
-        ) from None
+        from .organize import NAME_RULES
+
+        why = f"{e}。{NAME_RULES}。" if e.code == "TEMPLATE_NAME_INVALID" else f"{e}。"
+        raise ToolError("TEMPLATE_INVALID", why + TEMPLATE_HINT, hint=TEMPLATE_HINT, example=TEMPLATE_EXAMPLE) from None
     ids = _asset_scope(ctx, args["scope"], PLAN_MAX_ACTIONS)
     if not ids:
         raise ToolError("SELECTION_EMPTY", "沒有符合的照片")
@@ -1078,6 +1083,8 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                 raise ToolError("FS_NOT_WRITABLE", "部分照片來自唯讀資料夾，無法移到垃圾桶。")
         elif alias not in writable:
             raise ToolError("TARGET_NOT_WRITABLE", "輸出資料夾必須在來源電腦上且可寫入。")
+        if "{category" in args["path_template"] and any(hidden_char(r.category or "") for r in picked):
+            raise ToolError("CATEGORY_NAME_INVALID", "有照片的分類名稱含有看不見的字元，不能當資料夾名稱。")
         items = [
             PlanItem(
                 asset_id=r.asset_id,

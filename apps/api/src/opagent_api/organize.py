@@ -10,9 +10,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException
 from opagent_core.config_hash import config_hash
 from opagent_core.decide import Policy
 from opagent_core.ids import uuid7
+from opagent_core.path_template import TemplateError, compile_template, folder_ok, hidden_char
 from opagent_core.planner import PlanItem, assign_collisions, plan, summarize
 from opagent_core.preview import stratified_sample
 from opagent_core.rules import load_preset
@@ -100,6 +102,34 @@ def task_config_for(
         for x in p.categories
     ]
     return tc
+
+
+NAME_RULES = (
+    "資料夾與檔名不能使用系統保留名稱（CON、NUL、COM1…）、換行或看不見的字元、"
+    '< > : " | ? * \\，結尾不能是空白或句點，也不能是 .opagent-trash'
+)
+
+
+def template_refused(e: TemplateError) -> HTTPException:
+    detail = f"{e}。{NAME_RULES}。" if e.code == "TEMPLATE_NAME_INVALID" else str(e)
+    return HTTPException(422, detail={"code": "TEMPLATE_INVALID", "params": {"detail": detail, "reason": e.code}})
+
+
+def check_target(sub_path: str) -> None:
+    """The destination folder of any plan. Refused when asked for: the sandbox would refuse every file later."""
+    if not folder_ok(sub_path.strip("/")):
+        raise HTTPException(422, detail={"code": "PATH_INVALID", "params": {"detail": NAME_RULES}})
+
+
+def check_rules(c: Any, preset_key: str, categories: list[dict[str, Any]] | None) -> None:
+    """The names a plan of this preset is going to write, before any photo is read (CORE-TPL-026)."""
+    try:
+        if tpl := preset_template(c, preset_key):
+            compile_template(tpl)
+        if any(hidden_char(str(x.get("name") or "")) for x in categories or []):
+            raise TemplateError("TEMPLATE_NAME_INVALID")
+    except TemplateError as e:
+        raise template_refused(e) from None
 
 
 def _example_refs(c: Any, asset_ids: list[str]) -> list[dict[str, str]]:
@@ -476,6 +506,13 @@ def preset_template(c: Any, key: str) -> str | None:
 def build_plan(st: Any, c: Any, j: Any, rows: list[Any]) -> None:
     params = j.params
     target = params["target"]
+    try:
+        check_rules(c, params["preset"], params.get("categories"))
+    except HTTPException:
+        if j.status != "running":
+            raise  # a draft someone is reviewing: said to them, the draft stays
+        # a rule stored by an older version: the job ends here instead of being asked for again and again
+        return set_job_status(c, j.id, JobStatus.failed, clock=st.clock, error="TEMPLATE_INVALID")
     if j.status == "running":
         set_job_status(c, j.id, JobStatus.planning, clock=st.clock)
     labels = labels_for(c, j.id) if task_config_for(params["preset"], params.get("categories"), c) else None

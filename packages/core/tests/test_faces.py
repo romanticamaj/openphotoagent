@@ -2,6 +2,7 @@
 
 import pytest
 from opagent_core import faces as F
+from opagent_core.path_template import compile_template
 
 
 @pytest.mark.unit
@@ -131,6 +132,8 @@ def test_mgt_005_person_names_are_safe_path_segments():
         seg = F.folder_name(raw)
         assert "/" not in seg and "\\" not in seg and seg not in ("..", ".", "CON") and len(seg.encode()) <= 255
     assert F.folder_name("小明") == "小明"
+    assert F.folder_name("小\u202e明\u200c{stem}\u200d") == "小明（stem）"  # it is put into a path template
+    compile_template(F.folder_name("👨\u200d👩\u200d👧 CON.") + "/{stem}{ext}")
 
 
 @pytest.mark.unit

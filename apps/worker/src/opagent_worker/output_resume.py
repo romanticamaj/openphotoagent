@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import posixpath
 import re
 from collections.abc import Callable
@@ -82,6 +83,16 @@ def _inspect(
         else:
             raise ValueError("unexpected journal phase")
     return done, bool(pending)
+
+
+def settle(executor: Executor, plan_id: str, actions: list[Action], confirmed: bool) -> ApplyReport:
+    """What an apply that broke off had done, from the journal; the rest did not happen. Raises when the journal
+    itself cannot be read."""
+    with contextlib.suppress(Exception):  # an action that cannot be closed now stays open for the next start
+        executor.recover(plan_id=plan_id)
+    done, _ = _inspect(plan_id, actions, executor.journal.entries(plan_id), confirmed)
+    rows = [done.get(a.action_id) or ActionResult(a.action_id, "failed", error="APPLY_INTERRUPTED") for a in actions]
+    return ApplyReport(rows, "partially_applied" if done else "failed")
 
 
 def resume_apply(

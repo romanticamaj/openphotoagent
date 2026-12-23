@@ -126,9 +126,26 @@ class Executor:
             except RootUnavailable:
                 rep.status, rep.waiting_reason = "waiting", "FS_ROOT_UNAVAILABLE"
                 return rep
+            except InterruptedError:
+                raise
+            except (PathViolation, RootNotAllowed) as e:
+                rep.results.append(self._broke_off(plan_id, a, e.code))
+            except OSError:
+                rep.results.append(self._broke_off(plan_id, a, "COPY_FAILED"))
         if any(r.status == "failed" for r in rep.results):
             rep.status = "partially_applied" if any(r.status == "done" for r in rep.results) else "failed"
         return rep
+
+    def _broke_off(self, plan_id: str, a: Action, error: str) -> ActionResult:
+        """An action refused or broken by something ``_one`` has no answer for costs that action, never the plan
+        (OUT-EXE-024). One already in the journal is closed the way a crash is: finished or taken back (OUT-EXE-025)."""
+        mine = [e for e in self.journal.entries(plan_id) if e["action_id"] == a.action_id]
+        if mine and mine[-1]["phase"] in ("intent", "redirect"):
+            self.recover(plan_id=plan_id)
+            last = [e for e in self.journal.entries(plan_id) if e["action_id"] == a.action_id][-1]
+            if last["phase"] == "done":
+                return ActionResult(a.action_id, "done", last["post_state"]["dst_rel"])
+        return ActionResult(a.action_id, "failed", error=error)
 
     def _free_name(self, alias: str, rel: str) -> str:
         n = 1
@@ -137,6 +154,9 @@ class Executor:
         return suffixed(rel, n)
 
     def _one(self, plan_id: str, a: Action, move_confirmed: bool) -> ActionResult:
+        for alias in (a.src_alias, a.dst_alias):
+            if alias not in self.sb.roots:
+                raise RootNotAllowed(alias)
         if a.op in ("sidecar_json", "sidecar_csv", "sidecar_xmp"):
             return self._sidecar(plan_id, a)
         if a.op == "trash":

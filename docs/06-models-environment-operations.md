@@ -935,6 +935,8 @@ Fix 共有欄位：`fix_id`、`type`、`label`、`primary`、`requires_permissio
 | 113 | `DISK_INSUFFICIENT_OUTPUT` | B | 輸出空間不足：含排程需要 {req}，剩 {free} | 釋放空間後重新檢查 | Free up space and check again |
 | 111 | `DESK_WEBVIEW_MISSING` | B | 系統缺少 WebKitGTK 4.1（{lib}），Linux 桌面版無法開啟視窗；資料未被更動 | 安裝 WebKitGTK 4.1 | Install WebKitGTK 4.1 |
 | 100 | `CONFIRM_TEXT_MISMATCH` | B | 確認文字不正確（應為「{expected}」） | 重新輸入 | Type it again |
+| 114 | `APPLY_INTERRUPTED` | B | 套用中斷，部分項目沒有執行；已完成的可以復原，沒有檔案遺失 | 查看計畫狀態 | Check the plan status |
+| 115 | `PATH_VIOLATION` | B | 目的地名稱不能使用（保留名稱、不合法的字元或超出根目錄），這一項沒有執行 | 重新產生計畫 | Make a new plan |
 
 > （回寫 W-1，09 §9）#63–#68 由 09 的 PF-063～PF-066 與 OUT-EXE-016 提出；08 §10 的 `PACK_MISSING`、`DRIVER_TOO_OLD` 分別對應本表的 `RUNTIME_PACK_MISSING`、`GPU_DRIVER_TOO_OLD`。
 

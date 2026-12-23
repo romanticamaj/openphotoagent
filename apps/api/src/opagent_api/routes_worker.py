@@ -144,6 +144,8 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         new_process = body.boot_id is None or prev.get("boot_id") != body.boot_id
         _recover_downloads(c, st, body.worker_id, body.boot_id)
         video_index.recover(c, st.clock, body.worker_id, body.boot_id)
+        if body.output_replay:
+            _settle_stuck_applies(c, st, body.worker_id)
         _recover_jobs(c, st, body.worker_id, body.boot_id, interrupt_running=new_process and bool(prev))
         if changed:  # preflight results depending on these checks must be recomputed (DOC-019)
             c.execute(
@@ -724,6 +726,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             handler(st, c, t, body.result)
             if t.kind == "download":
                 _face_model_download(st, c, t, body.result, True)
+        elif t.kind == "apply":
+            _on_apply_broke(st, c, t)
         elif t.kind == "download":
             _face_model_download(st, c, t, body.result, False)
         elif t.kind == "embed_captions":
@@ -793,8 +797,11 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
         select(func.count()).select_from(output_action).where(output_action.c.plan_id == pid)
     ).scalar_one()
     stopped = len(result["results"]) < total  # cancelled/paused between actions (OUT-EXE-017)
+    codes = [r.get("error") for r in result["results"] if r["status"] == "failed"]
     if stopped and not done:
         status = "cancelled"
+    elif failed == total and total:
+        status = "failed"  # nothing was written, so there is nothing to undo (OUT-EXE-026)
     elif stopped or failed:
         status = "partially_applied"
     else:
@@ -806,7 +813,42 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
         JobStatus.completed,
         finished_at=st.clock.now(),
         counters={"total": total, "done": done, "failed": failed},
+        **({"error": str(codes[0] or "COPY_FAILED")} if status == "failed" else {}),
     )
+    if status == "failed":
+        c.execute(update(operation).where(operation.c.id == t.id).values(error={"code": str(codes[0])}))
+
+
+def _on_apply_broke(st: AppState, c: Any, t: Any) -> None:
+    """The worker could not even say what it had done (its journal is unreadable, or the task was refused before it
+    began). The plan ends as failed with a code; "applying" with nobody on it could not be left (OUT-EXE-027). What
+    the worker said is not kept: it may name files."""
+    acts = c.execute(select(output_action.c.id).where(output_action.c.plan_id == t.payload["plan_id"])).scalars()
+    rows = [{"action_id": a, "status": "failed", "error": "APPLY_INTERRUPTED"} for a in acts]
+    _on_apply(st, c, t, {"results": rows})
+
+
+def _settle_stuck_applies(c: Any, st: AppState, worker_id: str) -> None:
+    """Plans an earlier version left "applying" after their task had failed. The task is given back as cancelled: the
+    worker reads its journal and reports what was done, and does nothing more (OUT-EXE-028)."""
+    for tid in c.execute(
+        select(worker_task.c.id)
+        .join(job, job.c.id == worker_task.c.job_id)
+        .join(output_plan, output_plan.c.id == worker_task.c.payload["plan_id"].astext)
+        .where(
+            worker_task.c.kind == "apply",
+            worker_task.c.status == "failed",
+            worker_task.c.worker_id == worker_id,
+            job.c.status == "applying",
+            output_plan.c.status == "applying",
+        )
+    ).scalars():
+        # a lease that was held before: only a worker that can replay its journal takes it
+        back = {"status": "pending", "lease_expires_at": st.clock.now()}
+        c.execute(update(worker_task).where(worker_task.c.id == tid).values(**back))
+        ensure_operation(c, st.clock, tid, "output.apply", {"kind": "task", "id": tid})
+        for s in ("queued", "running", "cancelling"):
+            set_op_status(c, st.clock, tid, s)
 
 
 def _on_undo(st: AppState, c: Any, t: Any, ok: bool, result: dict[str, Any]) -> tuple[bool, dict[str, Any]]:

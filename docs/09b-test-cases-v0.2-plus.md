@@ -397,6 +397,7 @@
 | MCP-TOOL-039 | `list_proposals` 追蹤自己提出的計畫 | 同一權杖提出兩份計畫；請求套用、逾時；計畫狀態改為 applying／applied／partially_applied／undone／failed；內容被改動、被捨棄、被取代；`limit=51` | 新的在前；未決定為 `waiting_for_person`，有核准請求時 `approval_url` 與 `apply_organize` 回傳的相同；逾時為 `expired` 且不改寫 approval；其餘依序為各狀態、`stale`、`discarded`、`superseded`；`message` 說明由使用者親自決定；`limit` 上限 50 | v0.4 tools |
 | MCP-TOOL-040 | `get_capabilities` 說明能做與不能做的事 | 限定資料夾、有 `faces:read` 與 `videos:read` 的權杖，人臉設定關閉；另一個權杖存在；非本機連線 | `scopes`、`tools` 與 `tools/list` 一致；缺權限的 tool 只列名稱；人臉工具在 `setting_off`；非本機時 `search_videos` 在 `local_only`；`media_policy` 取權杖與設定較嚴者；`apply_changes=person_in_app`；回應沒有任何權杖 id、名稱、PAT 或路徑 | v0.4 tools |
 | MCP-TOOL-041 | 三個追蹤工具不改變任何狀態 | 依序呼叫 `list_operations`、`list_proposals`、`get_capabilities`；另帶多餘參數 | job、output_plan、output_action、approval、operation、worker_task、audit_log、review、event 內容不變；`mcp_call_log` 各一筆 `ok`；只使用一般讀取額度；annotations 為唯讀；多餘參數回 `INVALID_ARGUMENT` | S |
+| MCP-TOOL-043 | 提案的資料夾與檔名必須是可用的名稱 | `path_template` 含保留名稱、換行、雙向或零寬字元、`.opagent-trash`；`target.path` 同樣；照片分類名稱含看不見的字元且樣板用到 `{category}` | `TEMPLATE_INVALID`（訊息說明規則）／`PATH_INVALID`／`CATEGORY_NAME_INVALID`，沒有建立計畫 | v1.0 |
 
 ### 3.2 MCP-SCOPE：授權矩陣（每 tool × 每 scope）
 

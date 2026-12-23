@@ -7,7 +7,7 @@ beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
 });
 
-const s = vi.hoisted(() => ({ discarded: false, discard: vi.fn(), approve: vi.fn() }));
+const s = vi.hoisted(() => ({ discarded: false, failed: false, discard: vi.fn(), approve: vi.fn() }));
 vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()),
   // forwards its ref, as the router's Link does
@@ -24,10 +24,10 @@ vi.mock("../../lib/api", async (orig) => ({
     plan: async () => ({
       id: "p1",
       job_id: "j1",
-      status: "draft",
+      status: s.failed ? "failed" : "draft",
       discarded: s.discarded,
       summary: { copy: 2, folders: 1 },
-      outcome: null,
+      outcome: s.failed ? { done: 0, renamed: 0, same_skipped: 0, skipped: 0, failed: 2 } : null,
       actions: [
         { id: "a1", seq: 0, asset_id: "x", action: "copy", src_alias: "photos", src_rel: "a.jpg", dst_alias: "sorted", dst_rel: "2024/a.jpg" },
         { id: "a2", seq: 1, asset_id: "y", action: "copy", src_alias: "photos", src_rel: "b.jpg", dst_alias: "sorted", dst_rel: "2024/b.jpg" },
@@ -59,6 +59,19 @@ it("[FACE-UI-107] 從某個人的照片來的計畫：可以回到那個人；�
   page("p1");
   await screen.findByRole("button", { name: "捨棄計畫" });
   expect(screen.queryByRole("link", { name: /回到小明/ })).toBeNull();
+});
+
+it("[ORG-UI-098] 全部失敗的計畫也說明結果，沒有可復原的東西（回歸：停在「執行中」）", async () => {
+  s.failed = true;
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <PlanPage planId="p1" />
+    </QueryClientProvider>,
+  );
+  const box = await screen.findByTestId("outcome");
+  expect(box.textContent).toContain("2");
+  expect(screen.queryByRole("button", { name: "復原" })).toBeNull();
+  s.failed = false;
 });
 
 describe("a plan you do not want (ADR-0045)", () => {

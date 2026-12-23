@@ -3030,11 +3030,18 @@ def person_plan_sources(c: Any) -> list[str] | None:
 def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
     """A draft copy plan with ``{person}``: one copy per named person in the photo (fan-out), the fallback when
     nobody is named. Approved like any plan (invariant 3)."""
+    from opagent_core.path_template import TemplateError, compile_template
     from opagent_core.planner import PlanItem, assign_collisions, plan, summarize
     from opagent_db.schema import job, output_action, output_plan
 
+    from .organize import check_target, template_refused
     from .routes_selection import check_output_roots
 
+    try:
+        compile_template(body.path_template.replace("{person}", "x"))
+    except TemplateError as e:
+        raise template_refused(e) from None
+    check_target(body.target.get("sub_path", ""))
     st = _st(req)
     with st.engine.begin() as c:
         permitted = person_plan_sources(c)
@@ -3077,6 +3084,10 @@ def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
         for aid, r in first.items():
             for nm in sorted(names.get(aid) or [body.fallback]):
                 tpl = body.path_template.replace("{person}", F.folder_name(nm))
+                try:
+                    compile_template(tpl)
+                except TemplateError as e:  # e.g. a long name in a long template
+                    raise template_refused(e) from None
                 acts += [
                     (r, a)
                     for a in plan(

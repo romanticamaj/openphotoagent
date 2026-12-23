@@ -17,6 +17,20 @@ describe("[CORE-TPL-025] TS path_template matches the shared golden", () => {
     expect(() => compileTemplate("{stem}:photo")).toThrow("TEMPLATE_PATH_ESCAPE at 1");
     expect(() => compileTemplate("{taken_at:%X}")).toThrow("STRFTIME_NOT_ALLOWED at 1");
   });
+  it("[CORE-TPL-026] refuses the names no disk takes, as Python does", () => {
+    const names = JSON.parse(readFileSync(join(import.meta.dirname, "../../../fixtures/golden/path_template/names.json"), "utf8"));
+    for (const t of names.bad) expect(() => compileTemplate(t), JSON.stringify(t)).toThrow(/^TEMPLATE_(NAME_INVALID|PATH_ESCAPE)/);
+    for (const t of names.good) expect(() => compileTemplate(t), JSON.stringify(t)).not.toThrow();
+  });
+  it("[CORE-TPL-027] checks the whole name once it is put together", () => {
+    const at = "2025-01-01T00:00:00";
+    const rel = (tpl: string, stem: string, ext: string) => render(compileTemplate(tpl), { stem, ext, category_key: "food" }, null, at).rel;
+    expect(rel("COM{stem}{ext}", "1", ".jpg")).toBe("COM1_.jpg");
+    expect(rel("{stem}N/{category_key}{ext}", "CO", ".jpg")).toBe("CON_/food.jpg");
+    expect(rel("{category_key}/{stem}{ext}", "a", ". ")).toBe("food/a");
+    expect(rel("{category_key}/{stem}{ext}", "CON .x", ".jpg")).toBe("food/CON_.x.jpg");
+    expect(rel("{category_key}/{stem}{ext}", "a", ".j:g")).toBe("food/a.j_g");
+  });
   it("[CORE-TPL-025] has at least 200 cases", () => expect(golden.cases.length).toBeGreaterThanOrEqual(200));
   it("[CORE-TPL-025] every case matches Python", () => {
     for (const c of golden.cases as Case[]) {
