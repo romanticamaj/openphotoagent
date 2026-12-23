@@ -14,6 +14,7 @@ use opagent_supervisor::paths::{self, Os};
 use opagent_supervisor::remote;
 use opagent_supervisor::roots;
 use opagent_supervisor::share;
+use opagent_supervisor::startup;
 use opagent_supervisor::updater;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,8 @@ struct BootStatus {
     detail: Option<String>,
     reconnecting: Option<String>,
     logs: String,
+    /// a backup or an upgrade of the data, while the API is at it (DESK-072)
+    phase: Option<String>,
 }
 
 struct Shell {
@@ -157,6 +160,7 @@ impl Shell {
         let home = self.home.to_str().unwrap_or_default().to_string();
         // a leftover from the last run names a port nobody may be listening on
         let _ = std::fs::remove_file(self.home.join("run").join("api.json"));
+        let _ = std::fs::remove_file(startup::phase_file(&self.home));
         let cmd = self.opagent(&["api", "--dsn", dsn, "--token-stdin", "--home", &home]);
         let mut child =
             spawn_supervised(self.logged(cmd, "api.stderr.log")?).map_err(|e| e.to_string())?;
@@ -165,10 +169,39 @@ impl Shell {
         Ok(())
     }
 
-    fn wait_for_api(&self, timeout: Duration) -> Option<BackendInfo> {
+    fn api_alive(&self) -> bool {
+        let mut kids = self.children.lock().unwrap();
+        kids.iter_mut()
+            .filter(|(name, _)| *name == "api")
+            .any(|(_, s)| matches!(s.child.try_wait(), Ok(None)))
+    }
+
+    fn wait_for_api(&self) -> Option<BackendInfo> {
         let run = self.home.join("run").join("api.json");
-        let t0 = Instant::now();
-        while t0.elapsed() < timeout {
+        let note = startup::phase_file(&self.home);
+        let mut quiet = Instant::now();
+        let mut working: Option<(&'static str, Instant)> = None;
+        loop {
+            let phase = std::fs::read_to_string(&note)
+                .ok()
+                .and_then(|t| startup::phase(&t));
+            match phase {
+                Some(p) if working.map(|w| w.0) != Some(p) => working = Some((p, Instant::now())),
+                Some(_) => {}
+                None => {
+                    if working.take().is_some() {
+                        quiet = Instant::now();
+                    }
+                }
+            }
+            self.status.lock().unwrap().phase = phase.map(str::to_string);
+            if !startup::keep_waiting(
+                self.api_alive(),
+                quiet.elapsed(),
+                working.map(|w| w.1.elapsed()),
+            ) {
+                return None;
+            }
             if let Ok(text) = std::fs::read_to_string(&run) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
                     if let Some(port) = v["port"].as_u64() {
@@ -181,7 +214,6 @@ impl Shell {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        None
     }
 
     fn roots_file(&self) -> PathBuf {
@@ -717,7 +749,7 @@ fn main() {
                     shell.fatal(&handle, "API_START_FAILED", &e);
                     return;
                 }
-                match shell.wait_for_api(Duration::from_secs(60)) {
+                match shell.wait_for_api() {
                     Some(info) => {
                         *shell.backend.lock().unwrap() = Some(info.clone());
                         let _ = handle.emit("shell://ready", info.clone());

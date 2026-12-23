@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import signal
 import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -228,6 +230,21 @@ def watch_parent_pipe() -> None:
     threading.Thread(target=wait, name="parent-pipe", daemon=True).start()
 
 
+@contextlib.contextmanager
+def _working(home: Path, phase: str | None) -> Iterator[None]:
+    """What takes long before the port opens, for the shell, which has nothing else to go by (DESK-072)."""
+    import json
+
+    note = home / "run" / "starting.json"
+    if phase is not None:
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(json.dumps({"phase": phase}), encoding="utf-8")
+    try:
+        yield
+    finally:
+        note.unlink(missing_ok=True)
+
+
 def prepare_database(dsn: str, home: Path) -> None:
     """Desktop start-up (08 §2.3): Alembic to head with a pg_dump first when anything is pending (PG-004), then
     the daily backup (PG-005). A database written by a newer app stops start-up with exit code 4 (PG-008)."""
@@ -235,16 +252,18 @@ def prepare_database(dsn: str, home: Path) -> None:
 
     from opagent_core.clock import SystemClock
     from opagent_db.embedded import find_pg_bin
-    from opagent_db.lifecycle import Backups, SchemaTooNew, ensure_database, migrate
+    from opagent_db.lifecycle import SCHEMA_REVISION, Backups, SchemaTooNew, ensure_database, migrate, schema_revision
 
     ensure_database(dsn, wait_s=60)  # the shell starts a bare postmaster; the app database is created on first start
     backups = Backups(home / "backups", find_pg_bin(), SystemClock())
     try:
-        migrate(dsn, backups)
+        with _working(home, "upgrade" if schema_revision(dsn) != SCHEMA_REVISION else None):
+            migrate(dsn, backups)
     except SchemaTooNew as e:
         print(json.dumps({"code": e.code, "params": e.params, "hint": e.hint}), file=sys.stderr, flush=True)
         raise SystemExit(4) from e
-    backups.daily(dsn)
+    with _working(home, "backup"):
+        backups.daily(dsn)
 
 
 def data_fingerprint(home: Path) -> str:

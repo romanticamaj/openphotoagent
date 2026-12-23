@@ -48,7 +48,7 @@ export function BootGate({ children }: { children: ReactNode }) {
   if (!ready) {
     return (
       <main className="grid h-screen place-items-center">
-        <p role="status" className="text-[var(--text-muted)]">{t("boot.starting")}</p>
+        <p role="status" className="text-[var(--text-muted)]">{t(status?.phase === "upgrade" ? "boot.upgrade" : status?.phase === "backup" ? "boot.backup" : "boot.starting")}</p>
       </main>
     );
   }

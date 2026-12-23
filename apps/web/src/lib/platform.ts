@@ -3,7 +3,7 @@
 export type Backend = { baseUrl: string; token: string };
 
 /** What the shell says about start-up: the API cannot report that it failed to start (08 §1.4). */
-export type BootStatus = { fatal: string | null; detail: string | null; reconnecting: string | null; logs: string };
+export type BootStatus = { fatal: string | null; detail: string | null; reconnecting: string | null; logs: string; /** what takes long at the start (DESK-072) */ phase?: string | null };
 
 export type Platform = {
   kind: "desktop" | "web";

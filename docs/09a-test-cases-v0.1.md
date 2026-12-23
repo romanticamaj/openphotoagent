@@ -1441,6 +1441,7 @@
 | DESK-069 | 回歸：`opagent dev` 要的 port 綁不到時，Worker 與 API 用同一個 port | `_dev_socket` 對可綁的 port 與被別的程式佔用的 port | 可綁時回傳原本的；被佔用時回傳另一個可綁的 port，Worker 啟動前就決定 | I/S | 08 §1.3、ADR-0082 |
 | DESK-070 | 回歸：佔用 port 的陌生程式回應 /healthz 時，Worker 不會被交給它 | `_dev_socket`；佔用者回應別的 app、或同 app 但不同資料夾、或同 app 同資料夾 | 前兩者改用別的 port；同 app 同資料夾則說明已在執行並以 3 結束，不啟動 Worker | I/S | 08 §1.3、ADR-0082 |
 | DESK-071 | 回歸：`opagent dev` 選好的 port 一直握著，API 直接用同一個 socket | `_dev_socket` 回傳的 socket；`_listening` 收到 `sock` 與沒收到 | 握著時別的 socket 綁不上同一個 port；`_listening` 回傳同一個物件，不重新綁定；沒有交付時照舊自己綁 | I/S | 08 §1.3、ADR-0082 |
+| DESK-072 | 回歸：升級或備份圖庫資料時，外殼會等並說明 | 真實圖庫更新後第一次啟動要 90 秒；安靜 60 秒；做到一半程式結束；備份失敗 | API 在 `run/starting.json` 寫正在做什麼，外殼等到完成（單一步驟上限 1 小時），畫面說正在升級、請不要關閉；安靜 60 秒仍回報啟動失敗；結束或失敗後不留標記 | U/I/C | — |
 | MCP-TOOL-042 | `get_capabilities` 說明核准靠什麼把關 | 沒有 launch token 的 app；桌面模式；多人與區網模式（單元） | `approval_trust` 分別為 `local-processes`、`launch-token`、`login`；`local-processes` 時訊息明說這台電腦的其他程式也送得出核准請求；符合 outputSchema | U/I | 05 §3.3.6、ADR-0082 |
 
 ### 13.2 PG：嵌入式 PostgreSQL 17 + pgvector（08 §2.3）

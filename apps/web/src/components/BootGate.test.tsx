@@ -48,6 +48,17 @@ describe("desktop boot (08 §1, DESK-001)", () => {
     expect(screen.getByRole("button", { name: /複製診斷資訊/ })).toBeTruthy();
   });
 
+  it("[DESK-072] 回歸：升級圖庫資料時說正在做什麼、請不要關閉（原本 60 秒後顯示啟動失敗）", async () => {
+    window.__OPA_PLATFORM__ = {
+      kind: "desktop",
+      backend: never,
+      status: async () => ({ fatal: null, detail: null, reconnecting: null, logs: "", phase: "upgrade" }),
+    };
+    render(<BootGate><p>app</p></BootGate>);
+    expect(await screen.findByText(/正在升級圖庫資料/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("請不要關閉");
+  });
+
   it("[DESK-047] 後端就緒後顯示 app；連線中斷時保留畫面並提示重新連線（DESK-002）", async () => {
     vi.useFakeTimers();
     let reconnecting: string | null = null;

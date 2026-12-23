@@ -184,6 +184,32 @@ def test_pg_004_api_start_backs_up_before_pending_migration(embedded_pg, tmp_pat
 
 
 @pytest.mark.integration
+@pytest.mark.tc("DESK-072")
+def test_desk_072_what_takes_long_at_the_start_is_said_while_it_runs(embedded_pg, tmp_path, monkeypatch):
+    """回歸: the first start after an update took 90 s on a real library (dump, migration, daily backup); the shell heard
+    nothing for 60 s and reported a failed start."""
+    from opagent_cli import main as cli
+    from opagent_db import lifecycle
+
+    home, seen = tmp_path / "home", []
+    note = home / "run" / "starting.json"
+    dump = lifecycle.Backups._dump
+
+    def spy(self, dsn, kind):
+        seen.append((kind, json.loads(note.read_text(encoding="utf-8"))["phase"]))
+        return dump(self, dsn, kind)
+
+    monkeypatch.setattr(lifecycle.Backups, "_dump", spy)
+    cli.prepare_database(embedded_pg.dsn, home)
+    assert seen == [("pre-migration", "upgrade"), ("daily", "backup")]
+    assert not note.exists()
+    monkeypatch.setattr(lifecycle.Backups, "daily", lambda *_a: (_ for _ in ()).throw(RuntimeError("disk")))
+    with pytest.raises(RuntimeError):
+        cli.prepare_database(embedded_pg.dsn, home)
+    assert not note.exists()  # a start that failed is not one that is still working
+
+
+@pytest.mark.integration
 @pytest.mark.tc("PG-008")
 def test_pg_008_api_refuses_a_newer_database(embedded_pg, tmp_path, stop):
     with psycopg.connect(embedded_pg.dsn, autocommit=True) as c:

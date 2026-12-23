@@ -2211,7 +2211,9 @@
     "failedHelp": "Your photos and data were not touched. Please include the details below in your report.",
     "logs": "Log folder",
     "copy": "Copy diagnostics",
-    "reconnecting": "Reconnecting… everything on screen is still here."
+    "reconnecting": "Reconnecting… everything on screen is still here.",
+    "upgrade": "Upgrading your library’s data, after backing it up. With many photos this takes minutes; please leave it open.",
+    "backup": "Backing up your library’s data… With many photos this takes a minute or two."
   },
   "library": {
     "importTitle": "Import photos",
