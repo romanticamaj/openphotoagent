@@ -35,6 +35,11 @@ jobs:
 
   bundle:
     needs: supervisor
+    # On a pull request a runner that never came (macOS, "not acquired") does not hold up the other platforms'
+    # installers. A test that failed still does, and a release needs every one of them to have passed.
+    if: >-
+      ${{ !cancelled() && (needs.supervisor.result == 'success'
+      || (github.event_name == 'pull_request' && needs.supervisor.result == 'cancelled')) }}
     strategy:
       fail-fast: false
       matrix:
