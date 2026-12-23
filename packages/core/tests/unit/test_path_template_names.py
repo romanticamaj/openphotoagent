@@ -6,7 +6,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from opagent_core.path_template import RenderValues, TemplateError, compile_template, render
+from opagent_core.path_template import (
+    RenderValues,
+    TemplateError,
+    compile_template,
+    folder_ok,
+    hidden_char,
+    render,
+    segment_ok,
+    without_hidden,
+)
 
 D = datetime(2025, 7, 14, 10, 0, tzinfo=UTC)
 BAD = [
@@ -92,3 +101,83 @@ def test_core_tpl_026_typescript_reads_the_same_cases():
     names = Path(__file__).resolve().parents[4] / "fixtures/golden/path_template/names.json"
     doc = json.loads(names.read_text(encoding="utf-8"))
     assert doc == {"bad": BAD, "good": GOOD}  # what packages/ts-path-template/src/golden.test.ts reads
+
+
+@pytest.mark.unit
+@pytest.mark.security
+@pytest.mark.tc("CORE-TPL-026")
+def test_core_tpl_026_the_error_says_which_rule():
+    for tpl in ("CON/{stem}{ext}", "{taken_at:%Y\u202e}/{stem}{ext}", "{taken_at:%Y\x00}/{stem}{ext}"):
+        with pytest.raises(TemplateError) as e:
+            compile_template(tpl)
+        assert (e.value.code, e.value.pos) == ("TEMPLATE_NAME_INVALID", 1), ascii(tpl)
+    compile_template("{date}/{stem}{ext}")  # a date with no format of its own is one too
+
+
+@pytest.mark.unit
+@pytest.mark.security
+@pytest.mark.tc("CORE-TPL-026")
+def test_core_tpl_026_what_cannot_be_seen():
+    family, artist = "👨\u200d👩\u200d👧", "🧑🏽\u200d🎨"  # joined after an emoji, after a skin tone
+    heart = "❤\ufe0f\u200d🔥"  # … and after a variation selector
+    for text in ("", "a b", "照片", family, artist, heart, family + "x"):
+        assert hidden_char(text) is None and without_hidden(text) == text and (not text or segment_ok(text)), ascii(
+            text
+        )
+    for bad in ("\n", "\t", "\x00", "\x7f", "\u200b", "\u200d", "\u202e", "\u2066", "\u2028", "\u2029", "\ud800"):
+        for text in (bad, "a" + bad, bad + "a", "a" + bad + "b"):
+            assert hidden_char(text) == bad and without_hidden(text) == text.replace(bad, ""), ascii(text)
+            assert not segment_ok(text)
+    # a joiner is one only between two pictures
+    for text in ("👨\u200d", "\u200d👨", "a\u200d👨", "👨\u200da"):
+        assert hidden_char(text) == "\u200d" and "\u200d" not in without_hidden(text), ascii(text)
+
+
+@pytest.mark.unit
+@pytest.mark.security
+@pytest.mark.tc("CORE-TPL-026")
+def test_core_tpl_026_one_name():
+    for seg in (
+        "a",
+        "MAX",
+        "BOX 1",
+        ".hidden",
+        "a.b",
+        "CON1",
+        "xCON",
+        "a b",
+        "COM0",
+        "opagent-trash",
+        ".opagent-trash2",
+    ):
+        assert segment_ok(seg), seg
+    for ch in '<>:"|?*\\/':
+        assert not segment_ok(f"a{ch}b"), ch
+    for seg in ("", ".", "..", "a.", "a ", "CON", "con.txt", "Nul .x", "LPT9", ".Opagent-Trash"):
+        assert not segment_ok(seg), seg
+
+
+@pytest.mark.unit
+@pytest.mark.security
+@pytest.mark.tc("CORE-TPL-026")
+def test_core_tpl_026_a_destination_folder_may_be_an_old_one():
+    for rel in ("", "a", "XMAS/MAX", "a/b", "what?", "dot.", "a\u202eb", "x" * 255, "照" * 85):
+        assert folder_ok(rel), ascii(rel)
+    for rel in ("/a", "a:b", "a\\b", "a\x00", ".", "..", "a/..", "a/./b", "x" * 256, "a/CON", "nul.old/b", "照" * 86):
+        assert not folder_ok(rel), ascii(rel)
+    assert not folder_ok(".opagent-trash") and not folder_ok("a/.OPAGENT-TRASH/b") and folder_ok(".opagent-trash2")
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-TPL-027")
+def test_core_tpl_027_cleaning_keeps_what_was_fine():
+    def rel(tpl, **v):
+        return render(compile_template(tpl), RenderValues(**{"stem": "a", "ext": ".jpg", "taken_at": D, **v})).rel
+
+    assert rel("{stem}{ext}", ext=".j:p/g\n") == "a.j_p_g"
+    assert rel("{category}/{stem}{ext}", category="COM1.old.x") == "COM1_.old.x/a.jpg"
+    assert rel("C{stem}", stem="ON.b.c", ext="") == "CON_.b.c"
+    assert rel("{category}/{stem}{ext}", category="x" * 254 + " y") == "x" * 254 + "/a.jpg"  # cut, then trimmed
+    assert rel("{category}/{stem}{ext}", category="MAX") == "MAX/a.jpg"
+    assert rel("{category}/{ext}", category="c", ext=".") == "c/_"
+    assert rel("{stem}{ext}", stem="_", ext="") == "_" and rel("{stem}{ext}", stem=" .", ext=".") == "_"
