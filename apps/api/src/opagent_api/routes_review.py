@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from opagent_db.schema import asset, asset_location, job, result, review, source
+from opagent_db.schema import asset, asset_location, job, output_plan, result, review, source
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, tuple_, update
 
@@ -114,7 +114,28 @@ def waiting(body: WaitingIn, req: Request) -> dict[str, Any]:
         return {"waiting": sorted(c.execute(q).scalars())}
 
 
-APPLIED = ("applying", "completed", "undoing", "undone")
+CARRIED_OUT = ("applying", "applied", "partially_applied", "undoing", "undone")
+
+
+def _carried_out(c: Any, review_ids: list[str]) -> bool:
+    """Whether a plan of one of these photos' jobs moved files, or is about to. Being finished is not enough: an
+    analysis has no plan, and a plan thrown away or failed wrote nothing (REV-108)."""
+    jobs = select(review.c.job_id).where(review.c.id.in_(review_ids))
+    if c.execute(
+        select(output_plan.c.id).where(output_plan.c.job_id.in_(jobs), output_plan.c.status.in_(CARRIED_OUT)).limit(1)
+    ).first():
+        return True
+    for j in c.execute(
+        select(job.c.status, job.c.params, output_plan.c.status.label("plan"))
+        .outerjoin(output_plan, output_plan.c.id == job.c.plan_id)
+        .where(job.c.id.in_(jobs))
+    ):
+        if j.status in ("applying", "undoing", "undone"):
+            return True
+        thrown_away = (j.params or {}).get("outcome") == "discarded" or j.plan == "failed"
+        if j.status == "completed" and j.plan is not None and not thrown_away:
+            return True  # finished with a plan, and nothing says that it was not carried out
+    return False
 
 
 @router.post("/reviews/reopen")
@@ -123,8 +144,7 @@ def reopen(body: ReopenIn, req: Request) -> dict[str, Any]:
     plan was carried out: the files are where they were confirmed to go, and undoing that is the plan's (REV-102)."""
     st = _st(req)
     with st.engine.begin() as c:
-        jobs = select(review.c.job_id).where(review.c.id.in_(body.review_ids))
-        if c.execute(select(job.c.id).where(job.c.id.in_(jobs), job.c.status.in_(APPLIED)).limit(1)).first():
+        if _carried_out(c, body.review_ids):
             raise HTTPException(409, detail={"code": "REVIEW_ALREADY_APPLIED"})
         rows = c.execute(
             update(review)
