@@ -27,7 +27,7 @@ PREVIEW_ISSUES = frozenset(
     }
 )
 VISUAL_ISSUES = frozenset({"model_unavailable", "model_failed"})
-MAX_SAMPLES = 9
+MAX_SAMPLES = 25
 PAGE_SIZE = 16
 
 # ffprobe returns an ISO timestamp. It is untrusted, can be absent, and need not be the filming time (ADR-0069).

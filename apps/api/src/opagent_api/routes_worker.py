@@ -616,6 +616,8 @@ def task_progress(task_id: str, body: ProgressIn, req: Request) -> dict[str, Any
         # held until this report is written: a pause pressed after a plain read was overwritten (DL-039)
         op = c.execute(select(operation.c.status).where(operation.c.id == task_id).with_for_update()).first()
         op_status = op.status if op else None
+        if body.progress is not None and t.kind == "video_index":
+            body.progress = video_index.onward(t, body.progress)
         if body.progress is not None and op is not None:
             keep = c.execute(select(operation.c.progress).where(operation.c.id == task_id)).scalar() or {}
             sticky = {k: keep[k] for k in ("auto_resumed",) if k in keep}  # 「已自動繼續」 outlives new progress

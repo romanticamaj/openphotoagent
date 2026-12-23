@@ -1,6 +1,7 @@
 """Local-only video scan, decoder and embedding contracts (ADR-0059)."""
 
 import io
+import itertools
 import json
 import os
 import shutil
@@ -173,24 +174,33 @@ def test_video_only_scan_without_ffmpeg(video_worker, monkeypatch):
     assert [v["rel"] for v in w.client.entries] == ["旅行/bin.webm", "旅行/day 1.MOV"]
     assert all(v["frames"] == [] and v["duration_ms"] is None and v["modified_at"] for v in w.client.entries)
     assert w.client.entries[-1]["size_bytes"] == clip.stat().st_size
-    assert w.client.posts[-2][1]["progress"] == {"done": 2, "total": 2, "unit": "files"}
+    assert w.client.posts[-2][1]["progress"] == {
+        "done": 2,
+        "total": 2,
+        "unit": "files",
+        "known": 0,
+        "fraction": 1.0,
+    }
+
+
+def decoder_reply(args, seconds="3"):
+    if "-protocols" in args:
+        return SimpleNamespace(returncode=0, stdout=b"Supported file protocols:\nInput:\n fd\n")
+    if "ffprobe" in args[0]:
+        info = {"streams": [{"width": 160, "height": 90}], "format": {"duration": seconds}}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(info).encode())
+    still = io.BytesIO()
+    Image.new("RGB", (160, 90), "#183c46").save(still, "JPEG")
+    return SimpleNamespace(returncode=0, stdout=still.getvalue())
 
 
 @pytest.fixture
 def decoder(monkeypatch):
-    still = io.BytesIO()
-    Image.new("RGB", (160, 90), "#183c46").save(still, "JPEG")
     calls = []
 
     def run(args, **kw):
         calls.append((args, kw))
-        if "-protocols" in args:
-            return SimpleNamespace(returncode=0, stdout=b"Supported file protocols:\nInput:\n fd\n")
-        if "ffprobe" in args[0]:
-            return SimpleNamespace(
-                returncode=0, stdout=b'{"streams":[{"width":160,"height":90}],"format":{"duration":"3"}}'
-            )
-        return SimpleNamespace(returncode=0, stdout=still.getvalue())
+        return decoder_reply(args)
 
     monkeypatch.setattr(shutil, "which", lambda name, *a, **kw: f"/app/{name}")
     monkeypatch.setattr(videos, "_capture", run)
@@ -528,7 +538,7 @@ def test_video_failed_probe_and_remote_refusal(video_worker, decoder, monkeypatc
 
 @pytest.mark.unit
 @pytest.mark.tc("VID-009")
-@pytest.mark.parametrize("duration, expected", [(0.4, 1), (60, 3), (61, 5), (301, 7), (1801, 9)])
+@pytest.mark.parametrize("duration, expected", [(0.4, 1), (20, 3), (60, 5), (300, 13), (1800, 21), (1801, 25)])
 def test_bounded_samples_across_the_movie(video_worker, decoder, monkeypatch, duration, expected):
     w, _ = video_worker
     monkeypatch.setattr("opagent_worker.videos._duration", lambda *a: int(duration * 1000))
@@ -576,11 +586,11 @@ def test_partial_decode_keeps_earlier_samples_and_retry_fixes_cache(video_worker
     w.client.task(w, "video_index")
     entry = w.client.entries[0]
     assert len(points) == 4 and points[:3] == [1000, 200, 1800]
-    assert entry["preview_issue"] == "partial" and entry["sample_target"] == 9
+    assert entry["preview_issue"] == "partial" and entry["sample_target"] == 25
     assert len(entry["frames"]) == 4
     monkeypatch.setattr(videos, "_capture", run)
     w.client.task(w, "video_index")
-    assert len(w.client.entries[0]["frames"]) == 9 and w.client.entries[0]["preview_issue"] is None
+    assert len(w.client.entries[0]["frames"]) == 25 and w.client.entries[0]["preview_issue"] is None
     h = w.client.entries[0]["frames"][0]["hash"]
     thumbnail = w.home / "thumbs" / h[:2] / f"{h}.video.webp"
     thumbnail.write_bytes(b"bad cache")
@@ -589,7 +599,7 @@ def test_partial_decode_keeps_earlier_samples_and_retry_fixes_cache(video_worker
         assert im.format == "WEBP"
     monkeypatch.setattr(shutil, "which", lambda *a, **kw: None)
     w.client.task(w, "video_index")
-    assert len(w.client.entries[0]["frames"]) == 9
+    assert len(w.client.entries[0]["frames"]) == 25
 
 
 @pytest.mark.unit
@@ -617,3 +627,65 @@ def test_decode_timeouts_and_model_errors_are_visible_and_local(video_worker, de
     entry = w.client.entries[0]
     assert entry.get("visual_issue") == "model_failed" and entry["preview_issue"] is None
     assert "do not show" not in str(entry)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("VID-009")
+def test_extra_samples_are_spread_and_frames_that_are_there_are_not_decoded_again(video_worker, decoder, monkeypatch):
+    """The first three cover both ends; whatever the time allows next is spread, not one minute after another."""
+    points = videos._sample_times(1_800_000)
+    assert points[:3] == (900_000, 180_000, 1_620_000)
+    for n in (7, 11, 21):
+        seen = sorted(points[:n])
+        assert max(b - a for a, b in itertools.pairwise(seen)) <= 2.6 * 1_440_000 / (n - 1), n
+    w, _ = video_worker
+    monkeypatch.setattr(videos, "_duration", lambda *a: 60_000)
+    monkeypatch.setattr(videos, "_sample_times", lambda ms: (30_000, 6_000, 54_000))  # as it was indexed before
+    w.client.task(w, "video_index")
+    monkeypatch.undo()
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **kw: f"/app/{name}")
+    again = []
+
+    def run(args, **kw):
+        again.append(args)
+        return decoder_reply(args, "60")
+
+    monkeypatch.setattr(videos, "_capture", run)
+    w.client.task(w, "video_index")
+    asked = [float(a[a.index("-ss") + 1]) for a in again if "-ss" in a]
+    assert asked == [18, 42]
+    assert [f["at_ms"] for f in w.client.entries[0]["frames"]] == [6000, 18_000, 30_000, 42_000, 54_000]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("VID-IDX-003")
+def test_what_is_indexed_already_is_known_beforehand_and_does_not_count_into_the_rate(
+    video_worker, decoder, monkeypatch
+):
+    """回歸（影片對抗審查）：已索引的影片一瞬間就過去，也算進速率，剩餘時間因此低得離譜。"""
+    w, clip = video_worker
+    before = w.client.task(w, "video_estimate")
+    assert (before["expected_files"], before["known_files"]) == (1, 0)
+    w.client.task(w, "video_index")
+    known = w.client.task(w, "video_estimate")
+    assert (known["expected_files"], known["known_files"]) == (1, 1)
+    assert 0 < known["estimated_seconds"] <= before["estimated_seconds"]
+    for name in ("a new.mp4", "z new.mp4"):
+        clip.with_name(name).write_bytes(b"new footage")
+    mixed = w.client.task(w, "video_estimate")
+    assert (mixed["expected_files"], mixed["known_files"]) == (3, 1)
+    clip.with_name("zz new.mp4").write_bytes(b"newer footage")
+    w.clock.advance(1)
+    entry = videos._entry
+
+    def slow(*a, **kw):  # every file is reported
+        w.clock.advance(2)
+        return entry(*a, **kw)
+
+    monkeypatch.setattr(videos, "_entry", slow)
+    w.client.task(w, "video_index")
+    sent = [b["progress"] for _, b in w.client.posts if "progress" in b]
+    assert [p["done"] for p in sent] == [0, 1, 2, 3, 4] and sent[-1]["fraction"] == 1
+    assert sent[0]["known"] == 1
+    assert sent[2]["fraction"] - sent[1]["fraction"] < 0.02  # the known one
+    assert sent[1]["fraction"] == pytest.approx(1 / 3, abs=0.02)

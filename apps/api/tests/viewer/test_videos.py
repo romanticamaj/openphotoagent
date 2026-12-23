@@ -794,3 +794,35 @@ def test_the_index_keeps_its_elapsed_and_paused_time_across_reloads(lib):
     clock.advance(100)
     row = _get(m, f"/operations/{oid}")
     assert (row["status"], row["active_ms"], row["paused_ms"]) == ("succeeded", 20_000, 60_000)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-004")
+def test_progress_never_goes_back_after_a_pause_or_a_restart_and_the_known_ones_are_not_the_rate(lib):
+    m = lib
+    clock = m.client.app.state.opa.clock
+    oid = _start(m)
+    task = _lease(m, oid)
+
+    def report(task, done, fraction, took=10):
+        clock.advance(took)
+        body = {"done": done, "total": 10, "unit": "files", "known": 4, "fraction": fraction}
+        path = f"{WORKER}/tasks/{task['id']}/progress"
+        _post(m, path, {"cursor": task["payload"]["generation"], "progress": body})
+        return _get(m, f"/operations/{oid}")
+
+    seen = [report(task, 0, 0.0), report(task, 4, 0.0, took=0.1), report(task, 5, 0.17), report(task, 6, 0.33)]
+    # four of ten passed at once; each of the six that take time takes ten seconds: forty more, not fourteen
+    assert seen[-1]["eta"]["p50_s"] == pytest.approx(40, abs=3)
+    _post(m, f"{API}/operations/{oid}/pause")
+    _finish(m, task, status="paused")
+    _post(m, f"{API}/operations/{oid}/resume")
+    task = _lease(m, oid)
+    seen += [report(task, 0, 0.0), report(task, 6, 0.01)]  # it walks through the folder again
+    _post(m, f"{WORKER}/register", {"worker_id": "w1", "boot_id": "two", "roots": [{"alias": "photos", "mode": "ro"}]})
+    task = _lease(m, oid, boot="two")
+    seen += [report(task, 0, 0.0), report(task, 7, 0.5), report(task, 10, 1.0)]
+    progress = [(s["progress"]["done"], s["progress"]["fraction"]) for s in seen]
+    assert progress == sorted(progress), progress
+    assert progress[4] == (6, 0.33) and progress[-1] == (10, 1.0) and 0.33 < progress[-2][1] < 1
+    assert all(s["progress"]["total"] == 10 and s["progress"]["known"] == 4 for s in seen)

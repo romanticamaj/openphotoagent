@@ -93,12 +93,28 @@ def start(st: AppState, sid: str) -> str:
 
 def lease(c: Any, st: AppState, task: Any) -> Any:
     """New lease, new scan generation, so an orphaned Worker cannot publish over its successor."""
+    # Resumed, it walks through the folder again. What was reported before stays the start of the bar (VID-IDX-004).
+    before = c.scalar(select(operation.c.progress).where(operation.c.id == task.id)) or {}
+    reached = {k: before[k] for k in ("done", "total", "fraction") if type(before.get(k)) in (int, float)}
     return c.execute(
         update(worker_task)
         .where(worker_task.c.id == task.id)
-        .values(payload={**task.payload, "generation": uuid7(st.clock)})
+        .values(payload={**task.payload, "generation": uuid7(st.clock), "reached": reached})
         .returning(worker_task)
     ).one()
+
+
+def onward(task: Any, progress: dict[str, Any]) -> dict[str, Any]:
+    """This lease's report, put after what an earlier lease of the same work had reached. Never backwards."""
+    old, now = task.payload.get("reached") or {}, dict(progress)
+    if not old:
+        return now
+    if type(now.get("done")) is int and now.get("total") == old.get("total"):
+        now["done"] = max(now["done"], old.get("done", 0))
+    if type(now.get("fraction")) in (int, float):
+        start = min(1.0, max(0.0, float(old.get("fraction", 0.0))))
+        now["fraction"] = round(start + (1.0 - start) * now["fraction"], 4)
+    return now
 
 
 def recover(c: Any, clock: Any, worker_id: str | None = None, boot: str | None = None) -> None:
@@ -123,7 +139,11 @@ def recover(c: Any, clock: Any, worker_id: str | None = None, boot: str | None =
             if op.status == "running":
                 set_op_status(c, clock, oid, "interrupted")
                 set_op_status(c, clock, oid, "queued")
-            c.execute(update(operation).where(operation.c.id == oid).values(progress={"auto_resumed": True}))
+            c.execute(
+                update(operation)
+                .where(operation.c.id == oid)
+                .values(progress={**(op.progress or {}), "auto_resumed": True})
+            )
         c.execute(update(worker_task).where(worker_task.c.id == oid).values(status=status, lease_expires_at=None))
 
 
