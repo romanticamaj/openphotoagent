@@ -3,10 +3,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
-import { api, ApiError, type VideoClip, type VideoDraftRequest } from "../../lib/api";
+import { api, type VideoClip, type VideoDraftRequest } from "../../lib/api";
 import { readOnlyDemo } from "../../lib/demo";
 import { formatBytes } from "../../lib/format";
 import { folderProblem, useDestination } from "../organize/destinationRules";
+import { problemCode } from "./problem";
 import { VideoTile } from "./VideoPreview";
 import "./video-copy.css";
 
@@ -70,11 +71,6 @@ export function VideoResultsGrid({ clips, total, open }: {
 }
 
 const ARROW = " \u2192 ";
-
-function problemCode(error: unknown) {
-  const body = error instanceof ApiError ? error.body as { code?: string; detail?: { code?: string } } | null : null;
-  return body?.detail?.code ?? body?.code;
-}
 
 function DraftDialog({ clips, close, clear }: { clips: VideoClip[]; close: () => void; clear: () => void }) {
   const { t, i18n } = useTranslation();

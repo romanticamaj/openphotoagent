@@ -11,7 +11,7 @@ import { ApiError, api } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
 import { loadLanguage } from "../../lib/i18n";
 import { ActivityCenter } from "./ActivityCenter";
-import { fromApi, indicatorState, needsYou, type Op, opTypeKey } from "./model";
+import { fromApi, indicatorState, needsYou, type Op, opTypeKey, worthListing } from "./model";
 
 export function useActivity() {
   return useQuery({
@@ -71,7 +71,7 @@ export function ActivityDrawer({ open, setOpen }: { open: boolean; setOpen: (v: 
   const recent = useQuery({
     queryKey: ["operations", "recent"],
     queryFn: async () => {
-      const done = (await api.operations("status=all&limit=40")).filter((o) => ["succeeded", "failed", "cancelled"].includes(String(o.status)));
+      const done = (await api.operations("status=all&limit=40")).filter((o) => ["succeeded", "failed", "cancelled"].includes(String(o.status)) && worthListing(o));
       const today = done
         .filter((o) => {
           const f = (o as { finished_at?: string | null }).finished_at;

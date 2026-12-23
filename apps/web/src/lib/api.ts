@@ -253,6 +253,12 @@ export type VideoDraftStatus = {
   status: "pending" | "running" | "paused" | "done" | "failed" | "cancelled";
   plan_id: string | null; error: string | null; done: number; total: number;
 };
+/** A copy the browser can play (ADR-0088). `url` opens that copy without headers: a <video> sends none. */
+export type VideoPlayback = {
+  status: "none" | "preparing" | "ready" | "failed";
+  url: string | null; error: string | null; operation: Operation | null;
+  estimate_s: number | null; duration_ms: number | null;
+};
 export async function videoFrame(id: string, at: number, signal: AbortSignal, snapshot?: VideoSnapshot): Promise<Blob> {
   const query = snapshot ? "?" + new URLSearchParams({ generation: snapshot.generation, frame_hash: snapshot.frame_hash }) : "";
   const { url, headers } = await endpoint(`/api/v1/videos/${encodeURIComponent(id)}/frames/${at}${query}`);
@@ -651,6 +657,8 @@ export const api = {
     return req<VideoResults>("GET", `/videos?${params}`);
   },
   videoEstimate: (id: string) => req<VideoEstimate>("GET", `/sources/${encodeURIComponent(id)}/videos/estimate`),
+  videoPlayback: (id: string) => req<VideoPlayback>("GET", `/videos/${encodeURIComponent(id)}/playback`),
+  playVideo: (id: string) => req<VideoPlayback>("POST", `/videos/${encodeURIComponent(id)}/playback`),
   prepareVideoCopy: (body: VideoDraftRequest) => req<{ operation_id: string }>("POST", "/videos/copy-drafts", body),
   videoCopyStatus: (id: string) => req<VideoDraftStatus>("GET", `/videos/copy-drafts/${encodeURIComponent(id)}`),
   indexVideos: (id: string) => req<{ operation_id: string; task_id: string }>("POST", `/sources/${encodeURIComponent(id)}/videos/index`),

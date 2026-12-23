@@ -1,4 +1,4 @@
-/* The filmstrip shows sampled frames. There is no playback control for a still. */
+/* The filmstrip shows sampled frames; they are the chapters of the video above it (ADR-0088). */
 .films { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .films p { color: var(--text-muted); line-height: 1.65; }
 .films:where(*) :is(p, .film-issue) a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -85,7 +85,19 @@
 .film-dialog h2 { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .film-dialog header button { display: grid; place-items: center; border-radius: 50%; width: 36px; height: var(--control-md); }
 .film-dialog header button:hover { background: var(--surface-2); }
-.film-stage { position: relative; background: #090909; height: min(48dvh, 52vw); }
+.film-stage { position: relative; background: #090909; height: min(56dvh, 53vw); outline: none; }
+.film-stage[data-tall="true"] { height: 60dvh; }
+.film-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #090909; opacity: 0; }
+.film-stage video[data-shown="true"] { opacity: 1; }
+.film-start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; }
+.film-start button { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 62%); border: 2px solid rgb(255 255 255 / 85%); }
+.film-start button:hover { background: rgb(0 0 0 / 82%); }
+.film-start button svg { margin-left: 4px; fill: currentColor; }
+.film-start small { color: #fff; background: rgb(0 0 0 / 70%); border-radius: var(--radius-sm); padding: 3px 9px; font-size: 13px; }
+.film-preparing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 24px; font-size: 13px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.film-preparing > p { flex: 1 1 260px; }
+.film-preparing .op-progress { flex: 1 1 100%; }
+.film-preparing > svg { color: var(--warning); }
 .film-stage .film-fallback { color: #d3d3d3; }
 .film-playhead { bottom: 12px; right: 12px; }
 .film-strip { margin: 8px auto 4px; padding: 6px 14px; display: flex; justify-content: safe center; align-items: flex-start; gap: 10px; overflow-x: auto; }
@@ -96,6 +108,7 @@
 .film-strip [aria-pressed="true"] .film-frame { border-color: var(--accent); }
 .film-strip strong { display: block; color: var(--accent-ink); font-weight: 550; }
 .film-keys { text-align: center; margin: 6px 12px; font-size: 12px; }
+@media (pointer: coarse) { .film-keys { display: none; } }
 .film-dialog footer { padding: 16px 24px 22px; font-size: 13px; }
 .film-dialog dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 1rem; flex: 1 1 300px; }
 .film-dialog dt { color: var(--text-muted); }

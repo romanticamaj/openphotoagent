@@ -53,3 +53,70 @@ test("[VID-E2E-001] 影片端到端：索引 → 用畫面搜尋 → 選取 → 
   expect(snapshot(t.sorted)).toEqual(empty);
   expect(snapshot(t.photos)).toEqual(originals);
 });
+
+const at = (page: Page) => page.evaluate(() => document.querySelector("video")!.currentTime);
+const size = (page: Page) => page.evaluate(() => { const v = document.querySelector("video")!; return [v.videoWidth, v.videoHeight]; });
+
+test("[VID-E2E-002] 真的播放：從命中的時刻開始、章節、鍵盤，需要轉檔的也能播；原檔不變", async ({ page, request }) => {
+  const t = tree();
+  await addClips(request);
+  const originals = snapshot(t.photos);
+  await build(page);
+  await page.goto("/videos?q=" + encodeURIComponent("海邊"));
+  await page.locator(".film-tile").first().click();
+  await expect(page.locator(".film-stage img")).toBeVisible(); // the still is there before anything is prepared
+  await page.getByRole("button", { name: "從 00:03 播放" }).click();
+  const video = page.locator(".film-stage video[data-shown=true]");
+  await expect(video).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => at(page)).toBeGreaterThan(3.2); // it plays, from the moment that matched
+  expect(await at(page)).toBeLessThan(6);
+  expect(await page.evaluate(() => document.querySelector("video")!.muted)).toBe(true);
+  // the address carries no name, no id of the video and not the app's token
+  const src = (await video.getAttribute("src"))!;
+  expect(src).toMatch(/^\/api\/v1\/videos\/playback\/[\w-]{43}$/);
+  const part = await request.get(src, { headers: { Range: "bytes=0-99" } });
+  expect([part.status(), (await part.body()).length]).toEqual([206, 100]);
+
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")!.paused)).toBe(true);
+  await page.getByRole("group", { name: "跳到這個時間點" }).getByRole("button").first().click();
+  expect(await at(page)).toBeCloseTo(0.6, 1);
+  await page.keyboard.press("ArrowRight");
+  expect(await at(page)).toBeCloseTo(3, 1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // the copy is kept: opened again, the video is there without preparing
+  await page.locator(".film-tile").first().click();
+  await expect(video).toBeVisible();
+  expect(await page.evaluate(() => document.querySelector("video")!.paused)).toBe(true);
+  await page.keyboard.press("Escape");
+
+  // MPEG-4 part 2 with MP3, which no browser plays, and an upright clip without sound
+  for (const [name, w, h] of [["school clip-01", 640, 360], ["portrait", 360, 640]] as const) {
+    await page.goto("/videos?q=" + encodeURIComponent(name));
+    await page.locator(".film-tile").first().click();
+    await page.getByRole("button", { name: /^從 .* 播放$/ }).click();
+    await expect(video).toBeVisible({ timeout: 30_000 });
+    expect(await size(page)).toEqual([w, h]);
+    await page.keyboard.press("Escape");
+  }
+  expect(snapshot(t.photos)).toEqual(originals);
+});
+
+test.describe("手機", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test("[VID-E2E-003] 手機上直式短片播放，畫面夠大、沒有鍵盤提示、不需橫向捲動", async ({ page, request }) => {
+    await addClips(request);
+    await build(page);
+    await page.goto("/videos?q=portrait");
+    await page.locator(".film-tile").first().tap();
+    await page.getByRole("button", { name: /^從 .* 播放$/ }).tap();
+    const video = page.locator(".film-stage video[data-shown=true]");
+    await expect(video).toBeVisible({ timeout: 30_000 });
+    const box = (await video.boundingBox())!;
+    expect(box.height).toBeGreaterThan(400);
+    await expect(page.locator(".film-keys")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+});

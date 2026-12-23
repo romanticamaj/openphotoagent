@@ -296,7 +296,7 @@ function LocalVideos(filters: Filters) {
           action={basis === "created" ? { label: t("film.includeModified"), onClick: () => change({ date_basis: "best" }) } : { label: t("film.reset"), onClick: clear }}
           secondary={basis === "created" ? { label: t("film.reset"), onClick: clear } : undefined} /> : null}
       </> : null}
-      {selected ? <VideoPreview {...selected} onDismiss={() => select(null)} /> : null}
+      {selected ? <VideoPreview {...selected} onDismiss={() => select(null)} onManage={() => setManage(true)} /> : null}
     </PageShell>
   );
 }

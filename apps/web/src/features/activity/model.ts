@@ -43,6 +43,9 @@ export function planStateKey(op: { subject?: unknown }): string | null {
   return status && status !== "draft" && /^[a-z_]+$/.test(status) ? `organize.planStatus.${status}` : null;
 }
 
+/** Watching a video is not work that finished (ADR-0088): only one that could not be prepared is worth a row. */
+export const worthListing = (op: Pick<Op, "type" | "status">) => op.type !== "video.play" || op.status === "failed";
+
 /** Plans that wait for the person's approval (ACT-UI-027): the most important rows of the drawer, one per plan. */
 export function needsYou<T extends Pick<Op, "type"> & { subject?: unknown }>(ops: T[]): T[] {
   const seen = new Set<string>();
