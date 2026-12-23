@@ -369,6 +369,16 @@ def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | Non
     return None
 
 
+def _when_words(t: _Text) -> None:
+    """What joined the date or the place to the rest, 「拍的」 "taken in", "from": not things to find once that is
+    taken (SRCH-PLAN-034). 自拍, 空拍 and 拍手 are words of their own."""
+    t.take(r"(?:(?<=\s)|^)我們?(?=\s|$)")
+    t.take(r"(?:(?<=\s)|^)在?(?:所)?拍(?:攝|到)?的")
+    t.take(r"(?<![自空航偷街跟抓翻])拍(?:攝|到)?的?(?=\s*(?:照片|相片|圖片)?\s*$)")
+    for word in ("taken", "shot", "from", "during"):
+        t.take(rf"\b{word}\b", re.IGNORECASE)
+
+
 def _camera(t: _Text, explain: list[str]) -> str | None:
     lowered = t.s.lower()
     for word in sorted(CAMERAS, key=len, reverse=True):
@@ -458,6 +468,8 @@ def plan(
         cam = _camera(t, explain)
         if cam:
             filters["camera_make"] = cam
+        if span or place:
+            _when_words(t)
         tags = _tags(t, vocabulary, explain)
         if tags:
             filters["tags_any"] = tags
