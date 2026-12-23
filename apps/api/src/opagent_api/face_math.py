@@ -220,12 +220,17 @@ def whisper_groups(
     x: Any, k: int = 32, floor: float = F.THRESHOLDS["suggest"], order: Any | None = None
 ) -> list[list[int]]:
     """Chinese Whispers on the graph of each row's ``k`` closest rows. Edges under ``floor`` carry no vote, so they
-    are left out before ranking and most rows have few to rank. ``order``: the rows in the order they vote."""
+    are left out before ranking and most rows have few to rank. ``order``: the rows in the order they vote. They are
+    compared in it as well: the last bits of a product depend on a row's place in the matrix and on the processor, and
+    decided between equally alike faces (FACE-CLU-021)."""
     from scipy.sparse import csr_array
 
     n = len(x)
     if not n:
         return []
+    turn = np.arange(n) if order is None else np.asarray(order)
+    if order is not None:
+        x = x[turn]
     cols, weights, count = [], [], np.zeros(n + 1, dtype=np.int64)
     size = _block(n)
     for at in range(0, n, size):
@@ -239,9 +244,6 @@ def whisper_groups(
         del sims
     g = csr_array((np.concatenate(weights), np.concatenate(cols), np.cumsum(count)), shape=(n, n))
     g = g.maximum(g.T).tocsr()
-    turn = np.arange(n) if order is None else np.asarray(order)
-    if order is not None:
-        g = g[turn][:, turn]
     g.sort_indices()
 
     def neighbours(i: int) -> tuple[list[int], list[float]]:

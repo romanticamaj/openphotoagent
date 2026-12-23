@@ -131,6 +131,34 @@ def test_clu_017_the_order_of_the_rows_does_not_matter(seed):
         assert group(x, photo, order=rng.permutation(len(x))) == first
 
 
+class Rounded(np.ndarray):
+    """A processor whose products differ in the last bits by where in the matrix a row is, as they really do: which
+    kernel a row falls to depends on its place and on the CPU. It took a Windows runner of another make to show it."""
+
+    def __matmul__(self, other):
+        out = np.asarray(self) @ np.asarray(other)
+        if out.ndim == 2 and out.dtype == np.float32:
+            r, c = np.indices(out.shape)
+            out = out + ((r * 7 + c * 3) % 5 - 2).astype(np.float32) * np.float32(6e-8)
+        return out
+
+
+@pytest.mark.property
+@pytest.mark.tc("FACE-CLU-021")
+@pytest.mark.parametrize("seed", range(3))
+def test_clu_021_nor_does_the_processor_s_rounding(seed):
+    """回歸：相似度相同的臉，因排在第幾列、用哪種 CPU 而分到不同的人（FACE-CLU-017 在 CI 失敗）。"""
+    rng = np.random.default_rng(seed)
+    y, p2, _w = strangers(rng, 60, 10_000)
+    turn = np.linspace(0, 2 * np.pi, 240, endpoint=False)
+    ring = np.zeros((240, D))
+    ring[:, 0], ring[:, 1] = np.cos(turn), np.sin(turn)
+    x, photo = np.r_[y, ring].astype(np.float32).view(Rounded), np.r_[p2, np.arange(20_000, 20_240)]
+    first = group(x, photo)
+    for _ in range(3):
+        assert group(x, photo, order=rng.permutation(len(x))) == first
+
+
 def slowly(sums, sizes, seen, floor, apart=()):
     """The rule itself: every pair weighed again after every join."""
     groups = [[i] for i in range(len(sizes))]
