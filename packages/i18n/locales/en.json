@@ -1666,9 +1666,12 @@
       "apply": "An AI assistant asks to apply a plan",
       "undo": "An AI assistant asks to undo a plan"
     },
-    "requestedBy": "Requested by {client} (grant #{grant}) at {time}",
-    "note": "Note",
+    "requestedBy": "Requested by {name} (grant #{grant}) at {time}",
+    "selfDeclared": "It calls itself “{client}”; this name is not verified",
+    "unknownGrant": "a removed grant",
+    "note": "Written by the AI assistant (not confirmed by the app): ",
     "count": "{action} {n}",
+    "undoes": "Will undo: ",
     "action": {
       "copy": "Copy",
       "move": "Move",
@@ -1688,9 +1691,11 @@
     "typeToConfirm": "Type “{text}” to confirm",
     "needMoveConfirm": "Confirm the move first",
     "approve": "Approve and apply",
+    "approveUndo": "Approve and undo",
     "reject": "Reject",
     "follow": "See progress",
-    "card": "{client} asks to organize {n} photos",
+    "card": "{name} asks to organize {n} photos",
+    "cardUndo": "{name} asks to undo organizing {n} photos",
     "open": "Review and decide"
   },
   "faces": {

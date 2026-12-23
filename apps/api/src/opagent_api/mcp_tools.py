@@ -15,6 +15,7 @@ import io
 import json
 import posixpath
 import re
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, timedelta
@@ -25,6 +26,7 @@ from opagent_db.schema import (
     approval,
     asset,
     asset_location,
+    audit_log,
     job,
     operation,
     output_action,
@@ -37,9 +39,10 @@ from opagent_db.schema import (
 from opagent_mcp.handles import HandleError, Signer
 from opagent_mcp.media import IMAGE_BUDGET, effective_size
 from opagent_mcp.ratelimit import MCP_JOB_MAX_ITEMS, MCP_JOBS_CONCURRENT, PLAN_MAX_ACTIONS
-from opagent_mcp.sanitize import untrusted
+from opagent_mcp.sanitize import plain, suspect, untrusted
 from opagent_mcp.scopes import Settings
-from sqlalchemy import and_, func, insert, select, update
+from sqlalchemy import ARRAY, Text, and_, cast, func, insert, select, update
+from sqlalchemy.dialects.postgresql import array
 
 from .mcp_server import ToolError
 from .state import DEFAULT_WS, AppState
@@ -85,6 +88,43 @@ def path_ref(alias: str, rel: str) -> dict[str, Any]:
     """A location as ``PathRef`` (ADR-0010): the root alias is the app's own; every segment that came from the file
     system is untrusted text (MCP-INJ-012/013, invariant 6)."""
     return {"source": alias, "path": untrusted(rel, "filename") if rel else None}
+
+
+PERSON_FOLDER = "（人物）"
+_DATE_FOLDER = re.compile(r"\d{4}(-\d{2}){0,2}|\d{2}")
+
+
+def people_hidden(ctx: Ctx, c: Any) -> Callable[..., str]:
+    """``f(path, params, to=...)``: a path of a plan as this token may read it. Whoever may not read who is in the
+    photos does not read it from a folder either: a person's name becomes a neutral word (MCP-FOLD-023). The plan
+    itself is not changed."""
+    if "faces:read" in ctx.tok.scopes and ctx.settings.faces_enabled:
+        return lambda rel, params=None, to=False: rel
+    from opagent_core.faces import folder_name
+    from opagent_db.schema import person
+
+    given = c.execute(select(person.c.display_name).where(person.c.display_name.is_not(None))).scalars()
+    names = {folder_name(n).casefold() for n in given}
+
+    def shown(rel: str, params: dict[str, Any] | None = None, to: bool = False) -> str:
+        params = params or {}
+        sub = str((params.get("target") or {}).get("sub_path") or "").strip("/")
+        depth = len(sub.split("/")) if sub else 0
+        tpl = str(params.get("path_template") or "").split("/")
+        parts = rel.split("/")
+
+        def of_a_person(i: int, seg: str) -> bool:
+            if seg.casefold() in names:
+                return True
+            if not to or params.get("preset") != "person" or i < depth:
+                return False
+            if any("{person}" in t for t in tpl):  # also a name the person no longer has
+                return i - depth < len(tpl) and "{person}" in tpl[i - depth]
+            return i < len(parts) - 1 and not _DATE_FOLDER.fullmatch(seg)  # an older plan does not say which
+
+        return "/".join(PERSON_FOLDER if of_a_person(i, s) else s for i, s in enumerate(parts))
+
+    return shown
 
 
 def _full(s: Any, rel: str) -> str:
@@ -179,6 +219,35 @@ def tag_display(key: str) -> str:
     return str(t.get("zh") or t.get("en") or key) if t else key
 
 
+def clean_tag(s: str) -> str:
+    """A tag may be whatever a model or a file said: the same cleaning as every other text, still a string
+    (MCP-INJ-025). ``raw_tags`` finds the tag again from what was shown."""
+    u = untrusted(s, "user", max_len=100)
+    return str(u["text"]) if u else ""
+
+
+def tag_text(key: str) -> str:
+    return clean_tag(tag_display(key))
+
+
+def raw_tags(c: Any, values: list[str] | None) -> list[str] | None:
+    """Tag keys as they are stored. A free tag whose text was cleaned before it was shown is looked up by that."""
+    keys = tag_keys(values)
+    if not keys:
+        return keys
+    out = []
+    for k in keys:
+        stored = (
+            k in _vocab()["by_id"]
+            or c.execute(select(search_doc.c.asset_id).where(search_doc.c.tags.contains([k])).limit(1)).first()
+        )
+        if not stored:
+            every = c.execute(select(func.unnest(search_doc.c.tags)).distinct()).scalars()
+            k = next((t for t in every if clean_tag(t) == k), k)
+        out.append(k)
+    return out
+
+
 def _summary(
     row: Any, locs: list[dict[str, Any]], score: float | None = None, matched: list[str] | None = None
 ) -> dict[str, Any]:
@@ -188,7 +257,8 @@ def _summary(
         "taken_at": row.taken_at.isoformat() if row.taken_at else None,
         "place": None,
         "category": row.category,
-        "tags": [tag_display(t) for t in row.tags or []],
+        "tags": [tag_text(t) for t in row.tags or []],
+        **({"tags_suspect": True} if any(suspect(tag_display(t)) for t in row.tags or []) else {}),
         "caption": untrusted(row.caption, "vlm_caption") if row.caption else None,
         "location": locs[0] if locs else None,
         "name": untrusted(posixpath.basename(locs[0]["path"]["text"]), "filename")
@@ -301,9 +371,9 @@ def _search_body(ctx: Ctx, c: Any, args: dict[str, Any]) -> dict[str, Any]:
         "plan": bool(args.get("parse_query", True)) and bool(query),
         "plan_persons": "faces:read" in ctx.tok.scopes and bool(ctx.settings.faces_enabled),  # MCP-SCOPE-010
         "filters": {
-            "tags_all": tag_keys(f.get("tags_all")),
-            "tags_any": tag_keys(f.get("tags_any")),
-            "tags_none": tag_keys(f.get("tags_none")),
+            "tags_all": raw_tags(c, f.get("tags_all")),
+            "tags_any": raw_tags(c, f.get("tags_any")),
+            "tags_none": raw_tags(c, f.get("tags_none")),
             "categories": cats or None,
             "taken_from": taken.get("from"),
             "taken_to": taken.get("to"),
@@ -413,8 +483,6 @@ def search_videos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def search_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
-    from .search import SearchIn, run_search
-
     st = ctx.st
     signer = ctx.signer()
     with st.engine.begin() as c:
@@ -429,13 +497,12 @@ def search_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             raise ToolError("CURSOR_INVALID", str(e)) from None
         body, inner = _regate(ctx, data["b"]), data["c"]
     sort = args.get("sort") or "relevance"
-    req = SearchIn(**{**body, "limit": int(args.get("limit") or 20), "cursor": inner})
-    r = run_search(st, req)
+    r = _run(ctx, body, limit=int(args.get("limit") or 20), cursor=inner)
     items = r["items"]
     if sort != "relevance":
         items = sorted(items, key=lambda i: i.get("taken_at") or "", reverse=sort == "taken_at_desc")
     with st.engine.begin() as c:
-        results = summaries(ctx, c, items)
+        results = summaries(ctx, c, _own_copies(ctx, c, items))
         withheld = attach_images(ctx, c, [x["id"] for x in results], int(args.get("thumbnails") or 0))
     now = st.clock.now()
     nxt = (
@@ -453,16 +520,21 @@ def search_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     planner = r.get("planner") or {}
     facets = {k: dict(sorted(v.items(), key=lambda kv: -kv[1])[:5]) for k, v in (r.get("facets") or {}).items()}
     if "tags" in facets:
-        facets["tags"] = {tag_display(k): n for k, n in facets["tags"].items()}
+        facets["tags"] = {tag_text(k): n for k, n in facets["tags"].items()}
     return {
         "results": results,
         "total_estimate": int(r["total"]),
+        **_possible(ctx, body, r),
         "weak": int(r.get("weak") or 0),  # the folded look-alikes at the end (ADR-0040)
         # words that only ranked, and how many photos show them (ADR-0032 addendum): a yes must not over-claim them
         "soft": [{"word": x["word"], "shown": int(x["shown"])} for x in r.get("soft") or []],
         "next_cursor": nxt,
         "selection_id": sel,
-        "applied_filters": {k: v for k, v in (body["filters"] or {}).items() if v and k not in ("within", "scope")},
+        "applied_filters": {
+            k: [clean_tag(t) for t in v] if k.startswith("tags_") else v
+            for k, v in (body["filters"] or {}).items()
+            if v and k not in ("within", "scope")
+        },
         "planner_explain": list(planner.get("explain") or []),
         "degraded": list(r.get("degraded") or []) + _unindexed(args),
         "facets": facets,
@@ -470,10 +542,47 @@ def search_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def resolve_selection(ctx: Ctx, sel: str, limit: int) -> list[str]:
-    """All asset ids of a selection handle, re-resolved under this token's scope; refuses more than ``limit``."""
+def _run(ctx: Ctx, body: dict[str, Any], *, possible_people: bool = False, **over: Any) -> dict[str, Any]:
+    """The one way a tool searches. A token limited to folders does not learn, from a name being understood, that
+    somebody by that name is in the library (MCP-FOLD-020)."""
     from .search import SearchIn, run_search
 
+    asked: dict[str, Any] = {"possible_people": True} if possible_people else {}
+    if ctx.tok.folders and body.get("plan_persons"):
+        with ctx.st.engine.begin() as c:
+            asked["known_people"] = set(_named(ctx, c))
+    return run_search(ctx.st, SearchIn(**{**body, **over}), **asked)
+
+
+def _possible(ctx: Ctx, body: dict[str, Any], r: dict[str, Any]) -> dict[str, int]:
+    """``possible_count`` when the question was about people: photos the app only thinks may show them. They are in
+    no result and no total, here as in the app (MCP-TOOL-045)."""
+    f = {**((r.get("planner") or {}).get("filters") or {}), **{k: v for k, v in body["filters"].items() if v}}
+    if not (f.get("persons_all") or f.get("persons_any")):
+        return {}
+    wide = _run(ctx, body, possible_people=True, limit=1, cursor=None, facets=[])
+    return {"possible_count": max(0, int(wide["total"]) - int(r["total"]))}
+
+
+def _own_copies(ctx: Ctx, c: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``duplicates`` counted inside the token's folders (MCP-FOLD-022)."""
+    if not ctx.tok.folders:
+        return items
+    from opagent_db.schema import duplicate_member
+
+    dm = duplicate_member.alias("dm")
+    counts: dict[str, int] = {}
+    for aid in [i["asset_id"] for i in items if i.get("duplicates")]:
+        group = select(dm.c.group_id).where(dm.c.asset_id == aid)
+        others = select(duplicate_member.c.asset_id).where(
+            duplicate_member.c.group_id.in_(group), duplicate_member.c.asset_id != aid
+        )
+        counts[aid] = len(visible_locations(ctx, c, list(c.execute(others).scalars())))
+    return [{**i, "duplicates": counts.get(i["asset_id"], 0)} for i in items]
+
+
+def resolve_selection(ctx: Ctx, sel: str, limit: int) -> list[str]:
+    """All asset ids of a selection handle, re-resolved under this token's scope; refuses more than ``limit``."""
     try:
         data = ctx.signer().open("sel", sel, token_id=ctx.tok.id, scope_key=ctx.tok.scope_key, now=ctx.st.clock.now())
     except HandleError as e:
@@ -484,7 +593,7 @@ def resolve_selection(ctx: Ctx, sel: str, limit: int) -> list[str]:
     ids: list[str] = []
     cursor = None
     while True:
-        r = run_search(ctx.st, SearchIn(**{**body, "limit": 500, "cursor": cursor, "facets": []}))
+        r = _run(ctx, body, limit=500, cursor=cursor, facets=[])
         ids += [i["asset_id"] for i in r["items"]]
         if len(ids) > limit:
             raise ToolError("SELECTION_TOO_LARGE", f"超過 {limit} 張，請縮小範圍或在 app 內操作", max=limit)
@@ -543,7 +652,7 @@ def get_photo(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         "labels": {
             "category": d.category,
             "confidence": d.confidence,
-            "tags": [{"key": t, "display": tag_display(t)} for t in d.tags or []],
+            "tags": [{"key": clean_tag(t), "display": tag_text(t)} for t in d.tags or []],
             "source": "review" if d.review_state == "corrected" else "model",
         },
         "thumbnail_available": bool(ctx.images),
@@ -594,34 +703,27 @@ def find_duplicates(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             raise ToolError("CURSOR_INVALID", str(e)) from None
     out = []
     with ctx.st.engine.begin() as c:
-        srcs = _sources(c)
         for g in list_duplicates(as_request(ctx.st))["groups"]:
             gk = "exact" if g["reason"] == "hash" else "near"
             if kind not in (gk, "both"):
                 continue
-            members = [
-                m
-                for m in g["members"]
-                if (s := srcs.get(m["source_id"])) is not None and location_visible(ctx, s, m["rel_path"])
-            ]
-            if len(members) < 2:
-                continue  # a group is only a group inside the token's folders (MCP-FOLD-001/004)
-            base = {x["id"]: x for x in summaries(ctx, c, [{"asset_id": m["asset_id"]} for m in members])}
-            ms = []
-            for mm in members:  # one entry per copy: same photo, its own location
-                if mm["asset_id"] in base:
-                    s = srcs[mm["source_id"]]
-                    ms.append({**base[mm["asset_id"]], "location": path_ref(s.root_alias, _full(s, mm["rel_path"]))})
+            ids = list(dict.fromkeys(m["asset_id"] for m in g["members"]))
+            base = {x["id"]: x for x in summaries(ctx, c, [{"asset_id": a} for a in ids])}
+            locs = visible_locations(ctx, c, ids)
+            # one entry per copy the token can see: the same photo at its own location, or near-alike photos
+            ms = [{**base[a], "location": loc} for a in base for loc in (locs[a] if gk == "exact" else locs[a][:1])]
             if len(ms) < 2:
-                continue
+                continue  # a group is only a group inside the token's folders (MCP-FOLD-001/004)
             rep = next((x for x in ms if x["id"] == g["representative"]["asset_id"]), ms[0])
+            sizes = dict(c.execute(select(asset.c.id, asset.c.size_bytes).where(asset.c.id.in_(ids))).all())
             out.append(
                 {
                     "group_id": g["group_id"],
                     "kind": gk,
                     "representative": rep,
                     "members": ms,
-                    "reclaimable_bytes": int(g.get("reclaimable_bytes") or 0),
+                    # what these copies would free; those outside the folders are not mentioned (MCP-FOLD-022)
+                    "reclaimable_bytes": sum(int(sizes[x["id"]]) for x in ms) - int(sizes[rep["id"]]),
                 }
             )
     page = out[off : off + limit]
@@ -656,14 +758,14 @@ def list_tags(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     by_id = _vocab()["by_id"]
     tags = []
     for key, n in sorted(rows, key=lambda r: (-r[1], r[0])):
-        disp = tag_display(key)
+        disp = tag_text(key)
         if n < int(args.get("min_count", 1)):
             continue
         if prefix and not (key.lower().startswith(prefix) or disp.lower().startswith(prefix)):
             continue
         t = by_id.get(key) or {}
         aliases = [x for x in [t.get("en"), *t.get("synonyms", [])] if x and x != disp]
-        tags.append({"key": key, "display": disp, "aliases": aliases, "count": int(n)})
+        tags.append({"key": clean_tag(key), "display": disp, "aliases": aliases, "count": int(n)})
     return {"tags": tags[: int(args.get("limit") or 100)]}
 
 
@@ -727,7 +829,7 @@ def list_facets(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                 rows = c.execute(
                     select(func.unnest(search_doc.c.tags).label("t"), func.count()).where(cond).group_by(text("t"))
                 ).all()
-                vals = [{"value": k, "display": tag_display(k), "count": int(n)} for k, n in rows]
+                vals = [{"value": clean_tag(k), "display": tag_text(k), "count": int(n)} for k, n in rows]
             elif field == "folder":
                 ids = [r[0] for r in c.execute(select(search_doc.c.asset_id).where(cond)).all()]
                 counts: dict[str, int] = {}
@@ -853,8 +955,6 @@ def _asset_scope(ctx: Ctx, scope: dict[str, Any], limit: int) -> list[str]:
         if missing:
             raise ToolError("NOT_FOUND", f"找不到 {len(missing)} 張照片")
         return ids
-    from .search import SearchIn, run_search
-
     args = {"filters": scope.get("filters") or {"folders": scope.get("folders") or []}, "parse_query": False}
     ignored = _unindexed(args, counting=True)
     if ignored:  # a job or a plan over photos the condition did not pick is not what was asked for (MCP-TOOL-033)
@@ -868,9 +968,7 @@ def _asset_scope(ctx: Ctx, scope: dict[str, Any], limit: int) -> list[str]:
         body = _search_body(ctx, c, args)
     ids, cursor = [], None
     while True:
-        r = run_search(
-            ctx.st, SearchIn(**{**body, "collapse_duplicates": False, "limit": 500, "cursor": cursor, "facets": []})
-        )
+        r = _run(ctx, body, collapse_duplicates=False, limit=500, cursor=cursor, facets=[])
         ids += [i["asset_id"] for i in r["items"]]
         if len(ids) > limit:
             raise ToolError("SCOPE_TOO_LARGE", f"超過 {limit} 張，請縮小範圍或在 app 內建立", max=limit)
@@ -928,7 +1026,7 @@ def update_labels(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             "NO_CHANGE", "沒有要修改的內容：請至少提供 add_tags、remove_tags、category 或 caption 其中一項。"
         )
     ids = [args["id"]] if "id" in args else resolve_selection(ctx, args["selection_id"], 500)
-    reviews = []
+    reviews, kept = [], 0
     with ctx.st.engine.begin() as c:
         vis = visible_locations(ctx, c, ids)
         if any(i not in vis for i in ids):
@@ -938,6 +1036,8 @@ def update_labels(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                 "CATEGORY_UNKNOWN",
                 f"沒有「{category[:40]}」這個分類。category 必須是 list_categories 回傳的 key。",
             )
+        theirs = {} if args.get("overwrite_person_answers") else labels.person_answered(c, ids)
+        drop, more = set(raw_tags(c, args.get("remove_tags")) or []), raw_tags(c, args.get("add_tags")) or []
         for aid in ids:
             doc = c.execute(
                 select(search_doc.c.tags, search_doc.c.category, search_doc.c.caption).where(
@@ -947,13 +1047,18 @@ def update_labels(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             cur = list(doc.tags or []) if doc else []
             tags = None
             if edits_tags:
-                drop = set(tag_keys(args.get("remove_tags")) or [])
                 tags = [t for t in cur if t not in drop]
-                tags += [t for t in tag_keys(args.get("add_tags")) or [] if t not in tags]
+                tags += [t for t in more if t not in tags]
                 if tags == cur:
                     tags = None
             new_category = category if doc is None or category != doc.category else None
             new_caption = caption if doc is None or caption != doc.caption else None
+            if held := theirs.get(aid):  # what a person said about this photo stays theirs (MCP-TOOL-044)
+                changes = {"tags": tags, "category": new_category, "caption": new_caption}
+                kept += any(changes[f] is not None for f in held)
+                tags = None if "tags" in held else tags
+                new_category = None if "category" in held else new_category
+                new_caption = None if "caption" in held else new_caption
             if tags is None and new_category is None and new_caption is None:
                 continue  # already so: a review that corrects nothing is not recorded (MCP-TOOL-035)
             rid = apply_correction(
@@ -967,10 +1072,10 @@ def update_labels(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                 note=args.get("note"),
             )
             reviews.append(rid)
-        if not reviews:
+        if not reviews and not kept:
             raise ToolError("NO_CHANGE", "這些照片已經是這個標註，沒有任何變更。")
         labels.drain_index(c)
-    return {"updated": len(reviews), "review_ids": [str(r) for r in reviews if r]}
+    return {"updated": len(reviews), "kept_person_answers": kept, "review_ids": [str(r) for r in reviews if r]}
 
 
 # ---------------------------------------------------------------- organize
@@ -1230,6 +1335,8 @@ def get_organize_plan(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         if p is None or c.scalar(select(job.c.params["origin"].astext).where(job.c.id == p.job_id)) == "video":
             raise ToolError("NOT_FOUND", "找不到這個計畫")  # a local video draft is not a token's to read (ADR-0080)
         acts = _visible_plan_actions(c, ctx, p.id)
+        shown = people_hidden(ctx, c)
+        params = c.execute(select(job.c.params).where(job.c.id == p.job_id)).scalar() or {}
         if args.get("conflicts_only"):
             acts = [a for a in acts if a.conflict != "none"]
         ap = c.execute(
@@ -1251,8 +1358,8 @@ def get_organize_plan(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         "actions": [
             {
                 "action": a.action,
-                "from": path_ref(a.src_alias, a.src_rel),
-                "to": path_ref(a.dst_alias, a.dst_rel),
+                "from": path_ref(a.src_alias, shown(a.src_rel)),
+                "to": path_ref(a.dst_alias, shown(a.dst_rel, params, to=True)),
                 "conflict": a.conflict,
                 "status": a.status,
             }
@@ -1400,7 +1507,7 @@ def _request(ctx: Ctx, args: dict[str, Any], kind: str) -> dict[str, Any]:
                         plan_hash=h,
                         token_id=ctx.tok.id,
                         client_name=ctx.client,
-                        note=(args.get("confirmation_note") or "")[:500] or None,
+                        note=plain(args.get("confirmation_note")) or None,
                         status="pending",
                         created_at=now,
                         expires_at=exp,
@@ -1462,43 +1569,64 @@ def undo_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- faces (07 §5.2)
-def _named(c: Any) -> dict[str, Any]:
-    """Named persons only: unnamed groups and ignored or merged persons are never exposed (MCP-TOOL-022)."""
-    from opagent_db.schema import face, person
+def _named(ctx: Ctx, c: Any) -> dict[str, dict[str, Any]]:
+    """Named persons only: unnamed groups and ignored or merged persons are never exposed (MCP-TOOL-022), nor, to a
+    token limited to folders, anyone not certainly in a photo there (MCP-FOLD-020). Counted from the search index,
+    so that every tool says the same number (MCP-TOOL-045)."""
+    from opagent_db.schema import person
 
+    docs = _scoped_docs(ctx, c, None)
+    seen: dict[str, dict[str, Any]] = {}
+    sure, maybe = search_doc.c.person_ids, search_doc.c.person_ids_suggested
+    certain = select(func.unnest(sure).label("pid"), search_doc.c.taken_at).where(docs).subquery()
+    t = certain.c
+    for pid, n, first, last in c.execute(
+        select(t.pid, func.count(), func.min(t.taken_at), func.max(t.taken_at)).group_by(t.pid)
+    ):
+        seen[pid] = {"photo_count": int(n), "possible_count": 0, "first": first, "last": last}
+    perhaps = select(func.unnest(maybe).label("pid"), sure.label("sure")).where(docs).subquery().c
+    there = func.coalesce(perhaps.sure, cast([], ARRAY(Text))).op("@>")(array([perhaps.pid]))
+    for pid, n in c.execute(select(perhaps.pid, func.count()).where(~there).group_by(perhaps.pid)):
+        seen.setdefault(pid, {"photo_count": 0, "first": None, "last": None})["possible_count"] = int(n)
     rows = c.execute(
-        select(person.c.id, person.c.display_name, func.count(func.distinct(face.c.asset_id)).label("n"))
-        .join(face, face.c.person_id == person.c.id)
-        .where(person.c.status == "named", person.c.display_name.is_not(None), person.c.merged_into.is_(None))
-        .group_by(person.c.id)
-        .order_by(func.count(func.distinct(face.c.asset_id)).desc(), person.c.id)
+        select(person.c.id, person.c.display_name).where(
+            person.c.id.in_(list(seen) or ["-"]),
+            person.c.status == "named",
+            person.c.display_name.is_not(None),
+            person.c.merged_into.is_(None),
+        )
     ).all()
-    return {r.id: r for r in rows}
+    named = {r.id: {"id": r.id, "name": r.display_name, **seen[r.id]} for r in rows}
+    if ctx.tok.folders:
+        named = {k: v for k, v in named.items() if v["photo_count"]}
+    return dict(sorted(named.items(), key=lambda kv: (-kv[1]["photo_count"], -kv[1]["possible_count"], kv[0])))
 
 
-def _person_view(r: Any) -> dict[str, Any]:
-    return {"id": r.id, "name": untrusted(r.display_name, "user"), "photo_count": int(r.n)}
+def _person_view(p: dict[str, Any]) -> dict[str, Any]:
+    name = untrusted(p["name"], "user")
+    return {"id": p["id"], "name": name, "photo_count": p["photo_count"], "possible_count": p["possible_count"]}
 
 
 def list_people(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     with ctx.st.engine.begin() as c:
-        named = list(_named(c).values())
+        named = list(_named(ctx, c).values())
     return {"people": [_person_view(r) for r in named[: int(args.get("limit") or 50)]]}
 
 
 def get_person(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     with ctx.st.engine.begin() as c:
-        r = _named(c).get(args["person_id"])
+        r = _named(ctx, c).get(args["person_id"])
     if r is None:
         raise ToolError("NOT_FOUND", "找不到這個人物")
     # face crops: faces:media and mcp_face_media_policy (default none) — the strictest wins (07 §5.4)
     px, reason = effective_size(256, has_scope="faces:media" in ctx.tok.scopes, policy=ctx.settings.face_media_policy)
-    return {"person": _person_view(r), "media_withheld_reason": reason if not px else None}
+    span = {f"{k}_taken_at": r[k].isoformat() if r[k] else None for k in ("first", "last")}
+    return {"person": {**_person_view(r), **span}, "media_withheld_reason": reason if not px else None}
 
 
 def find_photos_of_person(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     with ctx.st.engine.begin() as c:
-        named = _named(c)
+        named = _named(ctx, c)
     ids = list(args["person_ids"])
     if any(i not in named for i in ids):
         raise ToolError("NOT_FOUND", "找不到這個人物")
@@ -1507,7 +1635,13 @@ def find_photos_of_person(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     out = search_photos(
         ctx, {"filters": filters, "limit": int(args.get("limit") or 20), "return_selection": True, "parse_query": False}
     )
-    return {"results": out["results"], "selection_id": out["selection_id"], "total": out["total_estimate"]}
+    return {
+        "results": out["results"],
+        "selection_id": out["selection_id"],
+        "total": out["total_estimate"],
+        "possible_count": out.get("possible_count", 0),
+        "degraded": out["degraded"],
+    }
 
 
 # ---------------------------------------------------------------- result shaping
@@ -1550,6 +1684,8 @@ def _text(name: str, out: dict[str, Any]) -> str:
         for r in out["results"]:
             lines.append(f"- {r['id']} {r.get('taken_at') or ''} {', '.join(r.get('tags') or [])}".rstrip())
         return "\n".join(lines)
+    if name == "count_photos" and out.get("possible_count") and not out.get("degraded"):
+        return f"確定的有 {out['count']} 張；另有 {out['possible_count']} 張可能是，還沒有確認，沒有算在內。"
     if name == "count_photos" and out.get("degraded"):
         return (
             f"至少符合其他條件的有 {out['count']} 張；這些條件沒有套用：{', '.join(out['degraded'])}。"
@@ -1624,15 +1760,14 @@ def fix_labels(code: str) -> list[str]:
 # ---------------------------------------------------------------- v0.3 tools (10 §8.3; 05 §3.3.5)
 def count_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     """The only source of numbers for the assistant (ASK-GRD-002): a count over the same search the grid uses."""
-    from .search import SearchIn, run_search
-
     with ctx.st.engine.begin() as c:
         body = _search_body(
             ctx,
             c,
             {"filters": args.get("filters") or {}, "query": args.get("query"), "parse_query": bool(args.get("query"))},
         )
-    r = run_search(ctx.st, SearchIn(**{**body, "limit": 1, "facets": [], "collapse_duplicates": False}))
+    body["collapse_duplicates"] = False
+    r = _run(ctx, body, limit=1, facets=[])
     basis = (
         "tag"
         if (args.get("filters") or {}).get("tags_any") or (args.get("filters") or {}).get("tags_all")
@@ -1643,7 +1778,7 @@ def count_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         )
     )
     degraded = list(r.get("degraded") or []) + _unindexed({"filters": args.get("filters") or {}}, counting=True)
-    return {"count": int(r["total"]), "basis": basis, "degraded": degraded}
+    return {"count": int(r["total"]), **_possible(ctx, body, r), "basis": basis, "degraded": degraded}
 
 
 def _ids_arg(ctx: Ctx, args: dict[str, Any], limit: int = 500) -> list[str]:
@@ -1655,6 +1790,33 @@ def _ids_arg(ctx: Ctx, args: dict[str, Any], limit: int = 500) -> list[str]:
     if any(i not in vis for i in ids):
         raise ToolError("NOT_FOUND", "找不到這張照片")
     return ids
+
+
+ALBUM_MADE = "mcp.create_collection"
+
+
+def _albums(ctx: Ctx, c: Any) -> list[dict[str, Any]]:
+    """The albums this token may know of, newest first: all of them, or, limited to folders, those with a photo there
+    (counted there) and those it made itself. Never the name of another (MCP-FOLD-021)."""
+    from opagent_db.schema import collection, collection_member
+
+    of = collection_member.c.collection_id
+    counted = select(of, func.count()).group_by(of)
+    own: set[str] = set()
+    if ctx.tok.folders:
+        counted = counted.join(search_doc, search_doc.c.asset_id == collection_member.c.asset_id)
+        counted = counted.where(_scoped_docs(ctx, c, None))
+        mine = audit_log.c.details["token_id"].astext == ctx.tok.id
+        own = set(c.execute(select(audit_log.c.target).where(audit_log.c.action == ALBUM_MADE, mine)).scalars())
+    counts = {cid: int(n) for cid, n in c.execute(counted)}
+    rows = c.execute(
+        select(collection.c.id, collection.c.name).order_by(collection.c.created_at.desc(), collection.c.id)
+    ).all()
+    return [
+        {"id": r.id, "name": r.name, "count": counts.get(r.id, 0)}
+        for r in rows
+        if not ctx.tok.folders or r.id in counts or r.id in own
+    ]
 
 
 def create_collection(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -1672,31 +1834,36 @@ def create_collection(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         )
         for a in ids:
             c.execute(insert(collection_member).values(collection_id=cid, asset_id=a))
+        # whose album it is: a token limited to folders keeps seeing what it made, empty or not (MCP-FOLD-021)
+        c.execute(
+            insert(audit_log).values(
+                actor=f"mcp:{ctx.client}",
+                action=ALBUM_MADE,
+                target=cid,
+                outcome="ok",
+                details={"token_id": ctx.tok.id, "count": len(ids)},
+            )
+        )
     return {"collection_id": cid, "count": len(ids), "uri": f"collection://{cid}"}
 
 
 def _members(ctx: Ctx, args: dict[str, Any], add: bool) -> dict[str, Any]:
-    from opagent_db.schema import collection, collection_member
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from opagent_db.schema import collection_member
 
-    ids = _ids_arg(ctx, args)
+    from .routes_albums import _add
+
+    ids, cid = _ids_arg(ctx, args), args["collection_id"]
     with ctx.st.engine.begin() as c:
-        if c.execute(select(collection.c.id).where(collection.c.id == args["collection_id"])).scalar() is None:
+        if all(a["id"] != cid for a in _albums(ctx, c)):
             raise ToolError("NOT_FOUND", "找不到這個相簿")
-        for a in ids:
-            if add:
-                c.execute(
-                    pg_insert(collection_member)
-                    .values(collection_id=args["collection_id"], asset_id=a)
-                    .on_conflict_do_nothing()
-                )
-            else:
-                c.execute(
-                    collection_member.delete().where(
-                        collection_member.c.collection_id == args["collection_id"], collection_member.c.asset_id == a
-                    )
-                )
-    return {"count": len(ids)}
+        if add:
+            changed = len(_add(c, cid, ids))
+        else:
+            gone = collection_member.delete().where(
+                collection_member.c.collection_id == cid, collection_member.c.asset_id.in_(ids)
+            )
+            changed = len(c.execute(gone.returning(collection_member.c.asset_id)).all())
+    return {"count": changed, "unchanged": len(ids) - changed}  # what really changed (MCP-TOOL-047)
 
 
 def add_to_collection(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -1708,17 +1875,9 @@ def remove_from_collection(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_collections(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
-    from opagent_db.schema import collection, collection_member
-
     with ctx.st.engine.begin() as c:
-        rows = c.execute(
-            select(collection.c.id, collection.c.name, func.count(collection_member.c.asset_id).label("n"))
-            .outerjoin(collection_member, collection_member.c.collection_id == collection.c.id)
-            .group_by(collection.c.id)
-            .order_by(collection.c.created_at.desc(), collection.c.id)
-            .limit(int(args.get("limit") or 50))
-        ).all()
-    return {"collections": [{"id": r.id, "name": untrusted(r.name, "user"), "count": int(r.n)} for r in rows]}
+        rows = _albums(ctx, c)[: int(args.get("limit") or 50)]
+    return {"collections": [{**r, "name": untrusted(r["name"], "user")} for r in rows]}
 
 
 VLM_WAIT_S = 5.0
@@ -1865,7 +2024,9 @@ def _plan_status(p: Any, j: Any) -> str:
     return str(p.status)
 
 
-def _operation_view(ctx: Ctx, c: Any, row: Any, srcs: dict[str, Any]) -> dict[str, Any] | None:
+def _operation_view(
+    ctx: Ctx, c: Any, row: Any, srcs: dict[str, Any], shown: Callable[..., str]
+) -> dict[str, Any] | None:
     """One operation as this token may see it, or ``None``. What cannot be tied to something the token could
     otherwise read is left out when the token is limited to folders (MCP-FOLD-017)."""
     if row.type.startswith("video."):  # local videos are followed in the app (ADR-0059, ADR-0080)
@@ -1914,7 +2075,7 @@ def _operation_view(ctx: Ctx, c: Any, row: Any, srcs: dict[str, Any]) -> dict[st
             sub = s.sub_path.strip("/")
             if restricted and not _covered(ctx.tok.folders, s.worker_id, s.root_alias, sub):
                 return None  # a source wider than the folder counts files the token may not see
-            folder = path_ref(s.root_alias, sub)
+            folder = path_ref(s.root_alias, shown(sub))
         elif restricted:
             return None
     prog = row.progress if isinstance(row.progress, dict) else {}
@@ -1965,9 +2126,9 @@ def list_operations(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         q = q.where(operation.c.status.in_(ACTIVE))
     out: list[dict[str, Any]] = []
     with ctx.st.engine.begin() as c:
-        srcs = _sources(c)
+        srcs, shown = _sources(c), people_hidden(ctx, c)
         for row in c.execute(q.order_by(operation.c.created_at.desc(), operation.c.id.desc()).limit(OPS_SCAN)):
-            view = _operation_view(ctx, c, row, srcs)
+            view = _operation_view(ctx, c, row, srcs, shown)
             if view is not None:
                 out.append(view)
                 if len(out) >= limit:
@@ -2006,6 +2167,7 @@ def list_proposals(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     )
     out: list[dict[str, Any]] = []
     with st.engine.begin() as c:
+        shown = people_hidden(ctx, c)
         for p in c.execute(mine).all():
             params = p.params or {}
             try:
@@ -2051,7 +2213,7 @@ def list_proposals(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                     "plan_status": str(p.status),
                     "action": params.get("action") if isinstance(params.get("action"), str) else None,
                     "total": int((p.summary or {}).get("total") or 0),
-                    "target": path_ref(str(dest["root_alias"]), str(dest.get("sub_path") or "").strip("/"))
+                    "target": path_ref(str(dest["root_alias"]), shown(str(dest.get("sub_path") or "").strip("/")))
                     if dest.get("root_alias")
                     else None,
                     "created_at": p.created_at.isoformat() if p.created_at else None,

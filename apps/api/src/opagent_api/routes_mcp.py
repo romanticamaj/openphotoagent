@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from opagent_core.ids import uuid7
 from opagent_core.path_template import sanitize_segment
 from opagent_db.schema import mcp_call_log, mcp_token, workspace
+from opagent_mcp.sanitize import plain
 from opagent_mcp.scopes import ALL_SCOPES, DEFAULT_SCOPES, Settings
 from pydantic import BaseModel, Field
 from sqlalchemy import func, insert, select, update
@@ -248,12 +249,14 @@ def list_proposals(req: Request) -> list[dict[str, Any]]:
             out.append(
                 {
                     "id": row.id,
-                    "name": row.name,
+                    "name": plain(row.name, 100),
                     "grant": row.seq,
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                     "action": params.get("action"),
-                    "target": " · ".join(params.get("trash_roots") or [])
-                    or "/".join(s for s in (dest.get("root_alias"), dest.get("sub_path")) if s),
+                    "target": plain(
+                        " · ".join(params.get("trash_roots") or [])
+                        or "/".join(s for s in (dest.get("root_alias"), dest.get("sub_path")) if s)
+                    ),
                     "total": (row.summary or {}).get("total", 0),
                     "state": state,
                     "approval_id": a.id if a is not None else None,

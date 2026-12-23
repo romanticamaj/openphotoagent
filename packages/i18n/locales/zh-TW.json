@@ -1666,9 +1666,12 @@
       "apply": "AI 助手請求套用整理",
       "undo": "AI 助手請求復原整理"
     },
-    "requestedBy": "由 {client}（grant #{grant}）於 {time} 提出",
-    "note": "附註",
+    "requestedBy": "由 {name}（grant #{grant}）於 {time} 提出",
+    "selfDeclared": "它自稱「{client}」，這個名稱未經確認",
+    "unknownGrant": "已移除的授權",
+    "note": "AI 助手寫的說明（不是 app 的確認）：",
     "count": "{action} {n} 張",
+    "undoes": "將復原：",
     "action": {
       "copy": "複製",
       "move": "移動",
@@ -1688,9 +1691,11 @@
     "typeToConfirm": "請輸入「{text}」確認",
     "needMoveConfirm": "請先確認移動",
     "approve": "核准並套用",
+    "approveUndo": "核准並復原",
     "reject": "拒絕",
     "follow": "查看進度",
-    "card": "{client} 請求整理 {n} 張照片",
+    "card": "{name} 請求整理 {n} 張照片",
+    "cardUndo": "{name} 請求復原整理過的 {n} 張照片",
     "open": "查看並決定"
   },
   "faces": {

@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import approval, audit_log, job, mcp_token, output_action, output_plan
+from opagent_mcp.sanitize import plain
 from pydantic import BaseModel
 from sqlalchemy import func, insert, select, update
 
@@ -167,12 +168,13 @@ def _view(c: Any, st: AppState, a: Any) -> dict[str, Any]:
         "plan_id": a.plan_id,
         "kind": a.kind,
         "status": status,
-        "client": a.client_name,
-        "grant": {"id": tok.id, "name": tok.name, "number": tok.seq} if tok else None,
+        # the grant is what the person made and named; ``client`` is what the program calls itself (MCP-APPR-016)
+        "client": plain(a.client_name, 100),
+        "grant": {"id": tok.id, "name": plain(tok.name, 100), "number": tok.seq} if tok else None,
         "requested_at": _aware(a.created_at).isoformat(),
         "expires_at": _aware(a.expires_at).isoformat(),
         "decided_at": _aware(a.decided_at).isoformat() if a.decided_at else None,
-        "note": a.note,
+        "note": plain(a.note),
         "counts": {k: int(v) for k, v in counts.items()},
     }
 

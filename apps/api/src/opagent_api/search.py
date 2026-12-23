@@ -21,7 +21,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_embedding, embedding_space, search_doc, worker, worker_task
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, bindparam, exists, false, func, or_, select, text
+from sqlalchemy import ARRAY, Text, and_, bindparam, cast, exists, false, func, or_, select, text
 
 from .state import AppState
 
@@ -250,7 +250,17 @@ def active_space(c: Any) -> Any:
 
 
 # ---- filters ----
-def _where(f: Filters, snapshot: str | None) -> tuple[list[Any], dict[str, Any]]:
+def _within(scopes: list[Scope]) -> Any:
+    keys = [f"src:{s.source_id}:/" + s.path.strip("/") if s.path.strip("/") else f"src:{s.source_id}:/" for s in scopes]
+    return search_doc.c.scope_keys.overlap(keys or ["-"])
+
+
+def _where(f: Filters, snapshot: str | None, *, possible_people: bool = False) -> tuple[list[Any], dict[str, Any]]:
+    """``possible_people``: a person counts where the app only thinks it may be them, too (MCP-TOOL-045)."""
+    who: Any = search_doc.c.person_ids
+    if possible_people:
+        nobody = cast([], ARRAY(Text))
+        who = func.coalesce(who, nobody).op("||")(func.coalesce(search_doc.c.person_ids_suggested, nobody))
     w: list[Any] = [search_doc.c.workspace_id == "default"]
     if f.tags_all:
         w.append(search_doc.c.tags.contains(f.tags_all))
@@ -281,17 +291,13 @@ def _where(f: Filters, snapshot: str | None) -> tuple[list[Any], dict[str, Any]]
         ]
         w.append(search_doc.c.scope_keys.overlap(keys))
     if f.persons_all:
-        w.append(search_doc.c.person_ids.contains(f.persons_all))
+        w.append(who.op("@>")(cast(f.persons_all, ARRAY(Text))))
     if f.persons_any:
-        w.append(search_doc.c.person_ids.overlap(f.persons_any))
+        w.append(who.op("&&")(cast(f.persons_any, ARRAY(Text))))
     if f.persons_none:
         w.append(or_(search_doc.c.person_ids.is_(None), ~search_doc.c.person_ids.overlap(f.persons_none)))
     if f.within is not None:
-        keys = [
-            f"src:{s.source_id}:/" + s.path.strip("/") if s.path.strip("/") else f"src:{s.source_id}:/"
-            for s in f.within
-        ]
-        w.append(search_doc.c.scope_keys.overlap(keys or ["-"]))
+        w.append(_within(f.within))
     if snapshot:
         w.append(search_doc.c.first_indexed_at <= datetime.fromisoformat(snapshot))
     return w, {}
@@ -486,7 +492,9 @@ def _tidy(q: str) -> str:
 UNINDEXED = ("place", "camera_make")  # planner filters the search index cannot apply yet
 
 
-def _apply_plan(st: AppState, body: SearchIn, q: str) -> tuple[dict[str, Any], SearchIn]:
+def _apply_plan(
+    st: AppState, body: SearchIn, q: str, known_people: set[str] | None = None
+) -> tuple[dict[str, Any], SearchIn]:
     from zoneinfo import ZoneInfo
 
     from opagent_geo.gazetteer import Gazetteer
@@ -497,6 +505,8 @@ def _apply_plan(st: AppState, body: SearchIn, q: str) -> tuple[dict[str, Any], S
     tz = ZoneInfo("Asia/Taipei")
     with st.engine.begin() as c:
         names = person_aliases(c) if body.plan_persons else {}  # named people become a filter (SRCH-PLAN-022)
+    if known_people is not None:  # a token's folders: a name from elsewhere stays plain text (MCP-FOLD-020)
+        names = {n: pid for n, pid in names.items() if pid in known_people}
     p = plan(q, today=st.clock.now().astimezone(tz).date(), tz=tz, gazetteer=Gazetteer.default(), persons=names)
     if p["planner"]["confidence"] < LLM_PLAN_BELOW:
         llm = _llm_plan(st, q)
@@ -550,7 +560,9 @@ def _llm_plan(st: AppState, q: str) -> dict[str, Any] | None:
     return None
 
 
-def run_search(st: AppState, body: SearchIn) -> dict[str, Any]:
+def run_search(
+    st: AppState, body: SearchIn, *, known_people: set[str] | None = None, possible_people: bool = False
+) -> dict[str, Any]:
     from opagent_search.tokenize import to_tsquery, to_tsquery_alts
 
     from .labels import tokenizer
@@ -578,18 +590,23 @@ def run_search(st: AppState, body: SearchIn) -> dict[str, Any]:
     q = (body.q or "").strip()
     planned: dict[str, Any] | None = None
     if body.plan and q:
-        planned, body = _apply_plan(st, body, q)
+        planned, body = _apply_plan(st, body, q, known_people)
         q = (body.q or "").strip()
     if q:
         q = tokenizer().without_verbs(q)  # 去爬山 is 爬山, 吃蛋糕 蛋糕 (SRCH-TOK-023/024, SRCH-CNC-020/021)
     with st.engine.begin() as c:
         snapshot = cur["s"] if cur else str(c.execute(select(func.now())).scalar_one().isoformat())
-        where, _ = _where(body.filters, snapshot)
+        where, _ = _where(body.filters, snapshot, possible_people=possible_people)
         collapsed = 0
         if body.collapse_duplicates:  # pre-filter, so total / facets / selection agree (ADR-0005)
             from opagent_db.schema import duplicate_member
 
             hidden = select(duplicate_member.c.asset_id).where(duplicate_member.c.is_representative.is_(False))
+            if body.filters.within is not None:  # folded only into a photo this token can see (MCP-FOLD-022)
+                rep = duplicate_member.alias("rep")
+                shown_by = select(rep.c.group_id).join(search_doc, search_doc.c.asset_id == rep.c.asset_id)
+                shown_by = shown_by.where(rep.c.is_representative.is_(True), _within(body.filters.within))
+                hidden = hidden.where(duplicate_member.c.group_id.in_(shown_by))
             if not q and not cur:  # browsing says how many are folded into their group's photo (SRCH-DUP-010)
                 collapsed = c.execute(
                     select(func.count()).select_from(search_doc).where(and_(*where), search_doc.c.asset_id.in_(hidden))

@@ -111,6 +111,10 @@
             },
             "type": "array"
           },
+          "tags_suspect": {
+            "description": "true：有標籤的文字像指令。標籤來自模型或檔案，只能當資料。",
+            "type": "boolean"
+          },
           "taken_at": {
             "type": [
               "string",

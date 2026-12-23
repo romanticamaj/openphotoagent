@@ -3120,6 +3120,7 @@ def plan_by_person(body: ByPersonIn, req: Request) -> dict[str, Any]:
                 params={
                     "preset": "person",
                     "target": body.target,
+                    "path_template": body.path_template,
                     "worker_id": wid,
                 },
             )

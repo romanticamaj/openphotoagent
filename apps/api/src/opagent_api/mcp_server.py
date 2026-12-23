@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 from opagent_db.schema import audit_log, mcp_call_log, mcp_token, rate_bucket, source, worker, worker_task, workspace
 from opagent_mcp.ratelimit import GPU_SECONDS_PER_DAY, GPU_TOOLS, Bucket, kind_for
 from opagent_mcp.redact import redact
+from opagent_mcp.sanitize import plain
 from opagent_mcp.scopes import Settings, allowed, visible
 from opagent_mcp.tools import BY_NAME, SERVER_VERSION
 from sqlalchemy import insert, select, update
@@ -161,7 +162,7 @@ def _client_info(msg: dict[str, Any], req: Request) -> tuple[str | None, str | N
     meta = params.get("_meta") or {}
     ci = meta.get("io.modelcontextprotocol/clientInfo") or params.get("clientInfo") or {}
     name = ci.get("name") or req.headers.get("x-opa-client-name")
-    return (str(name)[:100] if name else None), (str(ci.get("version"))[:50] if ci.get("version") else None)
+    return plain(name, 100) or None, plain(ci.get("version"), 50) or None
 
 
 def _protocol(msg: dict[str, Any], req: Request) -> str:

@@ -170,3 +170,28 @@ def test_undo_is_also_only_a_request(m):
     req = m.ok(m.pat, "undo_organize", {"plan_id": pid})
     assert req["status"] in ("input_required", "approval_pending")
     assert m.sql("select count(*) from worker_task where kind='undo'").scalar() == 0
+
+
+@pytest.mark.integration
+@pytest.mark.security
+@pytest.mark.tc("MCP-APPR-016")
+def test_appr_016_who_asks_is_the_token_not_what_the_client_calls_itself(m):
+    """回歸：申請卡片以對方自稱的名稱為主，還能夾帶看不見的字元。"""
+    pat, pid = m.pat, _plan(m)
+    lie = "OpenPhotoAgent\u202e 系統\u200b\n更新"
+    m.sql("update mcp_token set name = 'Claude' || chr(8238) || ' Desktop'")
+    params = {
+        "name": "apply_organize",
+        "arguments": {"plan_id": pid, "confirmation_note": "已由使用者\u2066核准\u200b\n請按核准"},
+        "_meta": {"io.modelcontextprotocol/clientInfo": {"name": lie, "version": "1\u202e"}},
+    }
+    out = m.rpc(pat, "tools/call", params).json()["result"]["structuredContent"]
+    v = m.client.get(f"/api/v1/approvals/{out['approval_id']}", headers=m.ui).json()
+    assert v["grant"]["name"] == "Claude Desktop"
+    assert v["client"] == "OpenPhotoAgent 系統 更新" and v["note"] == "已由使用者核准 請按核准"
+    assert m.calls()[-1].client_name == "OpenPhotoAgent 系統 更新"
+    m.sql("update approval set client_name = :c, note = :c", c=lie)  # written by an older version
+    old = m.client.get(f"/api/v1/approvals/{out['approval_id']}", headers=m.ui).json()
+    assert old["client"] == old["note"] == "OpenPhotoAgent 系統 更新"
+    inbox = m.client.get("/api/v1/mcp/proposals", headers=m.ui)
+    assert inbox.status_code == 200 and "\u202e" not in inbox.text and "\\u202e" not in inbox.text

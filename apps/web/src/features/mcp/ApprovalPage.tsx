@@ -11,6 +11,10 @@ import { useOutputSpace } from "../organize/OutputSpace";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "./ProposalWarning";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 import { formatDate } from "../../lib/dates";
+import { plain } from "../../lib/plain";
+
+/** The name the person gave this connection; the program's own name for itself is never the one to go by. */
+const askedBy = (a: Approval, t: (key: string) => string) => plain(a.grant?.name) || t("approval.unknownGrant");
 
 export function ApprovalPage() {
   const { approvalId } = useParams({ strict: false }) as { approvalId: string };
@@ -63,12 +67,17 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
       <PageHeader>
         <PageTitle id="ap-title">{t(`approval.title.${ap.kind}`)}</PageTitle>
         <PageLede data-testid="approval-requester">
-          {t("approval.requestedBy", { client: ap.client ?? "?", grant: ap.grant?.number ?? "?", time: when })}
+          {t("approval.requestedBy", { name: askedBy(ap, t), grant: ap.grant?.number ?? "?", time: when })}
         </PageLede>
+        {/* anyone can call itself anything: said apart, as its own words (MCP-UI-008) */}
+        {ap.client && plain(ap.client) !== plain(ap.grant?.name) && (
+          <p data-testid="approval-self-declared" className="text-sm text-[var(--text-muted)]">
+            {t("approval.selfDeclared", { client: plain(ap.client) })}
+          </p>
+        )}
       </PageHeader>
-      {ap.note && <p className="text-sm text-[var(--text-muted)]">{t("approval.note")}：<span translate="no">{ap.note}</span></p>}
-      <p className="tnum">
-        {Object.entries(ap.counts).map(([k, n]) => t("approval.count", { action: t(`approval.action.${k}`, { defaultValue: k }), n })).join("、")}
+      <p className="tnum" data-testid="approval-counts">
+        {ap.kind === "undo" ? t("approval.undoes") : null}{Object.entries(ap.counts).map(([k, n]) => t("approval.count", { action: t(`approval.action.${k}`, { defaultValue: k }), n })).join("、")}
       </p>
       {blocker ? <ProposalWarning reason={blocker} /> : status !== "pending" ? (
         <>
@@ -84,8 +93,8 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
                 {actions.slice(0, limit).map((x) => (
                   <tr key={x.id}>
                     <td>{t(`approval.action.${x.action}`, { defaultValue: x.action })}</td>
-                    <td translate="no"><bdi>{`${x.src_alias ?? ""}/${x.src_rel}`}</bdi></td>
-                    <td translate="no"><bdi>{`→ ${actionDestination(ap.plan_id, x)}`}</bdi></td>
+                    <td translate="no"><bdi>{plain(`${x.src_alias ?? ""}/${x.src_rel}`)}</bdi></td>
+                    <td translate="no"><bdi>{plain(`→ ${actionDestination(ap.plan_id, x)}`)}</bdi></td>
                   </tr>
                 ))}
               </tbody>
@@ -93,6 +102,11 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
           )}
           {actions.length > limit && (
             <Button variant="ghost" onClick={() => setLimit((n) => n + 200)}>{t("organize.showFiles", { n: actions.length - limit })}</Button>
+          )}
+          {ap.note && (
+            <p data-testid="approval-note" className="text-sm text-[var(--text-muted)]">
+              {t("approval.note")}<span translate="no">{plain(ap.note)}</span>
+            </p>
           )}
           {moves > 0 && plan.data?.read_only_moves ? (
             <p>{t("organize.proposal.readOnly", { n: plan.data.read_only_moves })}</p>
@@ -116,7 +130,7 @@ function ApprovalRequest({ approvalId }: { approvalId: string }) {
               disabledReason={reason}
               onClick={() => decide.mutate("approve")}
             >
-              {t("approval.approve")}
+              {t(ap.kind === "undo" ? "approval.approveUndo" : "approval.approve")}
             </Button>
             <Button variant="ghost" disabledReason={busy} onClick={() => decide.mutate("reject")}>{t("approval.reject")}</Button>
           </div>
@@ -138,7 +152,7 @@ export function ApprovalInbox() {
     <aside role="status" data-testid="approval-card" className="mb-4 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3 text-sm">
       {pending.slice(0, 3).map((x) => (
         <p key={x.id}>
-          {t("approval.card", { client: x.client ?? "?", n: Object.values(x.counts).reduce((s, n) => s + n, 0) })}{" "}
+          {t(x.kind === "undo" ? "approval.cardUndo" : "approval.card", { name: askedBy(x, t), n: Object.values(x.counts).reduce((s, n) => s + n, 0) })}{" "}
           <Link to="/approvals/$approvalId" params={{ approvalId: x.id }}>{t("approval.open")}</Link>
         </p>
       ))}
