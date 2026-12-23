@@ -20,37 +20,61 @@ function usable(clip: VideoClip) {
   return clip.copy_ready === true && clip.worker_id && clip.generation && clip.match !== "suggested" &&
     Number.isSafeInteger(at) && at >= 0 && clip.frames_ms.includes(at) && clip.size_bytes > 0;
 }
-function identity(clip: VideoClip) {
-  return JSON.stringify([clip.id, clip.worker_id, clip.generation, moment(clip), clip.root_alias, clip.rel_path, clip.size_bytes]);
+
+/** What was chosen stays while the person looks for more (VID-DRAFT-UI-001). A chosen clip that is among the results
+ * under another version of its file has changed. One that is not among them is checked when the copy is prepared. */
+const changed = (chosen: VideoClip[], clips: VideoClip[]) => {
+  const seen = new Map(clips.map((v) => [v.id, v]));
+  return chosen.some((v) => {
+    const now = seen.get(v.id);
+    return now !== undefined && (!usable(now) || now.generation !== v.generation || now.size_bytes !== v.size_bytes);
+  });
+};
+
+function whyNot(clip: VideoClip) {
+  if (clip.preview_issue === "decode_failed") return "broken";
+  return clip.preview_issue === "decoder_missing" || clip.preview_issue === "decoder_unsupported" ? "noDecoder" : "missing";
 }
 
-/** Only explicit, currently visible results. The parent keys this subtree by the exact search filters. */
-export function VideoResultsGrid({ clips, total, open }: {
-  clips: VideoClip[]; total: number; open: (clip: VideoClip, trigger: HTMLButtonElement) => void;
+export function VideoChoice({ clips, chosen, setChosen }: {
+  clips: VideoClip[]; chosen: VideoClip[]; setChosen: (clips: VideoClip[]) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [chosen, setChosen] = useState<VideoClip[]>([]);
   const [dialog, setDialog] = useState(false);
-  const enabled = !readOnlyDemo() && clips.some((v) => v.copy_ready !== undefined);
-  const ids = new Set(chosen.map((v) => v.id));
-  const valid = new Set(clips.filter(usable).map(identity));
-  const stale = chosen.some((v) => !valid.has(identity(v)));
+  const enabled = !readOnlyDemo() && (chosen.length > 0 || clips.some((v) => v.copy_ready !== undefined));
+  const stale = changed(chosen, clips);
+  const here = new Set(clips.map((v) => v.id));
+  const elsewhere = chosen.filter((v) => !here.has(v.id)).length;
   const clear = () => { setDialog(false); setChosen([]); };
   return <>
     {enabled && <div className="video-choice" data-active={!!chosen.length}>
       {stale ? <span role="alert">{t("videoDraft.changed")}</span> : chosen.length ? <>
         <Button type="button" onClick={() => setDialog(true)}>{t("videoDraft.copy", { n: chosen.length })}</Button>
         <span className="tnum">{formatBytes(chosen.reduce((sum, c) => sum + c.size_bytes, 0), i18n.language)}</span>
+        {elsewhere > 0 && <span className="tnum">{t("videoDraft.elsewhere", { n: elsewhere })}</span>}
         {chosen.length === MAX && <span role="status">{t("videoDraft.limit")}</span>}
       </> : <span>{t("videoDraft.pick")}</span>}
       {!!chosen.length && <button type="button" className="btn btn-md underline" onClick={clear}>{t("videoDraft.clear")}</button>}
     </div>}
+    {enabled && dialog && !stale && chosen.length > 0 && <DraftDialog clips={chosen} close={() => setDialog(false)} clear={clear} />}
+  </>;
+}
+
+export function VideoResultsGrid({ clips, total, open, chosen, setChosen }: {
+  clips: VideoClip[]; total: number; open: (clip: VideoClip, trigger: HTMLButtonElement) => void;
+  chosen: VideoClip[]; setChosen: (clips: VideoClip[]) => void;
+}) {
+  const { t } = useTranslation();
+  const enabled = !readOnlyDemo() && clips.some((v) => v.copy_ready !== undefined);
+  const ids = new Set(chosen.map((v) => v.id));
+  const stale = changed(chosen, clips);
+  return (
     <div className="film-grid" data-count={total}>
       {clips.map((clip) => {
         const tile = <VideoTile key={clip.id} clip={clip} open={(trigger) => open(clip, trigger)} />;
         if (!enabled) return tile;
         const picked = ids.has(clip.id);
-        const reason = stale ? "changed" : !usable(clip) ? "missing" :
+        const reason = stale ? "changed" : !usable(clip) ? whyNot(clip) :
           chosen.length && clip.worker_id !== chosen[0].worker_id ? "other" : !picked && chosen.length >= MAX ? "limit" : "";
         return <div className="video-pick" key={clip.id} data-selected={picked}>
           {tile}
@@ -66,8 +90,7 @@ export function VideoResultsGrid({ clips, total, open }: {
         </div>;
       })}
     </div>
-    {enabled && dialog && !stale && <DraftDialog clips={chosen} close={() => setDialog(false)} clear={clear} />}
-  </>;
+  );
 }
 
 const ARROW = " \u2192 ";

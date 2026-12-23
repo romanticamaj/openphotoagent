@@ -84,3 +84,4 @@ def write_clips(root: Path) -> None:
     clip(ffmpeg, root / "school" / "clip-01.mp4", ["white", "green", "red"], "640x360", *old)
     clip(ffmpeg, root / "school" / "portrait.mov", ["red"], "360x640", *h264, "-an", seconds=0.8)
     (root / "school" / "broken.mp4").write_bytes(b"not a movie" * 100)
+    (root / "school" / "tape.dv").write_bytes(b"a format no index reads")

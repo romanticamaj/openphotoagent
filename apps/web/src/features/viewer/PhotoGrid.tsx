@@ -30,14 +30,17 @@ function firstPhoto(): void {
 export type GridPos = { bucket: number; index: number };
 /** Its own component: the activity query ticks every second, and the grid must not render with it. */
 function EmptyLibrary() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const working = useActivity().data?.some((o) => ["scan", "job.label"].includes(o.type)) ?? false;
+  // someone who has only videos: the library is not empty, they are on another page (VID-UI-031)
+  const videos = useQuery({ queryKey: ["videos", "any"], queryFn: () => api.videos({ limit: 1, offset: 0 }), retry: false, staleTime: 30_000 }).data?.indexed ?? 0;
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-      <p className="text-base font-semibold">{t(working ? "viewer.arriving" : "viewer.empty")}</p>
+      <p className="text-base font-semibold">{t(working ? "viewer.arriving" : videos ? "viewer.onlyVideos" : "viewer.empty")}</p>
       {working ? null : (
         <>
-          <p className="max-w-md text-[var(--text-muted)]">{t("viewer.emptyHint")}</p>
+          <p className="max-w-md text-[var(--text-muted)]">{videos ? t("viewer.onlyVideosHint", { n: videos.toLocaleString(i18n.language) }) : t("viewer.emptyHint")}</p>
+          {videos ? <Link to="/videos" className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-4 font-semibold">{t("viewer.toVideos")}</Link> : null}
           <Link to="/import" className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-4 font-semibold text-[var(--accent-fg)]">
             {t("viewer.emptyAction")}
           </Link>

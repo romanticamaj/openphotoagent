@@ -242,7 +242,9 @@ export type VideoResults = {
 export type VideoEstimate = {
   expected_files: number | null; estimated_seconds: number | null; ffmpeg: boolean; embedding: boolean;
   decoder_issue?: "decoder_missing" | "decoder_unsupported" | null;
+  known_files?: number | null; skipped_files?: number;
 };
+export type VideosSkipped = { total: number; items: Array<{ rel: string; reason: "format" | "cloud" | "name" }> };
 export type VideoSnapshot = { video_id: string; generation: string; at_ms: number; frame_hash: string; size_bytes: number };
 export type VideoDraftRequest = {
   items: Array<Pick<VideoSnapshot, "video_id" | "generation" | "at_ms">>;
@@ -272,7 +274,7 @@ export type Operation = {
   type: string;
   status: string;
   subject: { id?: string; kind?: string; source_id?: string } | null;
-  progress: { done?: number; total?: number } | null;
+  progress: { done?: number; total?: number; fraction?: number } | null;
   waiting_reason: string | null;
   worker_id?: string | null;
   error: { code: string; params?: Record<string, unknown>; fixes?: Array<{ id?: string; type: string; target?: string | null }> } | null;
@@ -659,6 +661,7 @@ export const api = {
     return req<VideoResults>("GET", `/videos?${params}`);
   },
   videoEstimate: (id: string) => req<VideoEstimate>("GET", `/sources/${encodeURIComponent(id)}/videos/estimate`),
+  videosSkipped: (id: string) => req<VideosSkipped>("GET", `/sources/${encodeURIComponent(id)}/videos/skipped`),
   videoPlayback: (id: string) => req<VideoPlayback>("GET", `/videos/${encodeURIComponent(id)}/playback`),
   playVideo: (id: string) => req<VideoPlayback>("POST", `/videos/${encodeURIComponent(id)}/playback`),
   prepareVideoCopy: (body: VideoDraftRequest) => req<{ operation_id: string }>("POST", "/videos/copy-drafts", body),

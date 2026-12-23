@@ -100,7 +100,10 @@
     "undoAskTitle": "Undo this video copy?",
     "undoAsk": "This removes the {n} videos that were copied. The originals are not affected.",
     "undone": "Removed the {n} copied videos. The originals were not changed.",
-    "NOTHING_TO_UNDO": "Nothing was copied, so there is nothing to undo."
+    "NOTHING_TO_UNDO": "Nothing was copied, so there is nothing to undo.",
+    "broken": "This file cannot be decoded, so it cannot be copied. Check the original.",
+    "noDecoder": "Install or update FFmpeg and refresh the index to select this video.",
+    "elsewhere": "{n} of them are not in these results"
   },
   "film": {
     "dateBasis": "Date field",
@@ -161,7 +164,7 @@
     "models": "View models",
     "busy": "Indexing videos",
     "partial": "Indexing is in progress. These results are partial.",
-    "paused": "Indexing is paused. Check the activity center.",
+    "paused": "Indexing is paused.",
     "last": "No supported videos were found in this folder.",
     "working": "Working…",
     "done": "Indexing complete",
@@ -195,7 +198,24 @@
     "sample": "Sampled frame",
     "similar": "Similar frame",
     "updateHint": "Refresh the index after adding new videos.",
-    "unavailable": "The selected folder is unavailable."
+    "unavailable": "The selected folder is unavailable.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel",
+    "count": "{done} of {total} done",
+    "cancelled": "Indexing was cancelled. {n} videos have no index yet. What was finished is kept.",
+    "cancelledPlain": "Indexing was cancelled. What was finished is kept.",
+    "goOn": "Continue indexing",
+    "estimateKnown": "About {n} videos, {known} already indexed · Estimated {time}",
+    "skipped": "{n} video files were left out",
+    "skippedMore": "{n} more.",
+    "filters": "Filters",
+    "filtersOn": "Filters ({n})",
+    "skipReason": {
+      "format": "unsupported format",
+      "cloud": "in the cloud, not downloaded to this computer",
+      "name": "name or place cannot be read safely"
+    }
   },
   "frameIssue": {
     "card_decoder_missing": "FFmpeg or FFprobe missing",
@@ -1078,7 +1098,10 @@
     "loading": "Loading…",
     "emptyHint": "Pick a folder and see what it holds before you add it. Your originals stay as they are.",
     "emptyAction": "Import photos",
-    "arriving": "Your photos are on their way…"
+    "arriving": "Your photos are on their way…",
+    "onlyVideos": "No photos yet. Your videos are on their own page",
+    "onlyVideosHint": "This page shows photos only. Search and play your {n} indexed videos under Videos.",
+    "toVideos": "Open videos"
   },
   "lightbox": {
     "label": "Photo viewer",
@@ -2276,7 +2299,8 @@
     "addNew": "Add a folder",
     "upToDate": "Everything in “{name}” is analysed; only new or changed photos are checked.",
     "analysing": "Analysing “{name}”; progress is at the bottom left.",
-    "newOnDisk": "{n} new photos not added yet"
+    "newOnDisk": "{n} new photos not added yet",
+    "addVideos": "Open in Videos and index"
   },
   "dock": {
     "label": "Progress",

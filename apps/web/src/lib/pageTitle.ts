@@ -91,8 +91,9 @@ export function usePageArrival(path: string, t: (k: string) => string): void {
       if (h && (h !== seen.current || h.textContent?.trim() === name || tries >= TRIES)) {
         seen.current = h;
         const now = document.activeElement;
-        // A calendar change updates the URL while the user is still editing the date (VID-UI-017).
-        if (filteringVideos && now === before && now?.closest("#main .film-filters")) return;
+        // A calendar change updates the URL while the user is still editing the date, and a search is often followed
+        // by the next one (VID-UI-017). The number of results is announced where it stands.
+        if (filteringVideos && now === before && now?.closest('#main .film-filters, [role="search"]')) return;
         const placed = now !== before && now !== h && now instanceof HTMLElement && Boolean(document.getElementById("main")?.contains(now));
         if (placed) return;
         if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");

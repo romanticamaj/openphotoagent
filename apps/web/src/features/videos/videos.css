@@ -147,3 +147,27 @@
   .film-estimate-actions { display: grid; grid-template-columns: minmax(0,1fr); width: 100%; }
   .film-estimate-actions button { min-height: var(--control-lg); }
 }
+
+.film-run-actions { display: flex; gap: 8px; }
+.film-progress[data-resting="true"] .op-progress [role="progressbar"] > div { background: var(--text-muted); }
+.film-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.film-skipped { font-size: 13px; color: var(--text-muted); }
+.film-skipped summary { cursor: pointer; }
+.film-skipped ul { margin: 8px 0 0 18px; max-height: 30dvh; overflow-y: auto; overflow-wrap: anywhere; }
+.film-fold { display: none; }
+/* an answer that takes less than 200 ms changes nothing in between (VID-UI-027) */
+.films > .search-progress { animation: film-late 1ms 200ms both; }
+.film-results[aria-busy="true"] { animation: film-wait 160ms 200ms both; }
+@keyframes film-late { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes film-wait { to { opacity: .55; } }
+@media (max-width: 620px) {
+  .film-fold { display: inline-flex; align-items: center; gap: 8px; justify-self: start; padding-inline: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .film-filters[data-open="false"] { display: none; }
+}
+@media (pointer: coarse) {
+  .film-filters :is(select, .film-date input), .film-visual, .film-skipped summary, .film-dialog header button, .film-run-actions button,
+  .video-choice button, .film-count button, .film-more button, .film-dialog footer button, .film-preparing button { min-height: var(--control-lg); }
+  .film-visual, .film-skipped summary { display: flex; align-items: center; }
+  .film-dialog header button { min-width: var(--control-lg); }
+  .video-pick > label { width: var(--control-lg); height: var(--control-lg); }
+}

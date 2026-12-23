@@ -100,7 +100,10 @@
     "undoAskTitle": "復原這次影片複製？",
     "undoAsk": "將移除這次複製出的 {n} 支影片，原檔不受影響。",
     "undone": "已移除 {n} 支複製出的影片，原檔沒有變動。",
-    "NOTHING_TO_UNDO": "這次沒有複製任何影片，沒有需要復原的。"
+    "NOTHING_TO_UNDO": "這次沒有複製任何影片，沒有需要復原的。",
+    "broken": "無法解碼，不能複製。請確認原檔是否完整。",
+    "noDecoder": "安裝或更新 FFmpeg 後，更新影片索引就能選取。",
+    "elsewhere": "其中 {n} 支不在目前的結果裡"
   },
   "film": {
     "dateBasis": "日期依據",
@@ -161,7 +164,7 @@
     "models": "查看模型",
     "busy": "正在建立索引",
     "partial": "索引尚未完成，這裡先顯示已整理好的結果。",
-    "paused": "索引已暫停，請到活動中心查看。",
+    "paused": "索引已暫停。",
     "last": "這個資料夾沒有找到支援的影片。",
     "working": "正在處理…",
     "done": "索引已完成",
@@ -195,7 +198,24 @@
     "sample": "擷取畫面",
     "similar": "相似畫面",
     "updateHint": "若新增了影片，請更新索引。",
-    "unavailable": "找不到指定的資料夾。"
+    "unavailable": "找不到指定的資料夾。",
+    "pause": "暫停",
+    "resume": "繼續",
+    "cancel": "取消",
+    "count": "已處理 {done} / {total} 部",
+    "cancelled": "索引已取消，還有 {n} 部沒有索引。已完成的部分會保留。",
+    "cancelledPlain": "索引已取消。已完成的部分會保留。",
+    "goOn": "繼續建立索引",
+    "estimateKnown": "約 {n} 部影片，{known} 部已有索引 · 預估 {time}",
+    "skipped": "{n} 個影片檔沒有收進來",
+    "skippedMore": "另有 {n} 個。",
+    "filters": "篩選",
+    "filtersOn": "篩選（{n}）",
+    "skipReason": {
+      "format": "不支援的格式",
+      "cloud": "只在雲端，尚未下載到這台電腦",
+      "name": "檔名或位置無法安全讀取"
+    }
   },
   "frameIssue": {
     "card_decoder_missing": "缺少 FFmpeg 或 FFprobe",
@@ -1078,7 +1098,10 @@
     "loading": "載入中…",
     "emptyHint": "選一個資料夾，先看裡面有什麼再加入。原檔不會被修改。",
     "emptyAction": "匯入照片",
-    "arriving": "照片馬上出現…"
+    "arriving": "照片馬上出現…",
+    "onlyVideos": "還沒有照片，你的影片在另一頁",
+    "onlyVideosHint": "照片頁只顯示照片。已索引的 {n} 部影片可以在「影片」搜尋和播放。",
+    "toVideos": "前往影片"
   },
   "lightbox": {
     "label": "照片檢視",
@@ -2276,7 +2299,8 @@
     "addNew": "加入資料夾",
     "upToDate": "「{name}」的照片都已分析過；只會補上新增或有變動的照片。",
     "analysing": "已開始分析「{name}」，進度在左下角。",
-    "newOnDisk": "有 {n} 張新照片還沒加入"
+    "newOnDisk": "有 {n} 張新照片還沒加入",
+    "addVideos": "前往影片並建立索引"
   },
   "dock": {
     "label": "進度",

@@ -19,9 +19,10 @@ vi.mock("../../components/LibraryFolders", () => ({
   },
 }));
 vi.mock("../../components/FolderPicker", () => ({
-  FolderPicker: ({ onPick, action, title }: { onPick: (r: string, p: string) => void; action: string; title?: string }) => {
+  FolderPicker: ({ onPick, action, title, videosOnly }: { onPick: (r: string, p: string) => void; action: string; title?: string; videosOnly?: { action: string; onPick: (r: string, p: string) => void } }) => {
     s.title = title ?? "";
-    return <button onClick={() => onPick("photos", "trip")}>{action}</button>;
+    return <><button onClick={() => onPick("photos", "trip")}>{action}</button>
+      {videosOnly ? <button onClick={() => videosOnly.onPick("photos", "clips")}>{videosOnly.action}</button> : null}</>;
   },
 }));
 vi.mock("../../lib/api", async (orig) => {
@@ -60,6 +61,12 @@ describe("匯入 (ADR-0029)", () => {
     client.setQueryData(["capabilities"], { single_user: false });
     render(<QueryClientProvider client={client}><ImportPage /></QueryClientProvider>);
     expect(screen.queryByRole("button", { name: "前往影片" })).toBeNull();
+  });
+  it("[VID-UI-030] 只有影片的資料夾：加入後到影片頁建立索引，不做照片分析", async () => {
+    ui();
+    fireEvent.click(screen.getByRole("button", { name: "前往影片並建立索引" }));
+    await waitFor(() => expect(s.nav).toHaveBeenCalledWith({ to: "/videos", search: { source: "src1" } }));
+    expect(s.analyze).not.toHaveBeenCalled();
   });
   it("[IMP-011] 加入資料夾就開始分析，並回到照片頁", async () => {
     s.analyze.mockResolvedValue({ job_id: "j1" });

@@ -12,9 +12,12 @@ type Picked = { root: string; path: string };
 const previewKey = (p: Picked) => ["folder-preview", p.root, p.path];
 const previewOf = (p: Picked) => () => api.folderPreview(p.root, p.path);
 
+/** what to offer for a folder without a single photo (VID-UI-030) */
+type VideosOnly = { action: string; onPick: (root: string, path: string) => void };
+
 /** Browse inside the roots the user registered in the app (invariant 2: no free-form paths), and see what a folder
  *  holds before committing to it (ADR-0029). */
-export function FolderPicker({ onPick, title, action, labelledBy }: { onPick: (root: string, path: string) => void; title?: string; action?: string; /** something on the page already names the tree: no heading of its own (ORG-UI-091) */ labelledBy?: string }) {
+export function FolderPicker({ onPick, title, action, labelledBy, videosOnly }: { onPick: (root: string, path: string) => void; title?: string; action?: string; videosOnly?: VideosOnly; /** something on the page already names the tree: no heading of its own (ORG-UI-091) */ labelledBy?: string }) {
   const { t } = useTranslation();
   const [picked, setPicked] = useState<Picked | null>(null);
   const [awaited, setAwaited] = useState<string | null>(null);
@@ -50,7 +53,7 @@ export function FolderPicker({ onPick, title, action, labelledBy }: { onPick: (r
             </Button>
           )}
         </div>
-        {picked ? <PreviewPane picked={picked} action={action ?? t("organize.useThisFolder")} onUse={() => onPick(picked.root, picked.path)} /> : <p className="folder-hint">{t("library.pickHint")}</p>}
+        {picked ? <PreviewPane picked={picked} action={action ?? t("organize.useThisFolder")} onUse={() => onPick(picked.root, picked.path)} videosOnly={videosOnly} /> : <p className="folder-hint">{t("library.pickHint")}</p>}
       </div>
     </section>
   );
@@ -95,11 +98,12 @@ function TreeNode({ at, name, count, note, picked, onSelect }: { at: Picked; nam
   );
 }
 
-function PreviewPane({ picked, action, onUse }: { picked: Picked; action: string; onUse: () => void }) {
+function PreviewPane({ picked, action, onUse, videosOnly }: { picked: Picked; action: string; onUse: () => void; videosOnly?: VideosOnly }) {
   const { t, i18n } = useTranslation();
   const q = useQuery({ queryKey: previewKey(picked), queryFn: previewOf(picked), retry: false, staleTime: 30_000 });
   const p = q.data;
   const empty = p ? p.photos + p.videos === 0 : false;
+  const films = videosOnly && p && p.photos === 0 && p.videos > 0 ? videosOnly : null;
   const crumbs = [picked.root, ...picked.path.split("/").filter(Boolean)];
   return (
     <div data-testid="folder-preview" className="folder-preview">
@@ -110,8 +114,8 @@ function PreviewPane({ picked, action, onUse }: { picked: Picked; action: string
           <p className="text-base font-semibold">{crumbs[crumbs.length - 1]}</p>
           {crumbs.length > 1 ? <p className="text-xs text-[var(--text-muted)]" data-testid="current-path">{crumbs.join(" / ")}</p> : null}
         </div>
-        <Button data-testid="use-folder" disabledReason={empty ? { code: "FOLDER_EMPTY", message: t("library.empty") } : null} onClick={onUse}>
-          {action}
+        <Button data-testid="use-folder" disabledReason={empty ? { code: "FOLDER_EMPTY", message: t("library.empty") } : null} onClick={() => (films ? films.onPick(picked.root, picked.path) : onUse())}>
+          {films?.action ?? action}
         </Button>
       </div>
       {q.isPending ? <p role="status" className="text-[var(--text-muted)]">{t("library.counting")}</p> : null}

@@ -133,3 +133,33 @@ test.describe("手機", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
+
+test("[VID-E2E-004] 索引說得出已完成、略過與壞檔；日期、連續搜尋與選取", async ({ page, request }) => {
+  await addClips(request);
+  await build(page);
+  // the broken file is there, last, and says what is wrong with it
+  const names = page.locator(".film-filename");
+  await expect(names).toHaveCount(4);
+  await expect(names.last()).toHaveText("broken.mp4");
+  await expect(page.locator(".video-pick").last()).toContainText("無法解碼，不能複製");
+  await expect(page.getByText("1 個影片檔沒有收進來")).toBeVisible();
+
+  const box = page.getByRole("searchbox");
+  await box.click();
+  await box.fill("2023年11月");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "3 部影片" })).toBeVisible(); // the broken one was made today
+  await expect(box).toBeFocused();
+  await page.getByRole("checkbox", { name: /portrait/ }).check();
+  await box.fill("海邊");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "1 部影片" })).toBeVisible();
+  await expect(page.getByText("其中 1 支不在目前的結果裡")).toBeVisible();
+  await page.getByRole("checkbox", { name: /clip-01/ }).check();
+  await expect(page.getByRole("button", { name: "複製 2 支影片…" })).toBeVisible();
+
+  // everything is indexed: said before starting again
+  await page.goto("/videos");
+  await page.getByRole("button", { name: "管理索引" }).click();
+  await expect(page.getByText(/4 部影片，3 部已有索引/)).toBeVisible();
+});
