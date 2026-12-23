@@ -627,6 +627,14 @@ def task_progress(task_id: str, body: ProgressIn, req: Request) -> dict[str, Any
     return {"status": "ok", "control": control}
 
 
+def _op_now(c: Any, op_id: str) -> str | None:
+    """The operation's status, held until this report is written. Read without that, a 繼續 or 取消 pressed at the same
+    moment and this report each missed the other, and a download stayed "running" with nobody on it (DL-040)."""
+    return c.scalar(  # type: ignore[no-any-return]
+        select(operation.c.status).where(operation.c.id == op_id).with_for_update()
+    )
+
+
 @router.post("/tasks/{task_id}/complete")
 def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
     st = _st(req)
@@ -652,7 +660,7 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             if body.result.get("generation") != t.payload.get("generation"):
                 return {"status": "ignored"}
             # A click can arrive between the last progress response and /complete.
-            op_status = c.execute(select(operation.c.status).where(operation.c.id == t.id)).scalar()
+            op_status = _op_now(c, t.id)
             if op_status in ("pausing", "cancelling"):
                 body.result["status"] = "paused" if op_status == "pausing" else "cancelled"
             elif not body.ok or body.result.get("status") == "failed":
@@ -670,7 +678,7 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             t.kind == "download"
             and body.result.get("status") == "paused"
             and not body.result.get("waiting_reason")
-            and c.execute(select(operation.c.status).where(operation.c.id == t.id)).scalar() == "running"
+            and _op_now(c, t.id) == "running"
         ):
             again = {"status": "pending", "lease_expires_at": None}
             c.execute(update(worker_task).where(worker_task.c.id == task_id).values(**again))
@@ -701,8 +709,7 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             elif rs == "paused":  # resume re-queues the task and the download continues from its .part
                 set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER")  # confirms a pausing op
             elif rs == "cancelled" or (
-                rs == "partially_applied"
-                and c.execute(select(operation.c.status).where(operation.c.id == t.id)).scalar() == "cancelling"
+                rs == "partially_applied" and _op_now(c, t.id) == "cancelling"
             ):  # the worker stopped as asked; what it finished stays (OUT-EXE-017)
                 set_op_status(c, st.clock, t.id, "cancelled")
             else:

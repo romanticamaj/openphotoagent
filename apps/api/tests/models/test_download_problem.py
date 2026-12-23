@@ -205,3 +205,40 @@ def test_dl_039_a_progress_report_does_not_undo_a_pause(env, pressed):
         th.join(10)
     assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == pressed
     assert out[0]["control"] == {"paused": "pause", "cancelling": "cancel"}[pressed]  # the worker hears of it at once
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-040")
+def test_dl_040_resumed_at_the_moment_the_worker_says_it_has_stopped(env):
+    """回歸：Worker 回報「已暫停」的同一刻按繼續，兩邊都沒看到對方：狀態是下載中，卻沒有人在下載，永遠卡住。
+
+    繼續 is held open until the report is waiting for it, so the order is the bad one every time."""
+    from opagent_db.schema import engine_for, operation, worker_task
+    from sqlalchemy import select, text, update
+
+    c, ui = env["client"], {"X-OPA-UI": "1"}
+    op_id = c.post("/api/v1/workers/w1/installs", json={"variant": "siglip2-so400m-384@onnx-fp16"}).json()[
+        "operation_id"
+    ]
+    task = c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()
+    c.post(f"/worker-api/v1/tasks/{task['id']}/progress", json={}, headers=ui)
+    c.post(f"/api/v1/operations/{op_id}/pause")
+    stopped = {"ok": True, "result": {"status": "paused", "installed": []}}
+    eng = engine_for(env["dsn"])
+    with eng.connect() as press, eng.connect() as watch:
+        press.execute(update(operation).where(operation.c.id == op_id).values(status="running"))
+        requeue = update(worker_task).where(worker_task.c.id == op_id, worker_task.c.status == "done")
+        assert press.execute(requeue.values(status="pending")).rowcount == 0  # what resume does; nothing is done yet
+        url = f"/worker-api/v1/tasks/{task['id']}/complete"
+        th = threading.Thread(target=lambda: c.post(url, json=stopped, headers=ui), daemon=True)
+        th.start()
+        blocked = text(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        _poll(lambda: watch.execute(blocked).scalar() or watch.rollback())
+        press.commit()
+        th.join(10)
+    with eng.connect() as x:
+        assert x.execute(select(worker_task.c.status).where(worker_task.c.id == op_id)).scalar() == "pending"
+    assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "running"
+    assert op_id in str(c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()["id"])
