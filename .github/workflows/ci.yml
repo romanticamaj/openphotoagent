@@ -182,6 +182,7 @@ jobs:
           echo "OPAGENT_PG_BIN=/usr/lib/postgresql/17/bin" >> $GITHUB_ENV
       - run: uv sync && pnpm install --frozen-lockfile
       - run: pnpm --filter web exec playwright install --with-deps chromium
+      - run: sudo apt-get install -y ffmpeg  # the video journeys index, copy and play synthetic clips (VID-E2E-*)
       - run: uv tool install rust-just && just e2e-pr
       - uses: actions/upload-artifact@v4
         if: always()

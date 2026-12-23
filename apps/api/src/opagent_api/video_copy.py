@@ -366,11 +366,9 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
             plan_id=pid,
         )
     )
-    c.execute(
-        insert(output_plan).values(
-            id=pid, job_id=jid, status="draft", summary={"kind": "video-copy", "copy": len(clips), "folders": folders}
-        )
-    )
+    # the same keys as a photo plan's summary: the plan page and 活動 both count with ``total`` (VID-COPY-017)
+    summary = {"kind": "video-copy", "copy": len(clips), "folders": folders, "total": len(clips)}
+    c.execute(insert(output_plan).values(id=pid, job_id=jid, status="draft", summary=summary))
     c.execute(
         insert(output_action),
         [

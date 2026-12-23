@@ -1,6 +1,9 @@
 """Copy-only video plans. All fixtures use a private PostgreSQL instance and invented media."""
 
 import io
+import json
+import os
+from pathlib import Path
 
 import blake3
 import pytest
@@ -362,7 +365,7 @@ def test_a_verified_selection_becomes_a_copy_only_draft_that_hides_file_identity
     assert res.status_code == 200, res.text
     plan = res.json()
     assert plan["status"] == "draft" and plan["origin"] == "video" and plan["discarded"] is False
-    assert plan["summary"] == {"kind": "video-copy", "copy": 1, "folders": 1}
+    assert plan["summary"] == {"kind": "video-copy", "copy": 1, "folders": 1, "total": 1}
     [act] = plan["actions"]
     assert act["asset_id"] is None and act["action"] == "copy" and act["status"] == "planned"
     assert (act["src_alias"], act["src_rel"]) == ("photos", "旅程/看海.mov")
@@ -436,7 +439,7 @@ def test_layouts_keep_same_named_clips_apart(movie):
     finish(m, lease(m), {"status": "done", "items": [extra, proof(m)]})
     plan = m.client.get(f"{PLAN}/{status(m, oid)['plan_id']}", headers=m.ui).json()
     assert [a["dst_rel"] for a in plan["actions"]] == ["看海.mov", "看海 (2).mov"]
-    assert plan["summary"] == {"kind": "video-copy", "copy": 2, "folders": 1}
+    assert plan["summary"] == {"kind": "video-copy", "copy": 2, "folders": 1, "total": 2}
     body["layout"] = "by-date"
     m.sql("update video set created_at=null, created_source=null")
     plan = m.client.get(f"{PLAN}/{drafted_pair(m, body, extra)}", headers=m.ui).json()
@@ -591,3 +594,43 @@ def test_stopping_after_the_lease_was_lost_does_not_wait_for_a_worker(movie):
         f"{WBASE}/lease", json={"worker_id": "w1", "boot_id": "boot", "only_kinds": [PREP], "wait_s": 0}
     )
     assert idle.status_code == 204, idle.text
+
+
+GOLDEN = Path(__file__).resolve().parents[4] / "fixtures" / "golden" / "video-copy" / "responses.json"
+
+
+def _stable(value, ids):
+    """The response as sent, with the values that differ per run replaced by stable ones of the same type."""
+    if isinstance(value, dict):
+        return {k: 47_151_341_568 if k == "free_bytes" else _stable(v, ids) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_stable(v, ids) for v in value]
+    return ids.get(value, value) if isinstance(value, str) else value
+
+
+@pytest.mark.tc("VID-COPY-017")
+def test_the_pages_tests_use_what_the_api_really_sends(movie):
+    """回歸（影片對抗審查）：頁面測試自己編了 summary.total，API 沒有送，影片計畫永遠不能核准。
+
+    The browser tests read this golden file. It is compared here with real responses, so neither side can invent a
+    field. After an intended change of the API: OPAGENT_UPDATE_GOLDEN=1, then review the diff.
+    """
+    m = movie
+    oid = start(m)
+    seen = {"clip": m.client.get(API, headers=m.ui).json(), "preparing": status(m, oid)}
+    task = lease(m)
+    finish(m, task)
+    seen["prepared"] = status(m, oid)
+    pid = seen["prepared"]["plan_id"]
+    draft = seen["draft"] = m.client.get(f"{PLAN}/{pid}", headers=m.ui).json()
+    assert draft["summary"]["total"] == draft["summary"]["copy"] == len(draft["actions"])
+    assert m.client.post(f"{PLAN}/{pid}/approve", headers=m.ui).status_code == 200
+    act = draft["actions"][0]
+    finish(m, lease(m, "apply"), {"results": [{"action_id": act["id"], "status": "done", "dst_rel": act["dst_rel"]}]})
+    seen["applied"] = m.client.get(f"{PLAN}/{pid}", headers=m.ui).json()
+    ids = {pid: "plan-1", draft["job_id"]: "job-1", act["id"]: "action-1", m.src: "source-1", m.frame_hash: "c" * 64}
+    real = _stable(seen, ids)
+    if os.environ.get("OPAGENT_UPDATE_GOLDEN") == "1":
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        GOLDEN.write_text(json.dumps(real, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    assert json.loads(GOLDEN.read_text(encoding="utf-8")) == real

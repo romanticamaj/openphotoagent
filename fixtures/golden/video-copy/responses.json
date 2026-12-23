@@ -1,0 +1,142 @@
+{
+  "clip": {
+    "items": [
+      {
+        "id": "90000000-0000-4000-8000-000000000011",
+        "source_id": "source-1",
+        "root_alias": "photos",
+        "worker_id": "w1",
+        "generation": "90000000-0000-4000-8000-000000000012",
+        "copy_ready": true,
+        "rel_path": "旅程/看海.mov",
+        "name": "看海.mov",
+        "size_bytes": 8192,
+        "modified_at": "2025-06-01T02:03:04+08:00",
+        "created_at": "2024-03-01T00:03:04+08:00",
+        "created_source": "container",
+        "duration_ms": 2870,
+        "frames_ms": [
+          900
+        ],
+        "sample_target": 0,
+        "preview_issue": null,
+        "visual_issue": null,
+        "match": "all",
+        "at_ms": 900,
+        "date_source": "modified",
+        "matched_at_ms": null
+      }
+    ],
+    "total": 1,
+    "indexed": 1,
+    "previewed": 1,
+    "embedded": 0,
+    "current_embedded": 0,
+    "visual_status": "unused"
+  },
+  "preparing": {
+    "status": "pending",
+    "done": 0,
+    "total": 8192,
+    "unit": "bytes",
+    "plan_id": null,
+    "error": null
+  },
+  "prepared": {
+    "status": "done",
+    "done": 0,
+    "total": 8192,
+    "unit": "bytes",
+    "plan_id": "plan-1",
+    "error": null
+  },
+  "draft": {
+    "id": "plan-1",
+    "job_id": "job-1",
+    "status": "draft",
+    "summary": {
+      "copy": 1,
+      "kind": "video-copy",
+      "total": 1,
+      "folders": 1
+    },
+    "output_space": [
+      {
+        "root": "sorted",
+        "required_bytes": 8192,
+        "queued_bytes": 0,
+        "free_bytes": 47151341568,
+        "insufficient": false
+      }
+    ],
+    "origin": "video",
+    "discarded": false,
+    "outcome": null,
+    "actions": [
+      {
+        "id": "action-1",
+        "seq": 0,
+        "asset_id": null,
+        "action": "copy",
+        "src_alias": "photos",
+        "src_rel": "旅程/看海.mov",
+        "dst_alias": "sorted",
+        "dst_rel": "精選/2024/03/看海.mov",
+        "date_source": null,
+        "conflict": "none",
+        "status": "planned",
+        "error": null,
+        "video": {
+          "video_id": "90000000-0000-4000-8000-000000000011",
+          "generation": "90000000-0000-4000-8000-000000000012",
+          "at_ms": 900,
+          "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 8192
+        }
+      }
+    ]
+  },
+  "applied": {
+    "id": "plan-1",
+    "job_id": "job-1",
+    "status": "applied",
+    "summary": {
+      "copy": 1,
+      "kind": "video-copy",
+      "total": 1,
+      "folders": 1
+    },
+    "origin": "video",
+    "discarded": false,
+    "outcome": {
+      "done": 1,
+      "renamed": 0,
+      "same_skipped": 0,
+      "skipped": 0,
+      "failed": 0
+    },
+    "actions": [
+      {
+        "id": "action-1",
+        "seq": 0,
+        "asset_id": null,
+        "action": "copy",
+        "src_alias": "photos",
+        "src_rel": "旅程/看海.mov",
+        "dst_alias": "sorted",
+        "dst_rel": "精選/2024/03/看海.mov",
+        "date_source": null,
+        "conflict": "none",
+        "status": "done",
+        "error": null,
+        "video": {
+          "video_id": "90000000-0000-4000-8000-000000000011",
+          "generation": "90000000-0000-4000-8000-000000000012",
+          "at_ms": 900,
+          "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 8192
+        }
+      }
+    ]
+  }
+}
