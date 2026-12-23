@@ -11893,6 +11893,48 @@
         "summary": "Index"
       }
     },
+    "/api/v1/sources/{source_id}/videos/skipped": {
+      "get": {
+        "description": "Video files the last finished index left out, and why (VID-IDX-006). Names stay with the local UI: they are\nnot in the Operation, which other readers may list.",
+        "operationId": "skipped_api_v1_sources__source_id__videos_skipped_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Skipped Api V1 Sources  Source Id  Videos Skipped Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Skipped"
+      }
+    },
     "/api/v1/sources/{source_id}/watch": {
       "get": {
         "operationId": "get_watch_api_v1_sources__source_id__watch_get",

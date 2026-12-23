@@ -720,3 +720,28 @@ def test_the_draft_knows_what_is_at_the_destination_already(video_worker, decode
     for bad in (["../x.mp4"] * 4, ["Trip/a.mp4"], [1, 2, 3, 4]):
         [refused] = _prepare(w, {**payload, "destinations": bad})
         assert refused == {"status": "failed", "error": "VIDEO_COPY_INVALID"}, bad
+
+
+@pytest.mark.unit
+@pytest.mark.tc("VID-IDX-007")
+def test_video_files_that_are_left_out_are_counted_and_named(video_worker, decoder, monkeypatch):
+    """回歸（影片對抗審查）：.wmv 等檔案默默消失，沒有數量也沒有名稱。"""
+    w, clip = video_worker
+    for name in ("tape.dv", "stream.RMVB", "cloud.mp4", "skipped by rule.dv", "notes.txt", "photo.jpg"):
+        clip.with_name(name).write_bytes(b"data")
+    clip.with_name("skipped by rule.dv").rename(clip.with_name("skip this.dv"))
+    monkeypatch.setattr("opagent_worker.scanner._is_placeholder", lambda st, path: path.endswith("cloud.mp4"))
+    assert w.client.task(w, "video_estimate")["skipped_files"] == 3
+    result = w.client.task(w, "video_index")
+    assert result["skipped"] == {
+        "total": 3,
+        "items": [
+            {"rel": "旅行/cloud.mp4", "reason": "cloud"},
+            {"rel": "旅行/stream.RMVB", "reason": "format"},
+            {"rel": "旅行/tape.dv", "reason": "format"},
+        ],
+    }
+    for n in range(80):
+        clip.with_name(f"n{n:02}.dv").write_bytes(b"data")
+    many = w.client.task(w, "video_index")["skipped"]
+    assert many["total"] == 83 and len(many["items"]) == 50

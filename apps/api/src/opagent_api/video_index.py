@@ -175,6 +175,17 @@ def control(c: Any, st: AppState, oid: str, action: str) -> None:
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
 
 
+def stopped(c: Any, task: Any) -> None:
+    """Cancelled on the way: what is there stays, and the row says how many videos have no index (VID-IDX-005)."""
+    sid = task.payload["source_id"]
+    total = (c.scalar(select(operation.c.progress).where(operation.c.id == task.id)) or {}).get("total")
+    if type(total) is not int:
+        return
+    have = c.scalar(select(func.count()).select_from(video).where(video.c.source_id == sid)) or 0
+    result = {"indexed": have, "total": total, "missing": max(0, total - have)}
+    c.execute(update(operation).where(operation.c.id == task.id).values(result=result))
+
+
 def _vector(value: Any) -> str | None:
     if value is None:
         return None

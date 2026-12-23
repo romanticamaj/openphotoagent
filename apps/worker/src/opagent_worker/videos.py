@@ -136,9 +136,13 @@ def _decoder() -> tuple[str, str] | None:
     return _tools()[0]
 
 
+LEFT_OUT = {"video_format": "format", "cloud_placeholder": "cloud"}
+NAMED = 50  # of the files left out
+
+
 def _candidates(
     agent: WorkerAgent, p: dict[str, Any], limited: bool = False
-) -> tuple[list[tuple[str, os.stat_result]], bool]:
+) -> tuple[list[tuple[str, os.stat_result]], bool, list[dict[str, str]]]:
     if agent.remote:
         raise EgressDenied("local video index")
     files, skipped = _walk(
@@ -153,7 +157,9 @@ def _candidates(
     )
     if any(s.reason == "FS_PERMISSION_DENIED" for s in skipped):
         raise PermissionError("cannot enumerate video source")
-    return [(rel, st) for rel, st in files if stat.S_ISREG(st.st_mode)], any(s.reason == "truncated" for s in skipped)
+    found = [(rel, st) for rel, st in files if stat.S_ISREG(st.st_mode)]
+    left_out = [{"rel": s.rel, "reason": LEFT_OUT[s.reason]} for s in skipped if s.reason in LEFT_OUT]
+    return found, any(s.reason == "truncated" for s in skipped), left_out
 
 
 def _local_embedder(agent: WorkerAgent) -> Any:
@@ -195,7 +201,7 @@ def _costs(agent: WorkerAgent, alias: str, files: list[tuple[str, os.stat_result
 
 
 def estimate(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
-    files, truncated = _candidates(agent, p, limited=True)
+    files, truncated, left_out = _candidates(agent, p, limited=True)
     tools, issue = _tools()
     ffmpeg = tools is not None
     embedding = ffmpeg and _local_embedder(agent) is not None
@@ -203,6 +209,7 @@ def estimate(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
     costs = _costs(agent, p["root_alias"], [] if truncated else files, ffmpeg)
     return {
         "expected_files": None if truncated else len(files),
+        "skipped_files": len(left_out),
         "known_files": None if truncated else costs["known"],
         "estimated_seconds": None if truncated else math.ceil(sum(costs["each"].values())),
         "ffmpeg": ffmpeg,
@@ -541,7 +548,7 @@ def _entry(
 
 
 def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]:
-    files, _ = _candidates(agent, p)
+    files, _, left_out = _candidates(agent, p)
     tools, issue = _tools()
     emb = _local_embedder(agent)
     total = len(files)
@@ -586,8 +593,8 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
                 path = agent.sb.resolve(p["root_alias"], rel)
                 page.append(_entry(agent, path, st, tools, emb, issue))
                 count += 1
-            except PathViolation:
-                pass  # invalid names or a symlink swapped into the tree
+            except PathViolation:  # invalid names or a symlink swapped into the tree
+                left_out.append({"rel": rel, "reason": "name"})
             if (
                 done == total
                 or len(page) >= PAGE_SIZE
@@ -599,4 +606,4 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
                 last = agent.clock.monotonic()
     finally:
         agent.cache.flush()
-    return {"indexed": count}
+    return {"indexed": count, "skipped": {"total": len(left_out), "items": left_out[:NAMED]}}

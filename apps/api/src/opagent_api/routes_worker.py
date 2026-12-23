@@ -686,6 +686,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
                 )
             elif body.result.get("status") not in ("paused", "cancelled", "waiting"):
                 video_play.sweep(st, c)
+            if body.result.get("status") == "cancelled":
+                video_index.stopped(c, t)
         # 繼續 pressed before the worker had stopped for 暫停: there was no finished task to queue again then, so it is
         # queued here, and goes on from its .part (DL-035)
         if (

@@ -1,7 +1,8 @@
 """Shared values for the restricted local video index protocol (ADR-0059)."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 
 import blake3
 
@@ -15,7 +16,13 @@ FORMATS = {
     ".mkv": "matroska",
     ".mts": "mpegts",
     ".m2ts": "mpegts",
+    ".wmv": "asf",
+    ".mpg": "mpeg",
+    ".mpeg": "mpeg",
+    ".flv": "flv",
 }
+# Video files that no index reads. They are counted and named, so nobody has to wonder where they went (VID-IDX-007).
+OTHER_VIDEO = frozenset({".3g2", ".asf", ".dv", ".f4v", ".mxf", ".ogm", ".ogv", ".rm", ".rmvb", ".vob"})
 PREVIEW_ISSUES = frozenset(
     {
         "decoder_missing",
@@ -62,3 +69,60 @@ def play_key(root_alias: str, rel: str, size_bytes: int, modified_at: str, file_
     from the index row, so a changed file gets a new one. It says nothing about the path, and it is not a secret."""
     fields = (root_alias, rel, str(size_bytes), modified_at, file_identity or "")
     return blake3.blake3(("video-play-v1\0" + "\0".join(fields)).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class DateTerm:
+    """A date in a search, as precise as it was written."""
+
+    raw: str
+    year: int | None = None
+    month: int | None = None
+    day: int | None = None
+
+
+_ZH_NUMBERS = {"十": 10, **{c: n for n, c in enumerate("一二三四五六七八九", 1)}}
+_NUM = r"(?:\d{1,2}|[一二三四五六七八九十]{1,3})"
+_YEAR = r"(?:19|20)\d\d"
+# "may" is a word far more often than a month
+_MONTHS = ["january", "february", "march", "april", "-", "june", "july", "august"]
+_MONTHS += ["september", "october", "november", "december"]
+_DATES = re.compile(
+    rf"(?<!\d)({_YEAR})\s*年(?:\s*({_NUM})\s*月份?(?:\s*({_NUM})\s*[日號号])?)?"
+    rf"|(?<!\d)()({_NUM})\s*月份?(?:\s*({_NUM})\s*[日號号])?"
+    rf"|(?<!\d)({_YEAR})[/.-](\d{{1,2}})(?:[/.-](\d{{1,2}}))?(?!\d)"
+    r"|(?<![\d/])()(\d{1,2})/(\d{1,2})(?![\d/])"
+    rf"|(?<![a-z])()({'|'.join(m for m in _MONTHS if m != '-')})()(?![a-z])",
+    re.IGNORECASE,
+)
+
+
+def _number(text: str) -> int:
+    if text.isdigit():
+        return int(text)
+    if text.lower() in _MONTHS:
+        return _MONTHS.index(text.lower()) + 1
+    tens, ten, ones = text.rpartition("十")
+    if not ten:
+        return _ZH_NUMBERS[text] if len(text) == 1 else 0
+    if len(tens) > 1 or len(ones) > 1:
+        return 0
+    return (_ZH_NUMBERS[tens] if tens else 1) * 10 + (_ZH_NUMBERS[ones] if ones else 0)
+
+
+def split_dates(query: str) -> tuple[list[DateTerm], str]:
+    """The dates in a video search, however they are written, and the words around them (VID-017). What cannot be a
+    date (a thirteenth month) stays a word."""
+    found: list[DateTerm] = []
+
+    def take(m: re.Match[str]) -> str:
+        parts = [g for g in m.groups() if g is not None]
+        year, month, day = (_number(p) if p else None for p in (*parts, "", "")[:3])
+        try:
+            date(year or 2000, 1 if month is None else month, 1 if day is None else day)
+        except ValueError:
+            return m[0]
+        found.append(DateTerm(m[0], year, month, day))
+        return " "
+
+    return found, " ".join(_DATES.sub(take, query).split())

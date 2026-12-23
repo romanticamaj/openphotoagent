@@ -317,3 +317,30 @@ def test_a_person_waiting_to_watch_does_not_wait_for_an_index_or_block_browsing(
         t.join(5)
     assert sorted(started) == [str(n) for n in range(video_play.MAX_PARALLEL)]
     assert "video_play" in w._quick_lease()["only_kinds"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-021")
+@pytest.mark.parametrize(
+    "name, codec",
+    [
+        ("a.wmv", ("-c:v", "wmv2", "-c:a", "wmav2")),
+        ("a.mpg", ("-c:v", "mpeg2video", "-c:a", "mp2")),
+        ("a.flv", ("-c:v", "flv", "-c:a", "mp3")),
+        ("a.webm", ("-c:v", "libvpx-vp9", "-deadline", "realtime", "-c:a", "libopus")),
+    ],
+)
+def test_older_formats_are_indexed_and_played_through_the_same_guards(w, tools, name, codec):
+    src = w.dir / name
+    clip(tools[1], src, ["red", "blue", "green"], "320x180", *codec, seconds=1)
+    entry = videos._entry(w, w.sb.resolve("photos", f"{SECRET}/{name}"), src.stat(), tools, None, None)
+    assert entry["preview_issue"] is None and len(entry["frames"]) == 3
+    assert entry["duration_ms"] == pytest.approx(3000, abs=300)
+    p = payload(w, src, entry["duration_ms"])
+    assert play(w, p)["status"] == "done"
+    found, _ = streams(tools, out(w, p))
+    assert found["video"]["codec_name"] == "h264" and found["audio"]["codec_name"] == "aac"
+    # a playlist under the same name is still only a broken file
+    src.write_bytes(b"#EXTM3U\n#EXTINF:3,\na b.mp4\n")
+    entry = videos._entry(w, w.sb.resolve("photos", f"{SECRET}/{name}"), src.stat(), tools, None, None)
+    assert entry["frames"] == [] and entry["preview_issue"] == "decode_failed"
