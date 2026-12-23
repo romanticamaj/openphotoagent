@@ -129,29 +129,47 @@ test.describe("reviews", () => {
     expect(big.count).toBeGreaterThan(1);
     await page.goto(`/review?job=${j.id}`);
     await page.getByRole("button", { name: "一類一類看" }).click();
-    const tiles = page.locator(".review-tiles button");
+    const tiles = page.locator("[data-tile]");
     await expect(tiles).toHaveCount(big.count);
     await tiles.first().click();
     await expect(tiles.first()).toHaveAttribute("aria-pressed", "false");
+    // not before every photo was on screen (REV-103)
+    const go = page.getByRole("button", { name: new RegExp(`^這 ${big.count - 1} 張都是`) });
+    await expect(go).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByText(/還有 \d+ 張沒看到，往下捲/)).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
-    await page.getByRole("button", { name: new RegExp(`^這 ${big.count - 1} 張都是`) }).click();
+    for (let i = 0; i < big.count; i += 2) await tiles.nth(i).scrollIntoViewIfNeeded();
+    await tiles.last().scrollIntoViewIfNeeded();
+    await expect(go).not.toHaveAttribute("aria-disabled", "true");
+    const at = (await go.boundingBox())!;
+    const sent: string[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/reviews/confirm") && sent.push(r.url())));
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2); // three quick taps on one spot
+      await page.waitForTimeout(150);
+    }
     const done = page.getByTestId("batch-done");
     await expect(done).toContainText(`已確認 ${big.count - 1} 張`);
+    expect(sent).toHaveLength(1);
     const left = async () => (await groups()).find((g) => g.category === big.category)?.count ?? 0;
     expect(await left()).toBe(1);
+    await page.reload(); // the way back is still there
     await done.getByRole("button", { name: "復原" }).click();
     await expect(done).toHaveCount(0);
     expect(await left()).toBe(big.count);
-    for (let i = 0; i < 12 && (await tiles.count()); i++) {
-      const n = await page.getByTestId("review-remaining").textContent();
-      await page.getByRole("button", { name: /^這 \d+ 張都是/ }).click();
-      await expect(page.getByTestId("review-remaining")).not.toHaveText(n!);
-      await page.waitForTimeout(300);
-    }
-    // the one tapped away is still asked about, one at a time
-    await page.getByRole("button", { name: "一張一張看" }).first().click();
+
+    await expect(tiles).toHaveCount(big.count);
+    await tiles.first().click();
+    for (let i = 0; i < big.count; i += 2) await tiles.nth(i).scrollIntoViewIfNeeded();
+    await tiles.last().scrollIntoViewIfNeeded();
+    await go.click();
+    await expect(page.getByText(/都看過了/)).toBeVisible();
+    // the one tapped away, by itself, and back again
+    await page.getByRole("button", { name: "一張一張看這幾張" }).click();
+    await expect(page.getByTestId("review-remaining")).toHaveText("剩 1 張");
     await expect(page.getByTestId("review-photo")).toBeVisible();
     await page.keyboard.press("Enter");
+    await expect.poll(async () => (await groups()).reduce((n, g) => n + g.count, 0)).toBe(0);
     await page.getByRole("button", { name: "回到整理" }).click();
     await expect(page.getByTestId("plan-summary")).toBeVisible();
     expect(snapshot(t.sorted)).toEqual(before);

@@ -80,3 +80,46 @@ def test_rev_096_a_batch_has_a_limit_and_needs_a_category(embedded_pg, sandbox_t
         {"category": "food", "review_ids": [f"x{i}" for i in range(201)]},
     ):
         assert client.post("/api/v1/reviews/confirm", json=body).status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-100")
+def test_rev_100_the_next_batch_begins_after_the_last_photo_seen(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：點掉的照片還在排隊的最前面，每一批都先被它們佔掉，500 張時幾批之後畫面只剩 1 張。"""
+    client, j, eng = _asked(embedded_pg, sandbox_tree, tmp_path)
+    url = f"/api/v1/reviews?job_id={j['id']}&category=food"
+    everything = [r["id"] for r in client.get(url).json()["items"]]
+    first = [r["id"] for r in client.get(url + "&limit=3").json()["items"]]
+    out = client.get(f"{url}&limit=3&after={first[-1]}").json()
+    assert [r["id"] for r in out["items"]] == everything[3:6]
+    assert out["count"] == 8  # of the category: where the page is does not change how many wait
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM review WHERE id=:i"), {"i": first[-1]})
+    assert [r["id"] for r in client.get(f"{url}&limit=2&after={first[-1]}").json()["items"]] == first[:2]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-101")
+def test_rev_101_asked_again_after_a_lost_answer(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：確認成功但回應遺失，再按一次顯示「已確認 0 張」，那一批就沒有復原了。"""
+    client, j, _ = _asked(embedded_pg, sandbox_tree, tmp_path)
+    food = [r["id"] for r in client.get(f"/api/v1/reviews?category=food&job_id={j['id']}").json()["items"]]
+    body = {"category": "food", "review_ids": food[:4]}
+    assert client.post("/api/v1/reviews/confirm", json=body).json()["confirmed"] == food[:4]
+    client.post(f"/api/v1/reviews/{food[0]}", json={"action": "correct", "category": "people"})
+    assert client.post("/api/v1/reviews/confirm", json=body).json()["confirmed"] == food[1:4]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-102")
+def test_rev_102_not_taken_back_once_the_files_are_copied(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：計畫執行完還能「復原」，照片回到待確認，檔案卻已經在資料夾裡。"""
+    client, j, eng = _asked(embedded_pg, sandbox_tree, tmp_path)
+    food = [r["id"] for r in client.get(f"/api/v1/reviews?category=food&job_id={j['id']}").json()["items"]]
+    client.post("/api/v1/reviews/confirm", json={"category": "food", "review_ids": food})
+    for status in ("applying", "completed"):
+        with eng.begin() as c:
+            c.execute(text("UPDATE job SET status=:s WHERE id=:j"), {"s": status, "j": j["id"]})
+        r = client.post("/api/v1/reviews/reopen", json={"review_ids": food})
+        assert r.status_code == 409 and r.json()["code"] == "REVIEW_ALREADY_APPLIED"
+    assert client.get(f"/api/v1/reviews?job_id={j['id']}&status=approved").json()["count"] == 8

@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_location, job, result, review, source
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, tuple_, update
 
 from . import labels
 from .organize import rebuild_draft_plan
@@ -28,8 +28,10 @@ def list_reviews(
     limit: int = 200,
     category: str | None = None,
     groups: bool = False,
+    after: str | None = None,
 ) -> dict[str, Any]:
-    """``category``: only those suggested as it. ``groups``: also how many there are of each (REV-094)."""
+    """``category``: only those suggested as it. ``groups``: also how many there are of each (REV-094). ``after``: the
+    ones behind this one in the queue; one that is gone starts from the front (REV-100)."""
     of = review.c.suggested["category"].astext
     with _st(req).engine.begin() as c:
         q, cnt = select(review), select(func.count()).select_from(review)
@@ -44,6 +46,10 @@ def list_reviews(
             told["groups"] = [{"category": r.category, "count": r.n} for r in c.execute(by) if r.category]
         if category is not None:
             q, cnt = q.where(of == category), cnt.where(of == category)
+        if after is not None:
+            seen = c.execute(select(review.c.created_at).where(review.c.id == after)).first()
+            if seen is not None:
+                q = q.where(tuple_(review.c.created_at, review.c.id) > tuple_(seen.created_at, after))
         rows = c.execute(q.order_by(review.c.created_at, review.c.id).limit(limit)).all()
         return {"count": c.execute(cnt).scalar_one(), "items": [labels.review_view(r, c) for r in rows], **told}
 
@@ -71,7 +77,8 @@ def _settled(st: AppState, c: Any, rows: list[Any], kind: str) -> None:
 @router.post("/reviews/confirm")
 def confirm(body: ConfirmIn, req: Request) -> dict[str, Any]:
     """「這些都是美食」 (REV-095): the listed photos, which were on screen, and no others. One answered since, or that
-    is suggested as something else by now, is left alone. The files wait for the plan's approval as before."""
+    is suggested as something else by now, is left alone. The files wait for the plan's approval as before.
+    ``confirmed``: all of them that are, so that asking again after a lost answer says the same (REV-101)."""
     st = _st(req)
     with st.engine.begin() as c:
         rows = c.execute(
@@ -85,14 +92,28 @@ def confirm(body: ConfirmIn, req: Request) -> dict[str, Any]:
             .returning(review.c.id, review.c.asset_id, review.c.job_id)
         ).all()
         _settled(st, c, list(rows), "review.confirmed")
-    return {"confirmed": sorted(r.id for r in rows)}
+        are = select(review.c.id).where(
+            review.c.id.in_(body.review_ids),
+            review.c.status == "approved",
+            review.c.source == labels.BATCHED,
+            review.c.suggested["category"].astext == body.category,
+        )
+        confirmed = sorted(c.execute(are).scalars())
+    return {"confirmed": confirmed}
+
+
+APPLIED = ("applying", "completed", "undoing", "undone")
 
 
 @router.post("/reviews/reopen")
 def reopen(body: ReopenIn, req: Request) -> dict[str, Any]:
-    """Takes a ``confirm`` back: those photos wait again. What was answered one at a time is not touched."""
+    """Takes a ``confirm`` back: those photos wait again. What was answered one by one is not touched. Not once the
+    plan was carried out: the files are where they were confirmed to go, and undoing that is the plan's own (REV-102)."""
     st = _st(req)
     with st.engine.begin() as c:
+        jobs = select(review.c.job_id).where(review.c.id.in_(body.review_ids))
+        if c.execute(select(job.c.id).where(job.c.id.in_(jobs), job.c.status.in_(APPLIED)).limit(1)).first():
+            raise HTTPException(409, detail={"code": "REVIEW_ALREADY_APPLIED"})
         rows = c.execute(
             update(review)
             .where(review.c.id.in_(body.review_ids), review.c.status == "approved", review.c.source == labels.BATCHED)

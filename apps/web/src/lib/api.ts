@@ -615,7 +615,7 @@ export const api = {
   reviews: (job: string, status = "pending") => req<{ count: number; items: Review[] }>("GET", `/reviews?job_id=${job}&status=${status}`),
   /** how many wait for each suggested category (REV-094) */
   reviewGroups: (job: string) => req<{ count: number; groups?: Array<{ category: string; count: number }> }>("GET", `/reviews?${job ? `job_id=${job}&` : ""}groups=true&limit=1`),
-  reviewBatch: (job: string, category: string, limit: number) => req<{ count: number; items: Review[] }>("GET", `/reviews?${job ? `job_id=${job}&` : ""}category=${encodeURIComponent(category)}&limit=${limit}`),
+  reviewBatch: (job: string, category: string, limit: number, after: string | null) => req<{ count: number; items: Review[] }>("GET", `/reviews?${job ? `job_id=${job}&` : ""}category=${encodeURIComponent(category)}&limit=${limit}${after ? `&after=${after}` : ""}`),
   confirmReviews: (category: string, review_ids: string[]) => req<{ confirmed: string[] }>("POST", "/reviews/confirm", { category, review_ids }),
   reopenReviews: (review_ids: string[]) => req<{ reopened: string[] }>("POST", "/reviews/reopen", { review_ids }),
   actReview: (id: string, action: "accept" | "correct" | "skip", category?: string) => req<unknown>("POST", `/reviews/${id}`, { action, category }),

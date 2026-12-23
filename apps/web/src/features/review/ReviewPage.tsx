@@ -41,19 +41,31 @@ export function ReviewPage({ jobId }: { jobId: string }) {
   const nav = useNavigate();
   const [askSkip, setAskSkip] = useState(false);
   const [handled, setHandled] = useState<Set<string>>(() => new Set());
-  const list = useQuery({ queryKey: ["reviews", jobId], queryFn: () => api.reviews(jobId), refetchInterval: 1000 });
+  // the ones tapped away in 「一類一類看」, one at a time: those and no others
+  const [only, setOnly] = useState<{ category: string; ids: string[] } | null>(null);
+  const list = useQuery({
+    queryKey: ["reviews", jobId, only?.category, only?.ids],
+    queryFn: async () => {
+      if (!only) return api.reviews(jobId);
+      const all = await api.reviewBatch(jobId, only.category, 200, null);
+      const items = all.items.filter((r) => only.ids.includes(r.id));
+      return { count: items.length, items };
+    },
+    refetchInterval: 1000,
+  });
   const preset = useQuery({ queryKey: ["preset", "by-content-12", i18n.language], queryFn: () => api.preset("by-content-12", i18n.language) });
   const [how, setHow] = useState<How | null>(recall);
   if (!how && list.data) setHow(list.data.count >= MANY ? "batch" : "one"); // once: it does not change as they are answered
   const look = (h: How) => {
     setHow(h);
+    setOnly(null);
     try {
       window.localStorage.setItem(HOW, h);
     } catch {
       /* asked by the number again next time */
     }
   };
-  const together = how === "batch";
+  const together = how === "batch" && !only;
   const [batched, setBatched] = useState(false); // the last batch still says what it did, with its 「復原」
   // Global reviews can cross jobs. Resolve each local category key against the current job.
   // The next photo and its count are the keyboard user's signal to act. Keep both on the
@@ -147,6 +159,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
     return <p role="alert">{t("review.loadError")} <Button onClick={() => void job.refetch()}>{t("organize.checkAgain")}</Button></p>;
   }
   if (loadingNames || (!cur && (list.isPending || saving))) return <p role="status" className="org-busy">{t("common.working")}</p>;
+  // said by hand once every photo has its answer: nothing has been copied yet (ADR-0087)
   const nothing = (
     <EmptyState
         icon="review"
@@ -159,7 +172,10 @@ export function ReviewPage({ jobId }: { jobId: string }) {
             : undefined}
       />
   );
-  if (list.isSuccess && !cur && !(together && batched)) {
+  if (only && list.isSuccess && !cur && !saving) {
+    setOnly(null); // all of them answered: back to where they came from
+  }
+  if (list.isSuccess && !cur && !only && !(together && batched)) {
     return (
       <PageShell width="narrow" className="space-y-4">
         <PageTitle>{t("review.title")}</PageTitle>
@@ -168,19 +184,19 @@ export function ReviewPage({ jobId }: { jobId: string }) {
     );
   }
   return (
-    <PageShell width="narrow" className="review-page" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+    <PageShell width={together ? "wide" : "narrow"} className="review-page" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
       {/* the title is where every page's title is; the photo and the choices share the row under it (SHELL-001) */}
       <PageTitle id="review-h">
         {t("review.title")} <span data-testid="review-remaining" className="tnum text-[var(--text-muted)]">{t("review.remaining", { n: remaining })}</span>
       </PageTitle>
-      {remaining > 1 || together ? (
-        <div role="group" aria-label={t("review.batch.how")} className="flex gap-2 mt-3">
+      {remaining > 1 || together || only ? (
+        <div role="group" aria-label={t("review.batch.how")} className="review-how">
           {(["one", "batch"] as const).map((h) => (
-            <button key={h} type="button" className="facet-chip" aria-pressed={how === h} onClick={() => look(h)}>{t(h === "one" ? "review.batch.one" : "review.batch.title")}</button>
+            <button key={h} type="button" aria-pressed={h === (together ? "batch" : "one")} onClick={() => look(h)}>{t(h === "one" ? "review.batch.one" : "review.batch.title")}</button>
           ))}
         </div>
       ) : null}
-      {together ? <ReviewBatch jobId={jobId} names={names} onOne={() => look("one")} onConfirmed={() => setBatched(true)} /> : (
+      {together ? <ReviewBatch jobId={jobId} names={names} onOne={(category, ids) => (setHandled(new Set()), setOnly({ category, ids }))} onConfirmed={() => setBatched(true)} /> : (
       <div className="review-studio">
       <div className="flex items-center justify-center bg-[var(--canvas)]">
         {cur && (
@@ -231,7 +247,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
             </Button>
           </div>
         )}
-        {jobId && (
+        {jobId && !only && (
           <Button variant="ghost" disabledReason={busy} onClick={() => { if (!submitting.current) setAskSkip(true); }}>
             {t("review.skipRest", { n: remaining })}
           </Button>

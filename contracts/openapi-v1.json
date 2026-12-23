@@ -10785,7 +10785,7 @@
     },
     "/api/v1/reviews": {
       "get": {
-        "description": "``category``: only those suggested as it. ``groups``: also how many there are of each (REV-094).",
+        "description": "``category``: only those suggested as it. ``groups``: also how many there are of each (REV-094). ``after``: the\nones behind this one in the queue; one that is gone starts from the front (REV-100).",
         "operationId": "list_reviews_api_v1_reviews_get",
         "parameters": [
           {
@@ -10849,6 +10849,22 @@
               "title": "Groups",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
           }
         ],
         "responses": {
@@ -10880,7 +10896,7 @@
     },
     "/api/v1/reviews/confirm": {
       "post": {
-        "description": "「這些都是美食」 (REV-095): the listed photos, which were on screen, and no others. One answered since, or that\nis suggested as something else by now, is left alone. The files wait for the plan's approval as before.",
+        "description": "「這些都是美食」 (REV-095): the listed photos, which were on screen, and no others. One answered since, or that\nis suggested as something else by now, is left alone. The files wait for the plan's approval as before.\n``confirmed``: all of them that are, so that asking again after a lost answer says the same (REV-101).",
         "operationId": "confirm_api_v1_reviews_confirm_post",
         "requestBody": {
           "content": {
@@ -10921,7 +10937,7 @@
     },
     "/api/v1/reviews/reopen": {
       "post": {
-        "description": "Takes a ``confirm`` back: those photos wait again. What was answered one at a time is not touched.",
+        "description": "Takes a ``confirm`` back: those photos wait again. What was answered one by one is not touched. Not once the\nplan was carried out: the files are where they were confirmed to go, and undoing that is the plan's own (REV-102).",
         "operationId": "reopen_api_v1_reviews_reopen_post",
         "requestBody": {
           "content": {
