@@ -240,11 +240,17 @@ test("[E2E-B-008] 套用中取消：計畫 partially_applied；「復原」可�
   expect(snapshot(t.sorted)).toEqual(before);
 });
 
+/** Pulling a drive out does not wait for whoever is reading it. Renaming its folder does on Windows: EPERM while a file
+ * inside is open, and choosing a folder reads its photos for the preview at that very moment. */
+async function unplug(from: string, to: string) {
+  await expect(() => renameSync(from, to)).toPass({ timeout: 5_000, intervals: [20] });
+}
+
 test("[E2E-B-009] 外接硬碟離線：來源顯示「離線」、等待原因 SOURCE_OFFLINE；改回後自動繼續", async ({ page }) => {
   const t = tree();
   const away = `${t.photos}-unplugged`;
   await pickTrip(page);
-  renameSync(t.photos, away); // unplug the drive after choosing the folder
+  await unplug(t.photos, away); // after choosing the folder
   try {
     await page.getByRole("radio", { name: /依日期/ }).check();
     await page.getByRole("button", { name: "預覽" }).click();

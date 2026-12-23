@@ -54,6 +54,9 @@ afterEach(() => {
   s.mode = "rw";
 });
 
+// the panel comes in its own chunk: with every suite running, loading it took longer than findBy waits
+beforeAll(() => import("../ask/AskPanel"));
+
 describe("Esc with a panel open", () => {
   it("[VIEW-105] 回歸：資訊面板開著時，Esc 先關面板（焦點留在燈箱），再按一次才關燈箱（10 §3.5；UX 稽核 155：一次就全關）", async () => {
     const { onClose, lb } = show();
