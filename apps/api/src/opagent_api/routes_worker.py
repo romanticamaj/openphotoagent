@@ -782,6 +782,8 @@ def _on_estimate(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
 
 
 def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
+    from .undo_progress import UNSURE
+
     pid = t.payload["plan_id"]
     done = 0
     for r in result["results"]:
@@ -802,12 +804,13 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
     ).scalar_one()
     stopped = len(result["results"]) < total  # cancelled/paused between actions (OUT-EXE-017)
     codes = [r.get("error") for r in result["results"] if r["status"] == "failed"]
+    nothing_done = failed == total and total > 0
     if stopped and not done:
         status = "cancelled"
-    elif failed == total and total:
+    elif nothing_done and not UNSURE.intersection(codes):
         status = "failed"  # nothing was written, so there is nothing to undo (OUT-EXE-026)
     elif stopped or failed:
-        status = "partially_applied"
+        status = "partially_applied"  # undo stays open where files may have been written (OUT-EXE-029)
     else:
         status = "applied"  # identical copies skipped still count as applied
     c.execute(update(output_plan).where(output_plan.c.id == pid).values(status=status))
@@ -817,16 +820,18 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
         JobStatus.completed,
         finished_at=st.clock.now(),
         counters={"total": total, "done": done, "failed": failed},
-        **({"error": str(codes[0] or "COPY_FAILED")} if status == "failed" else {}),
+        **({"error": str(codes[0] or "COPY_FAILED")} if nothing_done else {}),
     )
-    if status == "failed":
-        c.execute(update(operation).where(operation.c.id == t.id).values(error={"code": str(codes[0])}))
+    if nothing_done:
+        c.execute(
+            update(operation).where(operation.c.id == t.id).values(error={"code": str(codes[0] or "COPY_FAILED")})
+        )
 
 
 def _on_apply_broke(st: AppState, c: Any, t: Any) -> None:
     """The worker could not even say what it had done (its journal is unreadable, or the task was refused before it
-    began). The plan ends as failed with a code; "applying" with nobody on it could not be left (OUT-EXE-027). What
-    the worker said is not kept: it may name files."""
+    began). The plan ends with a code; "applying" with nobody on it could not be left (OUT-EXE-027). Files may have been
+    written, so it can be undone (OUT-EXE-029). What the worker said is not kept: it may name files."""
     acts = c.execute(select(output_action.c.id).where(output_action.c.plan_id == t.payload["plan_id"])).scalars()
     rows = [{"action_id": a, "status": "failed", "error": "APPLY_INTERRUPTED"} for a in acts]
     _on_apply(st, c, t, {"results": rows})

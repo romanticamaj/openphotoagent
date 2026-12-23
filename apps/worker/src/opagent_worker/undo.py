@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -33,6 +34,26 @@ def _inspect(entries: list[dict[str, Any]]) -> tuple[set[str], dict[str, str | N
                 raise ValueError("invalid warning")
             restored[aid] = post.get("error")
     return done - restored.keys(), restored
+
+
+def reverse_all(
+    executor: Executor, pid: str, ids: Any, unsure: Any, control: Callable[[], str | None]
+) -> dict[str, Any]:
+    """``unsure``: actions nobody could tell the outcome of when the apply broke off (OUT-EXE-029). The journal decides
+    now: what it holds is reversed and reported, what it does not hold never happened and is left out of the rows."""
+    if not unsure:
+        return {"results": reverse(executor, pid, ids, control)}
+    with contextlib.suppress(Exception):  # one that still cannot be closed is reported below
+        executor.recover(plan_id=pid)
+    known = {e["action_id"] for e in executor.journal.entries(pid) if e["phase"] == "done"}
+    still_open = {aid for plan, aid, *_ in executor.journal.open_intents() if plan == pid}
+    rows = reverse(executor, pid, [*ids, *(a for a in unsure if a in known)], control)
+    rows += [
+        {"action_id": a, "status": "conflict", "error": "UNDO_INTERRUPTED"}
+        for a in unsure
+        if a in still_open and a not in known
+    ]
+    return {"results": rows, "unsure_checked": True}
 
 
 def reverse(executor: Executor, pid: str, ids: Any, control: Callable[[], str | None]) -> list[dict[str, Any]]:

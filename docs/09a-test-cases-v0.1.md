@@ -231,6 +231,7 @@
 | OUT-EXE-026 | 回歸：含壞路徑的計畫會結束（曾永遠「整理中」） | 舊計畫的一項或全部改為 `CON/…` 後核准 | 部分：`partially_applied`，可復原；全部：計畫 `failed`、工作 `completed`＋`PATH_VIOLATION`、Operation 也有代碼 | I/S | #47 |
 | OUT-EXE-027 | worker 中斷時仍說得出做了什麼 | 第 3 個動作丟出未預期的例外；worker 直接回報 `ok:false` | 已完成的由 journal 讀回並可復原，其餘 `APPLY_INTERRUPTED`；例外訊息（可能含路徑）不保存；沒有任何狀態停在 applying | X/I | #47 |
 | OUT-EXE-028 | 舊版卡住的計畫在 worker 重新啟動時收尾 | 任務 failed、計畫與工作 applying、磁碟上已有 2 個檔案 | 讀回 journal → `partially_applied`，不再複製任何檔案，可復原 | I | #47 |
+| OUT-EXE-029 | 回歸：可能寫過檔案就一定能復原 | 已複製 2 個檔案後 journal 讀不到；或 worker 因 journal 對不上而全部回報 `PLAN_STALE` | 計畫為 `partially_applied`（不是 `failed`），附代碼，復原後檔案清空、搬移的原檔回到原處；worker 沒有查過 journal 時不顯示「已復原」 | X | #47 |
 
 ### 3.2 OUT-JRN：journal
 

@@ -102,6 +102,66 @@ def test_out_exe_027_what_was_done_before_the_worker_broke_is_known(embedded_pg,
     _undo(client, w, pid, sandbox_tree)
 
 
+@pytest.mark.chaos
+@pytest.mark.tc("OUT-EXE-029")
+@pytest.mark.parametrize("report", ["journal unreadable", "journal does not match"])
+def test_out_exe_029_what_may_have_been_written_can_be_undone(embedded_pg, sandbox_tree, tmp_path, monkeypatch, report):
+    """Files are there and the worker could not say so: "failed, nothing to undo" would leave them with no way back."""
+    client, w, jid, pid = _ready(embedded_pg, sandbox_tree, tmp_path)
+    one, entries, seen = Executor._one, w.executor.journal.entries, []
+
+    def breaks(self, *a, **k):
+        seen.append(1)
+        if len(seen) == 3:
+            raise RuntimeError("the disk with the journal is gone")
+        return one(self, *a, **k)
+
+    def unreadable(*a, **k):
+        raise OSError("journal")
+
+    client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    if report == "journal unreadable":
+        monkeypatch.setattr(Executor, "_one", breaks)
+        monkeypatch.setattr(
+            w.executor.journal, "entries", lambda *a, **k: unreadable() if len(seen) >= 3 else entries(*a, **k)
+        )
+        _idle(w)
+        monkeypatch.setattr(w.executor.journal, "entries", entries)
+        code = "APPLY_INTERRUPTED"
+    else:  # what ``resume_apply`` answers when it cannot match an open intent to the plan
+        head = {"worker_id": w.worker_id, "boot_id": w.boot_id}
+        task = client.post("/worker-api/v1/lease", json=head).json()
+        acts = [_action(a) for a in task["payload"]["actions"]]
+        w.executor.apply(pid, acts[:2])
+        code = "PLAN_STALE"
+        rows = [{"action_id": a.action_id, "status": "failed", "error": code} for a in acts]
+        done = {"ok": True, "result": {"results": rows, "status": "failed", "waiting_reason": None}}
+        assert client.post(f"/worker-api/v1/tasks/{task['id']}/complete", json=done).status_code == 200
+    monkeypatch.setattr(Executor, "_one", one)
+    assert len(_photos(sandbox_tree)) == 2
+    plan, job = _state(client, jid, pid)
+    assert {a["error"] for a in plan["actions"]} == {code}
+    assert (plan["status"], job["status"], job["error"]) == ("partially_applied", "completed", code)
+    _undo(client, w, pid, sandbox_tree)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-EXE-029")
+@pytest.mark.parametrize("answer", [{"results": []}, {"results": [], "unsure_checked": False}])
+def test_out_exe_029_a_worker_that_did_not_look_does_not_say_undone(embedded_pg, sandbox_tree, tmp_path, answer):
+    client, w, jid, pid = _ready(embedded_pg, sandbox_tree, tmp_path, n=2)
+    client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    head = {"worker_id": w.worker_id, "boot_id": w.boot_id}
+    for body in ({"ok": False, "result": {}}, {"ok": True, "result": answer}):
+        task = client.post("/worker-api/v1/lease", json=head).json()
+        assert client.post(f"/worker-api/v1/tasks/{task['id']}/complete", json=body).status_code == 200
+        if task["kind"] == "apply":
+            assert client.post(f"/api/v1/output-plans/{pid}/undo").status_code == 200
+    assert task["kind"] == "undo" and len(task["payload"]["unsure_ids"]) == 2
+    plan, _job = _state(client, jid, pid)
+    assert plan["status"] == "undoing" and {a["status"] for a in plan["actions"]} == {"conflict"}
+
+
 @pytest.mark.integration
 @pytest.mark.tc("OUT-EXE-027")
 def test_out_exe_027_a_task_reported_as_failed_closes_the_plan(embedded_pg, sandbox_tree, tmp_path):
@@ -113,10 +173,11 @@ def test_out_exe_027_a_task_reported_as_failed_closes_the_plan(embedded_pg, sand
     bad = {"ok": False, "result": {"error": "KeyError", "detail": "'C:\\\\Users\\\\me'"}}
     client.post(f"/worker-api/v1/tasks/{task['id']}/complete", json=bad)
     plan, job = _state(client, jid, pid)
-    assert (plan["status"], job["status"], job["error"]) == ("failed", "completed", "APPLY_INTERRUPTED")
+    assert (plan["status"], job["status"], job["error"]) == ("partially_applied", "completed", "APPLY_INTERRUPTED")
     assert {(a["status"], a["error"]) for a in plan["actions"]} == {("failed", "APPLY_INTERRUPTED")}
     op = client.get(f"/api/v1/operations/{task['id']}").json()
     assert op["status"] == "failed" and op["error"]["code"] == "APPLY_INTERRUPTED"
+    _undo(client, w, pid, sandbox_tree)  # nobody knows whether a file was written: the way back stays open
 
 
 @pytest.mark.integration

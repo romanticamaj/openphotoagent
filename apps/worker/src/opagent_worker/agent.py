@@ -1296,7 +1296,7 @@ class WorkerAgent:
         }
 
     def _do_undo(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
-        from .undo import reverse
+        from .undo import reverse_all
         from .video_lease import output
 
         if not task_id and "action_ids" not in p and "video_copy" not in p:
@@ -1319,7 +1319,7 @@ class WorkerAgent:
                 raise _Abandoned() from exc
 
         with output(self, p, task_id, undo=True) as (executor, lease):
-            return {"results": reverse(executor, p["plan_id"], p.get("action_ids"), control)}
+            return reverse_all(executor, p["plan_id"], p.get("action_ids"), p.get("unsure_ids"), control)
 
     def _progress_poster(self, task_id: str, on_control: Any) -> Any:
         """Stream download progress to the Operation (≤ 4/s) and hand pause/cancel requests back (06 §2)."""

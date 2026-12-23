@@ -11,7 +11,7 @@ from opagent_core.state_machine import JobStatus
 from opagent_db.schema import job, job_item, output_action, output_plan, result, source, worker, worker_task
 from opagent_doctor.codes import problem
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from .db import set_job_status
 from .output_space import output_space, plan_worker, space_params
@@ -957,7 +957,10 @@ def _undo_locked(st: AppState, c: Any, p: Any, j: Any, *, approval_id: str | Non
     if is_video(j) and not c.scalar(
         select(func.count())
         .select_from(output_action)
-        .where(output_action.c.plan_id == plan_id, output_action.c.status == "done")
+        .where(
+            output_action.c.plan_id == plan_id,
+            or_(output_action.c.status == "done", output_action.c.error == "APPLY_INTERRUPTED"),
+        )
     ):
         # Every clip was already there. The local Worker refuses an empty video undo, so do not enter 「復原中」.
         raise HTTPException(409, detail={"code": "NOTHING_TO_UNDO"})
