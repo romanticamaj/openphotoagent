@@ -46,6 +46,7 @@ class AppState:
     face_queries: dict[str, Any] = field(default_factory=dict)  # 「拖照片找人」 vectors, memory only (FACE-FIND-002)
     face_estimates: dict[Any, Any] = field(default_factory=dict)  # what changing the face model takes, for a minute
     blobs: dict[str, bytes] = field(default_factory=dict)  # uploaded query images, memory only (SRCH-IMG-002)
+    play_tickets: dict[str, Any] = field(default_factory=dict)  # address of a playable video copy → (key, last read)
     handoffs: dict[str, Any] = field(default_factory=dict)  # one-time browser handoff codes → expiry
     login_failures: dict[str, list[Any]] = field(default_factory=dict)  # LAN login rate limit per client
     sessions: set[str] = field(default_factory=set)  # browser sessions opened from the tray

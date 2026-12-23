@@ -47,6 +47,28 @@ const ui = (onPick = vi.fn()) => {
 };
 
 describe("seeing a folder before adding it (ADR-0029)", () => {
+  it("[VID-UI-030] 只有影片的資料夾，按鈕帶去影片頁；有照片時照舊", async () => {
+    state.fail = false;
+    const videos = vi.fn();
+    const photos = vi.fn();
+    const pane = (only: boolean) => {
+      state.preview = { ...preview, photos: only ? 0 : 3, samples: [] };
+      return render(<QueryClientProvider client={new QueryClient()}>
+        <FolderPicker onPick={photos} action="加入圖庫" videosOnly={{ action: "前往影片", onPick: videos }} />
+      </QueryClientProvider>);
+    };
+    const first = pane(true);
+    fireEvent.click(await screen.findByRole("button", { name: "photos" }));
+    fireEvent.click(await screen.findByRole("button", { name: "前往影片" }));
+    expect(videos).toHaveBeenCalledWith("photos", "");
+    expect(screen.queryByRole("button", { name: "加入圖庫" })).toBeNull();
+    first.unmount();
+    pane(false);
+    fireEvent.click(await screen.findByRole("button", { name: "photos" }));
+    await screen.findByText("3");
+    fireEvent.click(screen.getByRole("button", { name: "加入圖庫" }));
+    expect(photos).toHaveBeenCalledWith("photos", "");
+  });
   it("[IMP-010] 選資料夾後看得到張數、大小、日期、略過的檔案與樣本縮圖", async () => {
     state.preview = preview;
     state.fail = false;

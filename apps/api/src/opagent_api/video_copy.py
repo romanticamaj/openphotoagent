@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_core.ids import uuid7
+from opagent_core.planner import suffixed
 from opagent_core.video import FORMATS
 from opagent_db.schema import job, operation, output_action, output_plan, video, video_frame, worker, worker_task
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
@@ -145,7 +146,15 @@ def _selection(c: Any, items: list[dict[str, Any]]) -> tuple[str, list[dict[str,
     return owners.pop(), out
 
 
-def capable(c: Any, st: AppState, wid: str, *, lock: bool = False) -> Any:
+def capable(
+    c: Any,
+    st: AppState,
+    wid: str,
+    *,
+    lock: bool = False,
+    needs: tuple[str, ...] = ("video_copy_v1", "output_replay"),
+    code: str = "VIDEO_COPY_UNSUPPORTED",
+) -> Any:
     """Only the same local desktop process family may prepare, apply and undo a video copy."""
     stmt = select(worker).where(worker.c.id == wid)
     w = c.execute(stmt.with_for_update() if lock else stmt).first()
@@ -154,11 +163,10 @@ def capable(c: Any, st: AppState, wid: str, *, lock: bool = False) -> Any:
         st.multi_user
         or w is None
         or caps.get("deployment") != "desktop"
-        or caps.get("video_copy_v1") is not True
-        or caps.get("output_replay") is not True
+        or any(caps.get(need) is not True for need in needs)
         or not caps.get("boot_id")
     ):
-        raise _conflict("VIDEO_COPY_UNSUPPORTED")
+        raise _conflict(code)
     hb = w.last_heartbeat_at
     if hb is not None and hb.tzinfo is None:
         from datetime import UTC
@@ -177,6 +185,12 @@ def prepare(body: DraftIn, req: Request) -> dict[str, str]:
         w = capable(c, st, wid)
         if not any(r.get("alias") == body.target.root_alias and r.get("mode") == "rw" for r in w.roots or []):
             raise _conflict("TARGET_NOT_WRITABLE")
+        ids = [item["video_id"] for item in items]
+        rows = {r.id: dict(r._mapping) for r in c.execute(select(video).where(video.c.id.in_(ids)))}
+        try:
+            wanted = _destinations(body.target.model_dump(), body.layout, [rows[i] for i in ids])
+        except (ValueError, TypeError):
+            raise _conflict(CHANGED) from None
         oid = uuid7(st.clock)
         c.execute(
             insert(worker_task).values(
@@ -191,6 +205,7 @@ def prepare(body: DraftIn, req: Request) -> dict[str, str]:
                     "items": items,
                     "target": body.target.model_dump(),
                     "layout": body.layout,
+                    "destinations": wanted,
                 },
             )
         )
@@ -230,10 +245,11 @@ def draft_status(op_id: str, req: Request) -> dict[str, Any]:
     }
 
 
-def control(c: Any, st: AppState, oid: str, action: str) -> None:
+def control(c: Any, st: AppState, oid: str, action: str, *, kind: str = KIND, ready: Any = None) -> None:
     """Same lock order as Worker progress and completion. A held lease must acknowledge a stop itself."""
+    ready = ready or (lambda wid: capable(c, st, wid))
     task = c.execute(
-        select(worker_task).where(worker_task.c.id == oid, worker_task.c.kind == KIND).with_for_update()
+        select(worker_task).where(worker_task.c.id == oid, worker_task.c.kind == kind).with_for_update()
     ).first()
     op = c.execute(select(operation).where(operation.c.id == oid).with_for_update()).one()
     if task is None or action not in ("pause", "resume", "cancel"):
@@ -268,7 +284,7 @@ def control(c: Any, st: AppState, oid: str, action: str) -> None:
         set_op_status(c, st.clock, oid, "paused", "PAUSED_BY_USER")
         park("done")
     elif action == "resume" and op.status == "paused" and not held:
-        capable(c, st, task.worker_id)
+        ready(task.worker_id)
         set_op_status(c, st.clock, oid, "queued")
         park("pending")
 
@@ -276,6 +292,26 @@ def control(c: Any, st: AppState, oid: str, action: str) -> None:
 def _month(v: dict[str, Any]) -> str:
     stamp = datetime.fromisoformat(v["created_at"] or v["modified_at"])
     return f"{stamp.year:04d}/{stamp.month:02d}"
+
+
+_SUFFIX = re.compile(r" \((\d{1,3})\)(?:\.[^.]*)?$")
+
+
+def _foreseen(dsts: list[str], report: Any) -> list[tuple[str, str]]:
+    """(name, conflict) per clip. The Worker looked at the destination while it prepared (VID-COPY-018). It may add
+    the suffix the executor would add, or say the same file is there; any other name is not taken from it."""
+    rows = report if isinstance(report, list) and len(report) == len(dsts) else [None] * len(dsts)
+    out = []
+    for dst, row in zip(dsts, rows, strict=True):
+        name, conflict = (row.get("dst_rel"), row.get("conflict")) if isinstance(row, dict) else (None, None)
+        n = _SUFFIX.search(name) if isinstance(name, str) else None
+        if conflict == "exists_same" and name == dst:
+            out.append((dst, conflict))
+        elif conflict == "name_collision" and n is not None and name == suffixed(dst, int(n[1])):
+            out.append((str(name), conflict))
+        else:
+            out.append((dst, "none"))
+    return out
 
 
 def _destinations(target: dict[str, str], layout: str, clips: list[dict[str, Any]]) -> list[str]:
@@ -354,8 +390,10 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
         dsts = _destinations(target, layout, [row for _, _, row in clips])
     except (ValueError, TypeError):
         return failed(CHANGED)
+    places = _foreseen(dsts, result.get("destinations"))
+    same = sum(conflict == "exists_same" for _, conflict in places)
     jid, pid = uuid7(st.clock), uuid7(st.clock)
-    folders = len({posixpath.dirname(d) for d in dsts})
+    folders = len({posixpath.dirname(d) for d, conflict in places if conflict != "exists_same"})
     c.execute(
         insert(job).values(
             id=jid,
@@ -366,11 +404,11 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
             plan_id=pid,
         )
     )
-    c.execute(
-        insert(output_plan).values(
-            id=pid, job_id=jid, status="draft", summary={"kind": "video-copy", "copy": len(clips), "folders": folders}
-        )
-    )
+    # the same keys as a photo plan's summary: the plan page and 活動 both count with ``total`` (VID-COPY-017)
+    summary = {"kind": "video-copy", "copy": len(clips) - same, "folders": folders, "total": len(clips)}
+    if same:
+        summary["same"] = same  # there already: said beforehand, and skipped by the executor
+    c.execute(insert(output_plan).values(id=pid, job_id=jid, status="draft", summary=summary))
     c.execute(
         insert(output_action),
         [
@@ -385,6 +423,7 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
                 "src_rel": item["rel"],
                 "dst_alias": target["root_alias"],
                 "dst_rel": dst,
+                "conflict": conflict,
                 "src_hash": proof["src_hash"],
                 "payload": {
                     "media_kind": "video",
@@ -397,7 +436,7 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
                     "frame_hash": item["frame_hash"],
                 },
             }
-            for seq, ((item, proof, _), dst) in enumerate(zip(clips, dsts, strict=True))
+            for seq, ((item, proof, _), (dst, conflict)) in enumerate(zip(clips, places, strict=True))
         ],
     )
     c.execute(update(operation).where(operation.c.id == oid).values(result={"plan_id": pid}))

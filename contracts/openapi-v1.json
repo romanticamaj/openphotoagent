@@ -2699,6 +2699,11 @@
             "title": "Video Copy V1",
             "type": "boolean"
           },
+          "video_play_v1": {
+            "default": false,
+            "title": "Video Play V1",
+            "type": "boolean"
+          },
           "worker_id": {
             "title": "Worker Id",
             "type": "string"
@@ -11930,6 +11935,48 @@
         "summary": "Index"
       }
     },
+    "/api/v1/sources/{source_id}/videos/skipped": {
+      "get": {
+        "description": "Video files the last finished index left out, and why (VID-IDX-006). Names stay with the local UI: they are\nnot in the Operation, which other readers may list.",
+        "operationId": "skipped_api_v1_sources__source_id__videos_skipped_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Skipped Api V1 Sources  Source Id  Videos Skipped Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Skipped"
+      }
+    },
     "/api/v1/sources/{source_id}/watch": {
       "get": {
         "operationId": "get_watch_api_v1_sources__source_id__watch_get",
@@ -12556,6 +12603,47 @@
         "summary": "Draft Status"
       }
     },
+    "/api/v1/videos/playback/{ticket}": {
+      "get": {
+        "operationId": "media_api_v1_videos_playback__ticket__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "title": "Ticket",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {}
+            },
+            "description": "Successful Response"
+          },
+          "206": {
+            "content": {
+              "video/mp4": {}
+            },
+            "description": "Partial Content"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Media"
+      }
+    },
     "/api/v1/videos/{video_id}/frames/{at_ms}": {
       "get": {
         "operationId": "frame_api_v1_videos__video_id__frames__at_ms__get",
@@ -12630,6 +12718,86 @@
           }
         },
         "summary": "Frame"
+      }
+    },
+    "/api/v1/videos/{video_id}/playback": {
+      "get": {
+        "operationId": "playback_api_v1_videos__video_id__playback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "video_id",
+            "required": true,
+            "schema": {
+              "title": "Video Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Playback Api V1 Videos  Video Id  Playback Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Playback"
+      },
+      "post": {
+        "operationId": "prepare_api_v1_videos__video_id__playback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "video_id",
+            "required": true,
+            "schema": {
+              "title": "Video Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Prepare Api V1 Videos  Video Id  Playback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare"
       }
     },
     "/api/v1/workers": {

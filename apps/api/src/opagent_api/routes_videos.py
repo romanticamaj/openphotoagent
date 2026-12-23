@@ -11,7 +11,8 @@ from typing import Any, Literal
 
 import blake3
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from opagent_db.schema import Vector, video, video_frame
+from opagent_core.video import DateTerm, split_dates
+from opagent_db.schema import Vector, operation, video, video_frame, worker_task
 from sqlalchemy import DateTime, Float, and_, case, cast, false, func, literal, or_, select, true, union_all
 from sqlalchemy.dialects import postgresql
 
@@ -20,6 +21,7 @@ from .labels import tokenizer
 from .state import AppState
 
 router = APIRouter()
+SKIP_REASONS = ("format", "cloud", "name")
 DateBasis = Literal["modified", "created", "best"]
 
 
@@ -29,6 +31,34 @@ def estimate(source_id: str, req: Request) -> dict[str, Any]:
     with st.engine.begin() as c:
         s = video_index.checked_source(c, st, source_id)
     return dict(routes_public.worker_rpc(st, s.worker_id, "video_estimate", video_index.payload(s), timeout_s=15.0))
+
+
+@router.get("/sources/{source_id}/videos/skipped")
+def skipped(source_id: str, req: Request) -> dict[str, Any]:
+    """Video files the last finished index left out, and why (VID-IDX-006). Names stay with the local UI: they are
+    not in the Operation, which other readers may list."""
+    st = video_index.local_ui(req)
+    with st.engine.begin() as c:
+        report = c.scalar(
+            select(worker_task.c.result["skipped"])
+            .join(operation, operation.c.id == worker_task.c.id)
+            .where(
+                worker_task.c.kind == "video_index",
+                worker_task.c.payload["source_id"].astext == source_id,
+                operation.c.status == "succeeded",
+            )
+            .order_by(operation.c.finished_at.desc(), operation.c.id.desc())
+            .limit(1)
+        )
+    if not isinstance(report, dict) or type(report.get("total")) is not int:
+        return {"total": 0, "items": []}
+    rows = report.get("items") if isinstance(report.get("items"), list) else []
+    items = [
+        {"rel": r["rel"], "reason": r["reason"]}
+        for r in rows or []
+        if isinstance(r, dict) and isinstance(r.get("rel"), str) and r.get("reason") in SKIP_REASONS
+    ]
+    return {"total": report["total"], "items": items[:50]}
 
 
 @router.post("/sources/{source_id}/videos/index", status_code=202)
@@ -88,13 +118,29 @@ def _stamp(columns: Any, basis: DateBasis) -> Any:
     return columns.modified_at
 
 
+def _has(column: Any, term: str) -> Any:
+    """A short word of Latin letters or digits must begin a word: 「cat」 is not in "vacation" (VID-019)."""
+    if len(term) > 3 or not re.fullmatch("[a-z]+|[0-9]+", term):
+        return func.strpos(func.lower(column), term) > 0
+    if term.isdigit():
+        return column.op("~")(f"(?:^|[^0-9]){term}")
+    anycase = "".join(f"[{c.upper()}{c}]" for c in term)
+    return column.op("~")(f"(?:^|[^A-Za-z]|[a-z](?=[A-Z])){anycase}")
+
+
+def _on(day: Any, term: DateTerm) -> Any:
+    parts = ((term.year, 1, 4), (term.month, 6, 2), (term.day, 9, 2))
+    return and_(*(func.substr(day, at, n) == f"{value:0{n}d}" for value, at, n in parts if value is not None))
+
+
 def _metadata(v: Any, q: str, day: Any) -> Any:
     if not q:
         return literal("all")
-    terms = q.lower().split()
-    names = [func.strpos(func.lower(v.name), term) > 0 for term in terms]
-    paths = [func.strpos(func.lower(v.rel_path), term) > 0 for term in terms]
-    days = [func.strpos(day, term) > 0 for term in terms]
+    dates, words = split_dates(q)
+    terms = [*words.lower().split(), *(d.raw.lower() for d in dates)]
+    names = [_has(v.name, term) for term in terms]
+    paths = [_has(v.rel_path, term) for term in terms]
+    days = [func.strpos(day, term) > 0 for term in words.lower().split()] + [_on(day, d) for d in dates]
     return case(
         (and_(*names), "name"),
         (and_(*paths), "folder"),
@@ -191,17 +237,19 @@ def search_videos(
             names = person_aliases(c)
 
     query, raw = None, None
-    if visual and q:
+    dates, scene = split_dates(q)  # a date beside a scene limits the scene, it is not part of the picture (VID-018)
+    if visual and scene:
         tok = tokenizer()
-        query = tok.video_vector_text(q, person_names=names)
+        query = tok.video_vector_text(scene, person_names=names)
         if suggest and offset == 0:
-            raw = tok.raw_visual_text(q, person_names=names)
+            raw = tok.raw_visual_text(scene, person_names=names)
     hits = _visual(st, visible, query, fp, summary.wid)
     similar = _visual(st, visible, raw, fp, summary.wid) if raw else None
-    status = "available" if hits is not None else "unavailable" if visual and q else "unused"
+    status = "available" if hits is not None else "unavailable" if visual and scene else "unused"
     # A date filter follows the source calendar. Ranking follows the actual instant, even across offsets.
     day = func.left(_stamp(v, date_basis), 10)
     meta = _metadata(v, q, day)
+    written = and_(true(), *(or_(_on(day, d), _has(v.rel_path, d.raw.lower())) for d in dates))
     cols = [
         v.id,
         v.source_id,
@@ -230,7 +278,7 @@ def search_videos(
         stmt = (
             select(*cols, func.coalesce(meta, "visual").label("match"), hits.c.at_ms, hits.c.score)
             .outerjoin(hits, v.id == hits.c.video_id)
-            .where(or_(meta.is_not(None), hits.c.video_id.is_not(None)))
+            .where(or_(meta.is_not(None), and_(hits.c.video_id.is_not(None), written)))
         )
     days = []
     if date_basis == "created":
@@ -245,6 +293,10 @@ def search_videos(
 
     def order(columns: Any) -> tuple[Any, ...]:
         return (
+            # a file nobody can watch does not come before those that play (VID-020)
+            case(
+                (and_(columns.preview_issue == "decode_failed", func.cardinality(columns.frames_ms) == 0), 1), else_=0
+            ),
             case((columns.match == "name", 0), (columns.match == "visual", 2), else_=1),
             columns.score.desc().nulls_last(),
             cast(_stamp(columns, date_basis), DateTime(timezone=True)).desc(),
@@ -257,7 +309,7 @@ def search_videos(
         suggestions = (
             select(*cols, literal("suggested").label("match"), similar.c.at_ms, similar.c.score)
             .join(similar, v.id == similar.c.video_id)
-            .where(*days, ~select(matched.c.id).where(matched.c.id == v.id).exists())
+            .where(*days, written, ~select(matched.c.id).where(matched.c.id == v.id).exists())
             .order_by(similar.c.score.desc(), cast(_stamp(v, date_basis), DateTime(timezone=True)).desc(), v.id)
             .limit(min(8, limit))
         )

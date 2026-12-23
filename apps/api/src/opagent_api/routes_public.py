@@ -722,6 +722,8 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
 
             video_index.local_ui(req)
             hints["origin"] = "video"
+            if isinstance(params.get("target"), dict) and params.get("layout"):  # to ask for the rest again
+                hints["video_copy"] = {"target": params["target"], "layout": params["layout"]}
         if params.get("origin") in ("mcp", "assistant"):
             from .approvals import direct_blocker
 

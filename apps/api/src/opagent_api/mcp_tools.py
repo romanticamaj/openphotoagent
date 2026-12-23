@@ -969,6 +969,7 @@ def get_job_status(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             cnt.update({k: int(v) for k, v in (j.counters or {}).items() if isinstance(v, int)})
         waiting = select(func.count()).select_from(review)
         cnt["review"] = int(c.scalar(waiting.where(review.c.job_id == j.id, review.c.status == "pending")) or 0)
+        spent = elapsed_ms(c, op, ctx.st.clock) if op is not None else 0
     return {
         "job_id": j.id,
         "kind": j.kind,
@@ -977,7 +978,7 @@ def get_job_status(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         "progress": _progress(op),
         "eta": {"p50_s": None, **(shown_eta(op) if op is not None else {"state": "none"})},
         "waiting_reason": _code(op.waiting_reason) if op is not None else None,
-        "elapsed_ms": elapsed_ms(op, ctx.st.clock) if op is not None else 0,
+        "elapsed_ms": spent,
     }
 
 
@@ -2252,7 +2253,7 @@ def _operation_view(
         "error_code": _code(error.get("code")),
         "progress": _progress(row),
         "eta": shown_eta(row),
-        "elapsed_ms": elapsed_ms(row, ctx.st.clock),
+        "elapsed_ms": elapsed_ms(c, row, ctx.st.clock),
         "created_at": ts(row.created_at),
         "started_at": ts(row.started_at),
         "finished_at": ts(row.finished_at),

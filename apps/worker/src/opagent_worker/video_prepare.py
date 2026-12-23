@@ -7,9 +7,11 @@ import re
 import stat
 import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import blake3
+from opagent_core.planner import suffixed
 from opagent_core.video import FORMATS
 from opagent_fs.fsops import CHUNK
 from opagent_fs.safepath import PathViolation, RootNotAllowed, RootUnavailable, check_rel
@@ -146,9 +148,70 @@ def _snapshot(agent: WorkerAgent, item: dict[str, Any], ffmpeg: str, progress: _
     }
 
 
+def _digest(agent: WorkerAgent, path: Path, progress: _Progress) -> str:
+    h = blake3.blake3()
+    with path.open("rb") as stream:
+        while chunk := stream.read(CHUNK):
+            h.update(chunk)
+            progress.lease.check()
+            if progress.lease.control:
+                progress.update()  # raises
+    return h.hexdigest()
+
+
+def _wanted(agent: WorkerAgent, p: dict[str, Any], count: int) -> list[str]:
+    names, target = p.get("destinations"), p.get("target")
+    if names is None:  # asked by an API from before this was looked at
+        return []
+    try:
+        alias = target["root_alias"]  # type: ignore[index]
+        if len(names) != count or alias not in agent.sb.roots:
+            raise ValueError
+        if any(not isinstance(n, str) or "/".join(check_rel(n, alias)) != n for n in names):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, PathViolation) as exc:
+        raise _InvalidVideoCopy() from exc
+    return list(names)
+
+
+def _foresee(
+    agent: WorkerAgent, p: dict[str, Any], names: list[str], ready: list[dict[str, Any]], progress: _Progress
+) -> list[dict[str, str]]:
+    """What the executor will meet at the destination, so the draft can say it (VID-PREP-011). Only looks. The
+    executor decides again when it copies; whatever cannot be read now is left to it."""
+    taken = {n.casefold() for n in names}
+    out = []
+    for name, item in zip(names, ready, strict=True):
+        found = {"dst_rel": name, "conflict": "none"}
+        out.append(found)
+        try:
+            real = agent.sb.open_write(p["target"]["root_alias"], name).real
+            if not os.path.lexists(real):
+                continue
+            st = real.stat(follow_symlinks=False)
+            if (
+                stat.S_ISREG(st.st_mode)
+                and st.st_size == item["size_bytes"]
+                and _digest(agent, real, progress) == item["src_hash"]
+            ):
+                found["conflict"] = "exists_same"
+                continue
+            n = 1
+            while (free := suffixed(name, n)).casefold() in taken or os.path.lexists(
+                agent.sb.open_write(p["target"]["root_alias"], free).real
+            ):
+                n += 1
+            taken.add(free.casefold())
+            found.update(dst_rel=free, conflict="name_collision")
+        except (OSError, PathViolation, RootNotAllowed, RootUnavailable):
+            continue
+    return out
+
+
 def prepare(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]:
     try:
         items = _selection(agent, p, task_id)
+        names = _wanted(agent, p, len(items))
         with Lease(agent, task_id).running() as lease:
             progress = _Progress(lease, sum(item["size_bytes"] for item in items))
             progress.update()
@@ -161,7 +224,9 @@ def prepare(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, An
             for item in items:
                 current = agent.sb.resolve(item["root_alias"], item["rel"])
                 _same(item, current.real.stat(follow_symlinks=False))
-            return {"status": "done", "items": ready}
+            if not names:
+                return {"status": "done", "items": ready}
+            return {"status": "done", "items": ready, "destinations": _foresee(agent, p, names, ready, progress)}
     except _Stopped as signal:
         return {"status": str(signal)}
     except _InvalidVideoCopy:

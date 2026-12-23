@@ -59,11 +59,11 @@
     "byDate": "Group by year and month",
     "dateHelp": "Uses recording dates when available and modification dates otherwise.",
     "flat": "Keep all in one folder",
-    "collision": "Existing files won’t be overwritten. Review the final paths before approval.",
+    "collision": "Existing files won’t be overwritten; a number is added. The plan shows the actual names.",
     "submit": "Prepare copy draft",
     "size": "{n} videos · {size}",
     "dest": "Expected destination",
-    "preparing": "Checking {done} / {total} videos",
+    "preparing": "Checking the videos, {done} of {total}",
     "stop": "Cancel preparation",
     "resume": "Resume preparation",
     "background": "View later in Activity",
@@ -90,7 +90,20 @@
     "VIDEO_COPY_UNSUPPORTED": "Update this device to enable video copying.",
     "TARGET_NOT_WRITABLE": "Destination is read-only. Choose another folder.",
     "WORKER_OFFLINE": "Source device offline. Reconnect and try again.",
-    "MULTIPLE_WORKERS": "Videos and destination must be on the same computer."
+    "MULTIPLE_WORKERS": "Videos and destination must be on the same computer.",
+    "summarySame": "{n} already there with the same content will be skipped.",
+    "allSame": "All {n} videos are at the destination already. There is nothing to copy.",
+    "nothing": "There is nothing to copy.",
+    "none": "No videos were copied.",
+    "left": "Cancelled. {n} were not copied.",
+    "rest": "Copy the other {n}",
+    "undoAskTitle": "Undo this video copy?",
+    "undoAsk": "This removes the {n} videos that were copied. The originals are not affected.",
+    "undone": "Removed the {n} copied videos. The originals were not changed.",
+    "NOTHING_TO_UNDO": "Nothing was copied, so there is nothing to undo.",
+    "broken": "This file cannot be decoded, so it cannot be copied. Check the original.",
+    "noDecoder": "Install or update FFmpeg and refresh the index to select this video.",
+    "elsewhere": "{n} of them are not in these results"
   },
   "film": {
     "dateBasis": "Date field",
@@ -151,7 +164,7 @@
     "models": "View models",
     "busy": "Indexing videos",
     "partial": "Indexing is in progress. These results are partial.",
-    "paused": "Indexing is paused. Check the activity center.",
+    "paused": "Indexing is paused.",
     "last": "No supported videos were found in this folder.",
     "working": "Working…",
     "done": "Indexing complete",
@@ -178,14 +191,31 @@
     "reveal": "Show in file manager",
     "revealFail": "Could not find the original. Check the source folder.",
     "close": "Close video preview",
-    "frames": "Preview frames",
-    "help": "Use ← → to change frames. Press Esc to close.",
+    "frames": "Jump to this moment",
+    "help": "Space plays or pauses, ← → move, Esc closes.",
     "noFrame": "No preview available",
     "frameError": "Could not load this frame.",
     "sample": "Sampled frame",
     "similar": "Similar frame",
     "updateHint": "Refresh the index after adding new videos.",
-    "unavailable": "The selected folder is unavailable."
+    "unavailable": "The selected folder is unavailable.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel",
+    "count": "{done} of {total} done",
+    "cancelled": "Indexing was cancelled. {n} videos have no index yet. What was finished is kept.",
+    "cancelledPlain": "Indexing was cancelled. What was finished is kept.",
+    "goOn": "Continue indexing",
+    "estimateKnown": "About {n} videos, {known} already indexed · Estimated {time}",
+    "skipped": "{n} video files were left out",
+    "skippedMore": "{n} more.",
+    "filters": "Filters",
+    "filtersOn": "Filters ({n})",
+    "skipReason": {
+      "format": "unsupported format",
+      "cloud": "in the cloud, not downloaded to this computer",
+      "name": "name or place cannot be read safely"
+    }
   },
   "frameIssue": {
     "card_decoder_missing": "FFmpeg or FFprobe missing",
@@ -814,7 +844,9 @@
       "waiting": "Waiting",
       "interrupted": "Interrupted",
       "cancelled": "Cancelled",
-      "awaitingApproval": "Waiting for you"
+      "awaitingApproval": "Waiting for you",
+      "cancelling": "Cancelling",
+      "pausing": "Pausing"
     },
     "eta": {
       "rough": "About",
@@ -841,7 +873,8 @@
       "preview.stage": "Preparing the preview",
       "model.load": "Loading a model",
       "job.planWaiting": "Organize plan waiting for approval",
-      "job.discarded": "Organize plan discarded (no files changed)"
+      "job.discarded": "Organize plan discarded (no files changed)",
+      "video.play": "Prepare a video for playing"
     },
     "open": "Activity",
     "resume": "Resume",
@@ -1065,7 +1098,10 @@
     "loading": "Loading…",
     "emptyHint": "Pick a folder and see what it holds before you add it. Your originals stay as they are.",
     "emptyAction": "Import photos",
-    "arriving": "Your photos are on their way…"
+    "arriving": "Your photos are on their way…",
+    "onlyVideos": "No photos yet. Your videos are on their own page",
+    "onlyVideosHint": "This page shows photos only. Search and play your {n} indexed videos under Videos.",
+    "toVideos": "Open videos"
   },
   "lightbox": {
     "label": "Photo viewer",
@@ -2268,7 +2304,8 @@
     "addNew": "Add a folder",
     "upToDate": "Everything in “{name}” is analysed; only new or changed photos are checked.",
     "analysing": "Analysing “{name}”; progress is at the bottom left.",
-    "newOnDisk": "{n} new photos not added yet"
+    "newOnDisk": "{n} new photos not added yet",
+    "addVideos": "Open in Videos and index"
   },
   "dock": {
     "label": "Progress",
@@ -2461,5 +2498,34 @@
     "reverted": "Back to the original",
     "undo": "Undo",
     "open": "Edit"
+  },
+  "videoPlay": {
+    "playFrom": "Play from {at}",
+    "first": "The first time takes a moment to prepare: up to about {time}",
+    "firstUnknown": "The first time takes a moment to prepare",
+    "preparing": "Getting it ready to play. You can close this and come back later.",
+    "stopping": "Cancelling…",
+    "cancel": "Cancel",
+    "paused": "Preparation is paused.",
+    "resume": "Continue",
+    "retry": "Try again",
+    "player": "Video {name}",
+    "broken": "This window could not play the prepared copy. You can open the original in another program.",
+    "storage": "See storage",
+    "update": "Update the video index",
+    "VIDEO_DECODER_MISSING": "FFmpeg was not found, so the video cannot be prepared.",
+    "VIDEO_DECODER_UNSUPPORTED": "This FFmpeg is too old to read videos safely. Update it and try again.",
+    "VIDEO_ENCODER_MISSING": "This video has to be converted, and this FFmpeg has no H.264 encoder. Install a full build of FFmpeg.",
+    "VIDEO_FORMAT_UNSUPPORTED": "This format or picture size cannot be played here. You can open the original in another program.",
+    "VIDEO_UNREADABLE": "The file is damaged or incomplete. Check whether another program can open the original.",
+    "VIDEO_NO_SPACE": "There is not enough disk space. Free some space and try again.",
+    "VIDEO_TOO_LONG": "This video is too long for the playback cache. You can open the original in another program.",
+    "VIDEO_PLAY_TIMEOUT": "Preparing took too long and was stopped. You can try again.",
+    "VIDEO_PLAY_INTERRUPTED": "The last preparation was interrupted. You can try again.",
+    "VIDEO_PLAY_FAILED": "Something went wrong while preparing. You can try again.",
+    "VIDEO_PLAY_UNSUPPORTED": "The local engine must be updated to play videos.",
+    "VIDEO_SOURCE_CHANGED": "The original has changed. Update the video index, then play it.",
+    "VIDEO_SOURCE_UNAVAILABLE": "The original was not found. Check that the disk is connected and the file is still there.",
+    "WORKER_OFFLINE": "The local engine is not responding. Try again in a moment."
   }
 }

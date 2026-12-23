@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 import blake3
 from opagent_core.config_hash import cache_key, config_hash
-from opagent_core.video import FORMATS, PAGE_SIZE, creation_time
+from opagent_core.video import FORMATS, MAX_SAMPLES, PAGE_SIZE, creation_time
 from opagent_fs.safepath import PathViolation, SafePath
 from opagent_inference.types import BatchRequest, ImageInput, LoadOptions
 from PIL import Image
@@ -41,10 +41,18 @@ SIDE = 512
 EMBED_CONFIG = config_hash({"task_type": "embed", "preprocess": {"video_frame": 1, "side": SIDE}})
 FRAME_LIMIT = 48
 MAX_DECODE_SECONDS = 40.0
+SAMPLES = ((20_000, 3), (60_000, 5), (300_000, 13), (1_800_000, 21))  # clip length in ms -> frames
+# What one video takes, in seconds: priors for the estimate, measured on the reference computer and rounded up
+OPEN_S, STILL_S, EMBED_S, KNOWN_S = 0.2, 0.4, 0.1, 0.01
+GUESSED_BYTES_PER_S = 1_500_000  # a phone's 12 Mbps, to guess the length of a clip nobody has opened
 
 
 class VideoWaiting(Exception):
     pass
+
+
+def child_env() -> dict[str, str]:
+    return {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG") if k in os.environ}
 
 
 def _capture(
@@ -56,7 +64,7 @@ def _capture(
         stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        env={k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG") if k in os.environ},
+        env=child_env(),
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as process:
         assert process.stdout is not None
@@ -128,9 +136,13 @@ def _decoder() -> tuple[str, str] | None:
     return _tools()[0]
 
 
+LEFT_OUT = {"video_format": "format", "cloud_placeholder": "cloud"}
+NAMED = 50  # of the files left out
+
+
 def _candidates(
     agent: WorkerAgent, p: dict[str, Any], limited: bool = False
-) -> tuple[list[tuple[str, os.stat_result]], bool]:
+) -> tuple[list[tuple[str, os.stat_result]], bool, list[dict[str, str]]]:
     if agent.remote:
         raise EgressDenied("local video index")
     files, skipped = _walk(
@@ -145,7 +157,9 @@ def _candidates(
     )
     if any(s.reason == "FS_PERMISSION_DENIED" for s in skipped):
         raise PermissionError("cannot enumerate video source")
-    return [(rel, st) for rel, st in files if stat.S_ISREG(st.st_mode)], any(s.reason == "truncated" for s in skipped)
+    found = [(rel, st) for rel, st in files if stat.S_ISREG(st.st_mode)]
+    left_out = [{"rel": s.rel, "reason": LEFT_OUT[s.reason]} for s in skipped if s.reason in LEFT_OUT]
+    return found, any(s.reason == "truncated" for s in skipped), left_out
 
 
 def _local_embedder(agent: WorkerAgent) -> Any:
@@ -153,16 +167,51 @@ def _local_embedder(agent: WorkerAgent) -> Any:
     return emb if emb is not None and emb.describe().adapter_key == "onnx" else None
 
 
+def _cost(agent: WorkerAgent, path: SafePath, ffmpeg: bool, fp: str | None) -> tuple[float, bool]:
+    """(seconds this video is likely to take, whether everything about it is known from an earlier index)"""
+    try:
+        st = path.real.stat(follow_symlinks=False)
+    except OSError:
+        return KNOWN_S, False
+    if not ffmpeg:
+        return KNOWN_S, agent.cache.get(_cache_key(agent, path, st)) is not None
+    saved = agent.cache.get(_cache_key(agent, path, st))
+    if saved and _all_sampled(saved):
+        if fp is None:
+            return KNOWN_S, True
+        missing = sum(not agent.cache.get(_vector_key(f["hash"], fp)) for f in saved["frames"])
+        return KNOWN_S + missing * EMBED_S, not missing
+    frames = len(_sample_times(1000 * st.st_size // GUESSED_BYTES_PER_S))
+    return OPEN_S + frames * (STILL_S + (EMBED_S if fp else 0)), False
+
+
+def _costs(agent: WorkerAgent, alias: str, files: list[tuple[str, os.stat_result]], ffmpeg: bool) -> dict[str, Any]:
+    """What is indexed already passes in an instant, so it must not count as work that was done (VID-IDX-003)."""
+    emb = _local_embedder(agent) if ffmpeg else None
+    fp = emb.describe().model_fingerprint if emb is not None else None
+    out: dict[str, Any] = {"known": 0, "each": {}}
+    for rel, _ in files:
+        try:
+            seconds, known = _cost(agent, agent.sb.resolve(alias, rel), ffmpeg, fp)
+        except PathViolation:
+            continue
+        out["each"][rel] = seconds
+        out["known"] += known
+    return out
+
+
 def estimate(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
-    files, truncated = _candidates(agent, p, limited=True)
+    files, truncated, left_out = _candidates(agent, p, limited=True)
     tools, issue = _tools()
     ffmpeg = tools is not None
     embedding = ffmpeg and _local_embedder(agent) is not None
-    # Cold scan priors. An incomplete directory listing must never be reported as the full count.
-    per_file = 2.0 if embedding else 1.0 if ffmpeg else 0.02
+    # An incomplete directory listing must never be reported as the full count.
+    costs = _costs(agent, p["root_alias"], [] if truncated else files, ffmpeg)
     return {
         "expected_files": None if truncated else len(files),
-        "estimated_seconds": None if truncated else math.ceil(len(files) * per_file),
+        "skipped_files": len(left_out),
+        "known_files": None if truncated else costs["known"],
+        "estimated_seconds": None if truncated else math.ceil(sum(costs["each"].values())),
         "ffmpeg": ffmpeg,
         "decoder_issue": issue,
         "embedding": embedding,
@@ -327,11 +376,16 @@ def _put_thumb(agent: WorkerAgent, h: str, data: bytes) -> None:
 def _sample_times(duration: int | None) -> tuple[int, ...]:
     if duration is None or duration < 1000:
         return (0,)
-    # The first three seeks cover the middle and both ends even when a very slow disk exhausts its budget.
-    count = 3 + 2 * sum(duration > cutoff for cutoff in (60_000, 300_000, 1_800_000))
-    base = (duration // 2, duration // 10, duration * 9 // 10)
-    extra = (duration * (count - 1 + 8 * i) // (10 * (count - 1)) for i in range(1, count - 1))
-    return (*base, *(at for at in extra if at not in base))
+    # A long clip has more to find in it (ADR-0089). The first three seeks cover the middle and both ends, and each
+    # later one goes where the widest gap is, so a slow disk that exhausts the time budget still leaves an even spread.
+    count = next((n for limit, n in SAMPLES if duration <= limit), MAX_SAMPLES)
+    picked = [duration // 2, duration // 10, duration * 9 // 10]
+    rest = [duration * (count - 1 + 8 * i) // (10 * (count - 1)) for i in range(1, count - 1)]
+    rest = [at for at in rest if at not in picked]
+    while rest:
+        picked.append(max(rest, key=lambda at: min(abs(at - p) for p in picked)))
+        rest.remove(picked[-1])
+    return tuple(picked)
 
 
 def file_identity(st: os.stat_result) -> str:
@@ -343,6 +397,19 @@ def file_identity(st: os.stat_result) -> str:
     return blake3.blake3(("video-v1:" + ":".join(map(str, fields))).encode("ascii")).hexdigest()
 
 
+def _cache_key(agent: WorkerAgent, path: SafePath, st: os.stat_result) -> str:
+    return f"video-v4:{file_identity(st)}:{agent.cache.key(path.real, st)}"
+
+
+def _vector_key(frame_hash: str, fingerprint: str) -> str:
+    return "video-vec:" + cache_key(frame_hash, EMBED_CONFIG, fingerprint)
+
+
+def _all_sampled(saved: dict[str, Any]) -> bool:
+    """An index made before clips were sampled more densely lacks some moments."""
+    return {f["at_ms"] for f in saved["frames"]} >= set(_sample_times(saved["duration_ms"]))
+
+
 def _extract(
     agent: WorkerAgent,
     path: SafePath,
@@ -350,9 +417,10 @@ def _extract(
     tools: tuple[str, str] | None,
     issue: str | None = None,
 ) -> dict[str, Any]:
-    key = f"video-v4:{file_identity(st)}:{agent.cache.key(path.real, st)}"
+    key = _cache_key(agent, path, st)
     saved = agent.cache.get(key)
-    if saved and all(_valid_thumb(agent, frame["hash"]) for frame in saved["frames"]):
+    kept = {f["at_ms"]: f["hash"] for f in saved["frames"] if _valid_thumb(agent, f["hash"])} if saved else {}
+    if saved and len(kept) == len(saved["frames"]) and (not tools or _all_sampled(saved)):
         return saved
     if not tools:
         return {"preview_issue": issue}
@@ -365,6 +433,9 @@ def _extract(
         duration = _duration(stream, tools[0], args, metadata, agent.clock.now())
         points = _sample_times(duration)
         for at in points:
+            if at in kept:  # decoded by an earlier index of this very file
+                frames.append({"at_ms": at, "hash": kept[at]})
+                continue
             remaining = deadline - agent.clock.monotonic()
             if remaining <= 0:
                 failure = "decode_timeout"
@@ -399,7 +470,7 @@ def _extract(
 
 async def _encode(agent: WorkerAgent, emb: Any, frames: list[dict[str, Any]]) -> None:
     fp = emb.describe().model_fingerprint
-    keys = {f["hash"]: "video-vec:" + cache_key(f["hash"], EMBED_CONFIG, fp) for f in frames}
+    keys = {f["hash"]: _vector_key(f["hash"], fp) for f in frames}
     cached = {h: agent.cache.get(key) for h, key in keys.items()}
     missing = [ImageInput(h, h, _thumb(agent, h).read_bytes()) for h in keys if not cached[h]]
     if missing:
@@ -477,16 +548,25 @@ def _entry(
 
 
 def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]:
-    files, _ = _candidates(agent, p)
+    files, _, left_out = _candidates(agent, p)
     tools, issue = _tools()
     emb = _local_embedder(agent)
     total = len(files)
     page: list[dict[str, Any]] = []
+    costs = _costs(agent, p["root_alias"], files, tools is not None)
+    work = sum(costs["each"].values())
+    spent = 0.0
 
     def send(done: int) -> str | None:
         body = {
             "entries": page[:],
-            "progress": {"done": done, "total": total, "unit": "files"},
+            "progress": {
+                "done": done,
+                "total": total,
+                "unit": "files",
+                "known": costs["known"],
+                "fraction": 1.0 if done == total else round(min(spent / work, 0.999), 4) if work else 0.0,
+            },
             "cursor": p.get("generation"),
         }
         r = agent.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json=body)
@@ -508,12 +588,13 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
     count = 0
     try:
         for done, (rel, st) in enumerate(files, 1):
+            spent += costs["each"].get(rel, 0.0)
             try:
                 path = agent.sb.resolve(p["root_alias"], rel)
                 page.append(_entry(agent, path, st, tools, emb, issue))
                 count += 1
-            except PathViolation:
-                pass  # invalid names or a symlink swapped into the tree
+            except PathViolation:  # invalid names or a symlink swapped into the tree
+                left_out.append({"rel": rel, "reason": "name"})
             if (
                 done == total
                 or len(page) >= PAGE_SIZE
@@ -525,4 +606,4 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
                 last = agent.clock.monotonic()
     finally:
         agent.cache.flush()
-    return {"indexed": count}
+    return {"indexed": count, "skipped": {"total": len(left_out), "items": left_out[:NAMED]}}

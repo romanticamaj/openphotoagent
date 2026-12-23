@@ -7,12 +7,12 @@ import { PhotoGrid } from "./PhotoGrid";
 import * as timeline from "./timeline";
 
 const fake = vi.hoisted(() => ({
-  buckets: vi.fn(), bucket: vi.fn(), onThisDay: vi.fn(), timeline: vi.fn(),
+  buckets: vi.fn(), bucket: vi.fn(), videos: vi.fn(), onThisDay: vi.fn(), timeline: vi.fn(),
   items: [] as Array<{ key: string; index: number; start: number; end: number; size: number; lane: number }>,
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
-  api: { buckets: fake.buckets, bucket: fake.bucket, onThisDay: fake.onThisDay },
+  api: { videos: fake.videos, buckets: fake.buckets, bucket: fake.bucket, onThisDay: fake.onThisDay },
 }));
 vi.mock("../people/FaceOptInCard", () => ({ FaceOptInCard: () => <aside data-testid="faces-optin-card" /> }));
 vi.mock("../activity/ActivityHost", () => ({ useActivity: () => ({ data: [] }) }));
@@ -42,6 +42,20 @@ beforeEach(async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 });
 describe("photo work surface", () => {
+  it("[VID-UI-031] someone who has only videos is sent to them, not told that the library is empty", async () => {
+    fake.buckets.mockResolvedValue({ buckets: [] });
+    fake.videos.mockResolvedValue({ items: [], total: 9, indexed: 9 });
+    const page = open(true);
+    expect(await screen.findByText("還沒有照片，你的影片在另一頁")).toBeTruthy();
+    expect(screen.getByText(/9 部影片/)).toBeTruthy();
+    expect(screen.getByText("前往影片")).toBeTruthy();
+    page.unmount();
+    fake.videos.mockResolvedValue({ items: [], total: 0, indexed: 0 });
+    open(true);
+    expect(await screen.findByText(i18n.t("viewer.empty"))).toBeTruthy();
+    await waitFor(() => expect(fake.videos).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("前往影片")).toBeNull();
+  });
   it("[STUDIO-GRID-001] density persists locally and changing it does not clear the selection", async () => {
     const page = open();
     expect(await screen.findByRole("heading", { name: "照片" })).toBeTruthy();

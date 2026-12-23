@@ -43,6 +43,13 @@ export function ImportPage() {
       setSaid(t(s.analysed >= s.photos ? "library.upToDate" : "library.analysing", { name }));
     },
   });
+  // a folder of videos only: nothing for the photo analysis; the index is started on the video page, after its estimate
+  const addVideos = useMutation({
+    mutationFn: async ({ root, path }: { root: string; path: string }) => {
+      const s = await api.createSource(root, path);
+      void nav({ to: "/videos", search: { source: s.id } });
+    },
+  });
   const scanOnly = useMutation({
     mutationFn: async (source: string) => {
       await api.scanSource(source);
@@ -88,7 +95,8 @@ export function ImportPage() {
       )}
       {/* the picker draws its own h2: it carries this section's name, instead of a second heading stacked on it (IMP-041) */}
       {/* 「或…」 only with something before it: over an empty library it is the page's one section (IMP-044) */}
-      <FolderPicker title={t(inLibrary.isSuccess && inLibrary.data.length === 0 ? "library.addNew" : "library.orAddNew")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })} />
+      <FolderPicker title={t(inLibrary.isSuccess && inLibrary.data.length === 0 ? "library.addNew" : "library.orAddNew")} action={t("library.addAndAnalyze")} onPick={(root, path) => add.mutate({ root, path })}
+        videosOnly={caps.data?.single_user === false ? undefined : { action: t("library.addVideos"), onPick: (root, path) => addVideos.mutate({ root, path }) }} />
     </PageShell>
   );
 }

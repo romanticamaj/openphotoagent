@@ -74,6 +74,13 @@ def test_tool_048_every_state_of_a_job_is_in_the_schema(m):
     assert _status(m, jid)["elapsed_ms"] == held["elapsed_ms"] == _listed(m, jid)["elapsed_ms"]
     assert 30_000 <= held["elapsed_ms"] <= 50_000
     assert held["eta"] == {k: _listed(m, jid)["eta"].get(k) for k in ("state", "p50_s")}
+    # gone on with, the time so far still counts, and the app's own number is the same (VID-IDX-001)
+    assert m.client.post(f"/api/v1/operations/{jid}/resume", headers=m.ui).status_code == 200
+    m.client.post("/worker-api/v1/leases", json={"worker_id": "w1", "max_items": 1}, headers=m.ui)
+    _advance(m, 20)
+    on = _status(m, jid)["elapsed_ms"]
+    assert held["elapsed_ms"] + 20_000 <= on <= held["elapsed_ms"] + 21_000
+    assert on == _listed(m, jid)["elapsed_ms"] == m.client.get(f"/api/v1/operations/{jid}").json()["active_ms"]
 
 
 @pytest.mark.integration
