@@ -99,6 +99,9 @@ tok = Tokenizer()
 assert tok._index, "search vocabulary missing"
 assert tok.raw_visual_text("雨後有彩虹的湖畔"), "visual query unavailable"
 assert tok.raw_visual_text("王小明在海邊") is None, "visual query did not protect person names"
+from opagent_inference.quick_head import DATA, load_quick_head
+assert load_quick_head("siglip2-so400m-384"), "the quick head did not ship"
+assert (DATA / "quick-head-attribution.csv").is_file(), "its photo credits did not ship"
 import tempfile
 tmp = os.path.realpath(tempfile.gettempdir())  # runtime scratch (jieba's dictionary cache), not shipped data
 outside = sorted({f for f in opened if not f.startswith((home + os.sep, tmp + os.sep))} - {"/dev/null", "/dev/urandom"})
