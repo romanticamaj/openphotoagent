@@ -9,8 +9,15 @@ test.describe("faces", () => {
   test.use({ scenario: { photos: "trip", library: true } });
 
   test("[FACE-GATE-004] 人臉卡片可按「稍後」略過；之後可在設定開啟；未開啟時沒有「人物」導覽", async ({ page }) => {
+    const settings = page.waitForResponse((r) => r.url().includes("/faces/settings"));
     await page.goto("/");
+    await expect(page.getByRole("gridcell").first()).toBeVisible();
+    await settings;
     await expect(page.getByRole("link", { name: "人物" })).toHaveCount(0);
+    // decided later than 300 ms the card waits for the next visit, so that it never pushes the photos down (VIEW-160)
+    await page.getByRole("link", { name: "影片" }).click();
+    await expect(page).toHaveURL(/\/videos$/);
+    await page.getByRole("link", { name: "照片", exact: true }).click();
     const card = page.getByTestId("faces-optin-card");
     await expect(card).toBeVisible();
     await card.getByRole("button", { name: "稍後" }).click();

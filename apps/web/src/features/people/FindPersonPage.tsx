@@ -291,9 +291,17 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
   const { found, answers: open_ } = useAnswers(who, first);
   // 「不是」 for many at once, or for the last photo they have: asked first, wherever it was said (FACE-UI-076, 077)
   const [asking, setAsking] = useState<{ yes: Found[]; no: Found[]; last: boolean } | null>(null);
+  // said before their photos were known: whether it is the last one cannot be told yet, so it waits (FACE-UI-117)
+  const early = useRef<{ who: string | null; yes: Found[]; no: Found[]; agreed: boolean } | null>(null);
   const answers = open_ && {
     ...open_,
     answer: (yes: Found[], no: Found[], agreed = false) => {
+      if (no.length && them.isPending) {
+        const had = early.current?.who === who ? early.current : null;
+        const join = (a: Found[], b: Found[]) => [...a, ...b.filter((f) => !a.some((x) => x.face_id === f.face_id))];
+        early.current = { who, yes: join(had?.yes ?? [], yes), no: join(had?.no ?? [], no), agreed: agreed && (had?.agreed ?? true) };
+        return false;
+      }
       const gone = new Set([...open_.rejected, ...no.map((f) => f.face_id)]);
       const own = them.data?.faces ?? [];
       const last = no.length > 0 && own.length > 0 && own.every((f) => gone.has(f.id)) && no.some((f) => own.some((o) => o.id === f.face_id));
@@ -302,6 +310,14 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
       return false;
     },
   };
+  const latest = useRef(answers);
+  latest.current = answers;
+  useEffect(() => {
+    if (them.isPending || !early.current) return;
+    const e = early.current;
+    early.current = null;
+    if (e.who === who) latest.current?.answer(e.yes, e.no, e.agreed);
+  }, [them.isPending, who]);
   const [saved, setSaved] = useState<Saved | null>(null);
   // ---- 「這裡看起來有兩個人」
   const [parted, setParted] = useState<Parted[] | null>(null);

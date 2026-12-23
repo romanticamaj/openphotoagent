@@ -1,7 +1,7 @@
 // A person's page, whichever way it is opened (FACE-UI-070). These are the behaviours the old page on the wall had,
 // asserted on the one page there is now; what 「送出」 and 「全部都是」 did is done by answers saved as they are given.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { ApiError } from "../../lib/api";
@@ -681,6 +681,28 @@ describe("one at a time, to the end (review round 166)", () => {
     expect(within(box).getByText("都看完了。")).toBeTruthy();
     expect(within(box).queryByRole("button", { name: /接著看/ })).toBeNull(); // passed over is seen
   });
+
+  it("[FACE-UI-117] 回歸：這個人的資料還沒載完就說「不是」，仍先問是不是最後一張（原本直接拿掉）；載不到就照存", async () => {
+    let come: (p: unknown) => void = () => {};
+    s.person.mockReturnValue(new Promise((ok) => (come = ok)));
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    s.review.mockResolvedValue({ id: "9", confirmed: 0, rejected: 1 });
+    ui({ person: "p1" });
+    await screen.findByTestId("found-summary");
+    fireEvent.keyDown(document.querySelector('[data-asset="b1"]')!, { key: "n" });
+    await act(async () => {});
+    expect(s.review).not.toHaveBeenCalled();
+    await act(async () => come({ id: "p1", name: "小明", asset_count: 1, cover: null, faces: [{ id: "f-b1" }] }));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("最後一張");
+    expect(s.review).not.toHaveBeenCalled();
+    cleanup();
+    s.person.mockRejectedValue(new ApiError(500, null));
+    ui({ person: "p1" });
+    await screen.findByTestId("found-summary");
+    fireEvent.keyDown(document.querySelector('[data-asset="b1"]')!, { key: "n" });
+    // after the page's own tries at reading them have run out
+    await waitFor(() => expect(s.review).toHaveBeenCalledWith("p1", { yes: [], no: ["f-b1"] }), { timeout: 12_000 });
+  }, 15_000);
 
   it("[FACE-UI-116] 「多看幾張」旁邊寫還有幾張，看完就不寫", async () => {
     const at = (id: string) => ({ asset_id: id, ch: null, bbox: [0.1, 0.1, 0.3, 0.3] });
