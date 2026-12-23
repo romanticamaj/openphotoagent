@@ -18,6 +18,15 @@ async function build(page: Page) {
   await expect(page.getByRole("heading", { name: "4 部影片" })).toBeVisible({ timeout: 60_000 });
 }
 
+async function draft(page: Page) {
+  await page.goto("/videos?q=" + encodeURIComponent("海邊"));
+  await page.getByRole("checkbox", { name: /clip-01\.mp4/ }).check();
+  await page.getByRole("button", { name: "複製 1 支影片…" }).click();
+  await page.getByRole("radio", { name: "全部放在同一個資料夾" }).check();
+  await page.getByRole("button", { name: "準備複製草稿" }).click();
+  await expect(page).toHaveURL(/\/plans\//, { timeout: 30_000 });
+}
+
 test("[VID-E2E-001] 影片端到端：索引 → 用畫面搜尋 → 選取 → 準備 → 核准 → 檔案一致 → 復原", { tag: ["@critical"] }, async ({ page, request }) => {
   const t = tree();
   await addClips(request);
@@ -32,11 +41,8 @@ test("[VID-E2E-001] 影片端到端：索引 → 用畫面搜尋 → 選取 → 
   await expect(tile).toContainText("clip-01.mp4");
   await expect(tile).toContainText(/相似畫面 · 00:03/);
 
-  await page.getByRole("checkbox", { name: /clip-01\.mp4/ }).check();
-  await page.getByRole("button", { name: "複製 1 支影片…" }).click();
-  await page.getByRole("radio", { name: "全部放在同一個資料夾" }).check();
-  await page.getByRole("button", { name: "準備複製草稿" }).click();
-  await expect(page).toHaveURL(/\/plans\//, { timeout: 30_000 });
+  await draft(page);
+  const plan = page.url();
   await expect(page.getByTestId("plan-summary")).toContainText("將複製 1 支影片到 1 個資料夾");
   expect(snapshot(t.sorted)).toEqual(empty); // a draft writes nothing
 
@@ -48,7 +54,14 @@ test("[VID-E2E-001] 影片端到端：索引 → 用畫面搜尋 → 選取 → 
   expect(copied["clip-01.mp4"].split(":")[0]).toBe(originals["clips/holiday/clip-01.mp4"].split(":")[0]);
   expect(snapshot(t.photos)).toEqual(originals); // content and modified time
 
+  // the same again: said before anything is approved, and there is nothing to approve
+  await draft(page);
+  await expect(page.getByTestId("plan-summary")).toContainText("這 1 支影片都已經在目的地");
+  await expect(page.getByRole("button", { name: "核准並複製影片" })).toHaveAttribute("aria-disabled", "true");
+
+  await page.goto(plan);
   await page.getByRole("button", { name: "復原影片複製" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click();
   await expect(page.getByTestId("undone-title")).toBeVisible({ timeout: 30_000 });
   expect(snapshot(t.sorted)).toEqual(empty);
   expect(snapshot(t.photos)).toEqual(originals);

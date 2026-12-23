@@ -629,8 +629,90 @@ def test_the_pages_tests_use_what_the_api_really_sends(movie):
     finish(m, lease(m, "apply"), {"results": [{"action_id": act["id"], "status": "done", "dst_rel": act["dst_rel"]}]})
     seen["applied"] = m.client.get(f"{PLAN}/{pid}", headers=m.ui).json()
     ids = {pid: "plan-1", draft["job_id"]: "job-1", act["id"]: "action-1", m.src: "source-1", m.frame_hash: "c" * 64}
+    # two clips: one gets a suffix and one is there already; then two that were stopped after the first
+    body, proofs = pair(m)
+    found = [
+        {"dst_rel": "精選/看海 (1).mov", "conflict": "name_collision"},
+        {"dst_rel": "精選/爬山.mov", "conflict": "exists_same"},
+    ]
+    for name, report in (("foreseen", {"destinations": found}), ("stopped", {})):
+        oid = start(m, body)
+        finish(m, lease(m), {"status": "done", "items": proofs, **report})
+        url = f"{PLAN}/{status(m, oid)['plan_id']}"
+        if name == "stopped":
+            m.client.post(f"{url}/approve", headers=m.ui)
+            task = lease(m, "apply")
+            aid = task["payload"]["actions"][0]["action_id"]
+            row = {"action_id": aid, "status": "done", "dst_rel": "精選/看海.mov"}
+            finish(m, task, {"status": "partially_applied", "results": [row]})
+        plan = seen[name] = m.client.get(url, headers=m.ui).json()
+        ids |= {plan["id"]: name, plan["job_id"]: f"job-{name}"}
+        ids |= {a["id"]: f"{name}-{n}" for n, a in enumerate(plan["actions"])}
     real = _stable(seen, ids)
     if os.environ.get("OPAGENT_UPDATE_GOLDEN") == "1":
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN.write_text(json.dumps(real, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     assert json.loads(GOLDEN.read_text(encoding="utf-8")) == real
+
+
+def pair(m):
+    """A second clip, in the same folder of the source."""
+    two = "90000000-0000-4000-8000-000000000021"
+    m.sql(
+        "insert into video(id,source_id,rel_path,name,size_bytes,modified_at,frames_ms,generation,file_identity) "
+        "values(:v,:s,'旅程/爬山.mov','爬山.mov',100,'2025-06-01T23:30:00-05:00','{900}',:g,:f)",
+        v=two,
+        s=m.src,
+        g=GEN,
+        f="c" * 64,
+    )
+    m.sql("insert into video_frame(video_id,at_ms,content_hash) values(:v,900,:h)", v=two, h=m.frame_hash)
+    body = request_body(layout="flat")
+    body["items"].append({"video_id": two, "generation": GEN, "at_ms": 900})
+    return body, [proof(m), proof(m, video_id=two, file_identity="c" * 64, size_bytes=100, src_hash="2" * 64)]
+
+
+@pytest.mark.tc("VID-COPY-018")
+def test_the_draft_says_beforehand_what_will_be_renamed_or_skipped(movie):
+    m = movie
+    body, proofs = pair(m)
+    oid = start(m, body)
+    task = lease(m)
+    assert task["payload"]["destinations"] == ["精選/看海.mov", "精選/爬山.mov"]
+    found = [
+        {"dst_rel": "精選/看海 (3).mov", "conflict": "name_collision"},
+        {"dst_rel": "精選/爬山.mov", "conflict": "exists_same"},
+    ]
+    finish(m, task, {"status": "done", "items": proofs, "destinations": found})
+    plan = m.client.get(f"{PLAN}/{status(m, oid)['plan_id']}", headers=m.ui).json()
+    assert [(a["dst_rel"], a["conflict"]) for a in plan["actions"]] == [
+        ("精選/看海 (3).mov", "name_collision"),
+        ("精選/爬山.mov", "exists_same"),
+    ]
+    assert plan["summary"] == {"kind": "video-copy", "copy": 1, "same": 1, "folders": 1, "total": 2}
+    # a name nobody asked for is not taken from the Worker
+    for bad in ("精選/other.mov", "看海.mov", "精選/看海 (x).mov", "../看海 (1).mov", None, 5):
+        oid = start(m, body)
+        report = [{"dst_rel": bad, "conflict": "name_collision"}, {"dst_rel": "精選/爬山.mov", "conflict": "strange"}]
+        finish(m, lease(m), {"status": "done", "items": proofs, "destinations": report})
+        plan = m.client.get(f"{PLAN}/{status(m, oid)['plan_id']}", headers=m.ui).json()
+        planned = [(a["dst_rel"], a["conflict"]) for a in plan["actions"]]
+        assert planned == [("精選/看海.mov", "none"), ("精選/爬山.mov", "none")], bad
+
+
+@pytest.mark.tc("VID-COPY-019")
+def test_a_stopped_copy_tells_where_the_rest_was_going(movie):
+    m = movie
+    body, proofs = pair(m)
+    oid = start(m, body)
+    finish(m, lease(m), {"status": "done", "items": proofs})
+    pid = status(m, oid)["plan_id"]
+    m.client.post(f"{PLAN}/{pid}/approve", headers=m.ui)
+    task = lease(m, "apply")
+    first = task["payload"]["actions"][0]
+    done = {"action_id": first["action_id"], "status": "done", "dst_rel": first["dst_rel"]}
+    finish(m, task, {"status": "partially_applied", "results": [done]})
+    plan = m.client.get(f"{PLAN}/{pid}", headers=m.ui).json()
+    assert plan["status"] == "partially_applied" and plan["outcome"]["failed"] == 0
+    assert [a["status"] for a in plan["actions"]] == ["done", "planned"]
+    assert plan["video_copy"] == {"target": body["target"], "layout": "flat"}  # enough to ask for the rest again

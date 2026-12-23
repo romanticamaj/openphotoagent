@@ -689,3 +689,34 @@ def test_what_is_indexed_already_is_known_beforehand_and_does_not_count_into_the
     assert sent[0]["known"] == 1
     assert sent[2]["fraction"] - sent[1]["fraction"] < 0.02  # the known one
     assert sent[1]["fraction"] == pytest.approx(1 / 3, abs=0.02)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("VID-PREP-011")
+def test_the_draft_knows_what_is_at_the_destination_already(video_worker, decoder, sandbox_tree):
+    """回歸（影片對抗審查）：計畫寫 beach.mp4，實際複製成 beach (1).mp4；兩支都已經在那裡，仍說會複製 2 支。"""
+    w, clip = video_worker
+    for name in ("same.mp4", "other.mp4", "folder.mp4"):
+        clip.with_name(name).write_bytes(name.encode() * 9)
+    payload = _selection(w)
+    names = [i["rel"].rsplit("/", 1)[-1] for i in payload["items"]]
+    out = sandbox_tree.sorted / "Trip"
+    out.mkdir()
+    (out / "same.mp4").write_bytes(clip.with_name("same.mp4").read_bytes())
+    (out / "other.mp4").write_bytes(b"x" * clip.with_name("other.mp4").stat().st_size)  # as long, not the same
+    (out / "other (1).mp4").write_bytes(b"y")
+    (out / "folder.mp4").mkdir()
+    payload.update(target={"root_alias": "sorted", "sub_path": "Trip"}, destinations=[f"Trip/{n}" for n in names])
+    before = sorted(p.name for p in out.iterdir())
+    [result] = _prepare(w, payload)
+    assert result["status"] == "done"
+    assert dict(zip(names, result["destinations"], strict=True)) == {
+        "day 1.MOV": {"dst_rel": "Trip/day 1.MOV", "conflict": "none"},
+        "same.mp4": {"dst_rel": "Trip/same.mp4", "conflict": "exists_same"},
+        "other.mp4": {"dst_rel": "Trip/other (2).mp4", "conflict": "name_collision"},
+        "folder.mp4": {"dst_rel": "Trip/folder (1).mp4", "conflict": "name_collision"},
+    }
+    assert sorted(p.name for p in out.iterdir()) == before  # looking writes nothing
+    for bad in (["../x.mp4"] * 4, ["Trip/a.mp4"], [1, 2, 3, 4]):
+        [refused] = _prepare(w, {**payload, "destinations": bad})
+        assert refused == {"status": "failed", "error": "VIDEO_COPY_INVALID"}, bad

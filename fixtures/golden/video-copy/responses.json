@@ -70,6 +70,13 @@
       }
     ],
     "origin": "video",
+    "video_copy": {
+      "target": {
+        "sub_path": "精選",
+        "root_alias": "sorted"
+      },
+      "layout": "by-date"
+    },
     "discarded": false,
     "outcome": null,
     "actions": [
@@ -107,6 +114,13 @@
       "folders": 1
     },
     "origin": "video",
+    "video_copy": {
+      "target": {
+        "sub_path": "精選",
+        "root_alias": "sorted"
+      },
+      "layout": "by-date"
+    },
     "discarded": false,
     "outcome": {
       "done": 1,
@@ -135,6 +149,152 @@
           "at_ms": 900,
           "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "size_bytes": 8192
+        }
+      }
+    ]
+  },
+  "foreseen": {
+    "id": "foreseen",
+    "job_id": "job-foreseen",
+    "status": "draft",
+    "summary": {
+      "copy": 1,
+      "kind": "video-copy",
+      "same": 1,
+      "total": 2,
+      "folders": 1
+    },
+    "output_space": [
+      {
+        "root": "sorted",
+        "required_bytes": 8292,
+        "queued_bytes": 0,
+        "free_bytes": 47151341568,
+        "insufficient": false
+      }
+    ],
+    "origin": "video",
+    "video_copy": {
+      "target": {
+        "sub_path": "精選",
+        "root_alias": "sorted"
+      },
+      "layout": "flat"
+    },
+    "discarded": false,
+    "outcome": null,
+    "actions": [
+      {
+        "id": "foreseen-0",
+        "seq": 0,
+        "asset_id": null,
+        "action": "copy",
+        "src_alias": "photos",
+        "src_rel": "旅程/看海.mov",
+        "dst_alias": "sorted",
+        "dst_rel": "精選/看海 (1).mov",
+        "date_source": null,
+        "conflict": "name_collision",
+        "status": "planned",
+        "error": null,
+        "video": {
+          "video_id": "90000000-0000-4000-8000-000000000011",
+          "generation": "90000000-0000-4000-8000-000000000012",
+          "at_ms": 900,
+          "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 8192
+        }
+      },
+      {
+        "id": "foreseen-1",
+        "seq": 1,
+        "asset_id": null,
+        "action": "copy",
+        "src_alias": "photos",
+        "src_rel": "旅程/爬山.mov",
+        "dst_alias": "sorted",
+        "dst_rel": "精選/爬山.mov",
+        "date_source": null,
+        "conflict": "exists_same",
+        "status": "planned",
+        "error": null,
+        "video": {
+          "video_id": "90000000-0000-4000-8000-000000000021",
+          "generation": "90000000-0000-4000-8000-000000000012",
+          "at_ms": 900,
+          "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 100
+        }
+      }
+    ]
+  },
+  "stopped": {
+    "id": "stopped",
+    "job_id": "job-stopped",
+    "status": "partially_applied",
+    "summary": {
+      "copy": 2,
+      "kind": "video-copy",
+      "total": 2,
+      "folders": 1
+    },
+    "origin": "video",
+    "video_copy": {
+      "target": {
+        "sub_path": "精選",
+        "root_alias": "sorted"
+      },
+      "layout": "flat"
+    },
+    "discarded": false,
+    "outcome": {
+      "done": 1,
+      "renamed": 0,
+      "same_skipped": 0,
+      "skipped": 0,
+      "failed": 0
+    },
+    "actions": [
+      {
+        "id": "stopped-0",
+        "seq": 0,
+        "asset_id": null,
+        "action": "copy",
+        "src_alias": "photos",
+        "src_rel": "旅程/看海.mov",
+        "dst_alias": "sorted",
+        "dst_rel": "精選/看海.mov",
+        "date_source": null,
+        "conflict": "none",
+        "status": "done",
+        "error": null,
+        "video": {
+          "video_id": "90000000-0000-4000-8000-000000000011",
+          "generation": "90000000-0000-4000-8000-000000000012",
+          "at_ms": 900,
+          "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 8192
+        }
+      },
+      {
+        "id": "stopped-1",
+        "seq": 1,
+        "asset_id": null,
+        "action": "copy",
+        "src_alias": "photos",
+        "src_rel": "旅程/爬山.mov",
+        "dst_alias": "sorted",
+        "dst_rel": "精選/爬山.mov",
+        "date_source": null,
+        "conflict": "none",
+        "status": "planned",
+        "error": null,
+        "video": {
+          "video_id": "90000000-0000-4000-8000-000000000021",
+          "generation": "90000000-0000-4000-8000-000000000012",
+          "at_ms": 900,
+          "frame_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 100
         }
       }
     ]

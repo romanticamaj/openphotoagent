@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +22,8 @@ vi.mock("../../lib/api", async (orig) => ({
 vi.mock("../../components/FolderPicker", () => ({
   FolderPicker: ({ title }: { title: string }) => <h2>{title}</h2>,
 }));
+// What the API really sends (VID-COPY-017)
+const real = JSON.parse(readFileSync(join(import.meta.dirname, "../../../../../fixtures/golden/video-copy/responses.json"), "utf8"));
 const clip = {
   id: "v1", source_id: "s1", root_alias: "Travel", rel_path: "sea/a.mp4", name: "a.mp4",
   size_bytes: 1024, duration_ms: 3000, modified_at: "2026-12-01T10:20:00Z",
@@ -62,9 +66,10 @@ describe("video library", () => {
     fireEvent.click(screen.getByRole("button", { name: /準備影片複製草稿/ }));
     expect(open).toHaveBeenCalledWith("op");
     drawer.unmount();
-    m.videoCopyStatus.mockResolvedValue({ status: "paused", done: 3, total: 7 });
+    // bytes, as the API says (回歸: 「125664196 / 218077335 支影片」)
+    m.videoCopyStatus.mockResolvedValue({ ...real.preparing, status: "paused", done: 125_664_196, total: 218_077_335 });
     show({ prepare: "op" });
-    await screen.findByText(/3.*7 支影片/);
+    expect((await screen.findByText(/正在核對影片/)).textContent).toBe("正在核對影片 126 MB / 218 MB");
     fireEvent.click(screen.getByRole("button", { name: "取消準備" }));
     await waitFor(() => expect(m.cancelOp).toHaveBeenCalledWith("op"));
     expect(m.prepareVideoCopy).not.toHaveBeenCalled();

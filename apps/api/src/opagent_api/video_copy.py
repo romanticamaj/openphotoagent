@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_core.ids import uuid7
+from opagent_core.planner import suffixed
 from opagent_core.video import FORMATS
 from opagent_db.schema import job, operation, output_action, output_plan, video, video_frame, worker, worker_task
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
@@ -184,6 +185,12 @@ def prepare(body: DraftIn, req: Request) -> dict[str, str]:
         w = capable(c, st, wid)
         if not any(r.get("alias") == body.target.root_alias and r.get("mode") == "rw" for r in w.roots or []):
             raise _conflict("TARGET_NOT_WRITABLE")
+        ids = [item["video_id"] for item in items]
+        rows = {r.id: dict(r._mapping) for r in c.execute(select(video).where(video.c.id.in_(ids)))}
+        try:
+            wanted = _destinations(body.target.model_dump(), body.layout, [rows[i] for i in ids])
+        except (ValueError, TypeError):
+            raise _conflict(CHANGED) from None
         oid = uuid7(st.clock)
         c.execute(
             insert(worker_task).values(
@@ -198,6 +205,7 @@ def prepare(body: DraftIn, req: Request) -> dict[str, str]:
                     "items": items,
                     "target": body.target.model_dump(),
                     "layout": body.layout,
+                    "destinations": wanted,
                 },
             )
         )
@@ -286,6 +294,26 @@ def _month(v: dict[str, Any]) -> str:
     return f"{stamp.year:04d}/{stamp.month:02d}"
 
 
+_SUFFIX = re.compile(r" \((\d{1,3})\)(?:\.[^.]*)?$")
+
+
+def _foreseen(dsts: list[str], report: Any) -> list[tuple[str, str]]:
+    """(name, conflict) per clip. The Worker looked at the destination while it prepared (VID-COPY-018). It may add
+    the suffix the executor would add, or say the same file is there; any other name is not taken from it."""
+    rows = report if isinstance(report, list) and len(report) == len(dsts) else [None] * len(dsts)
+    out = []
+    for dst, row in zip(dsts, rows, strict=True):
+        name, conflict = (row.get("dst_rel"), row.get("conflict")) if isinstance(row, dict) else (None, None)
+        n = _SUFFIX.search(name) if isinstance(name, str) else None
+        if conflict == "exists_same" and name == dst:
+            out.append((dst, conflict))
+        elif conflict == "name_collision" and n is not None and name == suffixed(dst, int(n[1])):
+            out.append((str(name), conflict))
+        else:
+            out.append((dst, "none"))
+    return out
+
+
 def _destinations(target: dict[str, str], layout: str, clips: list[dict[str, Any]]) -> list[str]:
     taken: set[str] = set()
     out: list[str] = []
@@ -362,8 +390,10 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
         dsts = _destinations(target, layout, [row for _, _, row in clips])
     except (ValueError, TypeError):
         return failed(CHANGED)
+    places = _foreseen(dsts, result.get("destinations"))
+    same = sum(conflict == "exists_same" for _, conflict in places)
     jid, pid = uuid7(st.clock), uuid7(st.clock)
-    folders = len({posixpath.dirname(d) for d in dsts})
+    folders = len({posixpath.dirname(d) for d, conflict in places if conflict != "exists_same"})
     c.execute(
         insert(job).values(
             id=jid,
@@ -375,7 +405,9 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
         )
     )
     # the same keys as a photo plan's summary: the plan page and 活動 both count with ``total`` (VID-COPY-017)
-    summary = {"kind": "video-copy", "copy": len(clips), "folders": folders, "total": len(clips)}
+    summary = {"kind": "video-copy", "copy": len(clips) - same, "folders": folders, "total": len(clips)}
+    if same:
+        summary["same"] = same  # there already: said beforehand, and skipped by the executor
     c.execute(insert(output_plan).values(id=pid, job_id=jid, status="draft", summary=summary))
     c.execute(
         insert(output_action),
@@ -391,6 +423,7 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
                 "src_rel": item["rel"],
                 "dst_alias": target["root_alias"],
                 "dst_rel": dst,
+                "conflict": conflict,
                 "src_hash": proof["src_hash"],
                 "payload": {
                     "media_kind": "video",
@@ -403,7 +436,7 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
                     "frame_hash": item["frame_hash"],
                 },
             }
-            for seq, ((item, proof, _), dst) in enumerate(zip(clips, dsts, strict=True))
+            for seq, ((item, proof, _), (dst, conflict)) in enumerate(zip(clips, places, strict=True))
         ],
     )
     c.execute(update(operation).where(operation.c.id == oid).values(result={"plan_id": pid}))

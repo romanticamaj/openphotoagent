@@ -434,7 +434,9 @@ export type Plan = {
   approval_blocker?: "TOKEN_REVOKED" | "PLAN_STALE" | "APPROVAL_REQUIRED";
   /** 捨棄計畫 (ORG-018): a draft closed without output */
   discarded?: boolean;
-  summary: { copy: number; folders: number; total: number; move?: number; trash?: number; kind?: string };
+  /** a local video copy: where it goes, to ask for what is left again */
+  video_copy?: Pick<VideoDraftRequest, "target" | "layout">;
+  summary: { copy: number; folders: number; total: number; same?: number; move?: number; trash?: number; kind?: string };
   outcome: { done: number; renamed: number; same_skipped: number; skipped: number; failed: number } | null;
   actions?: PlanAction[];
 };

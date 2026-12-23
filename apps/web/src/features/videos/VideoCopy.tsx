@@ -149,7 +149,7 @@ function DraftDialog({ clips, close, clear }: { clips: VideoClip[]; close: () =>
 }
 
 export function VideoPreparation({ id, dismiss }: { id: string; dismiss: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const nav = useNavigate();
   const qc = useQueryClient();
   const routed = useRef(false);
@@ -173,7 +173,7 @@ export function VideoPreparation({ id, dismiss }: { id: string; dismiss: () => v
     {check.isError || control.isError ? <p role="alert">{t("videoDraft.pollFailed")}{" "}
       <button type="button" className="underline" onClick={() => { control.reset(); void check.refetch(); }}>{t("studio.retry")}</button>
     </p> : !status ? <p role="status">{t("common.working")}</p> : active ? <>
-      <p role="status" className={status.status === "paused" ? "" : "search-progress"}>{t("videoDraft.preparing", { done: status.done, total: status.total })}</p>
+      <p role="status" className={status.status === "paused" ? "" : "search-progress"}>{t("videoDraft.preparing", { done: formatBytes(status.done, i18n.language), total: formatBytes(status.total, i18n.language) })}</p>
       {status.total > 0 && <progress value={status.done} max={status.total} aria-label={t("videoDraft.title")} />}
       <footer>
         {status.status === "paused" && <Button disabledReason={busy} onClick={() => control.mutate("resume")}>{t("videoDraft.resume")}</Button>}

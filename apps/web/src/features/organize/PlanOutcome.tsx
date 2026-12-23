@@ -98,7 +98,7 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
   return (
     <div data-testid="outcome" data-celebrate={celebrate} className="org-summary">
       {video ? (
-        <p>{t("videoDraft.done", { n: out?.done ?? done.copy })}</p>
+        <p>{t(out?.done === 0 ? "videoDraft.none" : "videoDraft.done", { n: out?.done ?? done.copy })}</p>
       ) : !actions.length && out ? (
         <p>{t("organize.outcomeDone", { n: out.done })}</p>
       ) : (
@@ -127,7 +127,7 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
       {/* one destination: it is named in the sentence above, its photos follow (ORG-UI-084) */}
       {!video && folders.length === 1 && <PlanThumbs ids={sampleIds([folders[0][1]])} />}
       {exceptions.length > 0 && <p className="org-exceptions tnum">{exceptions.join(t("organize.outJoin"))}</p>}
-      {left > 0 && <p className="org-exceptions tnum">{t("organize.notDone", { n: left })}</p>}
+      {left > 0 && <p className="org-exceptions tnum">{t(video ? "videoDraft.left" : "organize.notDone", { n: left })}</p>}
     </div>
   );
 }
@@ -142,12 +142,13 @@ function undoLines(t: T, prefix: "undoAsk" | "undone", n: ReturnType<typeof tall
 }
 
 /** Undo asks first and says exactly what it will do; the safe choice has the focus, Escape and 取消 change nothing. */
-export function UndoDialog({ plan, onCancel, onConfirm, closing = false }: { plan: Plan; onCancel: () => void; onConfirm: () => void; /** leaving: still drawn, out of reach (MOTION-039) */ closing?: boolean }) {
+export function UndoDialog({ plan, video = false, onCancel, onConfirm, closing = false }: { plan: Plan; video?: boolean; onCancel: () => void; onConfirm: () => void; /** leaving: still drawn, out of reach (MOTION-039) */ closing?: boolean }) {
   const { t } = useTranslation();
   const box = useRef<HTMLDivElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => keep.current?.focus(), []);
-  const lines = undoLines(t, "undoAsk", tally(plan.actions ?? [], "done"));
+  const done = tally(plan.actions ?? [], "done");
+  const lines = video ? [t("videoDraft.undoAsk", { n: done.copy })] : undoLines(t, "undoAsk", done);
   function keys(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.stopPropagation();
@@ -164,7 +165,7 @@ export function UndoDialog({ plan, onCancel, onConfirm, closing = false }: { pla
   return (
     <div ref={box} role="dialog" aria-modal="true" aria-labelledby="undo-title" aria-describedby="undo-body" className="org-dialog fixed inset-0 z-40 grid place-items-center bg-black/50 p-4" onKeyDown={keys} data-exiting={closing || undefined} inert={closing || undefined}>
       <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-        <h2 id="undo-title" className="section-heading">{t("organize.undoAskTitle")}</h2>
+        <h2 id="undo-title" className="section-heading">{t(video ? "videoDraft.undoAskTitle" : "organize.undoAskTitle")}</h2>
         <div id="undo-body" className="space-y-1">
           {lines.map((line) => <p key={line}>{line}</p>)}
         </div>
@@ -180,7 +181,8 @@ export function UndoDialog({ plan, onCancel, onConfirm, closing = false }: { pla
 /** After undo: what was removed or put back, and the way to a new run. */
 export function UndoneSummary({ plan, video }: { plan: Plan; video: boolean }) {
   const { t } = useTranslation();
-  const lines = undoLines(t, "undone", tally(plan.actions ?? [], "undone"));
+  const back = tally(plan.actions ?? [], "undone");
+  const lines = video && back.copy ? [t("videoDraft.undone", { n: back.copy })] : undoLines(t, "undone", back);
   const restored = plan.undo_progress?.restored ?? 0;
   if (!lines.length && restored > 0) lines.push(t("organize.undoneOther", { n: restored }));
   return (

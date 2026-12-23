@@ -1,16 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { PlanPage } from "./PlanPage";
 
-const f = vi.hoisted(() => ({ plan: vi.fn(), approve: vi.fn(), discardPlan: vi.fn(), undo: vi.fn(), frame: vi.fn() }));
+const f = vi.hoisted(() => ({ plan: vi.fn(), approve: vi.fn(), discardPlan: vi.fn(), undo: vi.fn(), frame: vi.fn(), prepareVideoCopy: vi.fn(), nav: vi.fn() }));
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: f }));
 vi.mock("@tanstack/react-router", async (orig) => ({
-  ...(await orig<typeof import("@tanstack/react-router")>()), useNavigate: () => vi.fn(),
+  ...(await orig<typeof import("@tanstack/react-router")>()), useNavigate: () => f.nav,
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
 }));
 // What the API really sends: test_video_copy.py compares this file with its responses (VID-COPY-017).
@@ -73,5 +73,59 @@ it("[VID-DRAFT-UI-010] existing video copies have a real undo route even when a 
   expect((await screen.findByTestId("outcome")).textContent).toMatch(/1 支影片/);
   expect(screen.getByRole("link", { name: /回到影片/ }).getAttribute("href")).toBe("/videos");
   fireEvent.click(screen.getByRole("button", { name: /復原/ }));
+  // it asks first, as for photos (ADR-0088): undo removes files
+  const ask = await screen.findByRole("dialog");
+  expect(ask.textContent).toMatch(/移除.*1 支影片.*原檔/);
+  expect(f.undo).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(f.undo).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /復原影片複製/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "確定復原" }));
   await waitFor(() => expect(f.undo).toHaveBeenCalledWith("plan-1"));
+});
+
+it("[VID-DRAFT-UI-011] says beforehand which copy gets another name and which is there already", async () => {
+  show(real.foreseen);
+  const text = (await screen.findByTestId("plan-summary")).textContent;
+  expect(text).toMatch(/複製 1 支影片/);
+  expect(text).toMatch(/1 支已經在目的地.*略過/);
+  const tree = screen.getByTestId("plan-tree");
+  expect(tree.textContent).toContain("看海 (1).mov");
+  expect(tree.textContent).toContain("同名");
+  expect(tree.textContent).toContain("內容相同");
+  for (const photo of await screen.findAllByRole("img")) fireEvent.load(photo);
+  const approve = screen.getByRole("button", { name: /核准.*複製/ });
+  await waitFor(() => expect(approve.getAttribute("aria-disabled")).not.toBe("true"));
+});
+
+it("[VID-DRAFT-UI-012] nothing to copy cannot be approved, nothing copied cannot be undone", async () => {
+  const same = real.foreseen.actions.map((a: object) => ({ ...a, conflict: "exists_same" }));
+  show({ ...real.foreseen, actions: same, summary: { ...real.foreseen.summary, copy: 0, same: 2, folders: 0 } });
+  expect((await screen.findByTestId("plan-summary")).textContent).toMatch(/2 支影片都已經在目的地/);
+  for (const photo of await screen.findAllByRole("img")) fireEvent.load(photo);
+  const approve = screen.getByRole("button", { name: /核准.*複製/ });
+  await waitFor(() => expect(approve.getAttribute("data-reason")).toBe("NOTHING_TO_COPY"));
+  cleanup();
+  show({ ...real.applied, actions: [{ ...real.applied.actions[0], status: "skipped", conflict: "exists_same" }],
+    outcome: { done: 0, renamed: 0, same_skipped: 1, skipped: 0, failed: 0 } });
+  const outcome = await screen.findByTestId("outcome");
+  expect(outcome.textContent).toMatch(/沒有複製任何影片/);
+  expect(outcome.textContent).toMatch(/1 個相同已略過/);
+  expect(screen.queryByRole("button", { name: /復原/ })).toBeNull();
+});
+
+it("[VID-DRAFT-UI-013] a copy that was cancelled says so, keeps what it copied and can copy the rest", async () => {
+  f.prepareVideoCopy.mockResolvedValue({ operation_id: "op2" });
+  show(real.stopped);
+  expect((await screen.findByTestId("plan-status")).textContent).toBe("已取消");
+  expect(screen.getByTestId("outcome").textContent).toMatch(/已複製 1 支影片/);
+  expect(screen.getByTestId("outcome").textContent).toMatch(/還有 1 支沒有複製/);
+  expect(screen.getByRole("button", { name: /復原/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "複製其餘 1 支" }));
+  const left = real.stopped.actions[1].video;
+  await waitFor(() => expect(f.prepareVideoCopy).toHaveBeenCalledWith({
+    items: [{ video_id: left.video_id, generation: left.generation, at_ms: left.at_ms }],
+    target: real.stopped.video_copy.target, layout: real.stopped.video_copy.layout,
+  }));
+  await waitFor(() => expect(f.nav).toHaveBeenCalledWith({ to: "/videos", search: { prepare: "op2" } }));
 });
