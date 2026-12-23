@@ -747,3 +747,26 @@ def test_face_mdl_001_the_chosen_face_model_not_the_first_or_the_largest(tmp_pat
     assert reg.face_fingerprint("insightface-buffalo-l") == buffalo.fingerprint  # what the API expects of it
     assert reg.face_fingerprint("sface-2021dec") is None and reg.face_fingerprint("nope") is None
     assert [m.key for m in reg.face_choices()] == ["auraface-v1", "insightface-buffalo-l"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-CAS-026")
+def test_inf_cas_026_the_quick_head_is_part_of_the_key_only_where_it_decides(tmp_path):
+    """Invariant 7: what the text scores decided is not handed back as the head's; what a VLM said is not asked again."""
+    import dataclasses
+
+    from opagent_inference.fake import FakeBackend
+
+    class WithHead(FakeBackend):
+        def describe(self):
+            return dataclasses.replace(super().describe(), quick_head="siglip2-so400m-384")
+
+    assert load_registry().models[EMB].spec.embedding["quick_head"] == EMB
+    files = install(tmp_path / "m", EMB, EMB_VARIANT)
+    tiny_dual_encoder(files["vision"], files["text"])
+    tiny_tokenizer(files["tokenizer"])
+    assert load_local(tmp_path / "m", env={}, embed_dim=4).embedder.describe().quick_head == EMB
+    plain, headed, vlm = FakeBackend(seed=1), WithHead(seed=1), FakeBackend(seed=2)
+    assert _agent(tmp_path / "a", headed).cascade_fingerprint != _agent(tmp_path / "b", plain).cascade_fingerprint
+    full = _agent(tmp_path / "c", headed, backend=vlm).cascade_fingerprint
+    assert full == _agent(tmp_path / "d", plain, backend=vlm).cascade_fingerprint

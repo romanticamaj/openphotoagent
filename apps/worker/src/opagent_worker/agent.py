@@ -215,6 +215,11 @@ class WorkerAgent:
         parts.append(self.backend.describe().model_fingerprint if self.backend else "-")
         if self.backend is None and self.embedder is not None:
             parts.append(TEXT_EPOCH)
+            from opagent_inference.quick_head import load_quick_head
+
+            head = load_quick_head(getattr(self.embedder.describe(), "quick_head", None))
+            if head is not None:  # it decides in the text scores' place (ADR-0087, INF-CAS-026)
+                parts.append(head.id)
         return "cascade-" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
     def doctor_report(self) -> dict[str, Any]:

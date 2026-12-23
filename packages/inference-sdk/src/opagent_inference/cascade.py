@@ -22,6 +22,7 @@ from opagent_core.decide import Outcome, Policy, Stage, VlmResult, decide, route
 from opagent_core.rules import RuleError, compile_when
 
 from .prototypes import class_scores
+from .quick_head import QuickHead, load_quick_head
 from .types import BatchRequest, ImageInput, InferenceBackend, InferenceError, LoadOptions
 
 
@@ -168,6 +169,15 @@ class Cascade:
             return tax
         return dataclasses.replace(tax, temperature=float(t))
 
+    def quick_head(self, tax: Taxonomy) -> QuickHead | None:
+        """The trained head, where it may answer: no VLM to ask, exactly the built-in classes, described by text alone
+        (ADR-0087, INF-CAS-024)."""
+        if self.vlm is not None or any(c.examples or c.negatives for c in tax.classes):
+            return None
+        info = self.embedder.describe()
+        head = load_quick_head(getattr(info, "quick_head", None))
+        return head if head and head.fits(int(info.embedding_dim or 0), tax.ids) else None
+
     def _ev(self, kind: str, what: str) -> None:
         self.events.append((kind, what))
         if self.on_event:
@@ -204,6 +214,13 @@ class Cascade:
         await self._embed([Item(i) for i in images])
         if not images:
             return Estimate(counts={c.id: 0 for c in tax.classes}, routed_to_vlm=0)
+        head = self.quick_head(tax)
+        if head is not None:  # every one of them waits for a person
+            counts = {c.id: 0 for c in tax.classes}
+            for i in images:
+                p = head.probabilities(self.image_cache[i.content_hash])
+                counts[decide(emb=Stage(p), policy=self.policy, suggest_only=True).category or "other"] += 1
+            return Estimate(counts=counts, routed_to_vlm=len(images))
         m = np.stack([self.image_cache[i.content_hash] for i in images])
         return estimate_distribution(m, tax, text_vecs, self.policy)
 
@@ -248,13 +265,18 @@ class Cascade:
             await self.embedder.unload()
             self._ev("unload", "embed")
         n_examples = sum(len(c.examples) for c in tax.classes)
+        head = self.quick_head(tax)
         routes: dict[str, Any] = {}
         for it in pending:
             sims = _similarities(self.image_cache[it.image.content_hash], tax, text_vecs)
-            sc = _probabilities(sims, tax.temperature)
+            sc = (
+                head.probabilities(self.image_cache[it.image.content_hash])
+                if head
+                else _probabilities(sims, tax.temperature)
+            )
             r = route_embedding(Stage(sc), n_examples, self.policy)
             k = max(3, min(5, tax.top_k))
-            ranked = [c for c, _ in sorted(sc.items(), key=lambda kv: (-kv[1], kv[0]))]
+            ranked = [c for c, _ in sorted(sc.items(), key=lambda kv: (-kv[1], kv[0])) if c != "other"]
             hints = ranked[:k]
             # the VLM chooses from every class: a shortlist built from these scores hid the right answer (ADR-0030)
             real = [c for c in tax.ids if c != "other"]
@@ -344,12 +366,15 @@ class Cascade:
                 "vlm": {"category": v[0], "p": v[1]} if v else None,
                 "confidence_source": v[4] if v else None,
             }
+            if head:  # emb is the head's then, "other" included
+                stages |= {"suggest_only": True, "head": head.id, "route": "suggest"}
             out = decide(
                 emb=Stage(sc),
                 vlm=VlmResult(v[0], v[1]) if v else None,
                 n_examples=n_examples,
                 policy=self.policy,
                 truncated=cut,
+                suggest_only=head is not None,
             )
             prov = [{"stage": "embedding", "model_fingerprint": emb_fp}]
             if v:

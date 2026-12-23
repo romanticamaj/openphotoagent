@@ -12,7 +12,8 @@ structured_output: none
 # zero_shot_temperature: softmax temperature of the classification cascade's text-only scores (ADR-0083). 0.02 is the
 # sharpest value with no wrong first-stage accept on the tune half of docs/research/classifier-eval-2026-12.md; the
 # checkpoint's own scale (logit_scale 4.6995, T = 0.0091) accepted wrong answers. Provisional: 120 AI-labelled images.
-embedding: { min_cosine: 0.07, min_cosine_alone: 0.082, zero_shot_temperature: 0.02, dim: 1152, normalize: true, similarity: sigmoid, text_template: "This is a photo of {label}.", multilingual: true }
+# quick_head: the trained classifier used without a VLM, to suggest only (ADR-0087).
+embedding: { min_cosine: 0.07, min_cosine_alone: 0.082, zero_shot_temperature: 0.02, quick_head: siglip2-so400m-384, dim: 1152, normalize: true, similarity: sigmoid, text_template: "This is a photo of {label}.", multilingual: true }
 tasks_default_rank: { embed: 1, classify_embed: 1 }
 tiers: [all]
 variants:

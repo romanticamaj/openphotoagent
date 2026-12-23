@@ -159,3 +159,19 @@ def test_core_thr_022_without_a_vlm_only_a_routed_accept_is_accepted():
     assert decide(emb=Stage({"food": 0.91, "pets": 0.09}), n_examples=0).decision == "accepted"
     assert decide(emb=emb, n_examples=3).decision == "accepted"  # with examples tau is 0.80: routed accept
     assert decide(emb=Stage({"food": 0.40, "pets": 0.35, "art": 0.25}), n_examples=0).decision == "other"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-023")
+def test_core_thr_023_a_suggestion_is_never_taken_by_itself():
+    """ADR-0087: the quick head's answers wait for a person, whatever their score; "other" winning is no suggestion."""
+    from opagent_core.decide import Policy, Stage, decide, redecide
+
+    sure = {"food": 0.99, "pets": 0.01, "other": 0.0}
+    assert decide(emb=Stage(sure)).decision == "accepted"  # every other path is as it was
+    for policy in (Policy(), Policy(accept=0.6), Policy(accept=0.6, tau_high_no_examples=0.5)):
+        out = redecide({"emb": sure, "suggest_only": True}, policy)
+        assert (out.decision, out.category, out.source) == ("needs_review", "food", "embedding")
+    assert redecide({"emb": {"food": 0.5, "pets": 0.3, "other": 0.2}, "suggest_only": True}, Policy()).category is None
+    lost = redecide({"emb": {"food": 0.2, "other": 0.8}, "suggest_only": True}, Policy())
+    assert (lost.decision, lost.category) == ("other", None)

@@ -191,6 +191,7 @@ def load_local(
             fingerprint=_fingerprint(m, variant),
             max_batch=m.spec.variant(variant).recommended_batch or 8,
             zero_shot_temperature=(spec or {}).get("zero_shot_temperature"),
+            quick_head=(spec or {}).get("quick_head"),
         )
     for m, variant, files in _installed(models_root, reg, "text_embedder", allowed):
         exe = find_llama_server(env, packs_root or models_root.parent / "packs")

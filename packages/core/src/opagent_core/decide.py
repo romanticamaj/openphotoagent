@@ -98,6 +98,7 @@ def decide(
     n_examples: int = 0,
     policy: Policy = Policy(),
     truncated: bool = False,
+    suggest_only: bool = False,
 ) -> Outcome:
     """Exactly one outcome per photo; NaN scores count as 0 and set ``flags=("nan_score",)`` (CORE-THR-016)."""
     nan = False
@@ -112,6 +113,11 @@ def decide(
         nan |= bad
         vlm = VlmResult(vlm.category, p)
     out = _decide(emb, vlm, rule_category, n_examples, policy, truncated)
+    if suggest_only and out.source == "embedding":  # the quick head: a person confirms (ADR-0087, CORE-THR-023)
+        if out.category == "other":
+            out = Outcome("other", None, out.confidence, "embedding")
+        elif out.decision == "accepted":
+            out = Outcome("needs_review", out.category, out.confidence, "embedding", "low_confidence")
     return replace(out, flags=(*out.flags, "nan_score")) if nan else out
 
 
@@ -212,4 +218,5 @@ def redecide(stages: dict[str, Any], policy: Policy) -> Outcome:
         n_examples=int(stages.get("n_examples", 0)),
         policy=policy,
         truncated=bool(stages.get("truncated")),
+        suggest_only=bool(stages.get("suggest_only")),
     )

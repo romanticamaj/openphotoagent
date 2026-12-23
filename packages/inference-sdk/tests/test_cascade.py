@@ -274,3 +274,88 @@ def test_inf_cas_020_the_library_estimate_uses_the_same_temperature():
     est = asyncio.run(cas.estimate([i.image for i in its], tax()))
     accepted = sum(1 for r in res if r.stages["route"] == "accept")
     assert est.routed_to_vlm == len(its) - accepted
+
+
+class _WithHead(FakeBackend):
+    """SigLIP2's catalog entry names the quick head; vectors are given per photo."""
+
+    def __init__(self, vecs, name="siglip2-so400m-384", **kw):
+        super().__init__(embedding_dim=1152, **kw)
+        self.vecs, self.name = vecs, name
+
+    def describe(self):
+        import dataclasses
+
+        return dataclasses.replace(super().describe(), quick_head=self.name)
+
+    async def run_batch(self, req):
+        out = await super().run_batch(req)
+        for o in out:
+            o.embedding = self.vecs[o.item_id]
+        return out
+
+
+BUILTIN = ("people", "landscape", "food", "pets", "documents", "travel", "events", "architecture", "plants")
+BUILTIN = (*BUILTIN, "transport", "art", "other")
+
+
+def _aimed(cid):
+    """A vector the head is sure about: far along its own weights for that class."""
+    from opagent_inference.quick_head import load_quick_head
+
+    h = load_quick_head("siglip2-so400m-384")
+    w = h.weight[h.classes.index(cid)] - h.weight.mean(0)
+    return (w / np.linalg.norm(w)).tolist()
+
+
+def _builtin(**kw):
+    return Taxonomy(classes=[ClassDef(c, c) for c in BUILTIN], **kw)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("INF-CAS-023")
+def test_inf_cas_023_without_a_vlm_the_quick_head_suggests():
+    want = {"a0": "food", "a1": "pets", "a2": "other"}
+    cas = Cascade(_WithHead({k: _aimed(v) for k, v in want.items()}), None)
+    a, b, c = run(cas, items(3), _builtin())
+    assert [(r.outcome.decision, r.outcome.category) for r in (a, b)] == [("needs_review", k) for k in ("food", "pets")]
+    assert (c.outcome.decision, c.outcome.category) == ("other", None)
+    assert a.stages["suggest_only"] is True and a.stages["head"].startswith("siglip2-so400m-384@")
+    assert sum(a.stages["emb"].values()) == pytest.approx(1) and "food" in a.stages["sim"]  # the text scores are kept
+    assert "other" not in a.stages["candidates"] and "other" not in c.stages["hints"]
+    est = asyncio.run(cas.estimate([i.image for i in items(3)], _builtin()))
+    assert (est.counts["food"], est.counts["pets"], est.counts["other"], est.routed_to_vlm) == (1, 1, 1, 3)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("INF-CAS-024")
+def test_inf_cas_024_the_quick_head_only_answers_what_it_was_trained_for():
+    """Its classes are the 12 built-in ones: other lists, example photos, a VLM or another model take the old path."""
+    vecs = {f"a{i}": _aimed("food") for i in range(2)}
+    plain = [c for c in BUILTIN if c != "art"]
+    with_examples = [ClassDef(c, c) for c in BUILTIN]
+    with_examples[0].examples = [_aimed("people")]
+    for cas, t in (
+        (Cascade(_WithHead(vecs), None), Taxonomy(classes=[ClassDef(c, c) for c in plain])),
+        (Cascade(_WithHead(vecs), None), Taxonomy(classes=with_examples)),
+        (Cascade(_WithHead(vecs), FakeBackend(vlm_p=0.9)), _builtin()),
+        (Cascade(_WithHead(vecs, name=None), None), _builtin()),
+    ):
+        for r in run(cas, items(2), t):
+            assert "suggest_only" not in r.stages and "head" not in r.stages and "other" not in r.stages["emb"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("INF-CAS-025")
+def test_inf_cas_025_the_shipped_head_is_the_one_that_was_measured(tmp_path):
+    from opagent_inference.quick_head import load_quick_head, read_head
+
+    h = load_quick_head("siglip2-so400m-384")
+    assert h.classes == BUILTIN and h.weight.shape == (12, 1152)
+    assert h.id == "siglip2-so400m-384@06b4aae7a220"  # docs/research/classifier-eval-openimages-2026-12.md
+    assert load_quick_head("no-such-model") is None and load_quick_head("../x") is None
+    bad = tmp_path / "x.safetensors"
+    for raw in (b"", b"\xff" * 8, b"\x80\x04pickle" * 10, (10**9).to_bytes(8, "little") + b"{}"):
+        bad.write_bytes(raw)
+        with pytest.raises(ValueError):
+            read_head(bad)
