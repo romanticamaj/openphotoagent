@@ -7,6 +7,7 @@ import i18n from "../../lib/i18n";
 
 beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
+  await import("../ask/AskPanel"); // loaded on demand: the first load takes over a second when every suite runs at once
 });
 
 vi.mock("../../lib/api", async (orig) => ({

@@ -254,7 +254,7 @@ function PlanContent({ planId }: { planId: string }) {
             {stoppedCopy(p) && <CopyTheRest plan={p} />}
             {/* only when something was written: everything skipped leaves nothing to undo (VID-DRAFT-UI-012).
                 What the computer could not tell may have been written (OUT-EXE-029). */}
-            {status !== "cancelled" && status !== "failed" && !undoBlocker && !(video && p.outcome?.done === 0 && !p.actions.some((a) => a.error === "APPLY_INTERRUPTED")) && (
+            {status !== "cancelled" && status !== "failed" && !undoBlocker && !(video && p.outcome?.done === 0 && !p.actions?.some((a) => a.error === "APPLY_INTERRUPTED")) && (
               <Button ref={undoButton} variant="ghost" data-primary="false" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => setAskUndo(true)}>
                 {t(video ? "videoDraft.undo" : "organize.undo")}
               </Button>

@@ -129,3 +129,9 @@ it("[VID-DRAFT-UI-013] a copy that was cancelled says so, keeps what it copied a
   }));
   await waitFor(() => expect(f.nav).toHaveBeenCalledWith({ to: "/videos", search: { prepare: "op2" } }));
 });
+
+it("[OUT-EXE-029] a video copy that broke off keeps its undo while nobody can tell what was written", async () => {
+  const lost = real.applied.actions.map((a: object) => ({ ...a, status: "failed", error: "APPLY_INTERRUPTED" }));
+  show({ ...real.applied, status: "partially_applied", actions: lost, outcome: { done: 0, renamed: 0, same_skipped: 0, skipped: 0, failed: lost.length } });
+  expect(await screen.findByRole("button", { name: /復原影片複製/ })).toBeTruthy();
+});
