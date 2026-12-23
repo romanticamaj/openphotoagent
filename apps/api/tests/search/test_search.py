@@ -74,6 +74,14 @@ class S:
             )
         return aid
 
+    def uses(self, fingerprint):
+        """The worker has this image model now, so its index is the one that answers (SRCH-SEM-054)."""
+        self.sql(
+            "update worker set capabilities = capabilities || jsonb_build_object('models', coalesce("
+            "capabilities->'models', '{}') || jsonb_build_object('embed', cast(:f as text)))",
+            f=fingerprint,
+        )
+
     def index(self):
         from opagent_api.labels import drain_index
 
@@ -940,6 +948,7 @@ def test_srch_sem_007_weak_look_alikes_go_last_and_are_counted(s, monkeypatch):
         "insert into embedding_space(model_key, fingerprint, dim, modality, status)"
         " values ('fake-img', 'fake-img@x', 2, 'image', 'active') returning id"
     ).scalar()
+    s.uses("fake-img@x")
     for aid, v in ((a, "[1,0]"), (b, "[0.97,0.2431]"), (c, "[0.9,0.4359]"), (d, "[0.88,0.475]")):
         s.sql(
             "insert into asset_embedding(asset_id, space_id, vec) values (:a, :s, CAST(:v AS vector))",
@@ -1093,6 +1102,7 @@ def _near(s, cosines, captions=None, tags=None):
         "insert into embedding_space(model_key, fingerprint, dim, modality, status)"
         " values ('fake-img', 'fake-img@x', 2, 'image', 'active') returning id"
     ).scalar()
+    s.uses("fake-img@x")
     for aid, cos in zip(ids, cosines, strict=True):
         s.sql(
             "insert into asset_embedding(asset_id, space_id, vec) values (:a, :s, CAST(:v AS vector))",

@@ -21,7 +21,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_embedding, embedding_space, search_doc, worker, worker_task
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, bindparam, false, func, or_, select, text
+from sqlalchemy import and_, bindparam, exists, false, func, or_, select, text
 
 from .state import AppState
 
@@ -237,10 +237,14 @@ def caption_floor(st: AppState, space: Any) -> float | None:
 
 
 def active_space(c: Any) -> Any:
+    """The image index that answers: of the model a worker has, since only that one can be asked; without such a
+    worker the newest. The newest alone was wrong after going back to an earlier model, or once anything had stored a
+    few vectors of another one: the whole library was no longer found (SRCH-SEM-054)."""
+    in_use = exists().where(worker.c.capabilities["models"]["embed"].astext == embedding_space.c.fingerprint)
     return c.execute(
         select(embedding_space)
         .where(embedding_space.c.status == "active", embedding_space.c.modality == "image")
-        .order_by(embedding_space.c.id.desc())
+        .order_by(in_use.desc(), embedding_space.c.id.desc())
         .limit(1)
     ).first()
 

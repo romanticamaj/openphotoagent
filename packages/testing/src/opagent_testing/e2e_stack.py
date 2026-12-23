@@ -66,6 +66,16 @@ def pin_host_facts(worker: Any) -> None:
     worker.doctor_env = {**worker.doctor_env, **HOST_FACTS}
 
 
+class _Gone:
+    """The client of a worker whose process is no more."""
+
+    def __getattr__(self, _name: str) -> Any:
+        def fail(*_a: Any, **_k: Any) -> Any:
+            raise httpx.ConnectError("process gone")
+
+        return fail
+
+
 class Stack:
     def __init__(self, base: Path, port: int, web_dist: str | None, rate_bps: float) -> None:
         from opagent_db.embedded import EmbeddedPg
@@ -374,10 +384,16 @@ class Stack:
         return {"base": str(self.base), "photos": str(self.photos), "sorted": str(self.sorted)}
 
     # ---- scenario ----------------------------------------------------------
+    JOIN_S = 15.0
+
     def _stop_worker(self) -> None:
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(15)
+            self._thread.join(self.JOIN_S)
+            if self._thread.is_alive():
+                # in the middle of a slow batch (16 photos at 6 s each): it went on storing vectors in the scenarios
+                # after this one, and their search answered from those few (E2E-S-002, E2E-S-003)
+                self.worker.client = _Gone()
         self._stop = threading.Event()
         self._thread = None
         for w in [*self._retired, self.worker]:
@@ -652,16 +668,9 @@ class Stack:
     def restart(self) -> dict[str, bool]:
         from opagent_worker.agent import WorkerAgent
 
-        class _Dead:
-            def __getattr__(self, _name: str) -> Any:
-                def fail(*_a: Any, **_k: Any) -> Any:
-                    raise httpx.ConnectError("process gone")
-
-                return fail
-
         old = self.worker
         self._retired.append(old)  # its files stay open until the next reset, like a dying process's handles
-        old.client = _Dead()
+        old.client = _Gone()
         self._stop.set()
         self._stop = threading.Event()
         client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
