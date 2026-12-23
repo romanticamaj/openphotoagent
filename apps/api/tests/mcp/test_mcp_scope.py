@@ -40,7 +40,7 @@ def test_scope_001_end_to_end_lists_and_denials(m):
             m.sql("update mcp_token set scopes = :s where id = :i", s=sorted(have), i=m.last_token["id"])
         else:
             pat = m.token(scopes)
-            have = set(scopes) | {"photos:read"}  # the UI always includes read
+            have = set(scopes) if scopes == ["videos:read"] else set(scopes) | {"photos:read"}
         listed = [t["name"] for t in m.list_tools(pat)]
         want = sorted(n for n in V02 if by_scope[n] in have)
         assert listed == want, label

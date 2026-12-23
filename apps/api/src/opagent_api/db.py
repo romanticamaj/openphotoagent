@@ -6,9 +6,30 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from opagent_core.state_machine import JobStatus, transition
-from opagent_db.schema import event, job
-from sqlalchemy import insert, select, update
+from opagent_db.schema import event, job, workspace
+from sqlalchemy import Text, case, func, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.engine import Connection
+
+
+def write_setting(conn: Connection, ws: str, key: str, value: Any, *, merge: bool = False) -> None:
+    """ADR-0075. Update a single key against the row PostgreSQL actually locks, never an older Python copy.
+
+    Merge only explicitly submitted fields of an object. A scalar or a full replacement (including a
+    privacy purge) must not retain old fields. Both SQL NULL and JSON null count as an empty object.
+    """
+
+    def obj(column: Any) -> Any:
+        return case((func.jsonb_typeof(column) == "object", column), else_=literal({}, type_=JSONB))
+
+    settings = workspace.c.settings
+    changes = literal(value, type_=JSONB)
+    branch = obj(settings[key]).op("||")(changes) if merge else changes
+    conn.execute(
+        update(workspace)
+        .where(workspace.c.id == ws)
+        .values(settings=func.jsonb_set(obj(settings), array([key], type_=Text), branch))
+    )
 
 
 def set_job_status(conn: Connection, job_id: str, target: JobStatus, clock: Any = None, **extra: Any) -> None:

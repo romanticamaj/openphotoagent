@@ -45,3 +45,16 @@ describe("timeline model (10 §2.2–2.3)", () => {
     expect(monthLabel("unknown", "zh-TW")).toBe(null);
   });
 });
+
+it("[STUDIO-GRID-008] reports the chosen month when several bottom months share a scroll position", () => {
+  const m = new TimelineModel(B, 1000, 200, [900, 170, 140]);
+  expect(m).toHaveProperty("visibleMonth");
+  const end = m.total() - 720;
+  expect(m.visibleMonth(end, 720, "2019-03")).toBe(1);
+  expect(m.visibleMonth(end, 720, "unknown")).toBe(2);
+  expect(m.visibleMonth(end, 720, "other-library")).toBe(0);
+  expect(m.visibleMonth(end - 24, 720, "unknown")).toBe(0);
+  expect(m.visibleMonth(0, 720, "2019-03")).toBe(0);
+  expect(m.visibleMonth(900, 220, "2019-03")).toBe(1);
+  expect(m.visibleMonth(920, 220, "unknown")).toBe(1);
+});

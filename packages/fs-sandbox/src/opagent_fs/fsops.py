@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,8 +26,12 @@ class FsOps(Protocol):
     def read_hash(self, p: Path) -> str: ...
     def exists(self, p: Path) -> bool: ...
     def makedirs(self, p: Path) -> list[Path]: ...
-    def write_tmp_copy(self, src: Path, dst_dir: Path) -> Path: ...
-    def write_tmp_bytes(self, data: bytes, dst_dir: Path) -> Path: ...
+    def write_tmp_copy(
+        self, src: Path, dst_dir: Path, *, on_create: Callable[[str, os.stat_result], None] | None = None
+    ) -> Path: ...
+    def write_tmp_bytes(
+        self, data: bytes, dst_dir: Path, *, on_create: Callable[[str, os.stat_result], None] | None = None
+    ) -> Path: ...
     def fsync_file(self, p: Path) -> None: ...
     def fsync_dir(self, p: Path) -> None: ...
     def rename_noreplace(self, src: Path, dst: Path) -> None: ...
@@ -41,6 +46,14 @@ def _libc() -> Any:
 
 
 _LIBC = _libc() if sys.platform != "win32" else None
+
+
+def _discard_created(tmp: Path, created: os.stat_result | None) -> None:
+    # A failed exclusive create never owned this path. A replacement at the same name is not ours either.
+    if created is not None:
+        with contextlib.suppress(OSError):
+            if os.path.samestat(created, tmp.lstat()):
+                tmp.unlink()
 
 
 class RealFs:
@@ -65,10 +78,16 @@ class RealFs:
             d.mkdir()
         return list(reversed(missing))
 
-    def write_tmp_copy(self, src: Path, dst_dir: Path) -> Path:
+    def write_tmp_copy(
+        self, src: Path, dst_dir: Path, *, on_create: Callable[[str, os.stat_result], None] | None = None
+    ) -> Path:
         tmp = dst_dir / f"{TMP_PREFIX}{uuid.uuid4().hex}"
+        created: os.stat_result | None = None
         try:
             with src.open("rb") as fi, open(tmp, "xb") as fo:
+                created = os.fstat(fo.fileno())
+                if on_create:
+                    on_create(tmp.name, created)
                 first = True
                 while chunk := fi.read(CHUNK):
                     if first:  # chaos hook: die with a half-written temp file (OUT-CRASH-003)
@@ -82,24 +101,29 @@ class RealFs:
                         fo.write(chunk)
             shutil.copystat(src, tmp)
         except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)  # never leave a partial tmp behind (e.g. ENOSPC mid-copy)
+            _discard_created(tmp, created)
             raise
         return tmp
 
-    def write_tmp_bytes(self, data: bytes, dst_dir: Path) -> Path:
+    def write_tmp_bytes(
+        self, data: bytes, dst_dir: Path, *, on_create: Callable[[str, os.stat_result], None] | None = None
+    ) -> Path:
         tmp = dst_dir / f"{TMP_PREFIX}{uuid.uuid4().hex}"
+        created: os.stat_result | None = None
         try:
             with open(tmp, "xb") as fo:
+                created = os.fstat(fo.fileno())
+                if on_create:
+                    on_create(tmp.name, created)
                 fo.write(data)
         except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
+            _discard_created(tmp, created)
             raise
         return tmp
 
     def fsync_file(self, p: Path) -> None:
-        fd = os.open(p, os.O_RDONLY)
+        # Windows' fsync (_commit) needs write access; a read-only handle fails with EBADF (FS-029)
+        fd = os.open(p, os.O_RDWR | getattr(os, "O_BINARY", 0)) if sys.platform == "win32" else os.open(p, os.O_RDONLY)
         try:
             os.fsync(fd)
         finally:

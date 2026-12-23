@@ -1,0 +1,26 @@
+# Added after docs/research/classifier-eval-2026-12.md §5: selectable, never a default (no tiers, no task rank).
+# VRAM is the measured whole-card increase on the reference machine at --parallel 1, split by file size.
+schema_version: 1
+id: qwen3.5-9b
+display_name: "Qwen3.5 9B"
+family: qwen3.5
+kind: vlm
+capabilities: [caption, tag, classify]
+languages: [en, zh-Hant, zh-Hans, ja]
+license: { spdx: Apache-2.0, weights: Apache-2.0, commercial_use: true, redistributable: true, requires_acceptance: false, url: "https://huggingface.co/Qwen/Qwen3.5-9B" }
+source: { hf_repo: Qwen/Qwen3.5-9B, revision: main }
+structured_output: json_schema
+supports_logprobs: true
+variants:
+  - id: q4_k_m
+    runtime: llama.cpp
+    quant: Q4_K_M
+    revision: 3885219b6810b007914f3a7950a8d1b469d598a5
+    files:
+      - { repo: unsloth/Qwen3.5-9B-GGUF, path: "Qwen3.5-9B-Q4_K_M.gguf", role: weights }
+      - { repo: unsloth/Qwen3.5-9B-GGUF, path: "mmproj-F16.gguf", role: mmproj }
+    vram_gb: { weights: 5.3, mmproj: 0.9, runtime_overhead: 0.2 }   # 6.4 GB measured
+    recommended_batch: 1   # only --parallel 1 was measured
+    launch: { reasoning: "off" }   # on the default flags the answer is empty: all max_tokens go to thinking
+    requires: { runtime_pack: ["llamacpp-*"], os: [windows, macos, linux], min_ram_gb: 8, accel_any: [cuda, metal, vulkan, rocm, cpu] }
+notes: "可選用，不是預設。GGUF 是 unsloth 的轉檔，不是 Qwen 官方檔。實測（120 張）：正確率與預設模型的差距在誤差範圍內，較少自信地答錯，每張約慢 1.8 倍。"

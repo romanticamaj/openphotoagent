@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import insert, select, update
 
 from .approvals import ui_only
+from .db import write_setting
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -129,11 +130,10 @@ def put_immich(body: ImmichIn, req: Request) -> dict[str, Any]:
     if body.api_key is not None:
         credstore.save(body.api_key, _home(st), kind="immich-key")
     with st.engine.begin() as c:
-        cur = c.execute(select(workspace.c.settings).where(workspace.c.id == DEFAULT_WS)).scalar() or {}
-        im = {**(cur.get("immich") or {}), "url": body.url.rstrip("/")}
+        im: dict[str, Any] = {"url": body.url.rstrip("/")}
         if body.api_key is not None:
             im["has_api_key"] = bool(body.api_key)
-        c.execute(update(workspace).where(workspace.c.id == DEFAULT_WS).values(settings={**cur, "immich": im}))
+        write_setting(c, DEFAULT_WS, "immich", im, merge=True)
         return _view(c)
 
 

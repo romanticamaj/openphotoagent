@@ -5,26 +5,56 @@ import { Button } from "../../components/Button";
 import { ProblemCard } from "../../components/ProblemCard";
 import { api } from "../../lib/api";
 import { checkKey } from "../../lib/i18n";
+import { PageShell, PageTitle } from "../../components/PageShell";
+import { EmptyState } from "../../components/EmptyState";
+import "./doctor.css";
+import { formatDate } from "../../lib/dates";
 
 export function DoctorPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
   const wid = roots.data?.[0]?.worker_id;
   const doc = useQuery({ queryKey: ["doctor", wid], queryFn: () => api.doctor(wid!), enabled: Boolean(wid) });
   const rs = doc.data?.results ?? [];
   const by = (s: string) => rs.filter((r) => r.status === s);
   const title = (id: string) => t(`checks.${checkKey(id)}.title`, { defaultValue: id });
+  const allGood = doc.isSuccess && rs.length > 0 && by("ok").length === rs.length;
+  const passed = (
+    // nothing to fix: what passed is the page's content, open under the card (DOC-027); with a problem it folds away
+    <details open={allGood || undefined}>
+      <summary className="cursor-pointer font-semibold">
+        ✓ {t("doctor.ok")} ({by("ok").length})
+      </summary>
+      {/* two columns, each check with its result (DOC-026): a bare list of names said nothing about them */}
+      <ul className="doctor-passed">
+        {by("ok").map((r) => (
+          <li key={r.check_id}>
+            <span className="doctor-check-name">{title(r.check_id)}</span>
+            <span className="doctor-check-result">{t("doctor.ok")}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+  // every check passed: the card is the page (DOC-025): what was looked at in plain words, when, and the way to look
+  // again; the list of checks is one disclosure below
+  const areas = [...new Set(by("ok").map((r) => AREAS[r.check_id.split(".")[0]]).filter(Boolean))];
+  const summary = (
+    <p data-testid="doctor-summary" className="tnum">
+      {t("doctor.summary", { ok: by("ok").length, warn: by("warn").length, fail: by("fail").length + by("crashed").length })}
+    </p>
+  );
   return (
-    <section className="mx-auto max-w-3xl space-y-6 p-8" aria-labelledby="doctor-h">
+    <PageShell width="narrow" className="space-y-6" aria-labelledby="doctor-h">
       <div className="flex items-center gap-4">
-        <h1 id="doctor-h" className="text-xl font-semibold">{t("doctor.title")}</h1>
-        <Button variant="ghost" onClick={() => void doc.refetch()}>
-          {t("doctor.recheck")}
-        </Button>
+        <PageTitle id="doctor-h">{t("doctor.title")}</PageTitle>
+        {!allGood && (
+          <Button variant="ghost" onClick={() => void doc.refetch()}>
+            {t("doctor.recheck")}
+          </Button>
+        )}
       </div>
-      <p data-testid="doctor-summary" className="tnum">
-        {t("doctor.summary", { ok: by("ok").length, warn: by("warn").length, fail: by("fail").length + by("crashed").length })}
-      </p>
+      {!allGood && summary}
       {(["fail", "warn"] as const).map((s) =>
         by(s).length ? (
           <section key={s} aria-labelledby={`h-${s}`} className="space-y-2">
@@ -42,16 +72,26 @@ export function DoctorPage() {
           </section>
         ) : null,
       )}
-      <details>
-        <summary className="cursor-pointer font-semibold">
-          ✓ {t("doctor.ok")} ({by("ok").length})
-        </summary>
-        <ul className="mt-2 space-y-1 text-sm">
-          {by("ok").map((r) => (
-            <li key={r.check_id}>{title(r.check_id)}</li>
-          ))}
-        </ul>
-      </details>
-    </section>
+      {/* every check passed: say so once, with the count, instead of a line above an empty page (EMPTY-010) */}
+      {allGood ? (
+        <div data-testid="doctor-all-good" className="doctor-all-good">
+          <EmptyState icon="check" title={t("doctor.allGood")} body={t("doctor.allGoodBody", { n: by("ok").length })}
+            action={{ label: t("doctor.recheck"), onClick: () => void doc.refetch() }}>
+            <div className="doctor-facts">
+              {areas.length > 0 && <p data-testid="doctor-checked">{t("doctor.checked", { areas: areas.map((a) => t(`doctor.area.${a}`)).join(t("doctor.areaJoin")) })}</p>}
+              {summary}
+              <p data-testid="doctor-checked-at" className="tnum whitespace-nowrap">{t("doctor.checkedAt", { time: formatDate(doc.dataUpdatedAt, "time", i18n.language) })}</p>
+            </div>
+            {passed}
+          </EmptyState>
+        </div>
+      ) : passed}
+    </PageShell>
   );
 }
+
+/** A check's family, in the words of the summary card: `gpu.driver` is about the graphics card. */
+const AREAS: Record<string, string> = {
+  gpu: "gpu", wsl: "gpu", runtime: "runtime", disk: "storage", fs: "storage", db: "data", search: "data",
+  decode: "tools", tool: "tools", net: "net", os: "system", sys: "system", time: "system", worker: "engine", mcp: "engine", client: "engine",
+};

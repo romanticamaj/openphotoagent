@@ -51,8 +51,10 @@ def test_mdl_001_platform_first_but_prep_collected(tmp_path):
 def test_mdl_002_golden_matrix(tmp_path):
     reg = reg_with_fixtures(tmp_path)
     got = matrix(reg)
-    assert len(got) == 48
-    assert got == json.loads(GOLDEN.read_text())
+    # 12 VLM/embedding variants x 6 profiles (qwen3-embedding added 2026-11-10; qwen3.5-9b/4b and gemma-4-12b
+    # added 2026-12-22, INF-REG-015: 18 new rows reviewed, the 54 earlier rows are byte-identical)
+    assert len(got) == 72
+    assert got == json.loads(GOLDEN.read_text(encoding="utf-8"))
 
 
 @pytest.mark.unit

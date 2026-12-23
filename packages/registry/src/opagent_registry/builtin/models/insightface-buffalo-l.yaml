@@ -1,0 +1,34 @@
+# InsightFace buffalo_l: non-commercial research weights. Never bundled, never in the repo; downloaded only after
+# the user accepts the licence (07 §1.4). Only the recognition model of the official release zip (ADR-0085): the
+# detector stays YuNet, and the zip's other files, an attribute model among them, are never written to disk.
+schema_version: 1
+id: insightface-buffalo-l
+display_name: "InsightFace buffalo_l（非商用授權）"
+family: insightface
+kind: face_embedder
+capabilities: [face_embed]
+license: { spdx: LicenseRef-InsightFace-NonCommercial, weights: non-commercial research only, commercial_use: false, redistributable: false, requires_acceptance: true, url: "https://github.com/deepinsight/insightface/tree/master/python-package#license" }
+source: { revision: v0.7 }
+# nobody_cut: this model gives blurred things and false detections nearly one vector; from this cosine to the mean
+# vector of random noise a face is nobody and gets no vector (ADR-0085)
+embedding: { dim: 512, normalize: true, similarity: cosine, nobody_cut: 0.25 }
+defaults:
+  bundled: false
+  face_input: arcface-112
+  # measured on 4,035 faces: as many wrong matches as AuraFace has at its own values (ADR-0085)
+  thresholds: { auto: 0.62, suggest: 0.47, margin: 0.08, margin_hard: 0.12, merge: 0.58, merge_ratio: 0.92, find_high: 0.58, find_low: 0.45, group_floor: 0.53, group_join: 0.30, looks_like: 0.53, candidate: 0.53, candidate_unconfirmed: 0.58, candidate_small: 0.58, candidate_sure: 0.62 }
+privacy: { local_only: true }
+variants:
+  - id: onnx-fp32
+    runtime: onnx
+    quant: fp32
+    revision: v0.7
+    files:
+      - repo: deepinsight/insightface
+        path: "w600k_r50.onnx"
+        role: embedder
+        archive: { github: deepinsight/insightface, tag: v0.7, asset: buffalo_l.zip, member: "w600k_r50.onnx" }
+    vram_gb: { weights: 0.4, runtime_overhead: 0.2 }
+    recommended_batch: 64
+    requires: { runtime_pack: ["ort-*"], os: [windows, macos, linux], accel_any: [cuda, directml, coreml, cpu] }
+notes: "使用者同意非商用授權後才下載；不隨安裝包散布。"

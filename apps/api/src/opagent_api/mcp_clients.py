@@ -9,19 +9,28 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
-CLIENTS = ("claude-desktop", "claude-code", "cursor")
+CLIENTS = ("claude-desktop", "claude-code", "cursor", "codex")
+CLIENT_NAMES = {"claude-desktop": "Claude Desktop", "claude-code": "Claude Code", "cursor": "Cursor", "codex": "Codex"}
 SERVER_KEY = "openphotoagent"
 
 
-def cli_path() -> str:
-    """Absolute path of the ``opagent`` the app ships (the desktop shell passes it); never a bare command name."""
-    p = os.environ.get("OPAGENT_CLI_PATH") or shutil.which("opagent") or sys.argv[0]
-    return str(Path(p).resolve())
+def entry(data_home: Path | None = None, profile: str | None = None) -> dict[str, Any]:
+    """How an AI client starts ``opagent mcp``: an absolute path, never a bare command name. The installer ships no
+    ``opagent`` executable and leaves PATH alone, so there it is the app's own interpreter (MCP-PAT-007). The data
+    folder goes along: the client's working directory and environment say nothing about where the app keeps run/."""
+    args = ["mcp", *(["--home", str(data_home)] if data_home else [])]
+    if profile is not None:
+        args += ["--profile", profile]
+    cli = os.environ.get("OPAGENT_CLI_PATH") or shutil.which("opagent")
+    if cli:
+        return {"command": str(Path(cli).resolve()), "args": args}
+    return {"command": sys.executable, "args": ["-I", "-m", "opagent_cli", *args]}
 
 
 def _home() -> Path:
@@ -34,37 +43,61 @@ def config_path(client: str, platform: str = sys.platform) -> Path:
         if platform == "darwin":
             return h / "Library/Application Support/Claude/claude_desktop_config.json"
         if platform.startswith("win"):
-            return Path(os.environ.get("APPDATA") or h / "AppData/Roaming") / "Claude/claude_desktop_config.json"
+            roaming = None if os.environ.get("OPAGENT_CLIENT_CONFIG_HOME") else os.environ.get("APPDATA")
+            return Path(roaming or h / "AppData/Roaming") / "Claude/claude_desktop_config.json"
         return h / ".config/Claude/claude_desktop_config.json"
     if client == "claude-code":
         return h / ".claude.json"
     if client == "cursor":
         return h / ".cursor/mcp.json"
+    if client == "codex":
+        custom = None if os.environ.get("OPAGENT_CLIENT_CONFIG_HOME") else os.environ.get("CODEX_HOME")
+        return Path(custom or h / ".codex") / "config.toml"
     raise KeyError(client)
 
 
-def entry() -> dict[str, Any]:
-    return {"command": cli_path(), "args": ["mcp"]}
-
-
-def proposal(client: str) -> dict[str, Any]:
+def proposal(client: str, data_home: Path | None = None, profile: str | None = None) -> dict[str, Any]:
     path = config_path(client)
+    wanted = entry(data_home, profile)
+    if client == "codex":
+        # No access to the user's TOML, which may contain unrelated servers and private configuration.
+        # JSON string escapes are also valid TOML for these arguments, including Windows backslashes.
+        lines = [
+            f"[mcp_servers.{SERVER_KEY}]",
+            "command = " + json.dumps(wanted["command"], ensure_ascii=False),
+            "args = " + json.dumps(wanted["args"], ensure_ascii=False),
+        ]
+        return {
+            "client": client,
+            "path": str(path),
+            "exists": path.exists(),
+            "before": None,
+            "after": wanted,
+            "content": {},
+            "command_line": None,
+            "manual": True,
+            "snippet": "\n".join(lines) + "\n",
+        }
     before = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     after = json.loads(json.dumps(before))
-    after.setdefault("mcpServers", {})[SERVER_KEY] = entry()
+    after.setdefault("mcpServers", {})[SERVER_KEY] = wanted
     return {
         "client": client,
         "path": str(path),
         "exists": path.exists(),
-        "before": before.get("mcpServers", {}).get(SERVER_KEY),
+        "before": {"configured": True} if SERVER_KEY in before.get("mcpServers", {}) else None,
         "after": after["mcpServers"][SERVER_KEY],
         "content": after,
-        "command_line": f"claude mcp add {SERVER_KEY} -- {cli_path()} mcp" if client == "claude-code" else None,
+        "command_line": shlex.join(["claude", "mcp", "add", SERVER_KEY, "--", wanted["command"], *wanted["args"]])
+        if client == "claude-code"
+        else None,
     }
 
 
-def install(client: str) -> dict[str, Any]:
-    p = proposal(client)
+def install(client: str, data_home: Path | None = None, profile: str | None = None) -> dict[str, Any]:
+    if client == "codex":
+        raise ValueError("MCP_MANUAL_CONFIG")
+    p = proposal(client, data_home, profile)
     path = Path(p["path"])
     backup = None
     if path.exists():

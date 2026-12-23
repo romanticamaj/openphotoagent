@@ -16,13 +16,18 @@ module-level function, which works from the relocatable venv (08 D3).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from .downloads import GITHUB
+
 PROGRESS_EVERY_S = 0.25
+STOP_WAITING_S = 0.5
 
 
 def child_main(
@@ -33,24 +38,42 @@ def child_main(
     op_id: str,
     files: list[dict[str, Any]],
     reserve_floor: int | None = None,
+    archive_base: str = GITHUB,
 ) -> None:
-    from .downloads import CancelToken, DlFile, Downloader, DownloadError
+    from .downloads import CancelToken, DlFile, Downloader, DownloadError, Result
 
     token = CancelToken()
 
-    def watch_control() -> None:
+    def end_wait(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
+        """Pause and cancel are looked at after each piece; when none comes, stop waiting for it (DL-037)."""
+
+        def stop() -> None:
+            with contextlib.suppress(RuntimeError):  # it ended meanwhile
+                loop.call_soon_threadsafe(task.cancel)
+
+        t = threading.Timer(STOP_WAITING_S, stop)
+        t.daemon = True
+        t.start()
+
+    def watch_control(loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
         try:
             while True:
                 msg = control.recv()
                 if msg == "pause":
                     token.pause()
+                    end_wait(loop, task)
                 elif msg == "cancel":
                     token.cancel()
+                    end_wait(loop, task)
+                elif msg == "shutdown":
+                    token.cancel(keep_part=True)
+                    if not loop.is_closed():
+                        loop.call_soon_threadsafe(task.cancel)
+                    return
         except (EOFError, OSError):  # the worker died: stop, keep the parts for resume, never linger as an orphan
             token.cancel(keep_part=True)
             threading.Timer(3.0, lambda: os._exit(0)).start()
 
-    threading.Thread(target=watch_control, daemon=True).start()
     last = [0.0]
 
     def progress(ev: dict[str, Any]) -> None:
@@ -60,10 +83,25 @@ def child_main(
         last[0] = now
         events.send(("progress", ev))
 
-    d = Downloader(Path(models_root), sources=sources, on_progress=progress, reserve_floor=reserve_floor)
-    dl = [DlFile(f["repo"], f["revision"], f["path"], int(f["size"]), f["sha256"]) for f in files]
+    d = Downloader(
+        Path(models_root),
+        sources=sources,
+        on_progress=progress,
+        reserve_floor=reserve_floor,
+        archive_base=archive_base,
+    )
+
+    async def run() -> Result:
+        task = asyncio.current_task()
+        assert task is not None
+        threading.Thread(target=watch_control, args=(asyncio.get_running_loop(), task), daemon=True).start()
+        try:
+            return await d.download(op_id, [DlFile.of(f) for f in files], token)
+        except asyncio.CancelledError:
+            return d._stopped(op_id, token)
+
     try:
-        res = asyncio.run(d.download(op_id, dl, token))
+        res = asyncio.run(run())
         out: dict[str, Any] = {
             "status": res.status,
             "error_code": res.error_code,
@@ -86,6 +124,7 @@ class ChildDownload:
         op_id: str,
         files: list[dict[str, Any]],
         reserve_floor: int | None = None,
+        archive_base: str = GITHUB,
     ) -> None:
         import multiprocessing as mp
 
@@ -94,18 +133,21 @@ class ChildDownload:
         ctl_r, self._ctl_w = ctx.Pipe(duplex=False)
         self.proc = ctx.Process(
             target=child_main,
-            args=(ev_w, ctl_r, str(models_root), list(sources), op_id, files, reserve_floor),
+            args=(ev_w, ctl_r, str(models_root), list(sources), op_id, files, reserve_floor, archive_base),
             daemon=True,
             name=f"opagent-download-{op_id}",
         )
         self.proc.start()
         ev_w.close()
         ctl_r.close()
+        self._dir = Path(models_root) / ".downloads" / op_id
         self.cancel_sent_at: float | None = None
+        self._control_lock = threading.Lock()
 
     def send(self, msg: str) -> None:
         try:
-            self._ctl_w.send(msg)
+            with self._control_lock:
+                self._ctl_w.send(msg)
         except (BrokenPipeError, OSError):
             return
         if msg == "cancel" and self.cancel_sent_at is None:
@@ -116,6 +158,7 @@ class ChildDownload:
             if self.proc.is_alive():  # the OS closes the socket at once: cancel stays within 2 s
                 self.proc.terminate()
                 self.proc.join(2)
+                shutil.rmtree(self._dir, ignore_errors=True)
             return ("result", {"status": "cancelled", "error_code": None, "warnings": [], "installed": []})
         if self._ev_r.poll(timeout_s):
             try:
@@ -129,7 +172,10 @@ class ChildDownload:
         return None
 
     def close(self) -> None:
-        self._ctl_w.close()
-        self.proc.join(5)
+        self.send("shutdown")
+        with self._control_lock:
+            self._ctl_w.close()
+        self.proc.join(8)
         if self.proc.is_alive():
-            self.proc.terminate()
+            raise TimeoutError("download child has not released its files")
+        self._ev_r.close()

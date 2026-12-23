@@ -290,8 +290,8 @@ erDiagram
 
 | 表 | 主要欄位 |
 |----|----------|
-| `output_plan` | id, job_id, status(`draft/approved/applying/applied/partially_applied/undone/failed`), summary(jsonb：各動作數量、衝突數、總容量), approved_by, approved_at |
-| `output_action` | id, plan_id, asset_id, rule_id, action, src(`source_id + rel_path`), dst(`target_id + rel_path`), src_hash, conflict(`none/exists_same/exists_diff/name_collision`), resolution, status(`planned/done/skipped/failed/undone`), error |
+| `output_plan` | id, job_id, status(`draft/approved/applying/applied/partially_applied/undoing/undone/failed`), summary(jsonb：各動作數量、衝突數、總容量), approved_by, approved_at |
+| `output_action` | id, plan_id, asset_id, rule_id, action, src(`source_id + rel_path`), dst(`target_id + rel_path`), src_hash, conflict(`none/exists_same/exists_diff/name_collision`), resolution, status(`planned/done/skipped/failed/conflict/undone`), error |
 | `journal_entry` | id, action_id, seq, op(`mkdir/copy/verify/fsync/rename/unlink/symlink/write_sidecar`), args(jsonb), pre_state(jsonb：是否存在、hash、mtime), post_state, status, at — **append-only**；Worker 端也有一份本地鏡像（SQLite），以地端為準 |
 
 `audit_log`（id, org_id, actor, action, target, ip, at, meta）另外記錄所有管理操作。
@@ -347,7 +347,7 @@ stateDiagram-v2
   planning --> awaiting_approval: dry-run 計畫完成
   awaiting_approval --> applying: 核准 (output:apply)
   applying --> completed
-  awaiting_approval --> completed: 只要標註不輸出
+  awaiting_approval --> completed: 只要標註不輸出／捨棄計畫（ADR-0045）
   running --> failed: 錯誤率超過門檻
   queued --> cancelled
   running --> cancelling: 取消
@@ -435,7 +435,8 @@ class ItemOutput:
 | PATCH/DELETE | `/workers/{id}` | 改名、drain、停用、撤銷 | worker:manage |
 | GET | `/workers/{id}/fs/roots` · `/workers/{id}/fs/browse?root=&path=` | 瀏覽 Worker 允許根目錄（經 WS 轉送，供資料夾選擇器） | source:write |
 | GET/POST/PATCH/DELETE | `/workspaces/{ws}/sources` | 來源資料夾 | source:write |
-| POST | `/sources/{id}/scan` | 觸發掃描 Job | job:create |
+| POST | `/sources/{source_id}/scan` | 啟動圖庫掃描，回 202 與相同的 `task_id`、`operation_id`。依來源鎖定交易，同一 Worker 的非整理掃描尚在 pending、queued 或 leased 時重用既有任務 | job:create |
+| GET | `/sources/{source_id}/scan-preview?task_id=…` | 查詢該來源的圖庫掃描進度及照片預覽，詳見 STUDIO-SETUP-005、006 | job:create，限 UI |
 | GET/POST/PATCH/DELETE | `/workspaces/{ws}/output-targets` | 輸出／分類資料夾 | source:write |
 | GET | `/models` · `/models/{id}/versions` | 模型目錄 | 登入 |
 | POST | `/workers/{id}/models/{mv}/install` | 要求 Worker 下載模型 | worker:manage |
@@ -452,10 +453,25 @@ class ItemOutput:
 | POST | `/reviews/{id}` · `/reviews/bulk` | 核准／修正／拒絕（支援批次） | review:write |
 | GET | `/jobs/{id}/output-plan` · `/output-plans/{id}/actions?conflict=` | dry-run 預覽 | job:read |
 | POST | `/output-plans/{id}/approve` | 核准並執行 | output:apply |
-| POST | `/output-plans/{id}/undo` | 建立 undo Job | output:apply |
+| GET | `/output-plans/{id}` | 計畫、動作明細與選填的復原進度 | ws:read |
+| POST | `/output-plans/{id}/undo` | 讓既有工作進入復原狀態，派給原 Worker | output:apply |
+| POST | `/output-plans/{id}/undo/retry` | 使用者確認後，僅重試可處理的受阻項目。只接受 UI 工作階段 | output:apply |
 | GET | `/events?workspace=` | **SSE**：job.progress, job.status, review.created, worker.status, plan.ready | 登入 |
 | GET | `/audit-log` | 稽核 | org_admin |
 | GET | `/healthz` · `/readyz` · `/metrics` | 健康檢查、Prometheus | 內部 |
+
+**復原結果與重試（ADR-0073）**　計畫進入 `undoing` 或 `undone` 時，明細增加 `undo_progress`，其中 `state` 為 `running`、`blocked` 或 `complete`，`restored`、`total`、`conflicts` 只統計套用時已完成的項目。`can_retry` 表示計畫可接受新的人工確認，呼叫者仍需具備權限。`blocker` 為固定錯誤碼或 `null`。每次重試建立獨立的 `output.undo` Operation，保留上次逐筆狀態到新回報抵達。全部確認復原後才將工作與計畫標為 `undone`。
+
+`POST …/undo/retry` 不需要請求內容，由伺服器決定動作範圍，成功時回傳同一計畫明細。必須帶 `X-OPA-UI: 1`，多人環境另需有效工作階段與 CSRF 防護。權限不足回 403。進行中或已完成回 409 `UNDO_NOT_BLOCKED`，內容變更回 `PLAN_STALE`，原 Worker 不支援日誌重播回 `PLAN_WORKER_UNAVAILABLE`，正式復原申請不能沿用原授權，回 `APPROVAL_REQUIRED`。原始備份或日誌無法驗證時，回 409 與固定原因且不派工。
+
+**首次匯入掃描預覽**　`GET /sources/{source_id}/scan-preview?task_id=…` 需要 UI 會話、`X-OPA-UI: 1` 與 `job:create`。僅可查本工作區該來源、同一 Worker、`kind=scan`、`job_id=NULL` 且 `payload.source_id` 相同的圖庫掃描。來源或任務不符均回 404，角色不符回 403，缺少任務 ID 回 422。此讀取不觸發新的掃描，也不讀原檔。
+
+| 回應欄位 | 意義 |
+| --- | --- |
+| `status` | `running` 含排隊或執行中，`done` 表示完成，可含零筆，`error` 表示任務失敗或終止。錯誤不附原始原因或路徑，兩個數量均為零，預覽為空 |
+| `photo_count` | 指定來源目前可瀏覽的照片總數。以有效位置去重，不含遺失的檔案或已隱藏的近似重複項目 |
+| `assets` | 最多 60 筆 `{id: string, ch: string \| null}`。只含資產 ID 與內容雜湊，供載入已衍生的縮圖 |
+| `video_count` | 僅單人模式、已註冊的桌面來源和獲准查閱影片的本機 UI 可在完成後看到符合副檔名及來源規則的影片候選數。其他情況回 0。Worker 沿用同一次掃描計數，不上傳影片檔名，也不開啟影片或自動建立影片索引 |
 
 SSE 事件格式：
 
@@ -496,7 +512,11 @@ sequenceDiagram
 | W→CP | `WSS /connect` → `hello` | worker_version, protocol_version, capabilities（GPU、VRAM、CUDA、runtimes、installed models）, roots（alias 清單，不含絕對路徑）, loaded_models |
 | CP→W | `welcome` | 指派的 workspaces、egress policies、設定、最低 protocol 版本 |
 | W→CP | `heartbeat`（15s） | status, gpu_util, vram_used/free, loaded_models, queue_depth, active_lease_ids（同時續租） |
+| W→CP | `POST /register`、`POST /heartbeat` 的輸出空間 | 本機 Worker 同步回傳 `disk_free["output:別名"]` 與選填的 `output_volumes[別名]`。編號僅在同一份報告內表示同一磁碟，不含裝置識別碼。相同磁碟共用可用容量與排程預留，預檢和核准以相同規則計算。詳見 ADR-0074。 |
 | W→CP | `POST /leases` `{max_items, models_loaded, free_vram_mb, lanes}` | 領取工作；回 `{lease_id, expires_at, items:[{job_item_id, step, source_alias, rel_path, task_config, expected_hash?}]}`，無工作時回 204（WS 上 CP 會推 `work.available` 喚醒，避免輪詢） |
+| W→CP | `POST /register`、`POST /lease`、`POST /tasks/{id}/progress`、`POST /tasks/{id}/complete` | 檔案套用與復原綁定核准時的 Worker。重領中斷的寫入須於註冊宣告選填的 `output_replay=true`，否則無工作回 204。回報時完整帶回該次領取的 opaque `id`，新租約不沿用舊值。舊進度收到 `ignored` 與 `control=cancel`，舊結果不生效。詳見 ADR-0072。 |
+| CP→W | `video_copy_prepare` | ADR-0079，限本機桌面版，需 `video_copy_v1=true`、`output_replay=true` 及有效 `boot_id`。任務攜帶 `video_copy=true`、`local_only=true`、`boot_id` 和 1 至 20 項 `items`。每項含 `video_id, generation, root_alias, sub_path, rel, size_bytes, modified_at, file_identity, at_ms, frame_hash`，路徑相對於根目錄。影片索引的 `file_identity` 為選填的 64 位小寫十六進位檔案身分摘要，缺少時不得準備複製。 |
+| W→CP | `video_copy_prepare` 回報 | 成功回 `status=done` 和逐項 `video_id, generation, file_identity, src_hash, size_bytes, mtime_ns, at_ms, frame_hash`。停止時回 `paused` 或 `cancelled`。失敗回 `status=failed` 及 `VIDEO_COPY_INVALID`、`VIDEO_SOURCE_CHANGED`、`VIDEO_SOURCE_UNAVAILABLE`、`VIDEO_PREVIEW_UNAVAILABLE` 之一。進度單位為 bytes。準備、套用與復原用同一工作機，影片的 apply 和 undo 同樣要求 `video_copy=true`、`local_only=true`。工作期間每 20 秒以完整租約 ID 送空物件至 progress 續租，失聯或過期均停止，不傳原檔或絕對路徑。 |
 | W→CP | `POST /scan-reports` | 掃描分頁：`[{source_id, rel_path, size, mtime, file_id, content_hash, exif, phash}]` |
 | W→CP | `POST /results` | 批次結果：`[{job_item_id, attempt, idempotency_key, status, outputs, error}]` |
 | W→CP | `PUT /assets/{hash}/thumb` · `POST /embeddings` | 依 egress 政策上傳 |
@@ -548,18 +568,18 @@ follow_symlinks = false
 對每個 output_action：
   1. 預檢     src 存在且 hash == src_hash（防止計畫後檔案被改）；dst 衝突依 conflict_policy 決議
   2. journal  寫入 intent（op, src, dst, pre_state）並 fsync 本地 SQLite（WAL）
-  3. copy     複製到 dst 同目錄的暫存檔 `.opagent-tmp-<uuid>`，保留 mtime/權限（copystat）
+  3. copy     排他建立 dst 同目錄的暫存檔 `.opagent-tmp-<uuid>`，用已開啟的檔案記錄身分，再複製內容、mtime 和權限
   4. verify   重新計算暫存檔 BLAKE3 == src_hash
   5. commit   fsync 檔案與目錄 → 原子 rename 到 dst（不覆蓋：Linux renameat2 RENAME_NOREPLACE）
-  6. move 才做：再次確認 dst hash → unlink src（或移到 `.opagent-trash/<plan_id>/` 保留 N 天，預設開啟）
+  6. move    重驗輸出檔身分、雜湊與來源內容。確認安全後才將來源原子移到同根的 .opagent-trash/<plan_id>/
   7. journal  標記 done + post_state
 ```
 
-- **Undo**：按 journal 反序重播反向操作（copy → 刪 dst（僅當 dst hash 仍等於我們寫入的 hash）；move → 從 trash 還原或 dst 搬回 src；symlink → 刪除；sidecar → 還原備份或刪除）。若檔案已被使用者另行修改，該筆 undo 標記 `conflict` 而非強制覆蓋。
-- **當機恢復**：Worker 啟動時掃描 journal 中 `intent` 但未 `done` 的條目，依 pre/post state 完成或回滾；清理 `.opagent-tmp-*`。
-- **Sidecar**：XMP 以 exiftool 寫入 `dc:subject`、`dc:description`、`lr:hierarchicalSubject`（相容 Lightroom/digiKam/Immich）；預設寫 `.xmp` sidecar，不改原檔；「寫入原檔 EXIF」需明確開啟並先備份。
-- **核准閘門**：`mode=apply` 必須有 `output:apply` 權限的使用者對特定 plan 核准；move 動作在 UI 需二次確認；單一 plan 超過設定數量（如 10,000 個 move）需輸入確認字串。
-- 跨檔案系統 move 一律走 copy+verify+delete；同檔案系統也預設這麼做（可設定 `fast_rename=true` 改為 rename，仍寫 journal）。
+- **寫入證據**　SQLite 的 `journal_scratch` 關聯意圖序號、檔名、裝置與檔案識別碼。以字串保存後兩者，避免 Windows 大整數截斷。同名、相同內容都不足以認領檔案。
+- **復原**　反序讀取已完成且未撤銷的紀錄。複製先驗證來源，移動先驗證垃圾區內容、還原至空的來源路徑並同步。之後重新查驗來源與輸出彼此獨立、內容相符、輸出身分屬於該意圖，才可刪除輸出。已改寫的輸出留在原位，即使仍需人工處理，也先把能確認的原檔救回。缺少可靠識別碼的舊紀錄保留副本並提示衝突。
+- **當機恢復**　依 ADR-0071～0073 檢查目前計畫和可用的 Worker。相同內容的外來檔不得觸發移走來源。只清理能夠核對身分的本計畫暫存檔。全域離線恢復遇到無法驗明身分的舊保留名稱時，僅限該計畫建立的目錄，可移至 `.opagent-trash/recovered-temps` 保留。
+- **說明檔**　先記錄舊內容雜湊、時間、備份路徑，再以不覆蓋改名備份舊版。復原保留使用者編輯，XMP 未能驗明舊版本時保留現狀。舊 JSON 遺失時，將確認屬於程式的產物撤至 `.opagent-trash/<plan>/undo-sidecar`，在日誌中保留警告。禁止直接修改相片。
+- **核准**　人員需持有 `output:apply` 並核對當下計畫才可執行。移動要另行確認。相同和不同檔案系統都走複製、驗證與可復原移動。
 
 ### 6.3 Token 與認證
 

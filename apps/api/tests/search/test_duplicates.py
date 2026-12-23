@@ -52,6 +52,110 @@ def test_dup_001_same_content_at_three_locations(embedded_pg):
     eng.dispose()
 
 
+@pytest.mark.integration
+@pytest.mark.tc("OUT-SOURCE-001")
+@pytest.mark.parametrize("flow", ["trash", "cleanup", "person"])
+@pytest.mark.parametrize("historical", [False, True])
+def test_source_cannot_cross_machines_with_same_alias(embedded_pg, flow, historical):
+    client, src, eng = _env(embedded_pg.dsn)
+    roots = [{"alias": "photos", "mode": "rw"}]
+    assert client.post("/worker-api/v1/register", json={"worker_id": "w2", "roots": roots}).is_success
+    with eng.begin() as c:
+        c.execute(
+            text(
+                "INSERT INTO source(id,workspace_id,worker_id,root_alias,include,exclude) "
+                "SELECT 'also-photos',workspace_id,'w2',root_alias,include,exclude FROM source LIMIT 1"
+            )
+        )
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["x.jpg", "b.jpg", "c.jpg", "d.jpg"])
+    _asset(eng, src, "y", 2000, "ffff0000ffff0000", ["y.jpg"])
+
+    def relocate():
+        with eng.begin() as c:
+            c.execute(text("UPDATE asset_location SET source_id='also-photos' WHERE id IN ('x-2','x-3','y-0')"))
+
+    if not historical:
+        relocate()
+    body = {}
+    if flow == "trash":
+        sid = client.post("/api/v1/selections", json={"asset_ids": ["x", "y"]}).json()["id"]
+        route = f"/api/v1/selections/{sid}/trash"
+    elif flow == "cleanup":
+        group = client.get("/api/v1/duplicates").json()["groups"][0]
+        route = "/api/v1/duplicates/cleanup-plan"
+        body = {"group_ids": [group["group_id"]]}
+    else:
+        consent = {"consent": True, "consent_text_version": "faces-v1"}
+        assert client.post("/api/v1/faces/enable", json=consent, headers={"X-OPA-UI": "1"}).is_success
+        route = "/api/v1/faces/plan-by-person"
+        body = {"target": {"root_alias": "photos", "sub_path": "people"}, "path_template": "{person}/{stem}{ext}"}
+    response = client.post(route, json=body)
+    if historical:
+        assert response.is_success, response.text
+        relocate()
+        response = client.post(f"/api/v1/output-plans/{response.json()['plan_id']}/approve", json={})
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == ("SELECTION_CHANGED" if historical else "MULTIPLE_WORKERS")
+    with eng.begin() as c:
+        assert c.scalar(text("SELECT count(*) FROM worker_task WHERE kind='apply'")) == 0
+        assert c.scalar(text("SELECT count(*) FROM output_plan WHERE status='draft'")) == int(historical)
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-SOURCE-001")
+def test_old_trash_plan_rejects_an_ambiguous_same_hash_and_relative_path(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["same.jpg"])
+    sid = client.post("/api/v1/selections", json={"asset_ids": ["x"]}).json()["id"]
+    pid = client.post(f"/api/v1/selections/{sid}/trash").json()["plan_id"]
+    roots = [{"alias": "photos", "mode": "rw"}]
+    assert client.post("/worker-api/v1/register", json={"worker_id": "w2", "roots": roots}).is_success
+    with eng.begin() as c:
+        c.execute(
+            text(
+                "INSERT INTO source(id,workspace_id,worker_id,root_alias,include,exclude) "
+                "SELECT 'remote',workspace_id,'w2',root_alias,include,exclude FROM source LIMIT 1"
+            )
+        )
+        c.execute(
+            text(
+                "INSERT INTO asset_location(id,asset_id,source_id,rel_path,size) "
+                "VALUES('remote-x','x','remote','same.jpg',1000)"
+            )
+        )
+    result = client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    assert result.status_code == 409 and result.json()["code"] == "SELECTION_CHANGED"
+    with eng.begin() as c:
+        assert c.scalar(text("SELECT count(*) FROM worker_task WHERE kind='apply'")) == 0
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-SOURCE-002")
+def test_person_folder_plan_requires_current_opt_in_and_source_scope(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    other = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "elsewhere"}).json()["id"]
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["x.jpg"])
+    _asset(eng, other, "y", 2000, "ffff0000ffff0000", ["elsewhere/y.jpg"])
+    route = "/api/v1/faces/plan-by-person"
+    body = {"target": {"root_alias": "photos", "sub_path": "people"}, "path_template": "{person}/{stem}{ext}"}
+    denied = client.post(route, json=body)
+    assert denied.status_code == 409 and denied.json()["code"] == "FACES_DISABLED"
+    consent = {"consent": True, "consent_text_version": "faces-v1", "sources": [src]}
+    assert client.post("/api/v1/faces/enable", json=consent, headers={"X-OPA-UI": "1"}).is_success
+    created = client.post(route, json=body)
+    assert created.is_success, created.text
+    pid = created.json()["plan_id"]
+    plan = client.get(f"/api/v1/output-plans/{pid}").json()
+    assert [a["asset_id"] for a in plan["actions"]] == ["x"]
+    consent["sources"] = [other]
+    assert client.post("/api/v1/faces/enable", json=consent, headers={"X-OPA-UI": "1"}).is_success
+    denied = client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    assert denied.status_code == 409 and denied.json()["code"] == "SELECTION_CHANGED"
+    eng.dispose()
+
+
 def _variant(img, kind):
     if kind == "scaled":
         out = img.resize((img.width // 2, img.height // 2))
@@ -84,4 +188,45 @@ def test_dup_002_near_duplicates_group_and_different_photos_do_not(embedded_pg):
     assert sorted(m["asset_id"] for m in near[0]["members"]) == ["blurred", "cropped", "orig", "recompressed", "scaled"]
     assert near[0]["representative"]["asset_id"] == "orig"  # highest resolution (SRCH-DUP-003)
     assert near[0]["reclaimable_bytes"] == sum(3_000 + i for i in range(4))
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-011")
+def test_trash_011_chosen_photos_go_to_the_trash_through_a_plan(embedded_pg):
+    """The user approved 「移到垃圾桶」 in the viewer (2026-11-12): chosen photos become a draft plan that moves each
+    of their files to its own root's .opagent-trash/ once approved, and can be undone (invariant 3). Nothing moves
+    before approval."""
+    c, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1_000, "0f0f0f0f0f0f0f0f", ["a/x.jpg", "b/x copy.jpg"])
+    _asset(eng, src, "y", 2_000, "ffff0000ffff0000", ["a/y.jpg"])
+    _asset(eng, src, "z", 3_000, "00ff00ff00ff00ff", ["a/z.jpg"])
+    sid = c.post("/api/v1/selections", json={"asset_ids": ["x", "y"]}).json()["id"]
+    r = c.post(f"/api/v1/selections/{sid}/trash")
+    assert r.status_code == 200, r.text
+    plan = c.get(f"/api/v1/output-plans/{r.json()['plan_id']}").json()
+    assert plan["status"] == "draft" and plan["summary"]["trash"] == 3
+    acts = plan["actions"]
+    assert {a["action"] for a in acts} == {"trash"} and {a["src_rel"] for a in acts} == {
+        "a/x.jpg",
+        "b/x copy.jpg",
+        "a/y.jpg",
+    }
+    assert all(a["dst_alias"] == a["src_alias"] for a in acts)  # into its own root's trash
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-012")
+def test_trash_012_a_read_only_folder_says_so_instead(embedded_pg):
+    """A photo in a read-only folder cannot go to the trash: the plan is refused with the reason, never turned into
+    another action (TRASH-004)."""
+    c = TestClient(create_app(dsn=embedded_pg.dsn))
+    c.post("/worker-api/v1/register", json={"worker_id": "w1", "roots": [{"alias": "photos", "mode": "ro"}]})
+    src = c.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": ""}).json()["id"]
+    eng = engine_for(embedded_pg.dsn)
+    _asset(eng, src, "x", 1_000, "0f0f0f0f0f0f0f0f", ["a/x.jpg"])
+    sid = c.post("/api/v1/selections", json={"asset_ids": ["x"]}).json()["id"]
+    r = c.post(f"/api/v1/selections/{sid}/trash")
+    assert r.status_code == 409 and r.json()["code"] == "FS_NOT_WRITABLE" and r.json().get("roots") == ["photos"]
     eng.dispose()

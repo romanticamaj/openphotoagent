@@ -14,6 +14,7 @@ from .tools import SERVER_VERSION, TOOLS, Tool
 
 ALL_SCOPES = (
     "photos:read",
+    "videos:read",
     "photos:media",
     "photos:describe",
     "labels:write",
@@ -25,13 +26,14 @@ ALL_SCOPES = (
     "faces:media",
 )
 DEFAULT_SCOPES = ("photos:read",)  # what the connect wizard issues (MCP-SCOPE-002, D-1)
-READONLY_SCOPES = frozenset({"photos:read", "photos:media", "faces:read", "faces:media"})
+READONLY_SCOPES = frozenset({"photos:read", "photos:media", "faces:read", "faces:media", "videos:read"})
 
 
 @dataclass(frozen=True)
 class Settings:
     """Workspace MCP settings (05 §3.5–§3.6, 07 §5)."""
 
+    enabled: bool = True  # `mcp.enabled`: a workspace may turn MCP off entirely (05 §3, 06 §4.7 #60)
     allow_apply_requests: bool = False
     faces_enabled: bool = False
     media_policy: str = "thumb_256"  # none | thumb_256 | thumb_512 | thumb_1024

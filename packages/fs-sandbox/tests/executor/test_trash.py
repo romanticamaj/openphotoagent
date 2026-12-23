@@ -95,3 +95,66 @@ def test_trash_006_undo_after_purge_names_the_photo(env, helpers):
     assert [(r.status, r.error, r.dst_rel) for r in ex.undo("p7")] == [
         ("conflict", "UNDO_TRASH_EXPIRED", "w/IMG_7.jpg")
     ]
+
+
+class _SyncFailsAfterRename:
+    """The rename reached the disk, then the directory sync reported an error (a flaky USB or network volume)."""
+
+    def __init__(self, inner, into):
+        self._inner, self._into, self.armed = inner, into, False
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def rename_noreplace(self, src, dst):
+        self._inner.rename_noreplace(src, dst)
+        self.armed = self.armed or self._into in dst.parts
+
+    def fsync_dir(self, p):
+        if self.armed:
+            self.armed = False
+            raise OSError(5, "injected EIO")
+        self._inner.fsync_dir(p)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-021")
+def test_trash_021_a_sync_error_after_the_rename_is_not_recorded_as_rolled_back(env, helpers):
+    """回歸：檔案已在垃圾區，目錄同步失敗卻記成已回滾，復原清單漏掉這個檔案。"""
+    a, p = trash_action(env.tree, "dup/IMG_9.jpg", b"nine", helpers)
+    before = helpers.b3(p)
+    ex = Executor(env.sb, _SyncFailsAfterRename(env.fs, ".opagent-trash"), env.journal)
+    [r] = ex.apply("plan21", [a]).results
+    t = env.tree.sorted / ".opagent-trash" / "plan21" / "dup" / "IMG_9.jpg"
+    assert t.exists() and not p.exists()
+    assert r.status == "done" and r.dst_rel == ".opagent-trash/plan21/dup/IMG_9.jpg"
+    phases = [e["phase"] for e in env.journal.entries("plan21") if e["op"] == "trash_move"]
+    assert phases == ["intent", "done"]
+    assert [u.status for u in env.ex.undo("plan21")] == ["undone"]
+    assert p.exists() and helpers.b3(p) == before and not t.exists()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-022")
+def test_trash_022_a_move_whose_trash_step_could_not_be_synced_still_undoes(sandbox_tree, tmp_path, helpers):
+    """回歸：移動的最後一步（原檔進垃圾區）同步失敗時，日誌仍要記得原檔在哪裡。"""
+    from opagent_fs.fsops import RealFs
+    from opagent_fs.journal import Journal
+    from opagent_fs.safepath import RootConfig, Sandbox
+
+    sb = Sandbox(
+        [RootConfig("photos", str(sandbox_tree.photos), "rw"), RootConfig("sorted", str(sandbox_tree.sorted), "rw")]
+    )
+    journal = Journal(tmp_path / "move.db")
+    src = sandbox_tree.photos / "m" / "a.jpg"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_bytes(b"moving")
+    a = Action("mv", "move", "photos", "m/a.jpg", "sorted", "out/a.jpg", helpers.b3(src))
+    ex = Executor(sb, _SyncFailsAfterRename(RealFs(), ".opagent-trash"), journal)
+    [r] = ex.apply("plan22", [a], move_confirmed=True).results
+    assert r.status == "done", r
+    assert (sandbox_tree.sorted / "out/a.jpg").read_bytes() == b"moving" and not src.exists()
+    [done] = [e for e in journal.entries("plan22") if e["phase"] == "done"]
+    assert done["post_state"]["trash_rel"] == ".opagent-trash/plan22/m/a.jpg"
+    assert [u.status for u in Executor(sb, RealFs(), journal).undo("plan22")] == ["undone"]
+    assert src.read_bytes() == b"moving" and not (sandbox_tree.sorted / "out/a.jpg").exists()

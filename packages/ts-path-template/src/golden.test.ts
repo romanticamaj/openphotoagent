@@ -7,6 +7,16 @@ type Case = Record<string, any>;
 const golden = JSON.parse(readFileSync(join(import.meta.dirname, "../../../fixtures/golden/path_template/cases.json"), "utf8"));
 
 describe("[CORE-TPL-025] TS path_template matches the shared golden", () => {
+  it("[CORE-TPL-025] a numbered region token does not authorize unknown variables", () => {
+    const tpl = compileTemplate("{admin1}/{stem}{ext}");
+    const values = { stem: "s", ext: ".jpg", admin1: "京都/府" };
+    expect(render(tpl, values, null, "2025-01-01T00:00:00").rel).toBe("京都_府/s.jpg");
+    for (const token of ["admin2", "admin11", "category_2", "person1"]) {
+      expect(() => compileTemplate("p/{" + token + "}/{stem}{ext}")).toThrow("UNKNOWN_VAR at 3");
+    }
+    expect(() => compileTemplate("{stem}:photo")).toThrow("TEMPLATE_PATH_ESCAPE at 1");
+    expect(() => compileTemplate("{taken_at:%X}")).toThrow("STRFTIME_NOT_ALLOWED at 1");
+  });
   it("[CORE-TPL-025] has at least 200 cases", () => expect(golden.cases.length).toBeGreaterThanOrEqual(200));
   it("[CORE-TPL-025] every case matches Python", () => {
     for (const c of golden.cases as Case[]) {

@@ -1,11 +1,13 @@
 import { mkdirSync, renameSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import { snapshot, tree } from "../fsutil";
 
 async function pickTrip(page: Page) {
   await page.goto("/organize");
+  await page.getByText("圖庫以外的資料夾…").click(); // the folder tree is folded on 整理 (ADR-0044)
   await page.getByRole("button", { name: "photos" }).click();
   await page.getByRole("button", { name: "trip", exact: true }).click();
   await page.getByRole("button", { name: "選擇此資料夾" }).click();
@@ -27,6 +29,7 @@ test("[E2E-B-002] 依內容 + 只改門檻：預覽 < 200 ms 更新，不重新�
   const before = await backendCalls(page);
   const decisions = async () => (await cards.evaluateAll((els) => els.map((e) => e.getAttribute("data-decision")))).join(",");
   const was = await decisions();
+  await page.getByText("進階：調整信心門檻").click(); // the sliders sit in a folded disclosure (ADR-0081)
   const slider = page.getByRole("slider", { name: "自動採用門檻" });
   await slider.focus();
   const t0 = await page.evaluate(() => performance.now());
@@ -115,6 +118,71 @@ test.describe("reviews", () => {
     expect(by[ids[3]].status).toBe("skipped");
   });
 
+  test("[REV-099] 一類一類看：點掉一張、確認其餘、復原；計畫跟著變，檔案都還沒動；最後一批之後可以回到計畫", async ({ page, request }) => {
+    const t = tree();
+    const before = snapshot(t.sorted);
+    const src = (await (await request.post("/api/v1/sources", { data: { root_alias: "photos", sub_path: "trip" } })).json()).id;
+    const j = await (await request.post("/api/v1/jobs", { data: { kind: "organize", preset: "by-content-12", source_id: src, target: { root_alias: "sorted", sub_path: "" } } })).json();
+    await expect.poll(async () => (await (await request.get(`/api/v1/jobs/${j.id}`)).json()).status as string, { timeout: 60_000 }).toMatch(/^awaiting/);
+    const groups = async () => (await (await request.get(`/api/v1/reviews?job_id=${j.id}&groups=true`)).json()).groups as Array<{ category: string; count: number }>;
+    const big = (await groups())[0];
+    expect(big.count).toBeGreaterThan(1);
+    await page.goto(`/review?job=${j.id}`);
+    await page.getByRole("button", { name: "一類一類看" }).click();
+    const tiles = page.locator("[data-tile]");
+    await expect(tiles).toHaveCount(big.count);
+    await tiles.first().click();
+    await expect(tiles.first()).toHaveAttribute("aria-pressed", "false");
+    // not before every photo was on screen (REV-103)
+    const go = page.getByRole("button", { name: new RegExp(`^這 ${big.count - 1} 張都是`) });
+    await expect(go).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByText(/還有 \d+ 張沒看到/)).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+    for (let i = 0; i < big.count; i += 2) await tiles.nth(i).scrollIntoViewIfNeeded();
+    await tiles.last().scrollIntoViewIfNeeded();
+    await expect(go).not.toHaveAttribute("aria-disabled", "true");
+    const at = (await go.boundingBox())!;
+    const sent: string[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/reviews/confirm") && sent.push(r.url())));
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2); // three quick taps on one spot
+      await page.waitForTimeout(150);
+    }
+    const done = page.getByTestId("batch-done");
+    await expect(done).toContainText(`已確認 ${big.count - 1} 張`);
+    expect(sent).toHaveLength(1);
+    const left = async () => (await groups()).find((g) => g.category === big.category)?.count ?? 0;
+    expect(await left()).toBe(1);
+    await page.reload(); // the way back is still there
+    await done.getByRole("button", { name: "復原" }).click();
+    await expect(done).toHaveCount(0);
+    expect(await left()).toBe(big.count);
+
+    await expect(tiles).toHaveCount(big.count);
+    await tiles.first().click();
+    // a window lower than a photo, and the way to what was not seen yet
+    await page.setViewportSize({ width: 640, height: 180 });
+    const show = page.getByRole("button", { name: "帶我去看" });
+    for (let i = 0; i < 40 && (await show.count()); i++) {
+      await show.click({ timeout: 2_000 }).catch(() => {}); // gone with the last one
+      await page.waitForTimeout(80);
+    }
+    await expect(go).not.toHaveAttribute("aria-disabled", "true");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await go.click();
+    await expect(page.getByText(/都看過了/)).toBeVisible();
+    // the one tapped away, by itself, and back again
+    await page.getByRole("button", { name: "一張一張看這幾張" }).click();
+    await expect(page.getByTestId("review-remaining")).toHaveText("剩 1 張");
+    await expect(page.getByTestId("review-photo")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/還在等你決定/)).toHaveCount(0); // answered: said no more (REV-107)
+    await expect.poll(async () => (await groups()).reduce((n, g) => n + g.count, 0)).toBe(0);
+    await page.getByRole("button", { name: "回到整理" }).click();
+    await expect(page.getByTestId("plan-summary")).toBeVisible();
+    expect(snapshot(t.sorted)).toEqual(before);
+  });
+
   test("[REV-005] 執行中即可覆核：已產生的 review 可處理，新的即時加入", async ({ page, request }) => {
     await request.post("/__e2e/slow", { data: { vlm_latency_s: 0.4 } });
     const src = (await (await request.post("/api/v1/sources", { data: { root_alias: "photos", sub_path: "trip" } })).json()).id;
@@ -134,6 +202,7 @@ test("[E2E-B-005] 移動需二次確認；> 10,000 move 時要求輸入確認字
   const t = tree();
   await request.post("/__e2e/move-into-sorted");
   await page.goto("/organize");
+  await page.getByText("圖庫以外的資料夾…").click(); // the folder tree is folded on 整理 (ADR-0044)
   await page.getByRole("button", { name: "sorted" }).first().click();
   await page.getByRole("button", { name: "inbox", exact: true }).click();
   await page.getByRole("button", { name: "選擇此資料夾" }).click();
@@ -183,8 +252,15 @@ test("[E2E-B-006] 衝突自動處理：2 個重名已加後綴、1 個相同已�
   await page.getByRole("button", { name: "核准並開始" }).click();
   await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
   await expect(page.getByTestId("outcome")).toContainText("2 個重名已加後綴、1 個相同已略過");
+  // after completion the per-file tree sits under 「檔案明細」
+  await page.getByTestId("plan-files").locator("> summary").click();
   const details = page.getByTestId("plan-tree");
-  await details.locator("summary").first().click();
+  // folders are grouped under their parent when there are many: open the tree down to the files (ADR-0081)
+  for (let i = 0; i < 40 && !(await details.getByText(/IMG_0001 \(1\)\.jpg/).isVisible()); i++) {
+    const closed = details.locator("details:not([open]) > summary").first();
+    if (!(await closed.count())) break;
+    await closed.click();
+  }
   await expect(details.getByText(/IMG_0001 \(1\)\.jpg/)).toBeVisible();
 });
 
@@ -217,7 +293,7 @@ test("[E2E-B-008] 套用中取消：計畫 partially_applied；「復原」可�
   await page.getByRole("radio", { name: /依日期/ }).check();
   await page.getByRole("button", { name: "預覽" }).click();
   await page.getByRole("button", { name: "核准並開始" }).click();
-  const progress = page.getByRole("progressbar");
+  const progress = page.getByRole("progressbar", { name: "套用進度" }); // the plan's own bar; the progress card has one too, named by phase
   await expect(progress).toBeVisible();
   await expect.poll(() => Object.values(snapshot(t.sorted)).filter((v) => v !== "dir").length, { timeout: 10_000 }).toBeGreaterThan(0);
   await page.getByRole("button", { name: "取消" }).click();
@@ -225,15 +301,22 @@ test("[E2E-B-008] 套用中取消：計畫 partially_applied；「復原」可�
   const plan = await (await request.get(`/api/v1/output-plans/${page.url().split("/plans/")[1]}`)).json();
   expect(plan.status).toBe("partially_applied");
   await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click(); // undo states what it will do and asks first (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   expect(snapshot(t.sorted)).toEqual(before);
 });
+
+/** Pulling a drive out does not wait for whoever is reading it. Renaming its folder does on Windows: EPERM while a file
+ * inside is open, and choosing a folder reads its photos for the preview at that very moment. */
+async function unplug(from: string, to: string) {
+  await expect(() => renameSync(from, to)).toPass({ timeout: 5_000, intervals: [20] });
+}
 
 test("[E2E-B-009] 外接硬碟離線：來源顯示「離線」、等待原因 SOURCE_OFFLINE；改回後自動繼續", async ({ page }) => {
   const t = tree();
   const away = `${t.photos}-unplugged`;
   await pickTrip(page);
-  renameSync(t.photos, away); // unplug the drive after choosing the folder
+  await unplug(t.photos, away); // after choosing the folder
   try {
     await page.getByRole("radio", { name: /依日期/ }).check();
     await page.getByRole("button", { name: "預覽" }).click();
@@ -262,6 +345,11 @@ test("[E2E-B-010] 全鍵盤完成旅程 B", async ({ page }) => {
     await expect(target.first()).toBeFocused();
     await page.keyboard.press("Enter");
   };
+  // the folder tree is folded on 整理 (ADR-0044): Tab reaches its summary and Enter opens it
+  const fold = page.locator("summary", { hasText: "圖庫以外的資料夾…" });
+  for (let i = 0; i < 60 && !(await fold.evaluate((el) => el === document.activeElement).catch(() => false)); i++) await page.keyboard.press("Tab");
+  await expect(fold).toBeFocused();
+  await page.keyboard.press("Enter");
   await press("photos");
   await press("trip");
   await press("選擇此資料夾");
@@ -277,6 +365,7 @@ test("[E2E-B-010] 全鍵盤完成旅程 B", async ({ page }) => {
   await press("核准並開始");
   await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
   await press("復原");
+  await press("確定復原"); // the confirmation is keyboard reachable (ADR-0081)
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   expect(snapshot(t.photos)).toEqual(photosBefore);
 });

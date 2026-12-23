@@ -731,7 +731,7 @@
     "country": "未知地點"
    },
    "lang": "zh-TW",
-   "rel": "phone/{admin1}/02/_‍0__90__.HEIC",
+   "rel": "phone/_未知/02/_‍0__90__.HEIC",
    "date_source": "mtime"
   },
   {
@@ -996,7 +996,7 @@
     "country": "未知地點"
    },
    "lang": "en",
-   "rel": "phone/{admin1}/26/nul️-_.旅行旅行_0🏻90Z_.jpg",
+   "rel": "phone/_unknown/26/nul️-_.旅行旅行_0🏻90Z_.jpg",
    "date_source": "exif_offset"
   },
   {
@@ -1250,7 +1250,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "zh-TW",
-   "rel": "phone/{admin1}/11/é🐱COM1___a0貓_旅行🐱旅行é_.jpg",
+   "rel": "phone/_未知/11/é🐱COM1___a0貓_旅行🐱旅行é_.jpg",
    "date_source": "exif_offset"
   },
   {
@@ -1509,7 +1509,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "en",
-   "rel": "_unknown/{admin1}/21/🏻. -nulZ‍貓_é.é🐱‍.HEIC",
+   "rel": "_unknown/_unknown/21/🏻. -nulZ‍貓_é.é🐱‍.HEIC",
    "date_source": "exif_offset"
   },
   {
@@ -1752,7 +1752,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "en",
-   "rel": "_unknown/{admin1}/02/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg",
+   "rel": "_unknown/_unknown/02/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg",
    "date_source": "mtime"
   },
   {
@@ -2016,7 +2016,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "zh-TW",
-   "rel": "_未知/{admin1}/12/0COM1CON‍__Z_00👤9️. CON__🏻. 貓Z貓_👤-nul🏻nul👨‍👩‍👧️.JPG",
+   "rel": "_未知/_未知/12/0COM1CON‍__Z_00👤9️. CON__🏻. 貓Z貓_👤-nul🏻nul👨‍👩‍👧️.JPG",
    "date_source": "exif_offset"
   },
   {
@@ -2260,7 +2260,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "en",
-   "rel": "_unknown/{admin1}/10/__9👤",
+   "rel": "_unknown/_unknown/10/__9👤",
    "date_source": "exif_offset"
   },
   {
@@ -2530,7 +2530,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "en",
-   "rel": "phone/{admin1}/12/__‍__. 旅行é旅行🐱👨‍👩‍👧COM1_🏻🐱",
+   "rel": "phone/京都府/12/__‍__. 旅行é旅行🐱👨‍👩‍👧COM1_🏻🐱",
    "date_source": "exif_offset"
   },
   {
@@ -2781,7 +2781,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "en",
-   "rel": "phone/{admin1}/02/_🐱é. 旅行-👤. _nulé_旅行🏻0貓é‍ .  .  ️ _9_🐱_🐱COM1_-_.HEIC",
+   "rel": "phone/京都府/02/_🐱é. 旅行-👤. _nulé_旅行🏻0貓é‍ .  .  ️ _9_🐱_🐱COM1_-_.HEIC",
    "date_source": "mtime"
   },
   {
@@ -3059,7 +3059,7 @@
     "country": "未知地點"
    },
    "lang": "zh-TW",
-   "rel": "_未知/{admin1}/26/_-_.jpeg",
+   "rel": "_未知/_未知/26/_-_.jpeg",
    "date_source": "exif_offset"
   },
   {
@@ -3347,7 +3347,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "en",
-   "rel": "_unknown/{admin1}/01/é‍____🐱é_👨‍👩‍👧 🏻CON___ 🏻_.jpeg",
+   "rel": "_unknown/_unknown/01/é‍____🐱é_👨‍👩‍👧 🏻CON___ 🏻_.jpeg",
    "date_source": "exif_offset"
   },
   {
@@ -3595,7 +3595,7 @@
     "country": "未知地點"
    },
    "lang": "zh-TW",
-   "rel": "phone/{admin1}/23/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.HEIC",
+   "rel": "phone/京都府/23/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.HEIC",
    "date_source": "exif_offset"
   },
   {
@@ -3866,7 +3866,7 @@
    "mtime": "2024-03-02T09:00:00+08:00",
    "fallback": null,
    "lang": "zh-TW",
-   "rel": "_未知/{admin1}/02/旅行旅行👤👨‍👩‍👧_👨‍👩‍👧_‍__. _貓éa. _🏻Z__👨‍👩‍👧_é_-👨‍👩‍👧0-貓COM1__nulCOM1_",
+   "rel": "_未知/京都府/02/旅行旅行👤👨‍👩‍👧_👨‍👩‍👧_‍__. _貓éa. _🏻Z__👨‍👩‍👧_é_-👨‍👩‍👧0-貓COM1__nulCOM1_",
    "date_source": "mtime"
   },
   {
@@ -4135,7 +4135,7 @@
     "country": "未知地點"
    },
    "lang": "en",
-   "rel": "_unknown/{admin1}/19/__. _👨‍👩‍👧_️👤é0_🏻COM1👨‍👩‍👧貓é__🐱👨‍👩‍👧👤 _.️🐱旅行a é_nula🐱_COM1 a.jpg",
+   "rel": "_unknown/京都府/19/__. _👨‍👩‍👧_️👤é0_🏻COM1👨‍👩‍👧貓é__🐱👨‍👩‍👧👤 _.️🐱旅行a é_nula🐱_COM1 a.jpg",
    "date_source": "exif_offset"
   },
   {
@@ -4382,7 +4382,7 @@
     "country": "未知地點"
    },
    "lang": "zh-TW",
-   "rel": "phone/{admin1}/01/_COM1 CONCON_貓🏻__旅行-0_a‍_🏻Z_COM1👨‍👩‍👧🐱.COM1_👨‍👩‍👧.HEIC",
+   "rel": "phone/京都府/01/_COM1 CONCON_貓🏻__旅行-0_a‍_🏻Z_COM1👨‍👩‍👧🐱.COM1_👨‍👩‍👧.HEIC",
    "date_source": "exif_offset"
   },
   {

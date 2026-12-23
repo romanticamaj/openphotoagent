@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
+
+from opagent_mcp.sanitize import suspect, untrusted
 
 CITE = re.compile(r"\[\[photo:([A-Za-z0-9_-]+)\]\]")
 NUMBER = re.compile(r"(?<![\w.])\d{1,3}(?:,\d{3})+(?![\d,])|(?<![\w.,])\d+(?![\d,])")
@@ -128,14 +131,29 @@ def safe_markdown(md: str) -> str:
     return BARE_URL.sub("", md)
 
 
+def _photo_data(value: str) -> str:
+    # The cloud name guard performs NFKC. Escape after that conversion here as well:
+    # otherwise full-width brackets in a sanitized tag turn back into a closing element.
+    normalized = unicodedata.normalize("NFKC", value)
+    return "".join(ch for ch in normalized if unicodedata.category(ch) not in {"Cf", "Cc"} or ch in "\n\t")
+
+
 def photo_block(p: dict[str, Any]) -> str:
     """One photo as the model sees it: id and tags; caption only as untrusted, escaped data."""
-    parts = [f'<photo id="{html.escape(str(p["id"]))}">', f"tags: {', '.join(p.get('tags') or [])}"]
+    parts = [f'<photo id="{html.escape(str(p["id"]))}">']
+    tags = [
+        html.escape(_photo_data(entry["text"]), quote=False)
+        for name in p.get("tags") or []
+        if (entry := untrusted(_photo_data(str(name)), "user", max_len=120)) and not entry["injection_suspect"]
+    ]
+    if tags:
+        parts.append(f"<photo_tags untrusted>{', '.join(tags)}</photo_tags>")
     cap = p.get("caption") or {}
-    if cap.get("text") and not cap.get("injection_suspect"):
+    caption = _photo_data(cap.get("text") or "")
+    if caption and not cap.get("injection_suspect") and not suspect(caption):
         parts.append(
-            f'<photo_text origin="{cap.get("origin", "vlm_caption")}" untrusted>'
-            f"{html.escape(cap['text'], quote=False)}</photo_text>"
+            f'<photo_text origin="{html.escape(str(cap.get("origin", "vlm_caption")))}" untrusted>'
+            f"{html.escape(caption, quote=False)}</photo_text>"
         )
     elif cap.get("text"):
         parts.append('<photo_text untrusted withheld="injection_suspect"/>')

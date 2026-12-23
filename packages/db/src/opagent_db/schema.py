@@ -8,6 +8,7 @@ from sqlalchemy import (
     DDL,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Computed,
     DateTime,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
+    SmallInteger,
     Table,
     Text,
     UniqueConstraint,
@@ -84,11 +86,17 @@ asset = Table(
     Column("phash", Text),
     Column("dhash", Text),
     Column("exif", JSONB, nullable=False, server_default="{}"),  # display summary (10 §3.5); untrusted data
+    # turned in the app, never in the file (ROT-001, invariant 4)
+    Column("rotation", SmallInteger, nullable=False, server_default="0"),
+    # edited in the app, never in the file (ADR-0057, EDIT-001): only the values off their default; NULL is as shot
+    Column("edit", JSONB),
+    Column("edit_rev", Integer, nullable=False, server_default="0"),
     # wall-clock time the photo belongs to (capture time, else file mtime) and its month: the timeline axis (10 §2)
     Column("local_at", DateTime(timezone=False)),
     Column("month_at", DateTime(timezone=False), Computed("date_trunc('month', local_at)", persisted=True)),
     _ts("created_at", server_default=func.now()),
     UniqueConstraint("workspace_id", "content_hash"),
+    CheckConstraint("rotation IN (0, 90, 180, 270)", name="asset_rotation_quarter"),
 )
 Index("asset_timeline", asset.c.workspace_id, asset.c.month_at, asset.c.local_at.desc())
 asset_location = Table(
@@ -105,6 +113,7 @@ asset_location = Table(
     _ts("last_seen_at", server_default=func.now()),
     UniqueConstraint("source_id", "rel_path"),
 )
+Index("asset_location_asset_idx", asset_location.c.asset_id)  # where is this photo: asked for every photo
 # near-duplicate groups from the `dedup` recluster (05 §2.2); exact duplicates are asset_location rows
 duplicate_member = Table(
     "duplicate_member",
@@ -146,7 +155,15 @@ output_action = Table(
     Column("id", Text, primary_key=True),
     Column("plan_id", Text, ForeignKey("output_plan.id"), nullable=False),
     Column("seq", Integer, nullable=False),
-    Column("asset_id", Text, ForeignKey("asset.id"), nullable=False),
+    Column("asset_id", Text, ForeignKey("asset.id")),
+    Column("video_ref", Text),  # snapshot ID. A rescan must not delete history.
+    CheckConstraint(
+        "(asset_id IS NOT NULL AND video_ref IS NULL) OR "
+        "(asset_id IS NULL AND video_ref IS NOT NULL AND action = 'copy' AND "
+        "COALESCE(payload->>'media_kind' = 'video' AND payload->>'video_id' = video_ref "
+        "AND jsonb_typeof(payload->'size_bytes') = 'number' AND (payload->>'size_bytes')::numeric > 0, false))",
+        name="output_media_kind",
+    ),
     Column("action", Text, nullable=False),
     Column("src_alias", Text, nullable=False),
     Column("src_rel", Text, nullable=False),
@@ -213,6 +230,7 @@ review = Table(  # 02 §3.2 review; REV-*
     _ts("resolved_at"),
 )
 Index("review_job_status", review.c.job_id, review.c.status)
+Index("review_asset_idx", review.c.asset_id)  # what was said about a photo: asked whenever it is indexed
 
 
 class Vector(UserDefinedType):  # type: ignore[type-arg]
@@ -222,6 +240,37 @@ class Vector(UserDefinedType):  # type: ignore[type-arg]
 
     def get_col_spec(self, **kw: Any) -> str:
         return "vector"
+
+
+video = Table(  # independent of the photo index. A copy plan snapshots identity separately (ADR-0080).
+    "video",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("source_id", Text, ForeignKey("source.id", ondelete="CASCADE"), nullable=False),
+    Column("rel_path", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("modified_at", Text, nullable=False),  # offset preserved: dates belong to the source, not the DB session
+    Column("created_at", Text),  # explicit source offset, normalized from the optional container or video track tag
+    Column("created_source", Text),
+    Column("duration_ms", Integer),
+    Column("frames_ms", ARRAY(Integer), nullable=False),
+    Column("sample_target", Integer, nullable=False, server_default="0"),
+    Column("preview_issue", Text),
+    Column("visual_issue", Text),
+    Column("fingerprint", Text),
+    Column("generation", Text, nullable=False),
+    Column("file_identity", Text),  # opaque, computed only by the Worker. Reindex before preparing old entries.
+    UniqueConstraint("source_id", "rel_path"),
+)
+video_frame = Table(
+    "video_frame",
+    metadata,
+    Column("video_id", Text, ForeignKey("video.id", ondelete="CASCADE"), primary_key=True),
+    Column("at_ms", Integer, primary_key=True),
+    Column("content_hash", Text, nullable=False),
+    Column("vec", Vector()),
+)
 
 
 search_doc = Table(  # 05 §1.2: one row per asset, denormalised facets + application-tokenised tsvector
@@ -483,6 +532,7 @@ face = Table(
 )
 Index("face_asset_idx", face.c.asset_id)
 Index("face_person_idx", face.c.workspace_id, face.c.person_id)
+Index("face_person_only_idx", face.c.person_id)  # deleting a person looks its faces up by this alone
 face_assignment = Table(  # append-only history; current = superseded_at IS NULL (07 §3.2)
     "face_assignment",
     metadata,
@@ -501,13 +551,14 @@ face_assignment = Table(  # append-only history; current = superseded_at IS NULL
     _ts("superseded_at"),
 )
 Index("fa_face_idx", face_assignment.c.face_id)
+Index("fa_person_idx", face_assignment.c.person_id)
 person_link = Table(
     "person_link",
     metadata,
     Column("workspace_id", Text, primary_key=True),
     Column("person_a", Text, primary_key=True),
     Column("person_b", Text, primary_key=True),
-    Column("kind", Text, primary_key=True),  # merge_suggestion | confusable
+    Column("kind", Text, primary_key=True),  # merge_suggestion | confusable | split_suggestion
     Column("score", Float),
     Column("status", Text, nullable=False, server_default="open"),
 )
@@ -548,6 +599,10 @@ CREATE TABLE IF NOT EXISTS bio.person_prototype (
   vec vector NOT NULL, member_count int, updated_at timestamptz,
   PRIMARY KEY (workspace_id, person_id, space_id, k)
 ) PARTITION BY LIST (workspace_id);
+-- 2,056 bytes is just over what is moved out of the row, and every comparison then fetches it again (0015); with the
+-- vector kept in, the ids would be moved out instead
+ALTER TABLE bio.face_embedding ALTER COLUMN vec SET STORAGE PLAIN, ALTER COLUMN face_id SET STORAGE PLAIN,
+  ALTER COLUMN workspace_id SET STORAGE PLAIN;
 """
 sa_event.listen(face_consent, "after_create", DDL(BIO_DDL))  # type: ignore[no-untyped-call]
 
@@ -564,6 +619,8 @@ mcp_token = Table(  # local PATs for `opagent mcp`; only the SHA-256 of the valu
     Column("prefix", Text, nullable=False),
     Column("scopes", ARRAY(Text), nullable=False),
     Column("folder_scopes", JSONB, nullable=False, server_default="[]"),
+    # NULL preserves the original combined source/target grant. New scoped assistants have separate targets.
+    Column("output_scopes", JSONB(none_as_null=True)),
     Column("media_policy", Text),
     Column("owner_user_id", Text),  # control plane: whose role caps the scopes (MU-RBAC-001); NULL on desktop
     _ts("created_at", server_default=func.now()),
@@ -699,6 +756,21 @@ collection_member = Table(
     Column("collection_id", Text, ForeignKey("collection.id", ondelete="CASCADE"), primary_key=True),
     Column("asset_id", Text, ForeignKey("asset.id", ondelete="CASCADE"), primary_key=True),
     _ts("added_at", server_default=func.now()),
+)
+
+
+# 隱藏這個回憶 and 少一點「X」 (ADR-0049 addendum 8, MEM-041): one person's choices about memories. Its own table, not
+# workspace.settings, which the face switch also writes; no biometric data, so a face purge leaves it alone.
+memory_feedback = Table(
+    "memory_feedback",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("workspace_id", Text, nullable=False),
+    Column("user_id", Text, nullable=False, server_default="local"),
+    Column("kind", Text, nullable=False),  # hide | fewer
+    Column("ref", Text, nullable=False),  # event:YYYY-MM-DD | theme:YYYY:group.name | tag:group.name
+    _ts("at", server_default=func.now()),
+    UniqueConstraint("workspace_id", "user_id", "kind", "ref", name="memory_feedback_once"),
 )
 
 

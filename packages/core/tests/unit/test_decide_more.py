@@ -13,6 +13,7 @@ from opagent_core.decide import (
     decide,
     normalize_logprobs,
     redecide,
+    route_embedding,
     temperature_softmax,
 )
 
@@ -29,7 +30,7 @@ def test_core_thr_011_rule_first():
 @pytest.mark.unit
 @pytest.mark.tc("CORE-THR-012")
 def test_core_thr_012_temperature_softmax_golden():
-    g = json.loads(GOLDEN.read_text())
+    g = json.loads(GOLDEN.read_text(encoding="utf-8"))
     for case in g:
         got = temperature_softmax(case["sims"], case["T"])
         assert len(got) == len(case["expected"])
@@ -110,3 +111,67 @@ def test_core_thr_019_conflict_below_floor_still_reviewed():
     o = decide(emb=Stage({"food": 0.9, "pets": 0.1}), vlm=VlmResult("pets", 0.6), n_examples=3)
     assert o.confidence == pytest.approx(0.48)
     assert (o.decision, o.reason, o.category) == ("needs_review", "conflict", "pets")
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-020")
+def test_core_thr_020_a_near_uniform_embedding_is_no_opinion():
+    """ADR-0030: top-1 of 0.17 over 12 classes is noise; it cannot send a confident VLM answer to a person."""
+    o = decide(emb=Stage({"pets": 0.17, "food": 0.12}), vlm=VlmResult("food", 0.97))
+    assert (o.decision, o.category, o.source, o.reason) == ("accepted", "food", "vlm", None)
+    assert o.confidence == pytest.approx(0.97)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-020")
+def test_core_thr_020_an_unsure_vlm_still_asks_a_person():
+    o = decide(emb=Stage({"pets": 0.17, "food": 0.12}), vlm=VlmResult("people", 0.6))
+    assert (o.decision, o.category) == ("needs_review", "people")
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-021")
+def test_core_thr_021_other_from_a_shortened_list_is_not_final():
+    """ADR-0030: with too many classes the VLM sees a shortlist, so "other" may only mean the answer was left out."""
+    o = decide(emb=Stage({"food": 0.2, "pets": 0.1}), vlm=VlmResult("other", 0.9), truncated=True)
+    assert (o.decision, o.category, o.reason) == ("needs_review", "food", "shortlist")
+    assert decide(emb=Stage({"food": 0.2}), vlm=VlmResult("other", 0.9)).decision == "other"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-021")
+def test_core_thr_021_stored_stages_give_the_same_answer():
+    st = {"emb": {"food": 0.2, "pets": 0.1}, "vlm": {"category": "other", "p": 0.9}, "truncated": True}
+    assert redecide(st, Policy()).reason == "shortlist"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-022")
+def test_core_thr_022_without_a_vlm_only_a_routed_accept_is_accepted():
+    """回歸 (classifier-eval-2026-12): ADR-0001's table says "embedding only: route=accept and p >= accept -> accepted;
+    otherwise p >= floor -> needs_review". The code accepted anything at p >= accept, so in fast mode a photo the
+    router had judged too uncertain (0.85 < tau 0.90 with no example photos) was filed without anyone looking."""
+    emb = Stage({"food": 0.85, "pets": 0.10, "art": 0.05})
+    assert route_embedding(emb, 0).route == "vlm"
+    o = decide(emb=emb, n_examples=0)
+    assert (o.decision, o.category, o.source, o.reason) == ("needs_review", "food", "embedding", "low_confidence")
+    assert o.confidence == pytest.approx(0.85)
+    assert decide(emb=Stage({"food": 0.91, "pets": 0.09}), n_examples=0).decision == "accepted"
+    assert decide(emb=emb, n_examples=3).decision == "accepted"  # with examples tau is 0.80: routed accept
+    assert decide(emb=Stage({"food": 0.40, "pets": 0.35, "art": 0.25}), n_examples=0).decision == "other"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("CORE-THR-023")
+def test_core_thr_023_a_suggestion_is_never_taken_by_itself():
+    """ADR-0087: the quick head's answers wait for a person, whatever their score; "other" winning is no suggestion."""
+    from opagent_core.decide import Policy, Stage, decide, redecide
+
+    sure = {"food": 0.99, "pets": 0.01, "other": 0.0}
+    assert decide(emb=Stage(sure)).decision == "accepted"  # every other path is as it was
+    for policy in (Policy(), Policy(accept=0.6), Policy(accept=0.6, tau_high_no_examples=0.5)):
+        out = redecide({"emb": sure, "suggest_only": True}, policy)
+        assert (out.decision, out.category, out.source) == ("needs_review", "food", "embedding")
+    assert redecide({"emb": {"food": 0.5, "pets": 0.3, "other": 0.2}, "suggest_only": True}, Policy()).category is None
+    lost = redecide({"emb": {"food": 0.2, "other": 0.8}, "suggest_only": True}, Policy())
+    assert (lost.decision, lost.category) == ("other", None)

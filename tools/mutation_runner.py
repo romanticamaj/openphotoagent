@@ -2,23 +2,31 @@
 mutated file, shadowed onto PYTHONPATH (the working tree is never modified), so mutants run in parallel.
 
 Operators: comparison swaps, and/or swap, `not` removal, numeric constant +1, boolean constant flip,
-string constant emptying (non-docstring), `return x` -> `return None`.
+string constant prefix (non-docstring), `return x` -> `return None`.
 """
 
 from __future__ import annotations
 
 import ast
-import contextlib
+import json
 import os
+import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+import time
+import uuid
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import Any, TextIO
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mutation_process import run_process as _run_process
 
 ROOT = Path(__file__).resolve().parents[1]
+CHILD = Path(__file__).with_name("mutation_pytest.py").resolve()
 SWAP = {
     ast.Eq: ast.NotEq,
     ast.NotEq: ast.Eq,
@@ -82,9 +90,9 @@ def _excluded_ids(tree: ast.AST) -> set[int]:
                     for kw in d.keywords:
                         all_ids(kw)
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                for a in [*node.args.args, *node.args.kwonlyargs]:
-                    if a.annotation is not None:
-                        all_ids(a.annotation)
+                for arg in [*node.args.args, *node.args.kwonlyargs]:
+                    if arg.annotation is not None:
+                        all_ids(arg.annotation)
                 if node.returns is not None:
                     all_ids(node.returns)
         elif isinstance(node, ast.AnnAssign):
@@ -158,66 +166,205 @@ def _mutate(src: str, site: tuple[int, str]) -> tuple[str, int] | None:
     return None
 
 
+def _verified_import_failure(
+    target: Path, original: str, env: dict[str, str], timeout: int, collections: list[str]
+) -> dict[str, Any] | None:
+    """Do not classify generic collection errors, missing packages or OS failures as detected mutations."""
+    root = Path(env["PYTHONPATH"])
+    relative = target.relative_to(root).as_posix()
+    args = [sys.executable, "-B", "-P", str(CHILD), "--probe", relative]
+
+    def probe() -> dict[str, Any]:
+        result = root / "probe.json"
+        result.unlink(missing_ok=True)
+        if _run_process(args, ROOT, env, timeout) or not result.exists():
+            return {}
+        return dict(json.loads(result.read_text(encoding="utf-8")))
+
+    mutated_lines = target.read_text(encoding="utf-8").splitlines()
+    original_lines = ast.unparse(ast.parse(original)).splitlines()
+    broken = probe()
+    if broken.get("status") != "broken":
+        return None
+    line = broken["trace_line"]
+    if not line or line > len(original_lines) or original_lines[line - 1] == mutated_lines[line - 1]:
+        return None
+    frame = re.compile(rf"{re.escape(target.name)}:{line}\b")
+    if not all(frame.search(message) and broken["exception"] in message for message in collections):
+        return None
+    target.write_text(original, encoding="utf-8")
+    if probe().get("status") != "imported":
+        return None
+    return {"status": "import-killed", "exception": broken["exception"], "trace_line": line, "original": "imported"}
+
+
+def _suite(
+    tmp: Path,
+    pkg: str,
+    tests: list[str],
+    timeout: int,
+    label: str,
+    baseline: str | None = None,
+    target: Path | None = None,
+    original: str = "",
+) -> dict[str, Any]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPAGENT_TC_", "COV_CORE_"))}
+    for key in ("PYTEST_ADDOPTS", "PYTEST_CURRENT_TEST", "COVERAGE_PROCESS_START"):
+        env.pop(key, None)
+    env.update(
+        PYTHONPATH=str(tmp),
+        PYTHONSAFEPATH="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        OPAGENT_HYPOTHESIS_PROFILE="ci",
+        HYPOTHESIS_STORAGE_DIRECTORY=str(tmp / ".hypothesis"),
+        OPAGENT_TC_RESULTS=str(tmp / "tc.json"),
+    )
+    try:
+        rc = _run_process([sys.executable, "-B", "-P", str(CHILD), pkg, *tests], ROOT, env, timeout)
+    except subprocess.TimeoutExpired as exc:
+        if baseline is not None:
+            return {"status": "timeout"}
+        raise RuntimeError(f"{label}: timed out after {timeout}s, no score") from exc
+    report = tmp / "status.json"
+    result = json.loads(report.read_text(encoding="utf-8")) if report.is_file() else {}
+    collections = result.pop("collection_errors", [])
+    valid = not collections and result.get("calls", 0) > 0 and result.get("inventory") and result["errors"] == 0
+    if valid and (baseline is None or result["inventory"] == baseline):
+        if rc == 0 and not result["failed_calls"]:
+            return {**result, "status": "baseline" if baseline is None else "survived"}
+        if baseline is not None and rc == 1 and result["failed_calls"]:
+            return {**result, "status": "timeout" if result.get("timed_out") else "killed"}
+    log = tmp / "pytest.log"
+    tail = log.read_text(encoding="utf-8", errors="replace")[-1800:] if log.is_file() else "child did not start"
+    if target and baseline and rc in (1, 2) and collections and not result.get("calls") and not result.get("errors"):
+        try:
+            if verified := _verified_import_failure(target, original, env, timeout, collections):
+                return verified
+        except subprocess.TimeoutExpired:
+            return {"status": "timeout"}
+    raise RuntimeError(f"{label}: invalid pytest run (exit {rc}), no score\n{tail}")
+
+
 def run(files: list[str], workers: int = 4, timeout: int = 300) -> tuple[float, list[str]]:
-    killed = total = 0
+    folder = ROOT / ".opagent-dev" / "mutation"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:12]}.jsonl"
+    print(f"mutation report {path.relative_to(ROOT)}", flush=True)
+    with path.open("x", encoding="utf-8") as report:
+        try:
+            return _score(files, workers, timeout, report)
+        except Exception as exc:
+            _record(report, "error", reason=str(exc).splitlines()[0] if str(exc) else type(exc).__name__)
+            raise
+
+
+def _record(stream: TextIO, kind: str, **fields: Any) -> None:
+    print(json.dumps({"type": kind, **fields}, ensure_ascii=False), file=stream, flush=True)
+
+
+def _score(files: list[str], workers: int, timeout: int, report: TextIO) -> tuple[float, list[str]]:
+    counts: Counter[str] = Counter()
     survivors: list[str] = []
-    equivalents = set()
+    equivalents: set[str] = set()
+    reviewed: dict[str, str] = {}
     eq_file = ROOT / "mutmut-equivalents.txt"
     if eq_file.exists():
-        equivalents = {ln.strip() for ln in eq_file.read_text().splitlines() if ln.strip() and not ln.startswith("#")}
+        for record in eq_file.read_text(encoding="utf-8").splitlines():
+            key, _, source = record.strip().partition("  # ")
+            if key and not key.startswith("#"):
+                reviewed[key] = source.strip()
     jobs = []
-    for f in files:
+    baseline: dict[str, str] = {}
+    started = time.monotonic()
+    ignore = shutil.ignore_patterns("__pycache__", "*.py[co]")
+    for f in dict.fromkeys(path.replace("\\", "/") for path in files):
         prefix = next(p for p in PACKAGES if f.startswith(p))
         pkg_dir, pkg_name, tests = PACKAGES[prefix]
-        src = (ROOT / f).read_text()
-        for site in _sites(ast.parse(src)):
-            m = _mutate(src, site)
-            if m is not None and ast.unparse(ast.parse(src)) != m[0]:
-                jobs.append((f, pkg_dir, pkg_name, tests, m[0], m[1], site))
-
-    def one(job: tuple) -> tuple[str, bool]:  # type: ignore[type-arg]
-        f, pkg_dir, pkg_name, tests, mutated, line, site = job
-        tmp = Path(tempfile.mkdtemp(prefix="mut-"))
-        try:
-            shutil.copytree(ROOT / pkg_dir, tmp / pkg_name)
-            (tmp / pkg_name / Path(f).name).write_text(mutated)
-            env = {
-                **os.environ,
-                "PYTHONPATH": str(tmp),
-                "OPAGENT_HYPOTHESIS_PROFILE": "ci",
-                "OPAGENT_TC_RESULTS": str(tmp / "tc.json"),
-            }
-            # own process group: a timed-out mutant (often an infinite loop) is killed together with every
-            # subprocess its tests spawned (chaos runners), so nothing is left spinning
-            p = subprocess.Popen(
-                [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:randomly", *tests],
-                cwd=ROOT,
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-            try:
-                rc = p.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
-                return f"{f}:{line}:{site[1]}", True
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
-            return f"{f}:{line}:{site[1]}", rc != 0
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    with ThreadPoolExecutor(workers) as ex:
-        for name, dead in ex.map(one, jobs):
-            if name in equivalents:
+        if ".." in Path(f).parts:
+            raise ValueError(f"invalid mutation target: {f}")
+        if pkg_name not in baseline:
+            with tempfile.TemporaryDirectory(prefix="mut-base-") as root:
+                tmp = Path(root).resolve()
+                shutil.copytree(ROOT / pkg_dir, tmp / pkg_name, ignore=ignore)
+                t0 = time.monotonic()
+                evidence = _suite(tmp, pkg_name, tests, timeout, f"{pkg_name} baseline")
+                baseline[pkg_name] = evidence["inventory"]
+                seconds = round(time.monotonic() - t0, 2)
+                _record(report, "baseline", package=pkg_name, seconds=seconds, **evidence)
+                print(f"mutation baseline {pkg_name} passed {evidence['calls']} calls in {seconds:.1f}s", flush=True)
+        src = (ROOT / f).read_text(encoding="utf-8")
+        lines = src.splitlines()
+        for key, expected in reviewed.items():
+            if not key.startswith(f + ":"):
                 continue
-            total += 1
-            killed += dead
-            if not dead:
+            number = key.rsplit(":", 2)[-2]
+            if (
+                expected
+                and number.isdecimal()
+                and 0 < int(number) <= len(lines)
+                and lines[int(number) - 1].strip() == expected
+            ):
+                equivalents.add(key)
+            else:
+                print(f"mutation stale exclusion (counted): {key}", flush=True)
+                _record(report, "stale", id=key)
+        tree = ast.parse(src)
+        original = ast.unparse(tree)
+        for site in _sites(tree):
+            m = _mutate(src, site)
+            if m is not None and original != m[0]:
+                jobs.append((f, pkg_dir, pkg_name, tests, m[0], m[1], site, src))
+
+    def one(job: tuple) -> tuple[str, int, dict[str, Any]]:  # type: ignore[type-arg]
+        f, pkg_dir, pkg_name, tests, mutated, line, site, src = job
+        label = f"{f}:{line}:{site[1]}"
+        start = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="mut-") as root:
+            tmp = Path(root).resolve()
+            shutil.copytree(ROOT / pkg_dir, tmp / pkg_name, ignore=ignore)
+            target = tmp / pkg_name / Path(f).relative_to(pkg_dir)
+            target.write_text(mutated, encoding="utf-8")
+            outcome = _suite(tmp, pkg_name, tests, timeout, label, baseline[pkg_name], target, src)
+            return label, site[0], {**outcome, "seconds": round(time.monotonic() - start, 2)}
+
+    print(f"mutation candidates={len(jobs)} workers={workers}", flush=True)
+    _record(report, "start", candidates=len(jobs), workers=workers, timeout_s=timeout)
+    ex = ThreadPoolExecutor(workers)
+    try:
+        for count, result in enumerate(as_completed([ex.submit(one, item) for item in jobs]), 1):
+            name, node, outcome = result.result()
+            status = outcome["status"]
+            excluded = name in equivalents and status != "timeout"
+            _record(report, "mutant", id=name, node=node, excluded=excluded, **outcome)
+            counts["equivalent" if excluded else status] += 1
+            if status == "survived" and not excluded:
                 survivors.append(name)
-    return (killed / total if total else 1.0), sorted(survivors)
+            if status in ("timeout", "import-killed"):
+                print(f"mutation {status}: {name}", flush=True)
+            if count % 10 == 0 or count == len(jobs):
+                elapsed = time.monotonic() - started
+                print(
+                    f"mutation {count}/{len(jobs)} elapsed={elapsed:.1f}s killed={counts['killed']} "
+                    f"import-killed={counts['import-killed']} survived={counts['survived']} "
+                    f"timeout={counts['timeout']} excluded={counts['equivalent']}",
+                    flush=True,
+                )
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
+    total = len(jobs) - counts["equivalent"]
+    score = (counts["killed"] + counts["import-killed"]) / total if total else 1.0
+    _record(
+        report,
+        "summary",
+        score=score,
+        total=total,
+        killed=counts["killed"],
+        import_killed=counts["import-killed"],
+        survived=counts["survived"],
+        timeout=counts["timeout"],
+        excluded=counts["equivalent"],
+    )
+    return score, sorted(survivors)
 
 
 if __name__ == "__main__":

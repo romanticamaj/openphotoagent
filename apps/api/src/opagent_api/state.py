@@ -32,6 +32,8 @@ class AppState:
     clock: Clock
     launch_token: str | None = None
     lan_password_hash: str | None = None  # set only when "allow LAN access" is on (08 §1.3)
+    # extra Host names (a reverse proxy); None: an embedded app that did not ask for the Host/Origin check (ADR-0082)
+    allowed_hosts: frozenset[str] | None = None
     backups_dir: Path | None = None  # desktop: Settings → Data backups (08 §2.3)
     pg_bin: Path | None = None
     dsn: str = ""
@@ -42,6 +44,7 @@ class AppState:
     ask_tool_delay_s: float = 0.0  # test hook: a slow tool
     vlm_wait_s: float = 5.0  # how long a describe/verify call waits for the worker before answering "queued"
     face_queries: dict[str, Any] = field(default_factory=dict)  # 「拖照片找人」 vectors, memory only (FACE-FIND-002)
+    face_estimates: dict[Any, Any] = field(default_factory=dict)  # what changing the face model takes, for a minute
     blobs: dict[str, bytes] = field(default_factory=dict)  # uploaded query images, memory only (SRCH-IMG-002)
     handoffs: dict[str, Any] = field(default_factory=dict)  # one-time browser handoff codes → expiry
     login_failures: dict[str, list[Any]] = field(default_factory=dict)  # LAN login rate limit per client
@@ -51,6 +54,7 @@ class AppState:
     thumbs_dir: Path | None = None
     home: Path | None = None  # data folder: the local MCP credential fallback lives here (MCP-PAT-001)
     public_url: str = "http://127.0.0.1:47800"  # web/Docker approval links (05 §3.6)
+    public_url_set: bool = False  # configured by the deployment; otherwise links use the address that answered
     multi_user: bool = False  # the self-hosted control plane (v0.5, multiuser.py)
     jwt_secret: str | None = None  # signs worker access JWTs; from OPAGENT_JWT_SECRET
     insecure_cookies: bool = False  # dev only: plain-http control plane (never in the Docker image)

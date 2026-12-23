@@ -115,7 +115,7 @@ CREATE INDEX search_doc_ws_country ON search_doc (workspace_id, country_code, ad
 | 地點 | GPS → **離線反向地理編碼**（GeoNames kd-tree，最近 city + admin1 + country） | `full/thumbs`：CP 端做；`results-only`：Worker 端做，依 `place_level: none/country/admin1/city` 上傳（不上傳座標） |
 | 相機 / 鏡頭 | EXIF Make/Model/LensModel | 正規化品牌名 |
 | 資料夾 | `scope_keys` | 支援「在 2024/日本 這個資料夾底下」 |
-| 重複 | `duplicate_group_id`、`is_dup_representative` | 02 定義：同 hash / pHash ≤6 / cosine ≥0.97 |
+| 重複 | `duplicate_group_id`、`is_dup_representative` | 同 content_hash，或 pHash ≤ 6 且（任一張沒有向量，或 cosine ≥ 0.90）；以代表張為中心分組，每張都直接與代表張相近；**embedding 相似不算重複**（ADR-0043，取代「cosine ≥0.97」） |
 | 覆核狀態 / 信心 | `review_state`, `confidence` | agent 可找「低信心需確認」 |
 | 人物 | （審查補充）**v0.2**（07）：`person_ids`、`face_count`，facet `person:`；取代原本的 `face_cluster_ids`。只有擁有 `face:read` 權限（MCP 為 `faces:read` scope）時才回傳或計數；未命名的臉群不暴露給 MCP | 預設關閉，需 workspace opt-in（07 §0） |
 
@@ -195,9 +195,9 @@ flowchart TB
   PL -->|只有 NL 文字| RB[規則式解析<br/>日期・地名・tag 詞典] --> F
   RB -. 可選 .-> LLM[本地 LLM 解析<br/>Worker interactive lane] --> F
   F --> AUTH[權限 filter<br/>workspace ∩ token 範圍 ∩ scope_keys]
-  AUTH --> R1[R1 影像向量<br/>SigLIP2 text→image]
+  AUTH --> R1[R1 影像向量<br/>SigLIP2 text→image<br/>中文經詞彙表轉英文（ADR-0031）<br/>文字先轉小寫（ADR-0083）]
   AUTH --> R2[R2 caption 文字向量（v1）]
-  AUTH --> R3[R3 全文 tsvector<br/>詞 → bigram 降級]
+  AUTH --> R3[R3 全文 tsvector<br/>詞（含詞彙表同義詞）→ bigram 降級]
   AUTH --> R4[R4 tag/category 精確命中]
   R1 & R2 & R3 & R4 --> RRF[加權 RRF<br/>k=60, top-200/路]
   RRF --> DD[重複折疊<br/>同 duplicate_group 取代表]
@@ -249,6 +249,8 @@ SELECT * FROM fused ORDER BY score DESC LIMIT :limit OFFSET :offset;
 
 > 實作備註：`base` 很大時改為讓 r1 走 HNSW + `iterative_scan` 並把 filter 直接寫在 r1 的 WHERE（而不是 JOIN 物化集合）；Repository 依 `base` 預估列數二選一（§1.5）。
 
+**多個概念（ADR-0032）**：兩個以上的概念時，結果集合是「每個概念都符合」（全文含同義詞、標籤 id，或中文字對），向量只排序；整句都送進影像模型時，向量命中代表整句。對不到任何照片的詞彙外字詞會被略過，回應帶 `relaxed`。
+
 ### 2.2 以圖搜圖、相似、重複
 
 | 功能 | 輸入 | 做法 |
@@ -256,8 +258,16 @@ SELECT * FROM fused ORDER BY score DESC LIMIT :limit OFFSET :offset;
 | 相似照片 `find_similar` | `asset_id` | 直接取該 asset 在 active space 的向量 → kNN（不需推論）；可加 filter；排除同 `duplicate_group_id`（可選） |
 | 以圖搜圖（上傳） | 圖片 bytes | 圖片送到 Worker 的 `embed.image` RPC（互動 lane）→ 向量 → kNN。上傳圖只存在記憶體，不落地 CP（control plane 與 Worker 分離時圖片經 CP 中繼，UI 明示） |
 | 以文 + 圖組合 | text + asset_id | 向量 = normalize(α·v_text + (1-α)·v_img)，α 預設 0.5 |
-| 重複 `find_duplicates` | scope / filter | exact：同 content_hash（asset 已去重，看 `asset_location` 多處）；near：`duplicate_group_id`（scan 時的 pHash/embedding 判定）；可觸發 `dedup` 背景任務重新聚類：對每張 HNSW kNN k=10、cosine ≥ 閾值 → union-find |
+| 重複 `find_duplicates` | scope / filter | exact：同 content_hash（asset 已去重，看 `asset_location` 多處）；near：`duplicate_group_id`（scan 時的 pHash/embedding 判定）；分析完成時與 `dedup` 背景任務重新分組：pHash 多索引找候選，向量只用來否決雜湊碰撞（cosine < 0.90），以代表張為中心分組（ADR-0043）；同場景的相似照片（連拍）不算重複，保留給之後的「相似」檢視 |
 | 代表張 | group | 解析度最高 → 檔案最大 → 最早 taken_at；`is_dup_representative` |
+
+> **（ADR-0027 補充）** 向量路徑有每個 embedding 空間的 cosine 下限（模型目錄的 `embedding.min_cosine`）。低於下限的照片不屬於結果集合，只放在回應的 `related`（最多 24 張，不計數、不進 facet 與 selection）；向量路徑達到 K 時 `total_capped` 為 true。
+
+> **（ADR-0042 補充）** 只有影像路徑命中（全文、標籤、說明向量都沒有命中）時，影像路徑的最高分要達到 `embedding.min_cosine_alone`，否則視為沒有結果（`image_only_weak: true`、`total: 0`）。最高分過了這道門檻，其餘照片仍以 `min_cosine` 判斷。目錄沒有這個值的模型不受影響。
+
+> **（ADR-0047 補充）** 單一概念的查詢：文字或標籤找到 ≥ 3 張時，只靠向量的照片影像分數要達到它們的中位數才算；少於 3 張時每張都要過單獨門檻（影像 0.082、說明語意 0.58）。其餘高於下限的照片在 `possible` 裡，不計入張數、facet、全選，畫面收在「可能相關」。
+
+> **（ADR-0032 補充，includes）** 詞彙表的 `includes` 只用於嚴格的上下位：查「車子」也找汽車、公車、火車、腳踏車（全文替代詞與標籤），這些照片計入張數；影像路徑只問上位詞。聯想（吃飯 → 飯）不展開。
 
 ### 2.3 Query planner（自然語言 → 結構化）
 
@@ -369,7 +379,7 @@ flowchart LR
 | stdio | **`opagent mcp` 獨立進程**，是 REST API 的薄 client（不直連 DB、不碰檔案、不連 Worker） | 本機 Claude Desktop/Code 最常用；PAT 存 OS keychain（`opagent login`）；all-in-one 時連 `http://127.0.0.1:8080`，遠端 CP 也同樣可用 |
 | 為何不放在 Worker | Worker 永不接受 inbound（02 §6.3）；權限、稽核、索引都在 CP | — |
 | 實作 | 官方 Python SDK（`mcp`）的 server 介面 + 自有 `ToolRegistry`（tool schema 由 Pydantic 產生，與 REST DTO 共用 `packages/schemas`）。新程式碼放 `apps/api/mcp/` 與 `packages/mcp-tools/`；`opagent mcp` 放 `apps/cli/` | SDK 對 2026-07-28 的支援版本**未驗證**；以 adapter 隔離 SDK |
-| 協定版本 | 支援 `2026-07-28`（主）與 `2025-11-25`（相容）；實作 `server/discover`；`tools/list` 決定性排序（利於 client 端 prompt cache）；`ttlMs`/`cacheScope: "private"` | 依 2026-07-28 changelog |
+| 協定版本 | 支援 `2026-07-28`（主）與 `2025-11-25`（相容）；實作 `server/discover`；`tools/list` 決定性排序（利於 client 端 prompt cache）；`ttlMs`/`cacheScope: "private"`。請求沒有帶 `MCP-Protocol-Version`（或帶了不支援的版本）時，以 `2025-11-25` 回應；`opagent mcp` 會把 `initialize` 協商出的版本帶在之後每個請求（MCP-TRN-012／015） | 依 2026-07-28 changelog |
 | 本機安全 | HTTP 綁 `127.0.0.1`（all-in-one 預設）；**驗證 `Origin` header 防 DNS rebinding**；`OPAGENT_AUTH=none` 時 `/mcp` 仍強制 PAT（不允許無認證 MCP） | 規格 MUST；MCP 的攻擊面比 UI 大 |
 | **桌面版**（審查補充，08 D11、C-20） | **stdio 是唯一預設通道**：`opagent mcp` 隨 app 附帶，從 data dir 的 `run/api.json` 自動找到 api port（port 可能變動），用 keyring 裡的本機 PAT 呼叫 REST；設定檔一律寫 app 內 CLI 的**絕對路徑**（安裝程式不改 PATH）；`/mcp` HTTP 預設關閉，進階開啟時強制 PAT；桌面免登入不影響 MCP：沒有 PAT 就不能呼叫 | 桌面 UI 用的 `launch_token` 每次啟動輪替、只在記憶體，**不能**給 MCP 使用 |
 
@@ -422,13 +432,13 @@ sequenceDiagram
 
 | Scope | 對應 02 permission | 允許的 tools | 預設 |
 |-------|-------------------|-------------|------|
-| `photos:read` | asset:read | search_photos, get_photo（無縮圖）, find_similar, find_duplicates, list_tags, list_categories, list_facets, list_folders, list_collections, get_job_status, get_organize_plan | ✓ 預設授予 |
+| `photos:read` | asset:read | search_photos, get_photo（無縮圖）, find_similar, find_duplicates, list_tags, list_categories, list_facets, list_folders, list_collections, get_job_status, get_organize_plan, list_operations, get_capabilities | ✓ 預設授予 |
 | `photos:media` | asset:read + media | get_photo / search 回傳**縮圖影像內容**、`photo://…/thumb` resource | 同意畫面勾選（預設勾選僅 all-in-one） |
 | `photos:describe` | asset:describe（新） | describe_photo、search 的 `rerank:true`（消耗 GPU） | 否 |
 | `labels:write` | review:write | update_labels（修正 tag/category/caption，等同人工覆核） | 否 |
 | `collections:write` | collection:write（新） | create_collection, add_to_collection, remove_from_collection | 否 |
 | `jobs:run` | job:create | run_labeling_job, cancel_job（只產生結果/標註，**不動檔案**） | 否 |
-| `organize:propose` | job:create（dry_run） | propose_organize | 否 |
+| `organize:propose` | job:create（dry_run） | propose_organize, list_proposals（只讀取這個 token 自己提出的計畫） | 否 |
 | `organize:apply` | output:apply（**僅能「請求」套用**） | apply_organize, undo_organize → 一律進人工核准（§3.6） | 否；且 workspace 需開啟 `mcp.allow_apply_requests` |
 
 > **（ADR-0015）** `organize:apply` 依 CLAUDE.md §3 **永遠不發給 MCP token**：PAT 精靈與 OAuth 同意流程都不會授予它，請求中帶有它時直接剔除。上表保留它，只是為了說明 `apply_organize`／`undo_organize` 在桌面版只能「請求核准」（§3.6），不能直接執行。
@@ -437,6 +447,12 @@ sequenceDiagram
 | `faces:media`（審查補充，07 §5.1，v0.2） | face:read + media | 人臉裁切縮圖（`person://{id}/cover`、`face://{id}/thumb`） | 否；受 `mcp_face_media_policy` 限制（預設 `none`） |
 
 > （ADR-0009）tool registry 以 `available_from` 標註每個 tool 的上市版本；尚未上市的 tool 視同不存在。token 已有 scope、只是 workspace 開關（`mcp.allow_apply_requests`、`mcp.faces_enabled`）沒開時，tool 不出現在清單，呼叫時回 tool error 說明要在 app 哪裡開啟。
+
+> （ADR-0039，2026-11-11）`mcp.faces_enabled` 只管 MCP 呼叫端。內建「問 AI」的人物資料規則見 10 §8.9：本機模型只要啟用人臉辨識即可；雲端模型需 `assistant.cloud_people`。
+
+**修改工作區設定（ADR-0075）**　`PUT /api/v1/mcp/settings` 僅更新本次送出的非空值欄位。`false` 和 `media_policy="none"` 都是明確要求。並行更改其他選項或工作區設定不得還原已關閉的服務或放寬分享範圍。同一欄位以最後完成資料列寫入的值為準。每次請求沿用原 UI 工作階段、CSRF 和權限檢查。
+
+「連接 AI 助手」儲存中會標明舊權限可能仍然有效，暫停同組設定與連線修復。伺服器確認後更新畫面，失敗則提示並沿用最近確認的值。若既有工作區設定上限為 1024 px，選單應顯示實際上限，避免誤以為已停用縮圖傳送。
 >
 > （回寫 W-3，09 §9，已採納）**`tools/list` 一律依 token scope 過濾**：token 不具備某 tool 所需 scope 時，該 tool 不出現在 `tools/list`，直接呼叫回 `-32601`（Method not found 語意的 tool not found），不洩漏 tool 的存在；適用全部 tools，不只 faces 類（MCP-SCOPE-001）。
 >
@@ -470,6 +486,9 @@ sequenceDiagram
 | `list_people` / `get_person` / `find_photos_of_person`（審查補充，07 §5.2，v0.2） | 列出已命名人物、人物詳情、找某人的照片（回傳 `selection_id`） | faces:read | readOnly, idempotent | 低 |
 | `count_photos`（審查補充，10 §8.3，v0.3） | 依 filter 計數（Ask 的統計題，數字只能來自工具） | photos:read | readOnly, idempotent | 低 |
 | `verify_photos` / `compare_photos`（審查補充，10 §8.3，v0.3） | 以 VLM 逐張檢查條件（yes/no/unsure + 理由）／多張比較 | photos:describe | readOnly | **GPU** |
+| `list_operations`（v0.4 tools，§3.3.6） | app 正在進行或最近結束的長時間工作：類型、狀態、進度、ETA、起訖時間；計畫相關的附 `plan_id` 與 `plan_status` | photos:read | readOnly, idempotent | 低 |
+| `list_proposals`（v0.4 tools，§3.3.6） | 這個 token 提出的整理計畫與目前狀態（等使用者決定、已套用、已復原、已捨棄…），附 `approval_url` 與可轉述的一句話 | organize:propose | readOnly, idempotent | 低 |
+| `get_capabilities`（v0.4 tools，§3.3.6） | 這個 token 現在能做什麼、不能做什麼與原因 | photos:read | readOnly, idempotent | 低 |
 
 - **跨呼叫狀態一律用 server 發的 handle**（2026-07-28 移除 session 後的規格建議）：`cursor`（搜尋分頁，含 query hash + 位移，簽章、10 分鐘有效）、`plan_id`、`job_id`、`collection_id`、`selection_id`（見下）。
 - **`selection_id`**：`search_photos` 可回傳一個代表「這次查詢完整結果集」的 handle（簽章的 query 快照，而非 ID 列表），讓 agent 把「剛剛那 3,214 張」交給 `run_labeling_job` / `propose_organize` / `add_to_collection`，不必把幾千個 ID 塞進 context。
@@ -688,6 +707,22 @@ sequenceDiagram
 
 內部：轉成一次性 `pipeline_revision`（只含 `output_rule`）+ `job(kind=apply_output, mode=dry_run)`，走 02 §4.1 第 6 步（CP 產 plan → Worker `plan.probe` 衝突探測）。回傳前 20 筆範例動作與統計（各資料夾數量、衝突數、總容量），**完整明細只放在 `plan://{id}` resource 與 UI**。
 
+#### 3.3.6 追蹤 app 的唯讀工具（v0.4 tools）
+
+讓 AI 助手知道 app 在做什麼、自己提出的計畫後來如何、這個連線能做什麼。三個工具都只讀取：不改變任何狀態，只計入一般讀取額度，並與其他唯讀工具一樣寫入 `mcp_call_log`。沒有新增 scope。
+
+| Tool | Input | Output（structuredContent） |
+|------|-------|-----------------------------|
+| `list_operations` | `status`(`active`/`all`，預設 all), `limit`(≤50, 20) | `operations: [{id, type, status, waiting_reason, error_code, progress{done,total,unit}, eta{state,p10_s,p50_s,p90_s}, elapsed_ms, created_at, started_at, finished_at, job_id, job_status, plan_id, plan_status, folder: PathRef}]`，新的在前 |
+| `list_proposals` | `limit`(≤50, 20) | `proposals: [{plan_id, plan_uri, state, plan_status, action, total, target: PathRef, created_at, approval_url, expires_at, message}]`，新的在前 |
+| `get_capabilities` | （無） | `scopes[], tools[], unavailable{missing_scope[], setting_off[], local_only[]}, settings{faces_enabled, apply_requests_enabled, media_policy, folder_restricted}, apply_changes: "person_in_app", approval_trust: "launch-token"\|"login"\|"local-processes"（§3.6 第 7 點）, message` |
+
+- **`list_operations` 的可見範圍**（MCP-SCOPE-015、MCP-FOLD-017）：計畫相關的列（預覽工作、`output.plan`、`output.apply`、`output.undo`）只在該計畫依 `get_organize_plan` 的規則對這個 token 可見時列出；app 內建立的草稿（來源為內建助手或影片複製，ADR-0080）與 `video.*` 工作永不列出。掃描與分析只在其來源**整個**位於 token 的資料夾範圍內時列出（來源比授權資料夾大時，進度數字會包含看不到的檔案，因此不列）；token 自己用 `run_labeling_job` 啟動的工作一律可見。token 限定資料夾時，無法對應到授權資料夾的工作（模型下載、重建索引、沒有來源的分析等）不列出。人臉工作需要 `faces:read` 且 `mcp.faces_enabled`。
+- **不回絕對路徑與自由文字**（MCP-FOLD-018）：`progress` 只有三個計數欄位，`eta` 只有狀態與秒數，`waiting_reason`／`error_code` 只回 06 §4.7 的代碼；operation 的 `result`、`error.message`、task payload 都不輸出。位置一律是 `PathRef`（root 別名 + 相對路徑，路徑為 `UntrustedText`）；文字摘要只用 app 自己的字。
+- **`list_proposals`** 只列 `origin=mcp` 且由這個 token 建立的計畫。`state`：`waiting_for_person`、`approved`、`applying`、`applied`、`partially_applied`、`undoing`、`undone`、`failed`、`rejected`、`discarded`、`superseded`、`expired`、`stale`。有尚未逾時的核准請求時，`approval_url` 與 `apply_organize`／`undo_organize` 回傳的相同（§3.6）；逾時只回報 `expired`，不改寫 approval。
+- **`get_capabilities`** 的 `unavailable.missing_scope` 只列 tool 名稱（名稱在公開的 manifest 內，不是秘密；`tools/list` 與直接呼叫仍依 W-3 處理）。不回任何 token id、其他 token 的資訊或路徑；資料夾範圍請用 `list_folders`。尚未上市的 tool 視同不存在（ADR-0009）。
+- **（MCP-FOLD-019）`update_labels` 接受的分類** = 固定分類表 + 這個 token 看得到的照片上已有的分類；只存在於授權資料夾外的自訂分類與不存在的分類回應相同（`CATEGORY_UNKNOWN`）。
+
 ### 3.4 Resources 與 Prompts
 
 **Resources**（`resources/templates/list` 宣告 URI template；`resources/list` 只列 workspace 層級入口，避免列出數十萬張）：
@@ -705,6 +740,9 @@ sequenceDiagram
 - `resources/read` 回應帶 `ttlMs`（photo 60 s、taxonomy 300 s）、`cacheScope: "private"`。
 - 變更通知：`subscriptions/listen` 支援 `resourceSubscriptions`（job://、plan:// 狀態變化）——v1；MVP 先靠 `get_job_status` 輪詢。
 - resource 不存在回 `-32602`（2026-07-28 的新錯誤碼）。
+- `resources/list` 目前沒有 workspace 層級入口，回空清單；`prompts/list` 未宣告 capability，被呼叫時也回空清單而不是錯誤（MCP-TRN-013）。
+- MCP 的 `path_template` 最後一段必須是含 `{stem}` 與 `{ext}` 的檔名，`%` 只能出現在變數內（MCP-TOOL-034）；這是 MCP 層的檢查，preset 與 app 自己組的樣板不受影響。
+- `filters` 中尚未索引的條件（`place`、`camera`、`favorite`、`rating_min`、`review_state`、`media_kind`、`duplicates: only` 等）不會被默默忽略：`search_photos` 與 `count_photos` 都在 `degraded` 列出；以 filters 建立計畫或標註工作時直接回 `FILTER_NOT_SUPPORTED`（MCP-TOOL-031～033）。
 
 **Prompts**（使用者在 client 以 slash/選單觸發的範本，內容會引導 agent 依序呼叫 tools，並重申安全規則）：
 
@@ -764,6 +802,11 @@ sequenceDiagram
 4. 可選「低風險自動核准」：workspace 設定 `mcp.auto_approve = {actions: ["copy","symlink","sidecar_xmp"], max_actions: 500, targets: [...]}`，僅對**非破壞性**且目標為 rw 輸出資料夾的計畫生效；`move`、`hardlink`、覆蓋類**永不**自動核准。
 5. 計畫執行仍走 02 的 copy → verify → (delete to `.opagent-trash`) → journal，全可 undo；`undo_organize` 同樣需核准。
 6. 每份計畫有 `plan_hash`（動作列表 hash）；核准綁定 hash，計畫在核准後若被重新產生/變更即失效。
+7. **（ADR-0082）核准靠什麼確認是使用者本人，依執行模式而不同**，`get_capabilities.approval_trust` 會回報：
+   - `launch-token`：桌面版。每次啟動的 launch token 或由它換來的 session cookie。
+   - `login`：control plane 的帳號登入，或桌面版「允許區網存取」的密碼登入。
+   - `local-processes`：`opagent api`（不帶 `--token-stdin`）、`opagent dev`、Docker all-in-one。**這些模式沒有憑證**：MCP token 仍然無法核准（403 `UI_SESSION_REQUIRED`），但同一台電腦上任何能連到 API 的程式，只要帶 `X-OPA-UI: 1` 就能核准；它也能直接用 REST 建立並核准一般工作，或建立 PAT。所以在這些模式下，不變量 5 擋得住 MCP 連線與網頁，擋不住有 shell 的 AI 助手。啟動時會印出一行警告。是否要在這些模式加上配對或登入，由專案擁有者決定（`docs/DECISIONS.md` ADR-0082）。
+   - 所有單人模式都擋瀏覽器端的攻擊：API 一律驗證 `Host`（loopback 名稱，或 `OPAGENT_ALLOWED_HOSTS` 列出的反向代理主機名稱）與 `Origin`（DESK-064／065）；只限 UI 的路由另外拒絕 `Origin` 不是 app 自己、或 `Sec-Fetch-Site` 不是 `same-origin`／`none` 的請求，回 403 `CSRF_CHECK_FAILED`（DESK-066）。帶 launch token 的桌面視窗不受後者限制（它本來就是跨來源）。
 
 ### 3.7 速率限制與資源預算
 
@@ -1059,3 +1102,5 @@ packages/
 | Ask | `count_photos`、`verify_photos`、`compare_photos`；`PhotoFilters` 擴充；`/search` 可回傳 `PhotoSummaryLite`（thumbhash、w/h）；`mcp_call_log` 增加 `actor_kind(builtin-assistant)`、`conversation_id`、`turn_id` | 10 §C | v0.3 | §3.3.1、§3.8、§4 |
 | Operation | `run_labeling_job` 與 `propose_organize` 回傳 06 §5.9 的 `estimate`（開始前預估時間、張數、磁碟用量），讓 agent 先告訴使用者要多久；`get_job_status` 附 `eta.state/p50`、`waiting_reason`、`elapsed_ms`；MCP 錯誤帶 06 錯誤碼；「連接 AI 助手」的測試連線用 `mcp.connect` preflight | 06 §7.4 | v0.2 | §3.3.1 |
 | 協定版本 | 桌面只用 stdio，降低對 2026-07-28 HTTP 傳輸細節的依賴；HTTP 相關未驗證項目移到 v0.5 | 08 C-33 | v0.5 | §10 |
+| 多概念查詢 | 每個概念都要符合（ADR-0032），三個例外：詞彙外且沒有照片的詞放寬並列在 `relaxed`；表情詞（`mood.smile`）與活動隱含的場景（詞彙表 `implies`，例如衝浪 → 海、海灘）只排序，列在 `soft`（`implied_by` 說明由哪個詞隱含）；「只看…」按鈕以 `soft_only` 改回嚴格 | DECISIONS ADR-0032 補充 | v1.0 | §2 |
+| 日期 | 「2025年11月10日」「2025/11/10」是那一天；沒寫年份的「11月10日」是每年的那一天（`month_day`，本地時間，SRCH-PLAN-026）；只寫月份的「11月」仍是今年；「去年今天」前後 3 天、「去年這個時候」前後 15 天 | 驗證第 45～48 輪 | v1.0 | §2.3 |

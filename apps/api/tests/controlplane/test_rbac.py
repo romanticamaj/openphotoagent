@@ -49,7 +49,10 @@ def test_rbac_001_viewer_cannot_write(cp_app, as_role):
     r = v.post("/api/v1/mcp/tokens", json={"name": "x", "scopes": ["photos:read", "labels:write"]})
     assert r.status_code == 403 and r.json()["code"] == "FORBIDDEN_ROLE"
     e = as_role("ws_editor")
-    every = sorted({t.scope for t in TOOLS} - {"organize:apply", "faces:read", "faces:media"})
+    # The local-only video permission must be rejected before checking all remote editor scopes.
+    local = e.post("/api/v1/mcp/tokens", json={"name": "x", "scopes": ["photos:read", "videos:read"]})
+    assert local.status_code == 403 and local.json()["code"] == "LOCAL_ONLY"
+    every = sorted({t.scope for t in TOOLS} - {"organize:apply", "faces:read", "faces:media", "videos:read"})
     r = e.post("/api/v1/mcp/tokens", json={"name": "x", "scopes": every})
     assert r.status_code == 201, r.text
     pat = r.json()["token"]
@@ -179,3 +182,13 @@ def test_auth_003_single_user_upgrade(embedded_pg):
         from opagent_db.schema import app_user
 
         assert c.execute(select(app_user.c.email)).scalars().all() == ["me@example.invalid"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-FIND-013")
+def test_face_find_013_reading_people_needs_face_read():
+    """回歸 (security review): unmapped GETs fall back to ws:read, which is not enough to see faces."""
+    from opagent_api.permissions import required
+
+    for path in ("/api/v1/people", "/api/v1/people/{pid}", "/api/v1/people/{pid}/candidates", "/api/v1/faces/review"):
+        assert required("GET", path) == "face:read", path

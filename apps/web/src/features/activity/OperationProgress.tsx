@@ -1,13 +1,14 @@
+import { opTypeKey } from "./model";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { formatDuration } from "../../lib/format";
+import { etaText, formatDuration } from "../../lib/format";
 import { ElapsedClock } from "../../lib/operations";
 import type { Op } from "./model";
 
 export type Variant = "inline" | "compact" | "card" | "full";
 
 /** 06 §6.2: progress + ETA state + elapsed time, accumulated locally between events (ACT-007). */
-export function OperationProgress({ op, variant = "compact" }: { op: Op; variant?: Variant }) {
+export function OperationProgress({ op, variant = "compact", eta: showEta = true, sayElapsed = (x) => x }: { op: Op; variant?: Variant; /** false: the caller says it beside the count */ eta?: boolean; /** the time in words, where it stands alone. The caller's: this is in the first chunk, their words may not be */ sayElapsed?: (time: string) => string }) {
   const { t, i18n } = useTranslation();
   const running = op.status === "running";
   const clock = useMemo(() => new ElapsedClock(), []);
@@ -32,6 +33,7 @@ export function OperationProgress({ op, variant = "compact" }: { op: Op; variant
   const elapsed = clock.elapsedMs(Date.now());
   const pct = Math.round((op.fraction ?? 0) * 100);
   const eta = op.eta?.state;
+  const etaLabel = running && op.eta ? etaText(op.eta, i18n.language) : null;
   return (
     <div className={`op-progress op-${variant}`} data-status={op.status}>
       <div
@@ -39,15 +41,15 @@ export function OperationProgress({ op, variant = "compact" }: { op: Op; variant
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
-        aria-label={t(`activity.type.${op.type}`, { defaultValue: op.type })}
+        aria-label={t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type })}
         className="h-1.5 w-full rounded bg-[var(--surface-2)]"
       >
         <div className="h-full rounded bg-[var(--accent)]" style={{ width: `${pct}%` }} />
       </div>
       <div className="flex justify-between text-xs tabular-nums text-[var(--text-muted)]">
         <span>{t(`activity.status.${op.status}`, { defaultValue: op.status })}</span>
-        {eta ? <span data-eta={eta}>{t(`activity.eta.${eta}`, { defaultValue: eta })}</span> : null}
-        <span data-testid="elapsed">{formatDuration(elapsed, i18n.language)}</span>
+        {eta && running && showEta ? <span data-eta={eta}>{etaLabel ?? t(`activity.eta.${eta}`, { defaultValue: eta })}</span> : null}
+        <span data-testid="elapsed">{sayElapsed(formatDuration(elapsed, i18n.language))}</span>
       </div>
       {variant === "full" && Array.isArray(op.phases) ? (
         <ol className="op-stepper" aria-label={t("activity.phases")}>

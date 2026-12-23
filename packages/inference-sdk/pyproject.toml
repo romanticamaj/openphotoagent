@@ -10,3 +10,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/opagent_inference"]
+
+# *.safetensors is ignored by git except this one, and hatch does not follow the exception (DESK-040)
+[tool.hatch.build]
+artifacts = ["src/opagent_inference/_data/*.safetensors"]

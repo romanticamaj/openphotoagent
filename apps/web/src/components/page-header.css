@@ -1,0 +1,3 @@
+/* the page title and the sentence under it (SHELL-005): one distance, defined here */
+.page-header { display: grid; gap: 4px; min-width: 0; }
+.page-lede { color: var(--text-muted); }

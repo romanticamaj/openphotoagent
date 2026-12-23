@@ -12,7 +12,8 @@ import copy
 from dataclasses import dataclass
 from typing import Any
 
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
+MANIFEST_VERSION = "1.0.0"  # the tool manifest (VERSIONING §4): a removed/renamed tool or new required param = major
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 UNTRUSTED_TEXT: dict[str, Any] = {
@@ -54,6 +55,11 @@ PHOTO_FILTERS: dict[str, Any] = {
                 "from": {"type": "string", "format": "date", "description": "含當日，workspace 時區"},
                 "to": {"type": "string", "format": "date", "description": "不含當日"},
             },
+        },
+        "month_day": {
+            "type": "string",
+            "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "description": "MM-DD：每年的這一天（本地時間）",
         },
         "place": {
             "type": "object",
@@ -138,7 +144,25 @@ def _out(props: dict[str, Any], required: list[str] | None = None) -> dict[str, 
 
 _RESULTS = {"type": "array", "items": {"$ref": "#/$defs/PhotoSummary"}}
 _WITHHELD = {"type": ["string", "null"], "description": "scope_missing / policy / privacy_results_only"}
-_PLAN_STATUS = {"enum": ["input_required", "approval_pending", "applying", "applied", "rejected", "expired", "stale"]}
+_PLAN_STATUS = {
+    "enum": [
+        "input_required",
+        "approval_pending",
+        "applying",
+        "applied",
+        "undoing",
+        "undone",
+        "failed",
+        "rejected",
+        "expired",
+        "stale",
+    ]
+}
+_DEGRADED = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "沒有套用的條件或檢索方式。不是空陣列時，結果與張數都不精確。",
+}
 
 
 @dataclass(frozen=True)
@@ -185,13 +209,61 @@ def _t(*a: Any, **k: Any) -> Tool:
     return Tool(*a, **k)
 
 
+_DAY = {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10}
+_VIDEO = _in(
+    {
+        "id": {"type": "string"},
+        "name": {"$ref": "#/$defs/UntrustedText"},
+        "modified_date": _DAY,
+        "duration_ms": {"type": ["integer", "null"]},
+        "match": {"enum": ["name", "folder", "date", "visual", "all"]},
+        "at_ms": {"type": ["integer", "null"], "description": "只有相似畫面命中時才回傳取樣時間點。"},
+    },
+    ["id", "name", "modified_date", "duration_ms", "match", "at_ms"],
+)
+
 TOOLS: list[Tool] = [
+    _t(
+        "search_videos",
+        "搜尋本機影片",
+        "在授權資料夾搜尋已建立索引的影片。query 放檔名、資料夾名稱或畫面描述。"
+        "日期是檔案修改日，from 含當日，to 不含當日。visual 比對抽樣畫面，可能漏掉未取樣的場景。"
+        "indexed 為 0 時請使用者到 app 的影片頁建立索引。此工具不回傳檔案、路徑、連結或預覽。"
+        "回傳的影片 id 目前不能用在其他工具（get_photo、propose_organize 等只接受照片）；"
+        "請把檔名與日期告訴使用者，讓他們在 app 的影片頁開啟。" + UNTRUSTED_NOTE,
+        _in(
+            {
+                "query": {"type": "string", "maxLength": 200},
+                "from": _DAY,
+                "to": _DAY,
+                "visual": {"type": "boolean", "default": True},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 2**31 - 1, "default": 0},
+            }
+        ),
+        _in(
+            {
+                "videos": {"type": "array", "items": _VIDEO, "maxItems": 50},
+                "total": {"type": "integer"},
+                "indexed": {"type": "integer"},
+                "visual_status": {"enum": ["available", "unavailable", "unused"]},
+                "next_offset": {"type": ["integer", "null"]},
+            },
+            ["videos", "total", "indexed", "visual_status", "next_offset"],
+        ),
+        _RO,
+        "videos:read",
+        available_from="0.4.0",
+    ),
     _t(
         "search_photos",
         "搜尋照片",
         "以自然語言與/或結構化條件搜尋使用者照片庫（hybrid：語意向量 + 全文 + 標籤）。請盡量把日期、地點、標籤拆進 "
         "filters；query 放剩下的視覺描述。若查詢是中文，請另外填 semantic_text_en（英文視覺描述）以提升語意比對。"
-        "return_selection=true 時回傳 selection_id，代表完整結果集。" + UNTRUSTED_NOTE,
+        "return_selection=true 時回傳 selection_id，代表完整結果集。"
+        "tags_all／tags_any／tags_none 請用 list_tags 回傳的 key。"
+        "degraded 列出這次沒有套用的條件（例如 camera、favorite、place）或無法使用的檢索方式；"
+        "不是空的時候，結果包含不符合該條件的照片，total_estimate 不能當成精確數字引用。" + UNTRUSTED_NOTE,
         _in(
             {
                 "query": {"type": "string", "maxLength": 500},
@@ -214,7 +286,7 @@ TOOLS: list[Tool] = [
                 "selection_id": {"type": ["string", "null"]},
                 "applied_filters": {"type": "object"},
                 "planner_explain": {"type": "array", "items": {"type": "string"}},
-                "degraded": {"type": "array", "items": {"type": "string"}},
+                "degraded": _DEGRADED,
                 "facets": {"type": "object"},
                 "media_withheld_reason": _WITHHELD,
             },
@@ -444,7 +516,9 @@ TOOLS: list[Tool] = [
     _t(
         "update_labels",
         "修正標註",
-        "修正照片的標籤、分類或說明（等同人工覆核，不動原檔）。id 或 selection_id（≤ 500 張）二擇一。",
+        "修正照片的標籤、分類或說明（等同人工覆核，不動原檔）。id 或 selection_id（≤ 500 張）二擇一。"
+        "至少要有一項變更（add_tags、remove_tags、category 或 caption）；只有 note 或內容與現況相同會回 NO_CHANGE。"
+        "category 必須是 list_categories 回傳的 key。updated 是實際變更的張數。",
         _in(
             {
                 "id": _ID,
@@ -592,8 +666,16 @@ TOOLS: list[Tool] = [
     _t(
         "propose_organize",
         "產生整理計畫（dry-run）",
-        "依條件把照片 copy/move/symlink/trash 到輸出資料夾，或寫 XMP sidecar。只會產生預覽計畫，不會改動任何檔案。"
-        "套用需另呼叫 apply_organize，並由使用者在 app 內核准。建議優先使用 copy。",
+        "建立整理的預覽計畫：只會產生預覽，不會改動任何檔案，也不會搬動任何照片。"
+        "action 目前接受 copy、move、trash（移到各來源內可復原的垃圾桶）；優先使用 copy，其餘 action 會被拒絕。"
+        "衝突政策只支援 rename；唯讀來源的 move 只會複製。target 必須是 list_folders 中 writable=true 的資料夾。"
+        "path_template 是 target 之下的完整相對路徑，最後一段必須是檔名並包含 {stem} 與 {ext}，"
+        "例：{date:YYYY}/{date:MM}/{stem}{ext}。可用變數：{stem}（原檔名）、{ext}（含點的副檔名）、"
+        "{date:YYYY}、{date:MM}、{date:DD}、{date:YYYY-MM}、{date:YYYY-MM-DD}、"
+        "{taken_at:%Y-%m}（strftime 只能寫在變數內）、"
+        "{category}、{category_key}；沒有拍攝日期的照片使用檔案時間。"
+        "計畫建立後，請使用者到 app 的「連接 AI 助手」頁面檢查並親自核准；AI 助手不能核准或套用。"
+        "之後可用 get_organize_plan 查看 status。",
         _in(
             {
                 "scope": {
@@ -632,7 +714,9 @@ TOOLS: list[Tool] = [
     _t(
         "get_organize_plan",
         "讀取整理計畫",
-        "計畫狀態、摘要與動作明細（分頁；可只看衝突）。",
+        "計畫狀態、摘要與動作明細（分頁；可只看衝突）。使用者在 app 內核准、套用或復原之後，"
+        "status 會是 draft、approved、applying、applied、partially_applied、undoing、undone 或 failed，"
+        "可用來確認結果。",
         _in(
             {
                 "plan_id": _ID,
@@ -736,9 +820,17 @@ TOOLS: list[Tool] = [
     _t(
         "count_photos",
         "計數照片",
-        "依條件計數照片，回傳整數與計數口徑（tag／semantic／face）。",
+        "依條件計數照片，回傳整數與計數口徑（tag／semantic／face／filter）。"
+        "degraded 列出沒有套用的條件（例如 camera、favorite、rating_min、place）；"
+        "不是空的時候，count 沒有考慮這些條件，不能當成精確數字引用。",
         _in({"filters": {"$ref": "#/$defs/PhotoFilters"}, "query": {"type": "string", "maxLength": 500}}),
-        _out({"count": {"type": "integer"}, "basis": {"enum": ["tag", "semantic", "face", "filter"]}}),
+        _out(
+            {
+                "count": {"type": "integer"},
+                "basis": {"enum": ["tag", "semantic", "face", "filter"]},
+                "degraded": _DEGRADED,
+            }
+        ),
         _RO,
         "photos:read",
         available_from="0.3.0",
@@ -774,6 +866,173 @@ TOOLS: list[Tool] = [
         {"readOnlyHint": True, "idempotentHint": False, "openWorldHint": False},
         "photos:describe",
         available_from="0.3.0",
+    ),
+    _t(
+        "list_operations",
+        "app 正在做什麼",
+        "app 正在進行或最近結束的長時間工作（掃描、AI 分析、建立索引、套用或復原整理、下載模型等），新的在前。"
+        "每筆有 type、status、progress（done／total／unit）、eta（state 與 p50_s 等秒數）、開始與結束時間；"
+        "與整理計畫有關的會附 plan_id 與 plan_status。只列出這個權杖看得到的工作："
+        "權杖限定資料夾時，無法對應到授權資料夾的工作不會出現。這個工具只讀取，不會暫停、取消或啟動任何工作。"
+        + UNTRUSTED_NOTE,
+        _in(
+            {
+                "status": {"enum": ["active", "all"], "default": "all", "description": "active：只列出尚未結束的"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+            }
+        ),
+        _in(
+            {
+                "operations": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": _in(
+                        {
+                            "id": {"type": "string"},
+                            "type": {
+                                "type": "string",
+                                "description": "例：scan、job.label、output.apply、model.download",
+                            },
+                            "status": {"type": "string"},
+                            "waiting_reason": {"type": ["string", "null"], "description": "06 §4.7 的代碼"},
+                            "error_code": {"type": ["string", "null"], "description": "06 §4.7 的代碼"},
+                            "progress": {
+                                "type": ["object", "null"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "done": {"type": ["number", "null"]},
+                                    "total": {"type": ["number", "null"]},
+                                    "unit": {"enum": ["items", "bytes"]},
+                                },
+                            },
+                            "eta": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["state"],
+                                "properties": {
+                                    "state": {"type": "string", "description": "none／rough／precise／stalled 等"},
+                                    "p10_s": {"type": "number"},
+                                    "p50_s": {"type": "number"},
+                                    "p90_s": {"type": "number"},
+                                },
+                            },
+                            "elapsed_ms": {"type": "integer", "description": "已扣除暫停時間"},
+                            "created_at": {"type": ["string", "null"]},
+                            "started_at": {"type": ["string", "null"]},
+                            "finished_at": {"type": ["string", "null"]},
+                            "job_id": {"type": ["string", "null"]},
+                            "job_status": {"type": ["string", "null"]},
+                            "plan_id": {"type": ["string", "null"]},
+                            "plan_status": {"type": ["string", "null"]},
+                            "folder": {"oneOf": [{"$ref": "#/$defs/PathRef"}, {"type": "null"}]},
+                        },
+                        ["id", "type", "status", "eta", "plan_id", "plan_status", "folder"],
+                    ),
+                }
+            },
+            ["operations"],
+        ),
+        _RO,
+        "photos:read",
+        available_from="0.4.0",
+    ),
+    _t(
+        "list_proposals",
+        "我提出的整理計畫",
+        "這個權杖用 propose_organize 提出的整理計畫與目前狀態，新的在前。state："
+        "waiting_for_person（等使用者在 app 內檢查並決定）、approved、applying、applied、partially_applied、"
+        "undoing、undone、failed、rejected、discarded（使用者捨棄）、superseded（已被新的計畫取代）、"
+        "expired（核准請求逾時）、stale（計畫內容已變更，需重新提出）。message 是可以直接轉述給使用者的一句話。"
+        "核准、套用與復原都由使用者在 app 內親自操作；這個工具只讀取，也看不到其他權杖或 app 內建立的計畫。",
+        _in({"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}}),
+        _in(
+            {
+                "proposals": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": _in(
+                        {
+                            "plan_id": {"type": "string"},
+                            "plan_uri": {"type": "string"},
+                            "state": {
+                                "enum": [
+                                    "waiting_for_person",
+                                    "approved",
+                                    "applying",
+                                    "applied",
+                                    "partially_applied",
+                                    "undoing",
+                                    "undone",
+                                    "failed",
+                                    "rejected",
+                                    "discarded",
+                                    "superseded",
+                                    "expired",
+                                    "stale",
+                                ]
+                            },
+                            "plan_status": {"type": "string"},
+                            "action": {"type": ["string", "null"]},
+                            "total": {"type": "integer"},
+                            "target": {"oneOf": [{"$ref": "#/$defs/PathRef"}, {"type": "null"}]},
+                            "created_at": {"type": ["string", "null"]},
+                            "approval_url": {"type": ["string", "null"]},
+                            "expires_at": {"type": ["string", "null"]},
+                            "message": {"type": "string"},
+                        },
+                        ["plan_id", "plan_uri", "state", "plan_status", "total", "approval_url", "message"],
+                    ),
+                }
+            },
+            ["proposals"],
+        ),
+        _RO,
+        "organize:propose",
+        available_from="0.4.0",
+    ),
+    _t(
+        "get_capabilities",
+        "這個連線能做什麼",
+        "這個權杖現在能做什麼、不能做什麼與原因：已授予的 scopes、可用的 tools、"
+        "因為缺少權限（missing_scope）、app 設定未開啟（setting_off）或只限本機（local_only）而不能用的 tools，"
+        "以及人臉、套用請求、縮圖與資料夾限制等設定。套用、核准與復原檔案變更一律由使用者在 app 內親自操作，"
+        "沒有任何 tool 可以代替。需要更多權限時，請使用者到 app 的「連接 AI 助手」頁面調整。",
+        _in({}),
+        _in(
+            {
+                "scopes": {"type": "array", "items": {"type": "string"}},
+                "tools": {"type": "array", "items": {"type": "string"}},
+                "unavailable": _in(
+                    {
+                        "missing_scope": {"type": "array", "items": {"type": "string"}},
+                        "setting_off": {"type": "array", "items": {"type": "string"}},
+                        "local_only": {"type": "array", "items": {"type": "string"}},
+                    },
+                    ["missing_scope", "setting_off", "local_only"],
+                ),
+                "settings": _in(
+                    {
+                        "faces_enabled": {"type": "boolean"},
+                        "apply_requests_enabled": {"type": "boolean"},
+                        "media_policy": {"enum": ["none", "thumb_256", "thumb_512", "thumb_1024"]},
+                        "folder_restricted": {"type": "boolean", "description": "true：只看得到 list_folders 的資料夾"},
+                    },
+                    ["faces_enabled", "apply_requests_enabled", "media_policy", "folder_restricted"],
+                ),
+                "apply_changes": {"const": "person_in_app"},
+                "approval_trust": {
+                    "enum": ["launch-token", "login", "local-processes"],
+                    "description": "app 用什麼確認核准來自使用者本人：launch-token＝桌面版每次啟動的權杖；"
+                    "login＝帳號或區網密碼登入；local-processes＝沒有登入（Docker 單機版、opagent dev），"
+                    "只能分辨請求是否來自這台電腦的 app 頁面，這台電腦上的其他程式也送得出同樣的請求",
+                },
+                "message": {"type": "string"},
+            },
+            ["scopes", "tools", "unavailable", "settings", "apply_changes", "approval_trust", "message"],
+        ),
+        _RO,
+        "photos:read",
+        available_from="0.4.0",
     ),
 ]
 BY_NAME = {t.name: t for t in TOOLS}

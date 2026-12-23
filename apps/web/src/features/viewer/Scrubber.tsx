@@ -91,7 +91,7 @@ export function Scrubber({ model, current, onJump }: { model: TimelineModel; cur
         }}
       >
         {yearLabels.map((y) => (
-          <span key={y.year} aria-hidden="true" className="tnum absolute right-2 text-xs text-[var(--text-muted)]" style={{ top: `${y.f * 100}%` }}>
+          <span key={y.year} aria-hidden="true" className="tnum absolute right-2 text-xs text-[var(--text-muted)]" style={{ top: `max(6px, ${y.f * 100}%)` }}>
             {y.year}
           </span>
         ))}
@@ -133,7 +133,7 @@ function JumpDialog({ onClose, onGo }: { onClose: () => void; onGo: (month: stri
           else setErr(true);
         }}
       >
-        <h2 id="jump-title" className="text-base font-semibold">{t("viewer.jump")}</h2>
+        <h2 id="jump-title" className="section-heading">{t("viewer.jump")}</h2>
         <label className="block space-y-1">
           <span className="text-sm text-[var(--text-muted)]">{t("viewer.jumpLabel")}</span>
           <input
@@ -150,8 +150,8 @@ function JumpDialog({ onClose, onGo }: { onClose: () => void; onGo: (month: stri
         </label>
         {err && <p id="jump-err" role="alert" className="text-sm text-[var(--danger)]">{t("viewer.jumpInvalid")}</p>}
         <div className="flex gap-2">
-          <button type="submit" className="rounded-[var(--radius-md)] bg-[var(--accent)] px-4 py-1.5 text-[var(--accent-fg)]">{t("viewer.jumpGo")}</button>
-          <button type="button" onClick={onClose} className="rounded-[var(--radius-md)] border border-[var(--border)] px-4 py-1.5">{t("lightbox.close")}</button>
+          <button type="submit" className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-4 text-[var(--accent-fg)]">{t("viewer.jumpGo")}</button>
+          <button type="button" onClick={onClose} className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-4">{t("lightbox.close")}</button>
         </div>
       </form>
     </div>

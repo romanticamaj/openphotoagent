@@ -1,13 +1,15 @@
 @import "tailwindcss";
 
+
 /* 「暗房裡的燈箱」design tokens (docs/04 §4.2). Dark is the default; light follows the OS or [data-theme]. */
 :root {
   color-scheme: dark;
-  --bg: oklch(0.17 0.005 60);
-  --surface: oklch(0.21 0.005 60);
-  --surface-2: oklch(0.26 0.006 60);
-  --canvas: oklch(0.13 0 0);
-  --border: oklch(0.32 0.006 60);
+  --bg: #151515;
+  --surface: #1c1c1c;
+  --surface-2: #292928;
+  --canvas: #121212;
+  --border: #393938;
+  --surface-1: var(--surface);
   --text: oklch(0.95 0.004 60);
   --text-muted: oklch(0.72 0.006 60);
   --accent: oklch(0.8 0.15 75);
@@ -25,6 +27,14 @@
   --t-micro: 120ms;
   --t-comp: 200ms;
   --t-page: 280ms;
+  /* motion (04 §4.4; lib/motion.ts holds the same numbers): every duration and easing a rule uses comes from here */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 280ms;
+  --motion-fly: 520ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.3, 0, 0.1, 1);
   /* legacy aliases used by slice-1 components */
   --color-accent: var(--accent);
   --color-muted: var(--text-muted);
@@ -119,21 +129,533 @@ body {
   border-right: 1px solid var(--border);
   background: var(--surface);
   padding: 12px 8px;
+  overflow-y: auto;
+}
+.sidenav-group + .sidenav-group {
+  margin-top: 16px;
+}
+.sidenav-group p {
+  margin: 0 0 4px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 .sidenav a {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   color: var(--text);
   text-decoration: none;
 }
+.sidenav a:hover {
+  background: color-mix(in oklch, var(--surface-2) 60%, transparent);
+}
 .sidenav a[aria-current="page"] {
   background: var(--surface-2);
   font-weight: 600;
 }
+.nav-badge {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* folder browser (ADR-0029): the tree on the left, what the chosen folder holds on the right */
+.folder-browser {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 420px;
+}
+.folder-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.folder-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-tree ul ul {
+  padding-left: 14px;
+}
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--control-sm);
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.folder-row:hover {
+  background: color-mix(in oklch, var(--surface-2) 60%, transparent);
+}
+.folder-row[aria-current="true"] {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.folder-caret {
+  flex: none;
+  width: 12px;
+  color: var(--text-muted);
+}
+.folder-note {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.folder-hint {
+  align-self: center;
+  justify-self: center;
+  color: var(--text-muted);
+}
+.folder-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.folder-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+.folder-stats div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.folder-stats dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.folder-stats dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.folder-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 2px;
+}
+.folder-sample {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-photo);
+  background: var(--surface-2);
+  object-fit: cover;
+}
+@media (max-width: 760px) {
+  .folder-browser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 分類 (ADR-0029) */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.chip:hover {
+  background: var(--surface-2);
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.chip-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.explore-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+}
+.explore-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-photo);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.explore-tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: var(--surface-2);
+  object-fit: cover;
+}
+.explore-caption {
+  display: -webkit-box;
+  min-height: 3.2em;
+  padding: 6px 8px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.person-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+}
+.person-card[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.person-card > img {
+  width: 100%;
+  aspect-ratio: 1;
+  margin-bottom: 6px;
+  background: var(--surface-2);
+  object-fit: cover;
+}
+.person-card span {
+  padding: 0 10px;
+}
+
+.library-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.library-folders li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.library-folders li > div {
+  flex: 1;
+}
+/* on the buttons' scale (SHELL-018): 6 px of padding made it 35 px here and 42 px on 整理 */
+.library-folder-action {
+  flex: none;
+  box-sizing: border-box;
+  min-height: var(--control-md);
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.library-folder-action:hover {
+  border-color: var(--accent);
+}
+
+.day-header {
+  display: flex;
+  align-items: center;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.merge-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 520px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.merge-faces {
+  display: grid;
+  grid-template-columns: 88px 88px;
+  gap: 6px;
+  flex: none;
+}
+.merge-faces .face-crop {
+  border-radius: var(--radius-md);
+}
+
+.face-boxes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.face-box {
+  position: absolute;
+  border: 2px solid rgb(255 255 255 / 0.85);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+  pointer-events: auto;
+}
+.face-box span {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.person-chip {
+  /* 「未命名」 wrapped one character per line in a narrow panel (audit round 3) */
+  white-space: nowrap;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 2px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.person-chip .person-chip-face {
+  /* outranks the 100% width of .face-crop below: the two chips sat on top of each other (FACE-UI-015) */
+  flex: none;
+  width: 26px;
+  border-radius: 999px;
+}
+
+.face-crop {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.face-crop img {
+  /* the crop is computed for the natural aspect: no rule elsewhere may square or cover it (FACE-UI-013) */
+  position: absolute;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  aspect-ratio: auto;
+  object-fit: fill;
+  transition: opacity 0.2s ease;
+}
+.person-card .face-crop {
+  margin-bottom: 6px;
+}
+.candidate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 8px;
+}
+.candidate {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.candidate:hover {
+  transform: translateY(-1px);
+}
+.candidate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.candidate[data-mark="yes"] {
+  border-color: var(--success);
+}
+.candidate[data-mark="no"] {
+  border-color: var(--danger);
+}
+.candidate[data-mark="no"] .face-crop {
+  opacity: 0.45;
+}
+.candidate-mark {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.candidate[data-mark="yes"] .candidate-mark {
+  background: var(--success);
+}
+.candidate[data-mark="no"] .candidate-mark {
+  background: var(--danger);
+}
+
+/* progress on every page (ADR-0029): clear of the scrubber on the right edge */
+.progress-dock {
+  /* in the sidebar's empty foot: it covered a quarter of the grid and the Ask input (audit round 2) */
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 184px;
+  max-height: calc(100vh - 420px);
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+}
+.dock-photo {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.dock-photo img {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-photo);
+  background: var(--surface-2);
+  object-fit: cover;
+}
+.dock-caption {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.dock-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 120px;
+  margin: 0;
+  padding: 8px 0 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  list-style: none;
+}
+.dock-folders li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.progress-dock-small {
+  width: 184px;
+  padding: 8px 12px;
+}
+@media (max-width: 720px) {
+  .progress-dock {
+    left: auto;
+    right: 8px;
+  }
+}
 .page {
   overflow: auto;
   min-width: 0;
+  /* room for the scroll bar before it is needed (VIEW-101): content moved 5 px sideways when a page grew long */
+  scrollbar-gutter: stable;
+}
+/* the photo desk scrolls inside itself, with the scrubber as its bar */
+.page:has(> .photo-desk) { scrollbar-gutter: auto; }
+/* one size for a page's title (VIEW-101: 18, 20 or 29 px by route). Unlayered, so it is above the utility classes on
+   the headings; at zero class specificity, so a page's own rule still decides */
+:where(.page h1:not(.sr-only)) { font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; }
+/* one frame for every page (SHELL-001..003): the title starts at the same left edge and top offset on every route.
+   "wide" is the full width (grids); "narrow" is one column of limited width from that same left edge (forms, reading; SHELL-021). Zero specificity: a page's own
+   class may add to the frame (a taller foot); the utility layer cannot undo it */
+:root { --page-top: clamp(16px, 1.6vw, 24px); --page-narrow: 1000px; }
+:where(.page-shell) { box-sizing: border-box; width: 100%; min-width: 0; padding: var(--page-top) var(--inset) var(--inset); }
+:where(.page-shell[data-page="narrow"]) { max-width: calc(var(--page-narrow) + 2 * var(--inset)); }
+/* as tall as a button, so a row of actions beside the title does not move it */
+.page-title { min-height: 40px; align-content: center; font-size: clamp(22px, 2vw, 30px); font-weight: 650; line-height: 1.28; letter-spacing: -.025em; text-wrap: balance; }
+
+/* an address that is no page (VIEW-100) */
+.not-found {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: clamp(32px, 12vh, 120px) 16px;
+  text-align: center;
+  color: var(--text-muted);
+}
+.not-found > .studio-icon { margin-bottom: 6px; stroke-width: 1.3; }
+.not-found h1 { color: var(--text); }
+.not-found > p { max-width: 46ch; }
+.not-found-home {
+  margin-top: 10px;
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
 }
 
 /* photo grid */
@@ -142,6 +664,11 @@ body {
   height: 100%;
   overflow-y: auto;
   background: var(--canvas);
+  /* the scrubber is the scroll bar (10 §2.3): a native one under it hid the labels (audit round 1) */
+  scrollbar-width: none;
+}
+.timeline::-webkit-scrollbar {
+  display: none;
 }
 .bucket-header {
   position: sticky;
@@ -152,6 +679,15 @@ body {
   padding: 10px 12px;
   background: color-mix(in oklch, var(--canvas) 88%, transparent);
   font-weight: 600;
+}
+/* the month's name is a heading (VIEW-096) that looks like the label it is in */
+.bucket-header h2 {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tile {
   position: absolute;
@@ -169,8 +705,57 @@ body {
   object-fit: cover;
   display: block;
 }
-.tile[aria-selected="true"] {
-  box-shadow: inset 0 0 0 3px var(--accent);
+/* the check mark on each tile (VIEW-038): shown on hover and while choosing, filled when chosen */
+.tile-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid rgb(255 255 255 / 0.9);
+  background: rgb(0 0 0 / 0.3);
+  color: transparent;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.tile:hover .tile-check,
+.tile:focus-visible .tile-check,
+.tile.choosing .tile-check,
+.tile[aria-selected="true"] .tile-check {
+  opacity: 1;
+}
+.tile[aria-selected="true"] .tile-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.timeline-batch {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 1rem 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile-check { transition: none; }
+}
+/* drawn above the photo: an inset shadow sat under the image and selected tiles looked unselected (audit round 49) */
+.tile[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 5px rgb(0 0 0 / 0.35);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 @media (forced-colors: active) {
   .tile[aria-selected="true"] {
@@ -228,7 +813,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* every touch on the photo is the viewer's (10 §3.2, VIEW-128): at 1× the browser took a pinch and zoomed the
+     whole page, toolbar included */
+  touch-action: none;
 }
+/* zoomed in, the stage is the photo's handle (VIEW-119): the browser neither scrolls nor zooms the page under a
+   finger, and the cursor says the photo can be moved. At 1× the cursor is the page's own. */
+.lightbox .stage[data-zoomed] { touch-action: none; cursor: grab; }
+.lightbox .stage[data-dragging] { cursor: grabbing; }
+.lightbox .stage img { -webkit-user-drag: none; user-select: none; }
 .lightbox .stage img {
   position: absolute;
   max-width: 100%;
@@ -249,6 +842,7 @@ body {
   display: flex;
   gap: 2px;
   overflow-x: auto;
+  overflow-y: hidden; /* one bar, sideways: a turned tile made a second one (audit round 47) */
   padding: 8px;
 }
 .filmstrip button {
@@ -260,6 +854,10 @@ body {
   border-radius: var(--radius-photo);
   background-size: cover;
   opacity: 0.6;
+}
+/* in the Lightbox the toast sits over the filmstrip's top edge, not on its photos (audit round 111, SHARE-010) */
+.lightbox .toast {
+  bottom: 104px;
 }
 .filmstrip button[aria-current="true"] {
   opacity: 1;
@@ -312,6 +910,24 @@ body {
   padding: 8px 0;
   border-bottom: 1px solid var(--border);
 }
+/* a plan's row opens it (ACT-021) */
+.activity-center .recent-row {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+.activity-center .recent-row:hover {
+  background: var(--surface-2);
+}
+.activity-center .recent-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 .op-stepper {
   display: flex;
@@ -356,7 +972,7 @@ body {
   min-width: 28px;
   height: 28px;
   padding: 0 6px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--accent);
   color: var(--accent-fg);
   font-size: 12px;
@@ -364,3 +980,691 @@ body {
   border: 2px solid var(--bg);
   cursor: pointer;
 }
+
+/* 「可能是同一人？」: a row of each group's faces under the covers (FACE-MGT-013) */
+.merge-more { display: grid; gap: 0.375rem; }
+.merge-more-row { display: flex; gap: 0.375rem; list-style: none; padding: 0; margin: 0; }
+.merge-more-row .face-crop { width: 44px; height: 44px; border-radius: var(--radius-sm); }
+
+/* faces that belong to nobody yet: where they are, without a name or a link (VIEW-029) */
+.face-box-unknown {
+  position: absolute;
+  border: 1.5px dashed rgb(255 255 255 / 0.7);
+  border-radius: var(--radius-sm);
+}
+.face-box-unknown.is-small {
+  border-color: rgb(255 255 255 / 0.4);
+}
+
+/* a candidate too small or soft to judge says so (FACE-FIND-018, ADR-0035) */
+.candidate-hard {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 11px;
+}
+
+/* the candidate the keys act on (FACE-UI-019) */
+.candidate[data-current="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* naming faces from the photo: one row each, the field takes the row (VIEW-033) */
+.name-faces { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
+.name-face-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.name-face-row .name-face-crop { flex: none; width: 36px; height: 36px; border-radius: 999px; }
+/* two actions a row; on a narrow panel the second goes under the first, each a finger's height to press */
+.face-find { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 13px; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.face-box-found { border: 3px solid var(--accent); pointer-events: none; }
+.face-box-found:not([data-sure]) { border-style: dashed; }
+.name-face-acts { display: flex; flex-wrap: wrap; gap: 0 16px; min-width: 0; }
+@media (max-width: 720px), (pointer: coarse) {
+  .name-face-acts > * { display: inline-flex; align-items: center; min-height: var(--control-lg); }
+  .face-find { min-height: var(--control-lg); }
+}
+.name-face-form { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.face-box-unknown.is-hovered { border: 2px solid var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }
+
+
+/* the sidebar column: the nav scrolls in its own space, the progress card sits under it, in the flow (ACT-010) */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.sidebar .sidenav {
+  flex: 1;
+  min-height: 0;
+  border-right: 0;
+}
+.sidebar .progress-dock {
+  position: static;
+  width: auto;
+  margin: 8px;
+  max-height: 50%;
+}
+@media (max-width: 720px) {
+  .sidebar .progress-dock {
+    position: fixed;
+    left: auto;
+    right: 8px;
+    bottom: 8px;
+    width: 184px;
+  }
+}
+
+/* info panel: one icon per fact (audit round 26) */
+.info-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 0.9rem; }
+.info-fact { display: contents; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius-sm); color: var(--text-muted); }
+.icon-button:hover { background: var(--surface-2); color: var(--text); }
+.icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* a selection bar is one toolbar: every control one height, tighter gaps and sides, so the search bar is one row at
+   1024 px (audit round 129, ADR-0056, SRCH-UI-057). Not the menus, cards and toasts that open from it. */
+.toolbar { gap: 0.375rem; }
+.toolbar :is(button, input, select):not(:is(.trash-popover, [role="menu"], [role="dialog"], [role="listbox"], .toast) *) { height: 2rem; padding-block: 0; }
+.toolbar :is(button):not(.icon-button):not(:is(.trash-popover, [role="menu"], [role="dialog"], [role="listbox"], .toast) *) { padding-inline: 0.75rem; }
+.toolbar .icon-button { width: 2rem; }
+/* 標籤與類別… (ADR-0056 addendum 1): under its button, over the photos, never in the bar's row */
+.labels-popover { position: absolute; top: calc(100% + 0.375rem); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); white-space: nowrap; }
+/* the same 2rem as its fields: 加上標籤 stood 38 px beside 32 px fields (round 131, SRCH-UI-063) */
+.labels-popover button {
+  height: 2rem;
+  padding-block: 0;
+  padding-inline: 0.75rem;
+}
+
+/* search facets: one sideways-scrolling row of soft chips (audit round 26) */
+.facet-row { display: flex; gap: 1.25rem; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 92%, transparent); }
+/* the filters applied, first in that row and as tall as the choices beside them (SRCH-UI-092) */
+.active-chips { display: flex; flex: none; gap: 0.5rem; }
+.active-chips:empty { display: none; }
+.active-chips > li { box-sizing: border-box; min-height: var(--control-sm); white-space: nowrap; }
+.facet-row::-webkit-scrollbar { display: none; } /* a grey bar under the chips (audit round 27); wheel, touch and Tab still scroll */
+/* a chip is pressed like a small button: the scale's small size, not 24 px (SHELL-018) */
+.facet-chip { display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-sm); white-space: nowrap; border-radius: 9999px; background: var(--surface-2); padding: 0 0.6rem; transition: background-color 120ms ease; }
+.facet-chip:hover { background: var(--border); }
+.facet-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 「問這張」: one rounded field with a send button (audit round 27) */
+.ask-photo-field { display: flex; align-items: center; gap: 0.25rem; border: 1px solid var(--border); border-radius: 9999px; background: var(--bg); padding: 0.2rem 0.25rem 0.2rem 0.75rem; }
+/* one indicator (ASK-UI-075): the pill's ring while its field has the focus; the field draws none of its own */
+.ask-photo-field input:focus-visible { outline: none; }
+.ask-photo-field:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* albums (ADR-0041) */
+.album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; }
+.album-card { display: block; border-radius: var(--radius-md); padding: 0.25rem; transition: background-color 120ms ease; }
+.album-card:hover { background: var(--surface-2); }
+.album-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.album-cover { aspect-ratio: 1; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-2); display: flex; align-items: center; justify-content: center; font-size: 2rem; color: var(--text-muted); margin-bottom: 0.4rem; }
+.album-cover img { width: 100%; height: 100%; object-fit: cover; }
+.album-menu { position: absolute; right: 0; top: 100%; z-index: 30; min-width: 220px; display: flex; flex-direction: column; gap: 0.15rem; padding: 0.4rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.album-menu-start { right: auto; left: 0; }
+.album-menu [role="menuitem"] { display: flex; justify-content: space-between; gap: 0.75rem; text-align: left; padding: 0.3rem 0.5rem; border-radius: var(--radius-sm); font-size: 0.875rem; }
+.album-menu [role="menuitem"]:hover, .album-menu [role="menuitem"]:focus-visible { background: var(--surface-2); }
+.album-remove { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 9999px; background: rgb(0 0 0 / 0.55); color: #fff; opacity: 0; transition: opacity 120ms ease; }
+.album-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 2px; }
+.album-tile { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-photo); background: var(--surface-2); }
+.album-tile:hover .album-remove, .album-remove:focus-visible { opacity: 1; }
+.album-empty { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 3rem 1rem; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--text-muted); text-align: center; }
+
+/* search placeholder tiles while the first answer comes (SRCH-UI-020) */
+.search-skeleton { border-radius: var(--radius-photo); background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface) 50%, var(--surface-2) 100%); background-size: 200% 100%; animation: search-shimmer 1.4s ease-in-out infinite; }
+@keyframes search-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .search-skeleton { animation: none; } }
+
+/* 那年今日 (10 §2.8) */
+.on-this-day { margin: 0.75rem 1rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+/* the years wrap when they do not fit: at 1024 px the third was hidden behind a scrollbar (MEM-034) */
+.on-this-day-years { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; padding-top: 0.5rem; }
+.on-this-day-year { flex: none; }
+.on-this-day-year-head { display: flex; flex-direction: column; line-height: 1.25; margin-bottom: 0.25rem; }
+.on-this-day-tile { display: block; width: 72px; height: 72px; overflow: hidden; border-radius: var(--radius-photo); background: var(--surface-2); transition: transform 120ms ease; }
+.on-this-day-tile:hover { transform: scale(1.04); }
+.on-this-day-more { min-width: 44px; height: 72px; padding: 0 10px; border-radius: var(--radius-photo); background: var(--surface-2); color: var(--text-muted); font-size: 0.875rem; }
+.on-this-day-more:hover { color: var(--text); background: var(--surface-3, var(--surface-2)); }
+.on-this-day-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.on-this-day-tile img { width: 100%; height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) { .on-this-day-tile { transition: none; } }
+
+
+/* the Lightbox's shortcut list (VIEW-040): over the photo, not a new page */
+.key-list {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  z-index: 20;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+}
+.key-list kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-photo);
+  background: var(--surface-2);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+/* copies folded into a search result (SRCH-UI-024) */
+.tile-copies {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 0.75rem;
+}
+
+/* 分類: each row of chips with its name (IMP-038) */
+.explore-row { display: grid; grid-template-columns: 4rem 1fr; gap: 0.5rem 0.75rem; align-items: start; }
+.explore-row-h { padding-top: 0.3rem; font-size: 0.8125rem; font-weight: 600; color: var(--text-muted); }
+@media (max-width: 640px) { .explore-row { grid-template-columns: 1fr; } }
+
+/* 跳到主要內容 (A11Y-013): out of sight until it has the keyboard's focus */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.skip-link:focus-visible,
+.skip-link:focus {
+  transform: none;
+}
+#main:focus {
+  outline: none;
+}
+
+/* 匯入 / 整理 in the sidebar: the name, and under it what the page does (IMP-040) */
+.nav-two-line { display: flex; flex-direction: column; line-height: 1.2; }
+.nav-hint { font-size: 0.6875rem; font-weight: 400; color: var(--text-muted); }
+
+/* 整理 (ADR-0044): three steps, the output always in view, photo sources as tiles */
+.organize-steps { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.875rem; color: var(--text-muted); }
+.organize-steps li { display: flex; align-items: center; gap: 0.4rem; }
+.organize-steps li[aria-current="step"] { color: var(--text); font-weight: 600; }
+.organize-step-n { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 999px; border: 1px solid var(--border); font-size: 0.75rem; }
+.organize-steps li[aria-current="step"] .organize-step-n { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.organize-strip { padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 0.875rem; }
+.organize-source-tile { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.organize-source-tile:hover { border-color: var(--accent); }
+.organize-outside > summary { cursor: pointer; color: var(--text-muted); }
+
+/* 移到垃圾桶's refusal (TRASH-015): beside the button, over the page, never inside the bar's flow */
+.trash-popover { position: absolute; top: calc(100% + 6px); left: 0; z-index: 70; display: flex; gap: 0.5rem; width: max-content; max-width: min(22rem, calc(100vw - 32px)); padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text); box-shadow: 0 10px 28px rgb(0 0 0 / 0.35); text-align: left; }
+.trash-popover-end { left: auto; right: 0; }
+.trash-popover-close { align-self: flex-start; padding: 0 0.25rem; color: var(--text-muted); }
+
+/* a person's page opens with their face, name, count and the span of their photos (FACE-UI-025) */
+.person-header { display: flex; align-items: center; gap: 1rem; }
+.person-header > :first-child:not(div) { flex: none; width: 72px; height: 72px; border-radius: 999px; overflow: hidden; object-fit: cover; }
+.person-header-face { width: 72px; height: 72px; border-radius: 999px; object-fit: cover; }
+
+/* the person you came back from (FACE-UI-024) */
+.person-card.just-returned { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* 主題 memory cards (MEM-011): a cover per year and subject, as a row that wraps */
+.memory-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem; }
+.memory-theme { display: flex; flex-direction: column; gap: 0.35rem; }
+.memory-theme-cover { aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-md); background: var(--surface-2); }
+.memory-theme-cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 200ms ease; }
+.memory-theme-cover:hover img { transform: scale(1.03); }
+@media (prefers-reduced-motion: reduce) { .memory-theme-cover img { transition: none; } }
+
+
+/* a card's lines never break inside a word (audit round 81: 「看全 / 部」); the title has the card's width (round 82) */
+.memory-theme p { flex-wrap: nowrap; word-break: keep-all; min-width: 0; white-space: nowrap; }
+.memory-theme-title { overflow: hidden; text-overflow: ellipsis; }
+
+/* a narrow window (VIEW-049): the sidebar becomes a drawer behind 「選單」, the top bar keeps the search box */
+.nav-toggle, .nav-scrim { display: none; }
+@media (max-width: 720px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell > .sidebar {
+    position: fixed; top: 48px; bottom: 0; left: 0; z-index: 40; width: min(260px, 85vw);
+    transform: translateX(-100%); transition: transform 180ms ease; box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+  /* closed, its links leave the Tab order too (VIEW-050: 12 presses went off-screen) */
+  .shell:not([data-nav-open="true"]) > .sidebar { visibility: hidden; transition: transform 180ms ease, visibility 0s 180ms; }
+  .shell[data-nav-open="true"] > .sidebar { transform: none; visibility: visible; }
+  .nav-scrim { display: block; position: fixed; inset: 48px 0 0 0; z-index: 39; background: rgb(0 0 0 / 0.4); }
+  .nav-toggle {
+    display: inline-flex; flex: none; padding: 4px 10px; border: 1px solid var(--border);
+    border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit;
+  }
+  .topbar { gap: 8px; padding: 0 8px; }
+  .topbar .app-name, .topbar .local-badge { display: none; }
+  .topbar > * { flex: none; }
+  .topbar > :is(form, search, [role="search"], .search-bar) { flex: 1 1 auto; min-width: 0; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: reduce) { .shell > .sidebar { transition: none; } }
+
+/* a narrow window: the memory cards are a row you scroll sideways, not three screens of cards (audit round 99) */
+@media (max-width: 720px) {
+  .memory-themes { grid-auto-flow: column; grid-auto-columns: minmax(160px, 70%); grid-template-columns: none; overflow-x: auto; scroll-snap-type: x mandatory; }
+  .memory-theme { scroll-snap-align: start; }
+}
+
+/* 播放 on a memory card (MEM-024): a small pill beside the count */
+.memory-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.memory-play:hover {
+  background: var(--surface-2);
+}
+
+/* a slideshow plays as a story (VIEW-063): the bar and the filmstrip fade until the pointer or focus comes to them, each
+   photo fades in, and a title card opens it */
+.lightbox.story > div:has(> [data-testid="lightbox-position"]),
+.lightbox.story .filmstrip {
+  opacity: 0;
+  transition: opacity 400ms var(--ease);
+}
+.lightbox.story > div:has(> [data-testid="lightbox-position"]):hover,
+.lightbox.story > div:has(> [data-testid="lightbox-position"]):focus-within,
+.lightbox.story .filmstrip:hover,
+.lightbox.story .filmstrip:focus-within {
+  opacity: 1;
+}
+.lightbox.story .stage img {
+  animation: story-in 700ms var(--ease);
+}
+@keyframes story-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.story-title {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.15));
+  animation: story-title 3600ms var(--ease) forwards;
+}
+.story-title p {
+  color: #fff;
+  font-size: clamp(1.5rem, 4vw, 2.75rem);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: center;
+  padding: 0 16px;
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.5);
+}
+@keyframes story-title {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lightbox.story .stage img { animation: none; }
+  .story-title { animation-duration: 1ms; animation-delay: 3000ms; }
+}
+/* the ‹ › arrows rest with the other controls while a story plays */
+.lightbox.story .stage > button {
+  opacity: 0;
+  transition: opacity 400ms var(--ease);
+}
+.lightbox.story .stage > button:focus-visible {
+  opacity: 1;
+}
+/* the end of a story (VIEW-064) */
+.story-end {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  animation: fade-in 500ms var(--ease);
+}
+.story-end-h {
+  font-size: 0.875rem;
+  letter-spacing: 0.08em;
+  opacity: 0.8;
+}
+.story-end-title {
+  font-size: clamp(1.25rem, 3vw, 2.25rem);
+  font-weight: 600;
+  text-align: center;
+  padding: 0 16px;
+}
+.story-end-again,
+.story-end-close {
+  padding: 8px 20px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.story-end-again {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.story-end-close {
+  border: 1px solid rgb(255 255 255 / 0.5);
+}
+/* a story's progress (VIEW-070): thin segments across the top, the current one filling over its 4 s */
+.story-progress {
+  position: absolute;
+  top: 6px;
+  left: 12px;
+  right: 12px;
+  z-index: 4;
+  display: flex;
+  gap: 3px;
+  height: 3px;
+  pointer-events: none;
+}
+.story-progress > span {
+  flex: 1;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.3);
+  overflow: hidden;
+  position: relative;
+}
+.story-progress > span.done {
+  background: rgb(255 255 255 / 0.9);
+}
+.story-progress > span.now::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(255 255 255 / 0.9);
+  transform-origin: left;
+  animation: story-fill 4000ms linear forwards;
+}
+@keyframes story-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+/* a slow drift while a photo shows: `scale`, not transform, so the photo's turn and zoom stay */
+.lightbox.story .stage img {
+  /* one slide long, held at its end: the photo before is kept at that size (VIEW-078, audit round 120) */
+  animation: story-in 700ms var(--ease), story-drift 4000ms linear forwards;
+}
+@keyframes story-drift {
+  from { scale: 1; }
+  to { scale: 1.05; }
+}
+.story-end-count {
+  font-size: 0.875rem;
+  opacity: 0.85;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lightbox.story .stage img { animation: none; }
+  .story-progress > span.now::after { animation: none; transform: scaleX(1); opacity: 0.5; }
+}
+/* the photo before, fading out under the next (VIEW-073) */
+.lightbox .stage img.story-prev {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* whole under the next, which fades in over it: both fading dimmed the middle by 15-20% (audit round 117) */
+  animation: none;
+}
+@keyframes story-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+/* not yet loaded: unseen, its fade-in held until it has (VIEW-075) */
+.lightbox.story .stage[data-wait] img:not(.story-prev) {
+  opacity: 0;
+  animation: none;
+}
+/* the next has loaded and fades in: the one before fades out under it, mostly there early and gone by the end, so the
+   middle does not dim and its edges do not go in one frame (VIEW-076) */
+.lightbox .stage img.story-prev.out {
+  /* ease-in-out, ending flat: a steep end dropped 0.21 to 0 in one frame (audit round 119) */
+  animation: story-out 900ms cubic-bezier(0.45, 0, 0.55, 1) forwards;
+}
+@keyframes story-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lightbox .stage img.story-prev.out { animation-duration: 1ms; }
+}
+
+
+/* a label's place held by CSS, not text: the share button keeps the width of 「準備中 n/n…」 (SHARE-034) */
+.share-hold {
+  visibility: hidden;
+}
+.share-hold::after {
+  content: attr(data-hold);
+}
+
+/* a memory card's 「⋯」 and its menu (MEM-042) */
+.memory-more { padding: 0 0.375rem; border-radius: var(--radius-sm); color: var(--text-muted); line-height: 1.25rem; }
+.memory-more:hover, .memory-more[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
+.memory-menu { position: absolute; right: 0; bottom: calc(100% + 0.25rem); z-index: 30; display: flex; flex-direction: column; min-width: 10rem; padding: 0.25rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-md, 0 8px 24px rgb(0 0 0 / 0.25)); white-space: nowrap; }
+.memory-menu [role="menuitem"] { padding: 0.375rem 0.625rem; border-radius: var(--radius-sm); text-align: left; font-size: 0.8125rem; }
+.memory-menu [role="menuitem"]:hover, .memory-menu [role="menuitem"]:focus-visible { background: var(--surface-2); outline: none; }
+
+/* the faces dialog's risky choice (SHARE-040) */
+.share-risky { color: var(--danger, #e5484d); }
+.share-risky:hover { background: color-mix(in srgb, var(--danger, #e5484d) 12%, transparent); }
+
+/* an edited photo (ADR-0057): the crop shows the photo enlarged and moved inside its box */
+.edit-frame { position: absolute; inset: 0; overflow: hidden; display: block; }
+.edit-inner { position: absolute; display: block; }
+.edit-inner > img { width: 100%; height: 100%; object-fit: cover; }
+
+/* the editor beside the photo (ADR-0057) */
+.edit-panel { position: absolute; top: 56px; right: 0; bottom: 0; z-index: 15; width: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 1rem; padding: 1rem; background: var(--surface); border-left: 1px solid var(--border); }
+.edit-slider { display: grid; grid-template-columns: 4.5rem 1fr 3.5rem; align-items: center; gap: 0.5rem; font-size: 0.8125rem; }
+.edit-slider input[type="range"] { width: 100%; accent-color: var(--accent); }
+.lb-crop { position: absolute; left: 50%; top: 50%; overflow: hidden; }
+
+/* while editing, the photo gives the panel its room: the panel covered about 104 px of it (round 147, EDIT-027) */
+.lightbox[data-editing] .stage { margin-right: 300px; }
+
+/* the Lightbox's bar and room (audit round 152). The bar's own width widened the dialog to 527 px on a 390 px screen:
+   the photo's column may shrink (VIEW-086) */
+.lightbox { grid-template-columns: minmax(0, 1fr) auto; }
+.lb-bar { position: relative; min-width: 0; }
+/* the bar runs the whole width, over the info panel's column too: 資訊 stays where it was pressed (VIEW-107; it moved
+   380 px as its panel opened) */
+.lightbox > .lb-bar { grid-column: 1 / -1; }
+.lb-bar [data-testid="lightbox-position"] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 36 px to press, in three groups: the view, the photo, the show */
+.lb-bar .icon-button, .lb-bar > button, .lb-more > button { min-width: 36px; min-height: var(--control-md); }
+.lb-bar .icon-button { width: 36px; height: 36px; }
+.lb-sep { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--border); }
+.lb-more .lb-sep { display: none; }
+/* air around the photo: it touched the bar and the filmstrip */
+.lightbox .stage { margin: 24px; }
+/* the filmstrip scrolls by itself to the current photo: no bar under it */
+.lightbox .filmstrip { scrollbar-width: none; }
+.lightbox .filmstrip::-webkit-scrollbar { display: none; }
+/* centred while it fits (VIEW-099: it sat at the left, the current photo at x 470 of 1440); auto margins collapse when
+   it overflows, so its start can still be scrolled to */
+.lightbox .filmstrip > :first-child { margin-left: auto; }
+.lightbox .filmstrip > :last-child { margin-right: auto; }
+/* 更多動作 on a narrow screen: the buttons that do not fit the bar */
+/* a list, one action a row with its name (VIEW-102: it was ten icons with no words) */
+.lb-more {
+  position: absolute; top: calc(100% + 4px); right: 8px; z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  min-width: 208px; max-width: calc(100vw - 16px); padding: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+.lb-more[hidden] { display: none; }
+.lb-bar[data-narrow] .icon-button, .lb-more .icon-button { width: 40px; height: 40px; }
+.lb-bar .lb-more > button, .lb-bar .lb-more > * > button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; height: auto; min-height: var(--control-lg);
+  padding: 0 12px; border-radius: var(--radius-sm); font-size: 15px; font-weight: 400; text-align: start; white-space: nowrap;
+}
+.lb-bar .lb-more > button > svg, .lb-bar .lb-more > * > button > svg { flex: none; }
+/* the name is the one the button already has */
+.lb-more > button[aria-label]::after, .lb-more > * > button[aria-label]::after { content: attr(aria-label); }
+.lb-more > button:hover, .lb-more > * > button:hover { background: var(--surface-2); }
+/* why 移到垃圾桶 cannot be used (VIEW-104, invariant 8): for a screen reader beside the icon on the bar; in the list,
+   written under its row, where a touch screen has no tooltip */
+/* outside the menu the reason is read through aria-describedby, which works on a hidden element; a 1 px clip would
+   count as truncated text (I18N-004) */
+.trash-why { display: none; }
+.lb-more > :has(> .trash-why) { flex-direction: column; align-items: stretch; }
+.lb-more .trash-why { display: block; padding: 0 12px 8px 42px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+@media (max-width: 639px) {
+  .lightbox .stage { margin: 8px 0; }
+  .lightbox[data-editing] .stage { margin-right: 0; margin-bottom: 46dvh; }
+  .lightbox .edit-panel { top: auto; left: 0; width: auto; height: 46dvh; border-left: 0; border-top: 1px solid var(--border); }
+  /* 資訊 comes up under the photo; beside it there is no room. It takes 55% of the screen and scrolls inside, and the
+     photo moves up above it (VIEW-099: at 62% it left ~30 px of the photo) */
+  .lightbox .info {
+    grid-column: 1; grid-row: 2; z-index: 16; align-self: end; width: auto; max-height: 55dvh;
+    border-left: 0; border-top: 1px solid var(--border);
+  }
+  .lightbox:has(> .info) .stage { margin-bottom: 55dvh; }
+}
+
+/* a photo grows out of its tile, and the next one slides in from its side (VIEW-090/091); still, with reduced motion */
+@media (prefers-reduced-motion: no-preference) { /* lightbox motion */
+  ::view-transition-group(opa-photo) { animation-duration: 220ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  /* the page the photo leaves is gone before the photo has grown (VIEW-097): no ghost of the grid under it */
+  ::view-transition-old(root) { animation-duration: 90ms; }
+  /* …and while a photo flies the page is not captured at all: a captured root takes no clicks until the snapshot
+     has finished (MOTION-056). The Lightbox fades in by itself */
+  :root[data-photo-flight] { view-transition-name: none; }
+  ::view-transition-old(opa-photo), ::view-transition-new(opa-photo) { height: 100%; object-fit: cover; animation-duration: 220ms; }
+  .lightbox:not(.story) .stage[data-dir="next"] img[data-variant="t512"] { animation: lb-slide-next 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .lightbox:not(.story) .stage[data-dir="prev"] img[data-variant="t512"] { animation: lb-slide-prev 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  /* the bar and the filmstrip come a step after the backdrop: at 110 ms they stood over the still-visible page
+     header (VIEW-107) */
+  .lightbox .lb-bar, .lightbox .filmstrip { animation: lb-chrome-in 160ms var(--ease) 120ms backwards; }
+  @keyframes lb-chrome-in { from { opacity: 0; } }
+  @keyframes lb-slide-next { from { opacity: 0; translate: 32px 0; } }
+  @keyframes lb-slide-prev { from { opacity: 0; translate: -32px 0; } }
+}
+/* the photo beside this one, coming in with a sideways swipe (VIEW-138): a stage wide, 16 px from this one */
+.lb-neighbour {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: center / contain no-repeat;
+  pointer-events: none;
+}
+/* its thumbnail takes the whole pane, as the photo on show does (VIEW-142): at its own size it was a 64 × 48 stamp */
+.lightbox .stage .lb-neighbour img { width: 100%; height: 100%; }
+.lb-neighbour[data-side="next"] { transform: translateX(calc(100% + 16px + var(--lb-shift, 0px))); }
+.lb-neighbour[data-side="prev"] { transform: translateX(calc(-100% - 16px + var(--lb-shift, 0px))); }
+/* pulled down to close, the page behind shows through (VIEW-139) */
+.lightbox[data-pull] { background: color-mix(in srgb, var(--canvas) calc(var(--lb-backdrop, 1) * 100%), transparent); }
+/* …and the viewer's own bar, arrows and filmstrip go with the backdrop, gone where letting go closes (VIEW-146) */
+.lightbox[data-pull] :is(.lb-bar, .filmstrip, .lb-step, .lb-zoom-level) { opacity: calc(1 - var(--lb-pull, 0)); }
+/* how far in, at the foot of the photo (VIEW-134); nothing at 1× */
+.lb-zoom-level {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+.lb-zoom-level:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) { /* lightbox zoom */
+  /* a step by button, key or double click, and a swipe let go short of its mark, ease into place (VIEW-135); the
+     wheel, a pinch and a drag never carry the attribute */
+  .lightbox .stage[data-ease] img:not(.story-prev), .lightbox .stage[data-ease] .lb-crop { transition: transform 140ms var(--ease); }
+  /* let go short of closing, the backdrop comes back; under the finger it follows at once (VIEW-139) */
+  .lightbox:not([data-pull]) { transition: background-color 140ms var(--ease); }
+  .lightbox:not([data-pull]) :is(.lb-bar, .filmstrip, .lb-step) { transition: opacity 140ms var(--ease); }
+  /* a swipe let go: this photo and the one beside it finish the way together, or go back together (VIEW-143) */
+  .lightbox .stage[data-settle] img:not(.story-prev), .lightbox .stage[data-settle] .lb-crop, .lightbox .stage[data-settle] .lb-neighbour { transition: transform 180ms var(--ease-out); }
+  /* the readout stays 1.2 s after the last change, then fades; two names so each change restarts it */
+  .lb-zoom-level[data-flip="0"] { animation: lb-zoom-level-a 1400ms linear forwards; }
+  .lb-zoom-level[data-flip="1"] { animation: lb-zoom-level-b 1400ms linear forwards; }
+  @keyframes lb-zoom-level-a { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes lb-zoom-level-b { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
+} /* end lightbox zoom */
+/* a phone, or any touch screen: 44 × 44 to press, drawn no bigger (VIEW-108; ‹ › were 29 × 38). Not the rows of
+   更多動作: their ::after is their name */
+@media (max-width: 720px), (pointer: coarse) { /* lightbox targets */
+  .lb-bar .icon-button:not(.lb-more *), .lb-bar > button { position: relative; }
+  .lightbox .stage > button::after, .lb-bar .icon-button:not(.lb-more *)::after, .lb-bar > button::after {
+    content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%;
+  }
+}
+/* a touch screen swipes (VIEW-129): the arrows on the photo are not drawn, a swipe that began on one did nothing
+   (VIEW-145). The keys and the filmstrip still change the photo; a mouse keeps the arrows */
+@media (pointer: coarse) { /* lightbox swipe */
+  .lightbox .stage > .lb-step { display: none; }
+}
+/* a phone on its side (VIEW-149): with the bar and the filmstrip the photo had 206 of 390 px. The filmstrip is not
+   drawn there; a swipe, the keys and the bar's own ‹ › still change the photo */
+@media (max-height: 479px) { /* lightbox landscape */
+  .lightbox { grid-template-rows: 48px 1fr; }
+  .lightbox .filmstrip { display: none; }
+  .lightbox .toast { bottom: 16px; }
+  /* end lightbox landscape */
+}
+/* …and its bar stays one line (VIEW-157): at 667×375 資訊 wrapped to two lines and the count was cut short. The word
+   gives way to an icon and stays the button's name; a finger gets 44 px */
+.lb-info-icon { display: none; }
+@media (max-height: 479px) { /* lightbox landscape bar */
+  .lb-bar > button, .lb-bar .icon-button { white-space: nowrap; flex: none; }
+  .lb-bar .lb-info-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .lb-bar .lb-info-icon { display: block; }
+  .lb-bar > button:has(.lb-info-icon) { display: inline-grid; place-items: center; min-width: 36px; }
+  @media (pointer: coarse) {
+    .lb-bar .icon-button:not(.lb-more *), .lb-bar > button { width: auto; height: auto; min-width: 44px; min-height: var(--control-lg); }
+  }
+  /* end lightbox landscape bar */
+}
+
+/* 「這是小明嗎？」 on the photo itself (FACE-UI-071) */
+.lb-judge { position: absolute; bottom: 14px; left: 50%; z-index: 3; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px 8px; width: max-content; max-width: calc(100% - 24px); padding: 6px 8px 6px 14px; border-radius: var(--radius-lg); background: rgb(0 0 0 / 0.72); color: #fff; font-size: 14px; translate: -50% 0; white-space: nowrap; }
+.lb-judge > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.lb-judge button { min-width: 64px; min-height: var(--control-lg); padding: 0 14px; border-radius: var(--radius-md); background: rgb(255 255 255 / 0.16); font-weight: 600; }
+.lb-judge > p { display: flex; justify-content: center; align-items: center; gap: 10px; flex: 1 0 100%; font-size: 13px; }
+.lb-judge > p:empty { display: none; }
+.lb-judge button.lb-judge-undo { min-width: 0; min-height: var(--control-sm); padding: 0 8px; background: none; text-decoration: underline; text-underline-offset: 3px; }
+.lb-judge button[data-yes] { background: var(--accent); color: var(--accent-fg); }
+@media (pointer: coarse) { .lb-judge button.lb-judge-undo { min-height: var(--control-lg); } }

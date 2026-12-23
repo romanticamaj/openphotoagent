@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -77,6 +78,80 @@ def test_dl_002_complete_download_verified_and_finalized(server, tmp_path):
     assert res.installed and {i["path"] for i in res.installed} == {"a.onnx", "b.json"}
 
 
+def seed_cache(d, file, blob, snapshot):
+    paths = d._blob(file), d._snapshot(file)
+    for path, data in zip(paths, (blob, snapshot), strict=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return paths
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-027")
+@pytest.mark.parametrize("corruption", ["same-length", "truncated", "copy", "none"])
+def test_cached_content_is_verified_before_reuse_and_repaired_atomically(server, tmp_path, corruption):
+    item = HfFile("onnx/vision.onnx", 32_000)
+    srv = server([item])
+    files = files_for(srv)
+    d = mk(srv, tmp_path)
+    good = item.content()
+    bad = b"x" * item.size
+    blob_bytes = {"same-length": bad, "truncated": bad[:100]}.get(corruption, good)
+    source, snapshot = seed_cache(d, files[0], blob_bytes, good if corruption == "none" else bad)
+    before = d.installed_state(files)
+    result = run(d.download("repair", files, CancelToken()))
+    assert result.status == "done" and len(result.installed) == 1
+    assert source.read_bytes() == snapshot.read_bytes() == good
+    assert before == ("installed" if corruption == "none" else "not_installed")
+    assert d.installed_state(files) == "installed"
+    assert srv.bytes_served() == (item.size if corruption in ("same-length", "truncated") else 0)
+    assert run(d.download("again", files, CancelToken())).status == "done"
+    assert srv.bytes_served() == (item.size if corruption in ("same-length", "truncated") else 0)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-028")
+def test_failed_repair_does_not_accept_or_destroy_the_previous_cache(server, tmp_path):
+    item = HfFile("weights.gguf", 10_000)
+    srv = server([item], scenario="bad-sha")
+    files = files_for(srv)
+    d = mk(srv, tmp_path)
+    source, snapshot = seed_cache(d, files[0], b"old", b"old")
+    result = run(d.download("broken", files, CancelToken()))
+    assert result.status == "failed" and result.error_code == "DL_CHECKSUM_MISMATCH"
+    assert not result.installed and d.installed_state(files) == "not_installed"
+    assert source.read_bytes() == snapshot.read_bytes() == b"old"
+    assert len([r for r in srv.gets() if r["path"].startswith("/cdn/")]) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-028")
+def test_corrupt_cache_repair_requires_room_for_verified_replacement(server, tmp_path):
+    item = HfFile("weights.gguf", 10_000)
+    srv = server([item])
+    files = files_for(srv)
+    d = mk(srv, tmp_path, disk_free=Disk(item.size - 1))
+    paths = seed_cache(d, files[0], b"broken", b"broken")
+    with pytest.raises(DownloadError) as exc:
+        run(d.download("no-space", files, CancelToken()))
+    assert exc.value.code == "DISK_INSUFFICIENT_MODELS" and not srv.gets()
+    assert all(path.read_bytes() == b"broken" for path in paths)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-024")
+def test_dl_024_download_works_without_os_pwrite(server, tmp_path, monkeypatch):
+    """回歸: Windows has no ``os.pwrite``, so every model download died on the first chunk. Removing it here keeps the
+    fallback covered on every OS. The content is binary with newlines, so a text-mode descriptor fails the sha too."""
+    monkeypatch.delattr(os, "pwrite", raising=False)
+    srv = server([HfFile("a.onnx", 3 * MB)])
+    res = run(mk(srv, tmp_path).download("op24", files_for(srv), CancelToken()))
+    assert res.status == "done" and res.error_code is None
+    f = srv.files[0]
+    snap = tmp_path / "hf" / "models--org--model" / "snapshots" / "main" / f.path
+    assert hashlib.sha256(snap.read_bytes()).hexdigest() == f.sha256
+
+
 @pytest.mark.integration
 @pytest.mark.tc("DL-003")
 def test_dl_003_pause_and_resume_with_range_and_if_range(server, tmp_path):
@@ -93,7 +168,7 @@ def test_dl_003_pause_and_resume_with_range_and_if_range(server, tmp_path):
     d.on_progress = on_progress
     r1 = run(d.download("op3", files_for(srv), tok))
     assert r1.status == "paused"
-    meta = json.loads(next((tmp_path / ".downloads" / "op3").glob("*.part.json")).read_text())
+    meta = json.loads(next((tmp_path / ".downloads" / "op3").glob("*.part.json")).read_text(encoding="utf-8"))
     written = meta["written"]
     assert written >= 0.4 * 4 * MB
     r2 = run(mk(srv, tmp_path).download("op3", files_for(srv), CancelToken()))
@@ -245,7 +320,7 @@ def test_dl_013_part_json_tracks_each_segment(server, tmp_path):
     d = mk(srv, tmp_path, segment_threshold=MB, segments=4)
     d.on_progress = lambda ev: tok.pause() if ev["done_bytes"] > 2 * MB and not tok.requested else None
     assert run(d.download("op13b", files_for(srv), tok)).status == "paused"
-    meta = json.loads(next((tmp_path / ".downloads" / "op13b").glob("*.part.json")).read_text())
+    meta = json.loads(next((tmp_path / ".downloads" / "op13b").glob("*.part.json")).read_text(encoding="utf-8"))
     segs = meta["segments"]
     assert len(segs) == 4 and sum(s["written"] for s in segs) == meta["written"]
     assert all(0 <= s["written"] <= s["end"] - s["start"] + 1 for s in segs)
@@ -285,7 +360,8 @@ def test_dl_017_finalize_crash_leaves_consistent_state(server, tmp_path):
         "from opagent_worker.downloads import Downloader, DlFile, CancelToken\n"
         f"files=[DlFile('{REPO}','main','w.onnx',{srv.files[0].size},'{srv.files[0].sha256}')]\n"
         f"d=Downloader(Path(r'{tmp_path / 'm'}'), sources=['{srv.url}'], reserve_floor=0)\n"
-        "print(asyncio.run(d.download('op17', files, CancelToken())).status)\n"
+        "print(asyncio.run(d.download('op17', files, CancelToken())).status)\n",
+        encoding="utf-8",
     )
     env = {**__import__("os").environ, "OPAGENT_TEST_MODE": "1", "OPAGENT_CRASH_AT": "download_finalize"}
     p = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=60)

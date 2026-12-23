@@ -23,6 +23,7 @@ node_modules/
 /models/
 *.gguf
 *.safetensors
+!packages/inference-sdk/src/opagent_inference/_data/quick-head-*.safetensors
 /data/
 /thumbnails/
 fixtures/photos/private/
@@ -54,3 +55,4 @@ apps/web/playwright-report/
 
 # rust
 apps/desktop/**/target/
+apps/desktop/src-tauri/gen/

@@ -40,7 +40,7 @@ def test_tmp_removed_when_copy_fails(tmp_path):
     (tmp_path / "ro").mkdir()
     os.chmod(tmp_path / "ro", 0o500)
     try:
-        if os.geteuid() != 0:
+        if os.name == "posix" and os.geteuid() != 0:  # a 0o500 directory is POSIX; Windows has no such mode
             with pytest.raises(OSError):
                 RealFs().write_tmp_bytes(b"x", tmp_path / "ro")
     finally:
@@ -64,7 +64,7 @@ class FakeLibc:
 def test_rename_noreplace_libc_paths(tmp_path, monkeypatch, platform):
     monkeypatch.setattr(sys, "platform", platform)
     a, b = tmp_path / "a", tmp_path / "b"
-    a.write_text("a")
+    a.write_text("a", encoding="utf-8")
     monkeypatch.setattr(fsops, "_LIBC", FakeLibc(-1, 0))
     for err, exc in ((errno.EEXIST, FileExistsError), (errno.EACCES, PermissionError)):
         monkeypatch.setattr(fsops.ctypes, "get_errno", lambda e=err: e)
@@ -72,7 +72,7 @@ def test_rename_noreplace_libc_paths(tmp_path, monkeypatch, platform):
             RealFs().rename_noreplace(a, b)
     monkeypatch.setattr(fsops.ctypes, "get_errno", lambda: errno.EINVAL)
     RealFs().rename_noreplace(a, b)  # falls back to link + unlink
-    assert b.read_text() == "a" and not a.exists()
+    assert b.read_text(encoding="utf-8") == "a" and not a.exists()
     monkeypatch.setattr(fsops, "_LIBC", FakeLibc(0, 0))
     RealFs().rename_noreplace(b, a)  # libc call "succeeds" (fake) -> nothing else happens
     assert b.exists()
@@ -81,17 +81,17 @@ def test_rename_noreplace_libc_paths(tmp_path, monkeypatch, platform):
 def test_rename_fallback_never_overwrites(tmp_path, monkeypatch):
     monkeypatch.setattr(fsops, "_LIBC", None)
     a, b = tmp_path / "a", tmp_path / "b"
-    a.write_text("a")
-    b.write_text("b")
+    a.write_text("a", encoding="utf-8")
+    b.write_text("b", encoding="utf-8")
     with pytest.raises(FileExistsError):
         RealFs().rename_noreplace(a, b)
-    assert b.read_text() == "b"
+    assert b.read_text(encoding="utf-8") == "b"
 
 
 def test_windows_branches(tmp_path, monkeypatch, sandbox_tree, sb):
     monkeypatch.setattr(sys, "platform", "win32")
     a, b = tmp_path / "a", tmp_path / "b"
-    a.write_text("a")
+    a.write_text("a", encoding="utf-8")
     RealFs().rename_noreplace(a, b)
     RealFs().fsync_dir(tmp_path)
     (sandbox_tree.photos / "w.jpg").write_bytes(b"w")
@@ -156,6 +156,28 @@ def test_check_overwrite_single_link_ok(sandbox_tree, sb):
     (sandbox_tree.sorted / "one.jpg").write_bytes(b"1")
     sb.check_overwrite(sb.open_write("sorted", "one.jpg"))
     sb.check_overwrite(sb.open_write("sorted", "absent.jpg"))
+
+
+@pytest.mark.unit
+@pytest.mark.tc("OUT-CRASH-013")
+def test_crash_requires_test_mode_and_named_point(monkeypatch):
+    calls = []
+    monkeypatch.setattr(crash.os, "_exit", calls.append)
+    monkeypatch.setattr(crash, "_counts", {})
+    monkeypatch.delenv("OPAGENT_CRASH_NTH", raising=False)
+    monkeypatch.setenv("OPAGENT_CRASH_AT", "here")
+    monkeypatch.delenv("OPAGENT_TEST_MODE", raising=False)
+    crash.crash_point("here")
+    monkeypatch.setenv("OPAGENT_TEST_MODE", "0")
+    crash.crash_point("here")
+    monkeypatch.setenv("OPAGENT_TEST_MODE", "1")
+    monkeypatch.delenv("OPAGENT_CRASH_AT")
+    crash.crash_point("here")
+    monkeypatch.setenv("OPAGENT_CRASH_AT", "here")
+    crash.crash_point("elsewhere")
+    assert calls == [] and crash._counts == {}
+    crash.crash_point("here")
+    assert calls == [137] and crash._counts == {"here": 1}
 
 
 def test_crash_point_in_process(monkeypatch):

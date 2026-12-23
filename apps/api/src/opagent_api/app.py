@@ -3,6 +3,10 @@ all filesystem work is delegated to the Worker over the worker protocol (worker_
 
 from __future__ import annotations
 
+import contextlib
+import gc
+import os
+from collections.abc import AsyncIterator, Iterable
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -12,10 +16,13 @@ from opagent_db.schema import engine_for
 from . import (
     approvals,
     ask,
+    face_model,
     faces,
     immich,
     labelstudio,
     mcp_server,
+    routes_albums,
+    routes_basemap,
     routes_bench,
     routes_caption,
     routes_doctor,
@@ -25,13 +32,16 @@ from . import (
     routes_ops,
     routes_presets,
     routes_public,
+    routes_quick_suggest,
     routes_review,
     routes_selection,
     routes_system,
+    routes_videos,
     routes_viewer,
     routes_watch,
     routes_worker,
     search,
+    video_copy,
 )
 from .problems import install_problem_handlers
 from .state import AppState
@@ -52,6 +62,18 @@ def metrics(req: Request) -> Any:
     with req.app.state.opa.engine.begin() as c:
         rows = c.execute(select(metric.c.name, metric.c.value)).all()
     return PlainTextResponse("".join(f"{n} {v}\n" for n, v in rows))
+
+
+@contextlib.asynccontextmanager
+async def _settled(_app: FastAPI) -> AsyncIterator[None]:
+    """What start-up loaded stays for good, so the garbage collector need not go through it again: about 190,000
+    objects, 45 ms every few dozen requests, felt as a hitch while scrolling (PERF-011)."""
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
 
 def create_app(
@@ -75,10 +97,11 @@ def create_app(
     public_url: str | None = None,
     oidc: dict[str, Any] | None = None,
     ws_id: str = "default",
+    allowed_hosts: Iterable[str] | None = None,
 ) -> FastAPI:
     from opagent_core.version import VERSION
 
-    app = FastAPI(title="OpenPhotoAgent API", version=VERSION)
+    app = FastAPI(title="OpenPhotoAgent API", version=VERSION, lifespan=_settled)
     from pathlib import Path
 
     st = AppState(
@@ -86,6 +109,7 @@ def create_app(
         clock=clock or SystemClock(),
         launch_token=launch_token,
         lan_password_hash=lan_password_hash,
+        allowed_hosts=None if allowed_hosts is None else frozenset(h.lower() for h in allowed_hosts),
         backups_dir=Path(backups_dir) if backups_dir else None,
         pg_bin=Path(pg_bin) if pg_bin else None,
         dsn=dsn,
@@ -99,6 +123,7 @@ def create_app(
     )
     if public_url:
         st.public_url = public_url.rstrip("/")
+        st.public_url_set = True
     st.oidc = oidc
     if tenant_of is not None:  # an inner workspace app behind the control plane's guard (ADR-0016)
         st.multi_user, st.control, st.ws_id, st.jwt_secret = True, tenant_of, ws_id, tenant_of.jwt_secret
@@ -118,6 +143,8 @@ def create_app(
     st.engine.dispose()
     faces.api_role_hook(st.engine)
     st.ensure_workspace()
+    if not st.multi_user:
+        routes_quick_suggest.discard_interrupted(st)
     if multi_user and tenant_of is None:
         from .multiuser import bootstrap_owner
 
@@ -154,6 +181,7 @@ def create_app(
     app.include_router(approvals.router, prefix="/api/v1")
     app.include_router(mcp_server.router)
     app.include_router(faces.router, prefix="/api/v1")
+    app.include_router(face_model.router, prefix="/api/v1")
     app.include_router(ask.router, prefix="/api/v1")
     app.include_router(routes_watch.router, prefix="/api/v1")
     app.include_router(routes_bench.router, prefix="/api/v1")
@@ -162,6 +190,7 @@ def create_app(
     app.include_router(labelstudio.router, prefix="/api/v1")
     app.include_router(routes_caption.router, prefix="/api/v1")
     app.include_router(routes_watch.worker_router, prefix="/worker-api/v1")
+    app.include_router(face_model.worker_router, prefix="/worker-api/v1")
     app.include_router(faces.worker_router, prefix="/worker-api/v1")
     app.include_router(routes_system.router, prefix="/api/v1")
     app.include_router(routes_duplicates.router, prefix="/api/v1")
@@ -170,7 +199,12 @@ def create_app(
     app.include_router(routes_models.router, prefix="/api/v1")
     app.include_router(routes_doctor.router, prefix="/api/v1")
     app.include_router(routes_viewer.router, prefix="/api/v1")
+    app.include_router(video_copy.router, prefix="/api/v1")
+    app.include_router(routes_videos.router, prefix="/api/v1")
+    app.include_router(routes_basemap.router, prefix="/api/v1")
+    app.include_router(routes_albums.router, prefix="/api/v1")
     app.include_router(routes_selection.router, prefix="/api/v1")
+    app.include_router(routes_quick_suggest.router, prefix="/api/v1")
     app.include_router(search.router, prefix="/api/v1")
     app.include_router(search.worker_router, prefix="/worker-api/v1")
     app.include_router(routes_models.worker_router, prefix="/worker-api/v1")
@@ -193,10 +227,11 @@ def create_app(
                 try:
                     return await super().get_response(path, scope)
                 except StarletteHTTPException as e:
+                    url = path.replace(os.sep, "/")  # StaticFiles hands over an OS path: api\\v1\\x on Windows
                     if (
                         e.status_code != 404
-                        or path.startswith(("api/", "worker-api/", "mcp/"))
-                        or "." in path.rsplit("/", 1)[-1]
+                        or url.startswith(("api/", "worker-api/", "mcp/"))
+                        or "." in url.rsplit("/", 1)[-1]
                     ):
                         raise
                     return await super().get_response("index.html", scope)

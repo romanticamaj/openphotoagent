@@ -194,6 +194,7 @@ VRAM 皆為**【估算】**（權重 + mmproj + 約 1–2GB runtime/KV，以 8k 
 | 高品質（慢） | Qwen3.6-35B-A3B Q4 + mmproj | llama.cpp（`--n-cpu-moe`） | GPU ~12–14 + RAM ~12 | 難例複核、cascade 第二段；需 ≥32GB 系統 RAM |
 | 替代 | Gemma 4 26B-A4B Q4 | llama.cpp | ~15（很緊） | 建議只跑 VLM 不並載 embedding；需授權同意 |
 | 替代 | Qwen3.5-9B（原生多模態） | vLLM / llama.cpp | ~10–12（FP8）| 多語 caption 備選 |
+| 可選用（不是預設，ADR-0083、INF-REG-015） | Qwen3.5-9B Q4_K_M、Qwen3.5-4B Q4_K_M（unsloth 轉檔）、Gemma 4 12B QAT q4_0 | llama.cpp，variant 宣告 `launch.reasoning: "off"`（否則 token 全用在思考、回答是空的，INF-LOCAL-015） | 實測整卡增量 6.4／3.9／7.0 GB（`--parallel 1`） | 已釘選；120 張實測的正確率與預設模型的差距在誤差範圍內（`docs/research/classifier-eval-2026-12.md` §5），不列入任何檔位的推薦 |
 | 替代 | InternVL3.5-8B | vLLM / transformers | ~10–12 | 細節辨識備選 |
 | 詳細 caption | JoyCaption Beta One（Q8/NF4） | transformers / vLLM | ~9–10（NF4 ~6）| 長描述、訓練資料 caption；英文為主；Llama 3.1 授權 |
 | **預設 embedding** | SigLIP2 so400m-patch14-384 | **ONNX Runtime**（審查補充，08 C-12；transformers 為 torch pack 選項） | ~1.5 | zero-shot、prototype、去重、以文搜圖 |
@@ -585,8 +586,8 @@ taxonomy:
       examples: [asset_123, asset_456, asset_789]     # 範例圖（建議 3–10 張）
       negative_examples: [asset_999]                  # 可選：容易混淆的反例
     - id: pets
-      name: 寵物
-      description: 主角是貓、狗或其他寵物。
+      name: 動物
+      description: 貓狗等寵物與野生動物。
       examples: [...]
     - id: documents
       name: 文件與截圖
@@ -601,7 +602,7 @@ taxonomy:
 |---|---|---|---|---|
 | **E：Embedding zero-shot / prototype** | SigLIP2 影像向量 vs（類別文字向量 ⊕ 範例圖 prototype）| 相似度、top1-top2 margin | 數百張/秒 | 類別視覺上明確（美食/風景/文件）、超大量 |
 | **V：VLM enum structured output** | VLM 看圖 + 類別名稱與描述 → `category ∈ enum` | category token logprob；自我一致性 | 3–8 張/秒（Qwen3-VL-8B FP8 vLLM，短輸出）| 語義型類別（「旅行 vs 日常」、「工作相關」）|
-| **C：Cascade（預設）** | E 先分 → 高信心直接採用；低信心（或 margin 小）送 V 複核，V 可看到 E 的 top-3 作提示 | 綜合 | 依送審比例（通常 20–40%）| 大多數使用者 |
+| **C：Cascade（預設）** | E 先分 → 高信心直接採用；低信心（或 margin 小）送 V 複核，V 看到全部類別與說明（ADR-0030） | 綜合 | 依送審比例（通常 20–40%）| 大多數使用者 |
 
 **C：Cascade 詳細流程**
 
@@ -619,7 +620,7 @@ taxonomy:
       p_top1 ≥ τ_high 且 margin ≥ m ?  ──是──► 採用（source=embedding）
              │否
    ┌─────────▼──────────┐
-   │ 2. VLM 複核          │  enum = top-k(3–5) 候選 + other；附描述
+   │ 2. VLM 複核          │  enum = 全部類別 + other（超過 16 類取分數最高 16 類）；附描述（ADR-0030）
    │   取 logprob → p_vlm │
    └─────────┬──────────┘
       p_vlm ≥ other_policy.min_confidence ? ──是──► 採用（source=vlm）
@@ -629,7 +630,7 @@ taxonomy:
    └────────────────────┘
 ```
 
-預設門檻（可在 benchmark 後自動調整）：`τ_high=0.80`、`m=0.15`；若使用者沒有任何範例圖，`τ_high` 提高到 0.90（純文字 zero-shot 校準較差）。
+預設門檻（可在 benchmark 後自動調整）：`τ_high=0.80`、`m=0.15`；若使用者沒有任何範例圖，`τ_high` 提高到 0.90（純文字 zero-shot 校準較差）。沒有 VLM（快速模式）時，只有路由判定可採用（`p ≥ τ_high` 且 margin 足夠）的照片才自動採用，其餘到 floor 為止進待確認（ADR-0001 的表，CORE-THR-022）。VLM 的回答讀不出來（空的、被截斷）時該張照片失敗，不以 embedding 的猜測存檔（INF-CAS-019、INF-JSON-014／015）。快速模式下，類別正好是內建 12 類且沒有範例圖時，改由一個訓練過的小分類頭給**建議**，一律等人確認、不自動採用（ADR-0087，INF-CAS-023～026）。
 
 #### 3.3.1 Prototype（few-shot）
 
@@ -660,7 +661,7 @@ def class_scores(img_vec, txt_vecs, protos, alpha):
 請將照片分到下列其中一類：
 {% for c in classes %}- {{ c.id }}：{{ c.name }}。{{ c.description }}
 {% endfor %}- other：以上皆不符合，或無法確定。
-{% if hints %}（輔助資訊：快速模型的候選為 {{ hints | join(", ") }}，僅供參考。）{% endif %}
+（ADR-0030：不再把快速模型的候選寫進 prompt，以免誤導 VLM。）
 {% if exif.date %}拍攝時間：{{ exif.date }}{% endif %}
 先用一句話說明判斷依據（reason），再給出 category。只輸出 JSON。
 ```
@@ -707,7 +708,9 @@ def class_scores(img_vec, txt_vecs, protos, alpha):
 | **口述信心** | schema 加 `confidence: high/medium/low` | 僅作輔助，校準差，不單獨使用 |
 | **一致性加成** | E 與 V 同意 → `p = 1 - (1-p_E)(1-p_V)`；不同意 → 採 V，信心 `p_V × 0.8` | Cascade |
 
-**校準**：有 golden set（§6）時對 E 段擬合溫度 `T`、對 V 段擬合 Platt scaling，存在 taxonomy 的 `calibration` 欄位；無 golden set 時用預設 `T=0.05`（SigLIP 原始 logit 尺度）【需實測】。
+**校準**：有 golden set（§6）時對 E 段擬合溫度 `T`、對 V 段擬合 Platt scaling，存在 taxonomy 的 `calibration` 欄位。無 golden set 時，`T` 取 embedding 模型目錄的 `embedding.zero_shot_temperature`（ADR-0083，實測；SigLIP2 so400m 為 0.02，暫定），只在所有類別都沒有範例圖時套用；目錄沒有這個值、或有任何範例圖時用 0.05。`T` 不在 config hash 也不在 fingerprint 裡；每筆結果存 `stages.sim`（softmax 前的分數）與 `stages.temperature`，重新校準不需要照片（INF-CAS-020／021）。
+
+**文字前處理（ADR-0083）**：SigLIP2 的文字一律先轉小寫再斷詞，和上游 `Siglip2Tokenizer` 相同（`tokenizer_config.json` 的 `do_lower_case: true`；`tokenizer.json` 本身不含這一步）；不去標點、不合併空白。類別文字與搜尋查詢都經過 Worker 的 `siglip_tokenizer`（INF-LOCAL-012～014）。
 
 **（ADR-0001）門檻分工**：`τ_high`、margin `m` 只決定**路由**（是否送 VLM，屬於 config_hash）；`task_config.thresholds.accept` 是所有有分數之判定的**最終閘門**（embedding 快速路徑也要 p ≥ accept 才 accepted）；VLM-only 以 `min_confidence` 判定；conflict 低於 accept 一律 needs_review（reason=conflict）。下文的 `τ_review` 即 `thresholds.accept`；`floor = max(review, min_confidence)`。只改 accept／review／min_confidence 時是純重算，不需推論。完整表格見 [DECISIONS.md ADR-0001](DECISIONS.md)。
 
@@ -914,7 +917,7 @@ UI 選模型 → 檢查 license.requires_acceptance
    - 支援 HF_ENDPOINT 鏡像、hf_transfer / Xet 加速、續傳
 → 驗證：
    - LFS 檔以 HF API 提供的 sha256 比對（snapshot 下載後再算一次）
-   - 內建模型的 `revision: <commit>` 與 size／sha256 清單一律放在 CI 產生的 `registry/pins.lock`（ADR-0002）；未釘選的 variant 不推薦、不可下載（`MODEL_NOT_PINNED`）
+   - 內建模型的 `revision: <commit>` 與 size／sha256 清單一律放在 CI 產生的 `opagent_registry/builtin/pins.lock`（ADR-0002）；未釘選的 variant 不推薦、不可下載（`MODEL_NOT_PINNED`）
 → 註冊為 installed，寫入 ~/.opagent/models/installed.json（路徑、大小、sha、revision、下載時間）
 → 自動跑 smoke test（1 張內建測試圖）
 ```
@@ -978,7 +981,7 @@ UI 選模型 → 檢查 license.requires_acceptance
 
 | 主題 | 變更 | 來源 | 版本 |
 |------|------|------|------|
-| 內建整理方式（審查補充，08 §8.1） | `presets/builtin/`：**`by-date`**（不跑模型，只用 EXIF／mtime，樣板 `{taken_at:%Y}/{taken_at:%Y-%m}/{stem}{ext}`，選完資料夾就能用）；**`by-content-12`**（內建類別集：人物、風景、美食、寵物、文件與截圖、旅行、活動、建築、植物、交通、藝術、其他；每類附 zh-Hant／en 名稱與一句描述，供 SigLIP2 zero-shot 與 VLM enum 使用；「其他」為 fallback）；**`custom`**（使用者類別 = 名稱 + 描述 + 範例照片 prototype，§3.3.1）。三者都是一般 Pipeline preset，可在進階模式檢視 YAML | 08 §8.1 | v0.1 |
+| 內建整理方式（審查補充，08 §8.1） | `opagent_api/presets/builtin/`：**`by-date`**（不跑模型，只用 EXIF／mtime，樣板 `{taken_at:%Y}/{taken_at:%Y-%m}/{stem}{ext}`，選完資料夾就能用）；**`by-content-12`**（內建類別集：人物、風景、美食、寵物、文件與截圖、旅行、活動、建築、植物、交通、藝術、其他；每類附 zh-Hant／en 名稱與一句描述，供 SigLIP2 zero-shot 與 VLM enum 使用；「其他」為 fallback）；**`custom`**（使用者類別 = 名稱 + 描述 + 範例照片 prototype，§3.3.1）。三者都是一般 Pipeline preset，可在進階模式檢視 YAML | 08 §8.1 | v0.1 |
 | Runtime 主軸 | llama.cpp（CPU／Metal 內建，`llamacpp-cuda13`、`llamacpp-vulkan` pack）+ ONNX Runtime（DirectML／CoreML／CPU，CUDA EP 為 pack）；vLLM（僅 Linux）、MLX（僅 Mac）、torch 為 v0.4 選用 pack | 08 §3、D5 | v0.1／v0.4 |
 | 小模型路徑 | SigLIP2、tagger、人臉改走 ORT；新增 SigLIP2 patch14-384 ONNX 匯出與數值對齊測試（與 PyTorch cosine ≥ 0.999） | 08 C-12 | v0.1 |
 | Registry 欄位 | `variants[].requires`、`variants[].files[]`（size + sha256 釘選）、`perf_prior`、`tasks_default_rank`；`kind` 增加 `face_detector`／`face_embedder`／`face_quality`；`license` 拆成 `code`／`weights`，新增 `redistributable`、`biometric`、`training_data`、`remote_allowed` | 06 §1.1、07 §11 | v0.1／v0.2 |

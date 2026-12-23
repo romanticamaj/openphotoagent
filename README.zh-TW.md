@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/romanticamaj/openphotoagent?include_prereleases&style=flat-square&color=F5A524&label=release)](https://github.com/romanticamaj/openphotoagent/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F5A524?style=flat-square)](LICENSE)
-[![Status: design phase](https://img.shields.io/badge/status-%E8%A8%AD%E8%A8%88%E9%9A%8E%E6%AE%B5-8A7F74?style=flat-square)](#-路線圖)
+[![Status: pre-release](https://img.shields.io/badge/status-%E9%A0%90%E7%99%BC%E4%BD%88-8A7F74?style=flat-square)](#-路線圖)
 [![Desktop: Win · macOS · Linux](https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%89%88-Win%20%C2%B7%20macOS%20%C2%B7%20Linux-3B5B6E?style=flat-square)](#-快速開始)
 [![100% local](https://img.shields.io/badge/%E9%9A%B1%E7%A7%81-100%25%20%E6%9C%AC%E6%A9%9F-3B5B6E?style=flat-square)](#-隱私優先的設計)
 [![MCP server](https://img.shields.io/badge/MCP-server-5A4E7A?style=flat-square)](#-給-ai-agent-用mcp)
@@ -28,7 +28,7 @@
 ---
 
 > [!NOTE]
-> **OpenPhotoAgent 目前在設計階段。** 完整的技術規格放在 [`docs/`](docs/)，MVP 會公開開發。歡迎 Star 或 Watch 追蹤進度，也歡迎到 [Discussions](../../discussions) 或 [Issues](../../issues) 對設計提出意見。
+> **OpenPhotoAgent 目前是預發佈階段。** 路線圖到 v1.0 的功能都已在開發分支實作並有測試，也在一台 Windows 11＋RTX 5070 Ti 的電腦上用真實模型跑過。安裝包還沒有發佈，macOS 與 Linux 目前只在 CI 建置過。規格放在 [`docs/`](docs/)，歡迎到 [Discussions](../../discussions) 或 [Issues](../../issues) 提出意見。
 >
 > OpenPhotoAgent 現在是、以後也會是**免費的開源軟體**（Apache-2.0），沒有付費版，也沒有託管服務。
 
@@ -37,6 +37,26 @@
 你的 `DCIM/`、`Downloads/` 和舊備份硬碟裡大概躺著四萬張照片。雲端相簿要你上傳原檔；自架相簿雖然能用 CLIP 搜尋，卻不會幫你**寫描述、照「你的」類別分類、再歸檔到資料夾**；資料集 caption 工具則多半是單機程式，不能整理、不能搜尋，也沒有 API。
 
 **OpenPhotoAgent 就是來補這個缺口的。** 你可以把它想成「照片版的 Hazel + Label Studio，再加上一個 MCP 介面」：一個 **Windows、macOS、Linux 都能用的桌面 app**（也可以用 Docker 架在家裡的伺服器上），在**你自己的硬體**上跑目前最好的開源視覺語言模型。每個變更動到檔案之前都會先給你預覽，每件事都告訴你要花多久，整理完的照片庫你和你的 AI agent 都能搜尋。
+
+## 📸 畫面
+
+以下截圖用的是測試用的合成色塊圖庫（真實照片不會進 repo）。
+
+| 圖庫 | 看圖 |
+|---|---|
+| ![圖庫時間軸](docs/screenshots/library.png) | ![看圖器](docs/screenshots/viewer.png) |
+
+| 整理計畫：先預覽，核准才動手 | 完成：複製到哪裡、原檔沒有變動、可復原 |
+|---|---|
+| ![整理計畫](docs/screenshots/plan.png) | ![整理完成](docs/screenshots/done.png) |
+
+整理的過程：選資料夾與方式 → 預覽 → 核准 → 照片進到各資料夾 → 完成摘要。
+
+![整理流程](docs/screenshots/organize.gif)
+
+| 搜尋 | 手機寬度 |
+|---|---|
+| ![搜尋結果](docs/screenshots/search.png) | <img src="docs/screenshots/mobile.png" alt="手機寬度的圖庫" width="260"> |
 
 ## 🎞 功能
 
@@ -203,6 +223,7 @@ claude mcp add --transport http openphotoagent https://photos.example.com/mcp
 | 相簿 | `create_collection` `add_to_collection` `remove_from_collection` `list_collections` |
 | 任務 | `run_labeling_job` `get_job_status` `cancel_job` |
 | 整理 | `propose_organize` `get_organize_plan` `apply_organize`¹ `undo_organize` |
+| 了解現況 | `get_capabilities` `list_operations` `list_proposals`（唯讀：這個連線能做什麼、app 正在做什麼、agent 提出的計畫後來如何） |
 
 ¹ `apply_organize` 不會自己執行，只會送出核准請求，必須由你在 app 裡按下核准才會套用。
 ² 要先開啟人物辨識，**並且**另外允許 agent 使用才會出現。agent 永遠拿不到臉部特徵向量，也不能上傳人臉照片來找人。
@@ -251,7 +272,7 @@ flowchart TB
 ## 🚀 快速開始
 
 > [!IMPORTANT]
-> 預發佈階段。桌面安裝包從 `v0.1.0` 起會出現在 [Releases](https://github.com/romanticamaj/openphotoagent/releases)；在那之前請用 Docker 或從原始碼執行。真實模型的 adapter 還在等實機驗證，目前推論使用內建的測試後端（見 `docs/BLOCKERS.md`）。
+> 預發佈階段。桌面安裝包從 `v0.1.0` 起會出現在 [Releases](https://github.com/romanticamaj/openphotoagent/releases)；在那之前請用 Docker 或從原始碼執行。真實推論走 llama.cpp 與 ONNX Runtime，已在 Windows＋NVIDIA 顯示卡上驗證；其他平台還在等實機檢查（見 `docs/BLOCKERS.md`）。
 
 **桌面版（v0.1.0 起）：** 下載你的作業系統的安裝包（≤ 200 MB，不需要系統管理員權限），開啟後選擇照片資料夾，照著唯一的推薦設定走即可。模型會在背景下載，同時掃描你的圖庫。
 

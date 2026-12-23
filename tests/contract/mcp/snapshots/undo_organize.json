@@ -58,6 +58,9 @@
           "approval_pending",
           "applying",
           "applied",
+          "undoing",
+          "undone",
+          "failed",
           "rejected",
           "expired",
           "stale"

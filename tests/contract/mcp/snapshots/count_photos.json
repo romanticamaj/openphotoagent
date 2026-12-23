@@ -4,7 +4,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "依條件計數照片，回傳整數與計數口徑（tag／semantic／face）。",
+  "description": "依條件計數照片，回傳整數與計數口徑（tag／semantic／face／filter）。degraded 列出沒有套用的條件（例如 camera、favorite、rating_min、place）；不是空的時候，count 沒有考慮這些條件，不能當成精確數字引用。",
   "inputSchema": {
     "$defs": {
       "FolderRef": {
@@ -77,6 +77,11 @@
             "maximum": 1000,
             "minimum": 0,
             "type": "number"
+          },
+          "month_day": {
+            "description": "MM-DD：每年的這一天（本地時間）",
+            "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type": "string"
           },
           "orientation": {
             "enum": [
@@ -215,6 +220,13 @@
       },
       "count": {
         "type": "integer"
+      },
+      "degraded": {
+        "description": "沒有套用的條件或檢索方式。不是空陣列時，結果與張數都不精確。",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "type": "object"

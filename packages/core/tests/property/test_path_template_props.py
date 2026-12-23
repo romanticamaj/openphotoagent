@@ -8,7 +8,8 @@ from opagent_core.path_template import RenderValues, compile_template, render
 
 D = datetime(2025, 7, 14, 10, 0, tzinfo=timezone(timedelta(hours=8)))
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
-TPL = compile_template("{category}/{country}/{city}/{taken_at:%Y}/{stem}{ext}")
+# Exercise the compiler in the test call so a broken compiler cannot abort pytest collection.
+TPL_SOURCE = "{category}/{country}/{city}/{taken_at:%Y}/{stem}{ext}"
 
 nasty = st.one_of(
     st.text(),
@@ -20,8 +21,9 @@ nasty = st.one_of(
 @pytest.mark.unit
 @pytest.mark.tc("CORE-TPL-023")
 def test_core_tpl_023_casefold_key():
-    a = render(TPL, RenderValues(stem="IMG", ext=".jpg", taken_at=D, category="Food", country="TW", city="x"))
-    b = render(TPL, RenderValues(stem="IMG", ext=".jpg", taken_at=D, category="food", country="TW", city="x"))
+    tpl = compile_template(TPL_SOURCE)
+    a = render(tpl, RenderValues(stem="IMG", ext=".jpg", taken_at=D, category="Food", country="TW", city="x"))
+    b = render(tpl, RenderValues(stem="IMG", ext=".jpg", taken_at=D, category="food", country="TW", city="x"))
     assert a.rel != b.rel
     assert a.casefold_key == b.casefold_key == "food/tw/x/2025/img.jpg"
 
@@ -31,7 +33,8 @@ def test_core_tpl_023_casefold_key():
 @settings(deadline=None)
 @given(category=nasty, country=nasty, city=nasty, stem=nasty)
 def test_core_tpl_024_every_segment_is_safe(category, country, city, stem):
-    r = render(TPL, RenderValues(stem=stem, ext=".jpg", taken_at=D, category=category, country=country, city=city))
+    tpl = compile_template(TPL_SOURCE)
+    r = render(tpl, RenderValues(stem=stem, ext=".jpg", taken_at=D, category=category, country=country, city=city))
     segs = r.rel.split("/")
     assert len(segs) == 5
     for s in segs:

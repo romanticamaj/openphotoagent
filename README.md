@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/romanticamaj/openphotoagent?include_prereleases&style=flat-square&color=F5A524&label=release)](https://github.com/romanticamaj/openphotoagent/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F5A524?style=flat-square)](LICENSE)
-[![Status: design phase](https://img.shields.io/badge/status-design%20phase-8A7F74?style=flat-square)](#-roadmap)
+[![Status: pre-release](https://img.shields.io/badge/status-pre--release-8A7F74?style=flat-square)](#-roadmap)
 [![Desktop: Win · macOS · Linux](https://img.shields.io/badge/desktop-Win%20%C2%B7%20macOS%20%C2%B7%20Linux-3B5B6E?style=flat-square)](#-quick-start)
 [![100% local](https://img.shields.io/badge/privacy-100%25%20local-3B5B6E?style=flat-square)](#-privacy-by-design)
 [![MCP server](https://img.shields.io/badge/MCP-server-5A4E7A?style=flat-square)](#-for-ai-agents-mcp)
@@ -28,7 +28,7 @@
 ---
 
 > [!NOTE]
-> **OpenPhotoAgent is in the design phase.** The full technical specs are in [`docs/`](docs/), and the MVP is being built in the open. Star or watch the repo to follow along. Feedback on the design is very welcome in [Discussions](../../discussions) and [Issues](../../issues).
+> **OpenPhotoAgent is pre-release.** Everything on the roadmap up to v1.0 is implemented and tested on the development branch, and has been run with real models on a Windows 11 + RTX 5070 Ti machine. No installer has been published yet, and macOS and Linux have only been built in CI. The specs are in [`docs/`](docs/). Feedback is very welcome in [Discussions](../../discussions) and [Issues](../../issues).
 >
 > OpenPhotoAgent is and will stay **free and open source** (Apache-2.0). There is no paid tier and no hosted service.
 
@@ -37,6 +37,26 @@
 You have 40,000 photos in `DCIM/`, `Downloads/` and old backup drives. Cloud photo apps want your originals. Self-hosted galleries can search with CLIP, but they won't **caption, classify into _your_ categories, and file things into folders** for you. Dataset captioning tools are single-machine apps with no organizing, no search and no API.
 
 **OpenPhotoAgent fills that gap.** Think of it as *Hazel + Label Studio for photos, with an MCP interface*. It is a **desktop app for Windows, macOS and Linux** (or a Docker stack for your home server) that runs today's best open vision-language models on **your own hardware**, previews every change before touching a file, tells you how long everything will take, and makes your whole library searchable by you and your AI agents.
+
+## 📸 Screens
+
+These screenshots use the synthetic colour-block library from the test suite (real photos never enter the repository).
+
+| Library | Viewer |
+|---|---|
+| ![Library timeline](docs/screenshots/library.png) | ![Photo viewer](docs/screenshots/viewer.png) |
+
+| A plan: preview first, nothing moves until you approve | Done: where the copies went, originals untouched, undo available |
+|---|---|
+| ![Organize plan](docs/screenshots/plan.png) | ![Organize done](docs/screenshots/done.png) |
+
+Organizing, start to finish: pick a folder and a method → preview → approve → photos land in their folders → summary.
+
+![Organize flow](docs/screenshots/organize.gif)
+
+| Search | Phone width |
+|---|---|
+| ![Search results](docs/screenshots/search.png) | <img src="docs/screenshots/mobile.png" alt="Library at phone width" width="260"> |
 
 ## 🎞 Features
 
@@ -203,6 +223,7 @@ Then just ask:
 | Collections | `create_collection` `add_to_collection` `remove_from_collection` `list_collections` |
 | Jobs | `run_labeling_job` `get_job_status` `cancel_job` |
 | Organize | `propose_organize` `get_organize_plan` `apply_organize`¹ `undo_organize` |
+| Follow along | `get_capabilities` `list_operations` `list_proposals` (read-only: what this connection may do, what the app is working on, what became of the agent's proposals) |
 
 ¹ `apply_organize` never executes on its own. It returns an approval request, and only you, in the app, can apply the plan.
 ² Off unless you enable people recognition **and** allow it for agents. Agents never get face embeddings and can't upload a face to search with.
@@ -251,7 +272,7 @@ flowchart TB
 ## 🚀 Quick start
 
 > [!IMPORTANT]
-> Pre-release. Desktop installers appear on [Releases](https://github.com/romanticamaj/openphotoagent/releases) from `v0.1.0`; until then use Docker or run from source. Inference currently uses the built-in test backend until the real model adapters are verified on hardware (see `docs/BLOCKERS.md`).
+> Pre-release. Desktop installers appear on [Releases](https://github.com/romanticamaj/openphotoagent/releases) from `v0.1.0`; until then use Docker or run from source. Real inference runs through llama.cpp and ONNX Runtime; it has been verified on Windows with an NVIDIA GPU, and other platforms are still waiting for hardware checks (see `docs/BLOCKERS.md`).
 
 **Desktop (from v0.1.0):** download the installer for your OS (≤ 200 MB, no admin rights needed), open it, pick your photo folder, and follow the single recommended setup. Models download in the background while your library is scanned.
 

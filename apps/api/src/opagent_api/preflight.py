@@ -17,6 +17,7 @@ from opagent_db.schema import (
     job,
     job_item,
     license_acceptance,
+    mcp_token,
     operation,
     output_action,
     output_plan,
@@ -27,6 +28,8 @@ from opagent_db.schema import (
 )
 from opagent_doctor.codes import problem
 from sqlalchemy import func, select
+
+from .output_space import output_space, space_params
 
 PROTOCOL_MAJOR = 1
 OFFLINE_AFTER_S = 90
@@ -475,6 +478,8 @@ class Pre:
             self.gates.append({"id": "source_readable", "status": "ok"})
 
     def model_download(self) -> None:
+        from .routes_models import pending_downloads
+
         key = str(self.p.get("variant") or "")
         mid, _, vid = key.partition("@")
         m = self.reg.models.get(mid)
@@ -485,9 +490,12 @@ class Pre:
         if m.spec.license.requires_acceptance and mid not in self._consents():
             self.add("LICENSE_CONSENT_REQUIRED", {"model": key, "license": m.spec.license.spdx}, "model")
         files = m.pinned_files(vid)
-        size = sum(f.size or 0 for f in files)
+        size = sum((f.size or 0) + ((f.archive.size or 0) if f.archive else 0) for f in files)  # the zip and its model
         disk = self.caps.get("disk_free") or (self.w.disk_free or {})
         free = disk.get("models")
+        if free is not None:
+            _, reserved = pending_downloads(self.c, self.w.id)
+            size += reserved
         if free is not None and size * 1.05 > free:
             self.add("DISK_INSUFFICIENT_MODELS", {"req": int(size * 1.05), "free": free}, "disk")
         last = self.c.execute(
@@ -573,6 +581,9 @@ class Pre:
             self.add("FS_NOT_WRITABLE", {"path": tgt}, "target")
         pid = self.p.get("plan_id")
         if pid:
+            for row in output_space(self.c, pid, self.w.id):
+                if row["insufficient"]:
+                    self.add("DISK_INSUFFICIENT_OUTPUT", space_params(row), "disk", details=row)
             summ = self.c.execute(select(output_plan.c.summary).where(output_plan.c.id == pid)).scalar() or {}
             if summ.get("stale"):
                 self.add("PLAN_STALE", {"n": summ["stale"]}, "plan")
@@ -656,8 +667,23 @@ class Pre:
         if mode in ("edge-thumbs", "results-only"):
             self.add("EGRESS_POLICY_BLOCKS", {"mode": mode, "endpoint": urlsplit(ep).hostname}, "privacy")
 
+    def mcp_connect(self) -> None:
+        """06 §4.2 `mcp.connect` (Integrations "test connection"): the switch and the token, no worker needed."""
+        from .mcp_server import mcp_settings
+
+        if not mcp_settings(self.c).enabled:
+            self.add("MCP_DISABLED", {}, "mcp")
+        tid = self.p.get("token_id")
+        if tid is not None:
+            row = self.c.execute(select(mcp_token.c.revoked_at).where(mcp_token.c.id == str(tid))).first()
+            if row is None or row.revoked_at is not None:
+                self.add("MCP_TOKEN_INVALID", {}, "mcp")
+
     def run(self) -> dict[str, Any]:
         self.permission_gate()
+        if self.action == "mcp.connect":
+            self.mcp_connect()
+            return self._response()
         if self.action == "job.start":
             self.egress_gate()
         if self.action == "job.start" and self.p.get("kind") == "label" and self.p.get("rerun_of"):
@@ -719,7 +745,16 @@ class Pre:
             and self.st.clock.now() - (hb if hb.tzinfo else hb.replace(tzinfo=__import__("datetime").UTC))
             <= timedelta(seconds=OFFLINE_AFTER_S)
         )
-        return f"{ev}|{ins}|{ops}|{online}"
+        state = f"{ev}|{ins}|{ops}|{online}"
+        if self.action == "model.download":
+            worker_row = self._worker_row()
+            if worker_row is not None:
+                state += f"|{worker_row.id}|{worker_row.disk_free}"
+        if self.action == "output.apply" and (pid := self.p.get("plan_id")):
+            worker_row = self._worker_row()
+            if worker_row is not None:
+                state += f"|{worker_row.id}|{output_space(self.c, pid, worker_row.id)}"
+        return state
 
     def _response(self) -> dict[str, Any]:
         fp = hashlib.sha256(

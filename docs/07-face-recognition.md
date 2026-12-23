@@ -68,7 +68,7 @@
 |------|------|------|------|---------|-----------|------|
 | **A. 預設（開箱即用）** | YuNet | **AuraFace-v1** | 啟發式 + eDifFIQA(T) | MIT / Apache-2.0 / CC BY 4.0 | 可隨安裝包或 Docker image 提供（仍建議首次使用時才下載，以縮小安裝包） | GPU、Apple Silicon |
 | **A-lite（CPU）** | YuNet | **SFace** | 啟發式 | MIT / Apache-2.0 | 同上 | 無 GPU、舊筆電；精度較低，UI 會標示 |
-| **B. 高精度（非商用，自行同意）** | SCRFD-10GF（InsightFace） | `buffalo_l` w600k_r50（或 `antelopev2`） | 啟發式 + eDifFIQA(T) | **非商用研究** | **不可散布**；由 Worker 從上游下載，下載前顯示授權並記錄同意 | 想要最高準確率的個人使用者 |
+| **B. 高精度（非商用，自行同意）** | YuNet（ADR-0085；原規劃為 SCRFD-10GF） | `buffalo_l` w600k_r50 | 啟發式 | **非商用研究** | **不可散布**；由 Worker 從上游下載，下載前顯示授權並記錄同意 | 想要最高準確率的個人使用者 |
 | **B-lite（非商用 CPU）** | YuNet | EdgeFace-S | 啟發式 | CC BY-NC-SA 4.0 | 同 B | CPU 上要比 SFace 準 |
 
 要點：
@@ -115,7 +115,7 @@ flowchart LR
 | 前處理 | 重用 02 §4.1 第 3 步的解碼結果。同一個 Job 若同時有 VLM 與 `face` step，**只解碼一次**，在記憶體中分送 | 偵測輸入長邊 1280px（團體照）；手機自拍類可降到 640 |
 | 偵測 | YuNet `score_threshold=0.7`、NMS 0.3；最小臉 20px（偵測空間） | 每張最多 50 張臉（大合照會截斷並標示 `truncated`） |
 | 對齊 | 5 點相似變換 → 112×112 RGB；模板由模型 YAML 的 `align.template` 提供 | — |
-| 品質閘 | 計算 `quality_score ∈ [0,1]`，分四級：0 reject（不做 embedding）、1 low（可被搜尋，但不會自動指派，也不會成為 prototype 或群組核心）、2 ok、3 good | reject：最短邊 < 32px，或 yaw > 75°，或 Laplacian < 20；good：最短邊 ≥ 80px、yaw < 30°、FIQA ≥ 0.6 |
+| 品質閘 | 計算 `quality_score ∈ [0,1]`，分四級：0 reject（不做 embedding）、1 low（可被搜尋，但不會自動指派，也不會成為 prototype 或群組核心）、2 ok、3 good | reject：最短邊 < 24px，或 yaw > 75°，或 Laplacian < 20；good：最短邊 ≥ 80px、yaw < 30°、FIQA ≥ 0.6。**小臉 24～31 px（ADR-0036）**：做 embedding（tier 1），只對已命名的人提出建議、候選門檻 0.55、在「找這個人」只進「可能」，不參與分群、質心與合併建議 |
 | embedding | 批次 64、fp16（GPU）／fp32（CPU）；輸出做 L2 正規化 | — |
 | 人臉縮圖 | 以 bbox 外擴 30% 裁切，160px webp，給 People 頁與確認 UI 使用 | 依 egress 上傳（§6.4） |
 | 跳過條件 | `run_if`：category ≠ `screenshot`、media_kind ≠ `document`；使用者也可以排除某些資料夾 | — |
@@ -139,14 +139,17 @@ flowchart LR
    - **自動指派**的條件（全部都要符合）：`s_p1 ≥ τ_auto`（AuraFace 起始值 0.60）、`s_p1 − s_p2 ≥ δ_margin`（0.08）、鄰居中屬於 p1 的數量 ≥ `min_core`（2）、`quality_tier ≥ 2`、p1 沒有被標為 `age_variation` 或 `confusable`（這兩種 person 一律只建議，§2.6）。
    - 只符合 `s_p1 ≥ τ_suggest`（0.45）時，建立 `face_assignment(kind=suggested)`，送進 Review「這是 X 嗎？」。
    - 其餘的臉進入**未指派池**。
-2. **批次分群**（`face.cluster`；在 Job 完成、未指派池新增超過 200 張，或每晚觸發）：
+2. **批次分群**（`face.cluster`；掃描進行中，未指派的新臉達 200 張且達全部的 5% 時觸發；Worker 閒置時達 1 張且達全部的 0.1% 即觸發。每次分群都要讀全部的臉，所以間隔隨圖庫放大，ADR-0084）：
    - 輸入是未指派池中 `quality_tier ≥ 2` 的臉。
-   - n ≤ 50k 時，直接用 HDBSCAN（`min_cluster_size=3`、`min_samples=2`、`metric=euclidean`；向量已 L2 正規化，等價於 cosine）。
-   - n > 50k 時，先用 HNSW 建近似 k-NN 圖（k=32），再算 mutual reachability → MST → condensed tree（自寫，或用 `fast_hdbscan`【未驗證】）；失敗時退回 Chinese Whispers。
+   - 任何大小的圖庫都用同一種方法（ADR-0086，取代 HDBSCAN）：
+     1. **嚴格的小群組**：相似度 ≥ `group_floor`（AuraFace 0.55、buffalo_l 0.53）的 k-NN 圖（k=32）做 Chinese Whispers，保留 2 張以上的。這麼嚴的門檻下，一個小群組裡幾乎只有一個人。
+     2. **把同一人的小群組合起來**，最像的先合：兩組所有配對的平均 cosine ≥ `group_join`（0.30），**而且幾乎不同框**（兩組都出現的照片 ≤ 較小那組照片數的 2%）。確認為不同人、或說過「不是」的也不合。合併後總和、張數、照片數相加，再重新判斷。
+     3. 每張照片只留一張臉（FACE-CLU-014），3 張以上才成組；其餘不在任何組。
+   - 結果與臉的順序無關。舊版分的群組，升級後重新分組一次；人決定過的不動。
    - 新群組成為 `person(status=unnamed, origin=cluster, is_frozen=false)`，也就是「soft person」。下一次分群時，soft person 可以被重組；為了讓 UI 上的 ID 穩定，新舊群組用 Jaccard ≥ 0.5 對應，沿用舊 ID。
    - 任何人工動作（命名、確認、拒絕、合併、拆分、封面）都會讓 person `is_frozen=true`。**凍結的 person 與 `kind=confirmed/rejected` 的指派，演算法永遠不會改寫**。
-3. **冷啟動**：第一次執行時還沒有任何 person，所有臉都先進未指派池，跑一次 HDBSCAN 產生群組，使用者命名後就進入線上指派模式。
-4. **為什麼不全量重跑 HDBSCAN**：結果會跳動，使用者剛命名的群組可能被拆開。Immich 文件也指出，全量重跑等同 DBSCAN，會失去增量特性（[docs](https://docs.immich.app/features/facial-recognition)）。只有「換 embedding 模型」（§2.8）才全量重算，而且仍然保留人工決策。
+3. **冷啟動**：第一次執行時還沒有任何 person，所有臉都先進未指派池，分組一次產生群組，使用者命名後就進入線上指派模式。
+4. **為什麼不連已命名的人一起重分**：結果會跳動，使用者剛命名的群組可能被拆開。Immich 文件也指出，全量重跑等同 DBSCAN，會失去增量特性（[docs](https://docs.immich.app/features/facial-recognition)）。只有「換 embedding 模型」（§2.8）才全量重算，而且仍然保留人工決策。
 
 ### 2.4 Person 管理操作
 
@@ -158,7 +161,7 @@ flowchart LR
 | 不是此人 | 寫入 `face_assignment(kind=rejected)`，形成 **cannot-link 約束**，之後線上指派與分群都會排除 | ✓ |
 | 排除 / 忽略 | `status=ignored`（路人、雕像、海報、螢幕裡的人）；這些臉不會出現在 People 牆與搜尋中。兩個選項：**「忽略（保留 embedding，避免同一張臉再次被分群出來）」**或**「忽略並刪除生物特徵（之後可能再出現）」**，UI 會說明兩者的取捨 | ✓／刪除後無法復原 |
 | 隱藏小群組 | 少於 3 張臉的群組預設摺疊到「其他臉孔」 | — |
-| 合併建議 | 每次分群後，計算 person 之間 prototype 的最大相似度，≥ `τ_merge`（0.55）就列入建議，**從不自動合併** | — |
+| 合併建議 | 每次分群後重算：兩組 centroid ≥ `τ_merge`（0.55），**且** cross-mean ÷ min(兩組 intra-mean) ≥ 0.92、兩組都 ≥ 3 張，才列入建議，依此比值排序（ADR-0033）；**從不自動合併** | — |
 | 封面 | 預設選 quality 最高的臉；使用者可以改 | ✓ |
 
 ### 2.5 以臉找人（Find this person）
@@ -192,7 +195,7 @@ sequenceDiagram
 | **雙胞胎、長相相近的親屬** | 兩個 person 之間互相誤判 | `person_link(kind=confusable)`：只要一張臉對兩人的分數差距小於 0.12，一律送 Review；使用者可以手動標記「這兩人容易混淆」；Immich 文件也建議遇到雙胞胎時降低距離門檻（[docs](https://docs.immich.app/features/facial-recognition)） |
 | **口罩、墨鏡、遮擋、側臉** | embedding 不可靠 | 品質閘把這類臉判為 `quality_tier=1`：可以出現在「可能」結果中，但不會自動指派，也不會成為 prototype 或群組核心；UI 標示「低品質」 |
 | **非真人臉**（海報、雕像、螢幕、畫作、娃娃） | 形成假人物 | 「忽略」的 person；可以用 VLM tag（如 `poster`、`statue`）在分群時降權【未驗證】 |
-| **大合照的小臉** | 偵測不到，或 embedding 很差 | 偵測長邊 1280；最短邊 < 32px 的臉不做 embedding |
+| **大合照的小臉** | 偵測不到，或 embedding 很差 | 偵測長邊 1280；最短邊 < 24px 的臉不做 embedding；24～31 px 走小臉通道（ADR-0036）；舊版存成 tier 0 的小臉由 Worker 補算一次 |
 | **陌生路人** | 人物牆被大量 1–2 張臉的群組淹沒 | `min_cluster_size=3`；少於 3 張的群組摺疊；「背景臉」（相對臉框面積 < 1% 且不在畫面中央）預設不列出 |
 | **跨模型** | 換模型後門檻失準 | 門檻跟著 `embedding_space` 走（§3.2），不是全域設定 |
 
@@ -206,7 +209,14 @@ sequenceDiagram
 
 ### 2.8 換模型（embedding space 藍綠）
 
-依照 05 §1.6：新模型就是新的 `embedding_space(modality=face)`。流程：Worker 重算 → 用舊 space 的**人工決策**（confirmed／rejected、person 名稱）在新 space 重建 prototype → 重新做線上指派 → 原子切換 `workspace.settings.faces.space_id`。舊 space 保留 **7 天**（比 05 預設短，盡量少留生物特徵資料）。之後自動刪除。
+依照 05 §1.6：新模型就是新的 `embedding_space(modality=face)`，兩個 space 的向量從不互相比較。決策見 ADR-0085。
+
+1. **選擇**：`PUT /faces/model {model_id, accept_license}`（只限 app）。需要同意的授權先記錄同意，再下載，下載完成後自動開始切換；關掉頁面或重啟都會接著做。可選的只有輸入同為 112×112 對齊臉的模型：AuraFace（預設）與 InsightFace buffalo_l（非商用，永不隨附）。SFace 的輸入不同，目前不可選。
+2. **重新計算**：Worker 閒置時逐張照片重新偵測，以重疊比對原本的框（IoU ≥ 0.5），送出新模型的向量。期間舊 space 照常回答，新照片先進舊 space，再由同一個迴圈補進新 space。Operation 類型是 `face.reembed`，可暫停、繼續、取消。磁碟離線時等待；照片不見或讀不出來時略過。
+3. **切換**：沒有任何臉缺向量時，在一個交易內切換 `workspace.settings.faces.space_id`。人物、名字、確認與「不是」都指向臉而不是向量，所以不變；原本自動指派給已命名者的臉也保留。尚未決定的臉在下一次分群時重新分組。
+4. **換回**：舊 space 保留 **7 天**，期間換回不必重算，只補之後新增的照片。到期後由 Worker 閒置時的分群請求觸發刪除。
+5. **關閉與清除**在任何時刻都涵蓋兩個 space；「忽略並刪除生物特徵」的臉不會被新模型重新計算。
+6. **門檻**屬於模型：寫在模型目錄的 `defaults.thresholds`，由使用中的 space 決定。
 
 ---
 
@@ -379,6 +389,17 @@ CREATE INDEX CONCURRENTLY face_emb_w3f9a_s12_hnsw
 | 線上指派查詢（每臉 k-NN） | HNSW | < 5 ms | 5–15 ms |
 | HDBSCAN（未指派池 2 萬，直接跑） | 8 核 | ~30–90 s | 用近似 k-NN 圖：數分鐘 |
 | 「找這個人」（3 張參考臉 × k=500） | | ~20–60 ms | ~50–150 ms |
+
+實測（2026-12-22，參考機 9900X，合成向量 512 維、300 人，ADR-0084）：
+
+| 項目 | 1 萬張臉 | 5 萬 | 20 萬 |
+|------|---------|------|-------|
+| 找人，1 張參考臉 | 55 ms | 65 ms | 113 ms |
+| 找人，24 張參考臉 | 72 ms | 95 ms | 199 ms |
+| 找人，約 2,850 張確認臉當參考 | 0.24 s | 0.76 s | 2.3 s |
+| 「可能也是他」（此人 3,000 張） | 0.13 s | 0.20 s | 0.85 s |
+| 加入一張有一張臉的照片（已知的人；陌生人要再加一次全部掃描，20 萬張約 0.1 s） | 36 ms | 19 ms（索引） | 13 ms（索引） |
+| 第一次分群／重跑 | 4.7／0.3 s | 20／5.6 s | 95 s／— |
 
 > 人物數通常遠小於臉數：10 萬張照片中，命名的 person 一般約 50–300 個，未命名群組約 500–3,000 個【估算】。
 
@@ -765,7 +786,7 @@ class FaceOut(BaseModel):
 class FaceConfig(BaseModel):
     detector: str; embedder: str; quality: str | None = None
     det_max_side: int = 1280; det_score: float = 0.7; max_faces: int = 50
-    min_side_px_embed: int = 32; produce_thumbs: bool = True
+    min_side_px_embed: int = 24; min_side_px_cluster: int = 32; produce_thumbs: bool = True  # ADR-0036
 
 # opagent/inference/adapter.py（新增）
 class FaceDetectorAdapter(ModelAdapter, Protocol):
@@ -801,7 +822,8 @@ class FaceQualityAdapter(ModelAdapter, Protocol):
 | GET/PUT | `/workspaces/{ws}/faces/settings`（enabled、sources、model、storage、viewer_can_see、mcp_faces_enabled、mcp_face_media_policy） | face:admin |
 | POST | `/workspaces/{ws}/faces/purge` `{confirm_name}` | face:admin |
 | GET | `/workspaces/{ws}/people?status=&q=&cursor=` · GET/PATCH `/people/{id}` | face:read / face:write |
-| POST | `/people/{id}/merge` `{into}` · `/people/{id}/split` `{face_ids}` · `/people/{id}/ignore` `{delete_biometrics}` | face:write |
+| POST | `/people/{id}/merge` `{into}` · `/people/{id}/split` `{face_ids}`（有臉已不屬於此人時 409 `FACES_MOVED`） · `/people/from-find/preview`（不寫入） · `/people/{id}/ignore` `{delete_biometrics}` | face:write |
+| GET | `/people/{id}/split-suggestion` → `{groups: [{face_ids, photos, cover, faces}]}` 或 null，`?force=true` 為手動拆開；`POST …/split-suggestion/dismiss` 之後不再提，可在紀錄復原 | face:read / face:write |
 | GET | `/people/{id}/faces?state=&order=least_similar` · `/people/{id}/co-occurrence` · `/people/{id}/photos` | face:read |
 | POST | `/faces/bulk-assign` `[{face_id, person_id, kind}]` | face:write |
 | POST | `/workspaces/{ws}/faces/find` `{face_ids[] \| person_ids[] \| query_handle}` · `/faces/query-image`（multipart → `query_handle`，TTL 10 分鐘） | face:read |

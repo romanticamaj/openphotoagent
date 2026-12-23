@@ -10,6 +10,7 @@ Local options can only narrow what the token allows: ``--readonly`` hides every 
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -21,15 +22,15 @@ import httpx
 READONLY_OK = None  # filled from tools/list annotations
 
 
-def _server(home: Path, explicit: str | None) -> str | None:
-    if explicit:
+def _server(home: Path, explicit: str | None, local_only: bool = False) -> str | None:
+    if explicit and not local_only:
         return explicit.rstrip("/")
-    env = os.environ.get("OPAGENT_SERVER")
+    env = None if local_only else os.environ.get("OPAGENT_SERVER")
     if env:
         return env.rstrip("/")
     run = home / "run" / "api.json"
     try:
-        info = json.loads(run.read_text())
+        info = json.loads(run.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return f"http://127.0.0.1:{int(info['port'])}"
@@ -40,18 +41,30 @@ def _err(rid: Any, code: int, msg: str) -> dict[str, Any]:
 
 
 class Relay:
-    def __init__(self, home: Path, token: str | None, server: str | None = None, readonly: bool = False) -> None:
+    def __init__(
+        self,
+        home: Path,
+        token: str | None,
+        server: str | None = None,
+        readonly: bool = False,
+        *,
+        local_only: bool = False,
+    ) -> None:
+        self.local_only = local_only
         self.home, self.token, self.explicit, self.readonly = home, token, server, readonly
         self.client_info: dict[str, Any] | None = None
         self.readonly_tools: set[str] = set()
-        self.http = httpx.Client(timeout=120)
+        self.protocol: str | None = None  # agreed at initialize; this process is the session (MCP-TRN-015)
+        self.http = httpx.Client(timeout=120, trust_env=not local_only)
 
     def _post(self, msg: dict[str, Any]) -> httpx.Response | None:
         headers = {"Authorization": f"Bearer {self.token}", "X-OPA-Transport": "stdio"}
-        if self.client_info and self.client_info.get("name"):
-            headers["X-OPA-Client-Name"] = str(self.client_info["name"])[:100]
+        if self.protocol:
+            headers["MCP-Protocol-Version"] = self.protocol
+        # handle() forwards clientInfo in UTF-8 JSON. A second copy in an HTTP header would
+        # break clients with non-ASCII names and interpret their text as header syntax.
         for _attempt in range(2):  # a restarted app has a new port: look it up again once
-            base = _server(self.home, self.explicit)
+            base = _server(self.home, self.explicit, self.local_only)
             if base is None:
                 return None
             try:
@@ -86,13 +99,32 @@ class Relay:
             return _err(rid, -32001, "存取權杖無效或已撤銷：請在 app 的「連接 AI 助手」重新建立")
         if r.status_code == 202 or "id" not in msg:
             return None
-        out = r.json()
+        # One failed request must not end the session: whatever is not a JSON-RPC answer becomes an error for this
+        # id, and the next line is read as usual (MCP-TRN-014). The body is not passed on.
+        try:
+            out = r.json() if r.status_code < 500 else None
+        except ValueError:
+            out = None
+        if not isinstance(out, dict) or not ("result" in out or "error" in out):
+            said = out.get("message") if isinstance(out, dict) else None  # e.g. 403: MCP is switched off in the app
+            why = str(said)[:200] if isinstance(said, str) and r.status_code < 500 else "這次呼叫沒有完成，可以再試一次"
+            return _err(rid, -32603, f"OpenPhotoAgent 回應錯誤（HTTP {r.status_code}）：{why}")
+        if method == "initialize" and isinstance(out.get("result"), dict):
+            agreed = out["result"].get("protocolVersion")
+            self.protocol = agreed if isinstance(agreed, str) else None
         if method == "tools/list" and "result" in out:
             tools = out["result"].get("tools") or []
             self.readonly_tools = {t["name"] for t in tools if (t.get("annotations") or {}).get("readOnlyHint")}
             if self.readonly:
                 out["result"]["tools"] = [t for t in tools if t["name"] in self.readonly_tools]
         return dict(out)
+
+
+def utf8_stdio() -> None:
+    """JSON-RPC over stdio is UTF-8 whatever the console's code page: cp1252 could not print a Chinese caption."""
+    for stream in (sys.stdin, sys.stdout):
+        if isinstance(stream, io.TextIOWrapper):  # a test can swap in a StringIO
+            stream.reconfigure(encoding="utf-8", newline="\n")
 
 
 def serve(relay: Relay, stdin: IO[str] = sys.stdin, stdout: IO[str] = sys.stdout) -> None:

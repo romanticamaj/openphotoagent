@@ -99,7 +99,7 @@ def test_media_variants_are_served_from_the_derived_cache(embedded_pg, sandbox_t
 @pytest.mark.perf
 @pytest.mark.tc("VIEW-009")
 def test_view_009_timeline_latency(embedded_pg):
-    client = TestClient(create_app(dsn=embedded_pg.dsn))
+    app = create_app(dsn=embedded_pg.dsn)
     eng = engine_for(embedded_pg.dsn)
     with eng.begin() as c:
         c.execute(
@@ -122,12 +122,13 @@ def test_view_009_timeline_latency(embedded_pg):
             ds.append(time.perf_counter() - t0)
         return statistics.quantiles(ds, n=20)[18]
 
-    buckets = client.get("/api/v1/timeline/buckets").json()["buckets"]
-    assert sum(b["count"] for b in buckets) == 100_000
-    assert p95(lambda: client.get("/api/v1/timeline/buckets")) < 0.050
-    big = max(buckets, key=lambda b: b["count"])
-    assert big["count"] <= 5000
-    assert p95(lambda: client.get(f"/api/v1/timeline/buckets/{big['month']}")) < 0.080
+    with TestClient(app) as client:  # started as a server is (PERF-011)
+        buckets = client.get("/api/v1/timeline/buckets").json()["buckets"]
+        assert sum(b["count"] for b in buckets) == 100_000
+        assert p95(lambda: client.get("/api/v1/timeline/buckets")) < 0.050
+        big = max(buckets, key=lambda b: b["count"])
+        assert big["count"] <= 5000
+        assert p95(lambda: client.get(f"/api/v1/timeline/buckets/{big['month']}")) < 0.080
 
 
 @pytest.mark.integration
@@ -144,7 +145,7 @@ def test_info_panel_lists_locations_and_preset_categories(embedded_pg, sandbox_t
     assert all(loc["root_alias"] == "photos" and loc["source_id"] == src and not loc["missing"] for loc in locs)
     p = client.get("/api/v1/presets/by-content-12", params={"lang": "zh-TW"}).json()
     cats = {c["key"]: c["name"] for c in p["categories"]}
-    assert len(cats) == 12 and cats["pets"] == "寵物" and cats["other"] == "其他"
+    assert len(cats) == 12 and cats["pets"] == "動物" and cats["other"] == "其他"
     en = client.get("/api/v1/presets/by-content-12", params={"lang": "en"}).json()
-    assert {c["key"]: c["name"] for c in en["categories"]}["pets"] == "Pets"
+    assert {c["key"]: c["name"] for c in en["categories"]}["pets"] == "Animals"
     assert client.get("/api/v1/presets/nope").status_code == 404

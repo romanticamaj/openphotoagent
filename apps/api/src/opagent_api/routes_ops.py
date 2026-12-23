@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from opagent_db.schema import operation, result, worker
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from .events import replay
 from .operations import op_dict, set_op_status, sweep_retention
@@ -36,7 +36,61 @@ def list_operations(
         q = q.where(operation.c.status == "failed")
     with _st(req).engine.begin() as c:
         rows = c.execute(q.order_by(operation.c.created_at.desc(), operation.c.id).limit(limit)).all()
-    return [op_dict(r) for r in rows]
+        out = [op_dict(r) for r in rows]
+        _with_job_state(c, out)
+    return out
+
+
+def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
+    """A job's row carries where the job is and how it ended (ACT-016): a 依日期 preview is an organize job waiting
+    for approval, and its row said 「整理 完成」. The page names it from `job_status` and `outcome`."""
+    from opagent_db.schema import job, output_plan
+
+    ids = [o["subject"]["id"] for o in ops if (o.get("subject") or {}).get("kind") == "job" and o["subject"].get("id")]
+    if not ids:
+        return
+    rows = c.execute(select(job.c.id, job.c.status, job.c.params, job.c.plan_id).where(job.c.id.in_(ids))).all()
+    # Every row of a plan says where the plan stands (ACT-028). Older jobs have no pointer: their plan is found by
+    # the job it belongs to, in the same query. Without it 活動 listed a finished plan as still waiting.
+    pointers = [r.plan_id for r in rows if r.plan_id]
+    orphans = [r.id for r in rows if not r.plan_id]
+    plans = c.execute(
+        select(output_plan.c.id, output_plan.c.job_id, output_plan.c.status, output_plan.c.summary).where(
+            or_(output_plan.c.id.in_(pointers), output_plan.c.job_id.in_(orphans))
+        )
+    ).all()
+    by_id = {p.id: p for p in plans}
+    by_job: dict[str, list[Any]] = {}
+    for p in plans:
+        by_job.setdefault(p.job_id, []).append(p)
+    state = {}
+    for r in rows:
+        p = r.params or {}
+        extra: dict[str, Any] = {"outcome": p.get("outcome")}
+        plan, plan_id = by_id.get(r.plan_id), r.plan_id
+        if not plan_id:  # never guess among two plans (as `_current_plan`): the one not replaced, if there is one
+            mine = by_job.get(r.id, [])
+            live = [x for x in mine if x.status != "superseded"] or mine
+            plan = live[0] if len(live) == 1 else None
+            plan_id = plan.id if plan is not None else None
+        if plan_id:  # which plan, how many and where to (ACT-022): rows read only 「建立整理計畫 · 完成」
+            tgt: dict[str, Any] = p["target"] if isinstance(p.get("target"), dict) else {}
+            where = "/".join(x for x in (tgt.get("root_alias"), (tgt.get("sub_path") or "").strip("/")) if x)
+            sm = (plan.summary if plan is not None else None) or {}
+            # what kind of plan (ACT-026): a 複製到資料夾 plan and a 依日期 plan read alike in 活動
+            kind = "trash" if sm.get("trash") else p.get("preset")
+            extra |= {"plan_id": plan_id, "photos": sm.get("total") or sm.get("trash"), "target": where or None}
+            # where the plan itself is (ACT-027): an approved, undone or discarded plan no longer waits for anyone;
+            # neither does one that is no longer there
+            status = plan.status if plan is not None else "discarded"
+            discarded = status == "draft" and p.get("outcome") == "discarded"
+            extra |= {"plan_kind": kind, "plan_status": "discarded" if discarded else status}
+        state[r.id] = (r.status, {k: v for k, v in extra.items() if v is not None})
+    for o in ops:
+        sub = o.get("subject") or {}
+        if sub.get("kind") == "job" and sub.get("id") in state:
+            status, extra = state[sub["id"]]
+            o["subject"] = {**sub, "job_status": status, **extra}
 
 
 @router.get("/operations/{op_id}")
@@ -79,7 +133,16 @@ def _leased(c: Any, op_id: str) -> bool:
 
 
 # heavy work the tray's "pause all / resume all" acts on (06 §5; downloads keep going)
-HEAVY_TYPES = ("job.label", "scan", "thumbnail", "reindex", "face.reembed", "model.load", "benchmark.run")
+HEAVY_TYPES = (
+    "job.label",
+    "scan",
+    "thumbnail",
+    "reindex",
+    "face.reembed",
+    "model.load",
+    "benchmark.run",
+    "video.index",
+)
 
 
 @router.post("/operations/pause-all")
@@ -88,9 +151,27 @@ def pause_all(req: Request) -> dict[str, Any]:
     st = _st(req)
     done: list[str] = []
     with st.engine.begin() as c:
+        from . import video_index
+
+        for oid in (
+            c.execute(
+                select(operation.c.id).where(
+                    operation.c.type == "video.index", operation.c.status.in_(("queued", "running", "waiting"))
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            video_index.local_ui(req, tray=True)
+            video_index.control(c, st, oid, "pause")
+            done.append(oid)
         rows = c.execute(
             select(operation.c.id, operation.c.status)
-            .where(operation.c.type.in_(HEAVY_TYPES), operation.c.status.in_(("queued", "running", "waiting")))
+            .where(
+                operation.c.type.in_(HEAVY_TYPES),
+                operation.c.type != "video.index",
+                operation.c.status.in_(("queued", "running", "waiting")),
+            )
             .with_for_update()
         ).all()
         for oid, status in rows:
@@ -137,9 +218,25 @@ def resume_all(req: Request) -> dict[str, Any]:
 def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
     st = _st(req)
     with st.engine.begin() as c:
+        if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.index":
+            from . import video_index
+
+            video_index.local_ui(req, tray=req.url.path.endswith("/operations/resume-all"))
+            video_index.control(c, st, op_id, action)
+            return op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())
+        if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.copy.prepare":
+            from . import video_copy, video_index
+
+            video_index.local_ui(req)
+            video_copy.control(c, st, op_id, action)
+            return op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        if op.type in ("face.reembed", "model.download"):
+            from .face_model import may_control
+
+            may_control(c, req, op, tray=req.url.path.endswith("/operations/resume-all"))
         if action == "resume":
             blockers = _resume_blockers(c, op)
             if blockers:
@@ -163,6 +260,9 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             )
         elif action == "pause" and op.status == "waiting" and _leased(c, op_id):
             set_op_status(c, st.clock, op_id, "pausing")  # the worker confirms when it has stopped (ADR-0004)
+        elif action == "pause" and op.status == "queued":  # not started: the way pause-all takes too (DL-036)
+            set_op_status(c, st.clock, op_id, "waiting", "PAUSED_BY_USER")
+            set_op_status(c, st.clock, op_id, "paused", "PAUSED_BY_USER")
         elif action == "pause":
             set_op_status(c, st.clock, op_id, "pausing")
             set_op_status(c, st.clock, op_id, "paused", "PAUSED_BY_USER")
@@ -171,6 +271,10 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             set_op_status(c, st.clock, op_id, "cancelling" if held else "cancelled")
         else:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
+    if action == "cancel" and op.type in ("face.reembed", "model.download"):
+        from .face_model import on_operation
+
+        on_operation(st, op_id)  # a face model switch ends with its download or its embedding (ADR-0085)
     return get_operation(op_id, req)
 
 

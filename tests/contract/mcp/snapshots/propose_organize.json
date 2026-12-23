@@ -5,7 +5,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "依條件把照片 copy/move/symlink/trash 到輸出資料夾，或寫 XMP sidecar。只會產生預覽計畫，不會改動任何檔案。套用需另呼叫 apply_organize，並由使用者在 app 內核准。建議優先使用 copy。",
+  "description": "建立整理的預覽計畫：只會產生預覽，不會改動任何檔案，也不會搬動任何照片。action 目前接受 copy、move、trash（移到各來源內可復原的垃圾桶）；優先使用 copy，其餘 action 會被拒絕。衝突政策只支援 rename；唯讀來源的 move 只會複製。target 必須是 list_folders 中 writable=true 的資料夾。path_template 是 target 之下的完整相對路徑，最後一段必須是檔名並包含 {stem} 與 {ext}，例：{date:YYYY}/{date:MM}/{stem}{ext}。可用變數：{stem}（原檔名）、{ext}（含點的副檔名）、{date:YYYY}、{date:MM}、{date:DD}、{date:YYYY-MM}、{date:YYYY-MM-DD}、{taken_at:%Y-%m}（strftime 只能寫在變數內）、{category}、{category_key}；沒有拍攝日期的照片使用檔案時間。計畫建立後，請使用者到 app 的「連接 AI 助手」頁面檢查並親自核准；AI 助手不能核准或套用。之後可用 get_organize_plan 查看 status。",
   "inputSchema": {
     "$defs": {
       "FolderRef": {
@@ -78,6 +78,11 @@
             "maximum": 1000,
             "minimum": 0,
             "type": "number"
+          },
+          "month_day": {
+            "description": "MM-DD：每年的這一天（本地時間）",
+            "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+            "type": "string"
           },
           "orientation": {
             "enum": [

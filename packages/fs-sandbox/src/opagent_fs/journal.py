@@ -7,6 +7,7 @@ side effect, so it is durable (fsync) when ``intent()`` returns (OUT-JRN-001).
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -25,6 +26,12 @@ CREATE TABLE IF NOT EXISTS journal (
   post_state TEXT
 );
 CREATE INDEX IF NOT EXISTS journal_plan ON journal(plan_id, seq);
+CREATE TABLE IF NOT EXISTS journal_scratch (
+  intent_seq INTEGER PRIMARY KEY REFERENCES journal(seq),
+  filename TEXT NOT NULL,
+  device TEXT NOT NULL,
+  inode TEXT NOT NULL
+);
 CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal
 BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal
@@ -41,6 +48,9 @@ class Journal:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self._db.close()
 
     def _emit(self, ev: str) -> None:
         if self.on_event:
@@ -77,6 +87,26 @@ class Journal:
         seq = self._insert(plan_id, action_id, op, "intent", args, pre_state)
         self._emit("journal.intent")
         return seq
+
+    def scratch_created(self, seq: int) -> Callable[[str, os.stat_result], None]:
+        """Remember the file actually opened exclusively, before writing any content.
+
+        Retain decimal strings for Windows file IDs that exceed SQLite's signed 64-bit range.
+        """
+
+        def record(name: str, info: os.stat_result) -> None:
+            self._db.execute(
+                "INSERT INTO journal_scratch(intent_seq, filename, device, inode) VALUES (?,?,?,?)",
+                (seq, name, str(info.st_dev), str(info.st_ino)),
+            )
+
+        return record
+
+    def scratch(self, seq: int) -> tuple[str, int, int] | None:
+        row = self._db.execute(
+            "SELECT filename, device, inode FROM journal_scratch WHERE intent_seq=?", (seq,)
+        ).fetchone()
+        return (row[0], int(row[1]), int(row[2])) if row else None
 
     def done(self, seq: int, post_state: dict[str, Any]) -> None:
         row = self._db.execute("SELECT plan_id, action_id, op FROM journal WHERE seq=?", (seq,)).fetchone()

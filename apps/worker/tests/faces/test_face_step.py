@@ -85,6 +85,42 @@ def test_query_embedding_task_returns_vectors_only_in_the_answer(w):
     assert not list((w.w.home).rglob("*query*"))
 
 
+def _no_heif_yet(monkeypatch):
+    """As in a process that has decoded no HEIC. Pillow keeps the names and the openers apart: a name without its opener
+    makes every ``Image.open`` fail, which it did whenever another test had loaded all of Pillow's formats before."""
+    from opagent_worker import imaging
+    from PIL import Image
+
+    monkeypatch.setattr(Image, "ID", [k for k in Image.ID if k not in ("HEIF", "AVIF")])
+    for kind in ("HEIF", "AVIF"):
+        monkeypatch.delitem(Image.OPEN, kind, raising=False)
+    monkeypatch.setattr(imaging, "_HEIF", False)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("FACE-FIND-035")
+def test_find_035_an_iphone_photo_can_be_the_query(w, monkeypatch):
+    """回歸：app 剛開、還沒讀過任何 HEIC 時，用 iPhone 照片找人會說檔案讀不出來。"""
+    # a worker that has decoded no HEIC yet: the opener is registered on first use, for the whole process
+    _no_heif_yet(monkeypatch)
+    w.client.post("/api/v1/faces/enable", json={"consent": True, "consent_text_version": "v1"}, headers=UI)
+    st = w.client.app.state.opa
+    st.blobs["tok"] = (FX.parent / "heic" / "IMG_0001.HEIC").read_bytes()
+    out = w.w._do_face_embed_query({"blob": "tok", "name": "IMG_p3.jpg"}, "t1")
+    assert out.get("error") is None and len(out["faces"]) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-IMG-004")
+def test_srch_img_004_an_iphone_photo_can_be_the_search(w, monkeypatch):
+    """回歸：以圖搜圖有同樣的問題：還沒讀過任何 HEIC 時，iPhone 照片讀不出來。"""
+    _no_heif_yet(monkeypatch)
+    w.w.embedder = w.w.embedder or FakeBackend()
+    w.client.app.state.opa.blobs["tok"] = (FX.parent / "heic" / "IMG_0001.HEIC").read_bytes()
+    out = w.w._do_embed_image({"token": "tok"}, "t1")
+    assert out.get("error") is None
+
+
 @pytest.mark.security
 @pytest.mark.tc("FACE-PRG-002")
 def test_prg_002_purge_destroys_the_key_and_sealed_backups_stay_closed(w, monkeypatch):

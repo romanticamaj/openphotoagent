@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from opagent_fs.safepath import PathViolation, RootConfig, Sandbox, is_within
 
@@ -38,10 +38,11 @@ REL = st.lists(SEGMENTS, max_size=6).map("/".join) | st.text(max_size=40)
 
 @pytest.fixture(scope="module")
 def tree():
-    base = Path(tempfile.mkdtemp(prefix="fs024-"))
-    (base / "root").mkdir()
-    (base / "outside").mkdir()
-    return base
+    with tempfile.TemporaryDirectory(prefix="fs024-") as temp:
+        base = Path(temp)
+        (base / "root").mkdir()
+        (base / "outside").mkdir()
+        yield base
 
 
 @pytest.mark.property
@@ -88,21 +89,29 @@ def random_tree(draw):
 @pytest.mark.security
 @pytest.mark.tc("FS-025")
 @settings(max_examples=100, deadline=None)
+@example(spec=([], [("b", "in"), ("a", "out"), ("b/a", "in")], ["a", "b/a", "a/secret.txt"]))
 @given(spec=random_tree())
 def test_fs_025_real_tree_with_random_symlinks(spec):
+    with tempfile.TemporaryDirectory(prefix="fs025-") as temp:
+        _probe_tree(Path(temp), spec)
+
+
+def _probe_tree(base, spec):
     dirs, links, probes = spec
-    base = Path(tempfile.mkdtemp(prefix="fs025-"))
     root, outside = base / "root", base / "outside"
     root.mkdir()
     outside.mkdir()
-    (outside / "secret.txt").write_text("s")
+    (outside / "secret.txt").write_text("s", encoding="utf-8")
     for d in dirs:
         (root / d).mkdir(parents=True, exist_ok=True)
     targets = {"in": root / "a", "out": outside, "out_file": outside / "secret.txt", "root": root}
     for path, kind in links:
         p = root / path
-        if p.parent.is_dir() and not os.path.lexists(p) and not p.parent.is_symlink():
-            os.symlink(targets[kind], p)
+        # Build links only within actual directories created above. Never follow an earlier link,
+        # including a dangling or cyclic Windows directory symlink, when preparing another link.
+        parents = reversed(p.relative_to(root).parents)
+        if all(not (root / q).is_symlink() and (root / q).is_dir() for q in parents) and not os.path.lexists(p):
+            os.symlink(targets[kind], p, target_is_directory=kind != "out_file")
     sb = Sandbox([RootConfig("r", str(root), "ro")])
     real_root = Path(os.path.realpath(root))
     for rel in probes:

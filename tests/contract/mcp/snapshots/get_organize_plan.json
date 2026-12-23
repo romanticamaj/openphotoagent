@@ -4,7 +4,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "計畫狀態、摘要與動作明細（分頁；可只看衝突）。",
+  "description": "計畫狀態、摘要與動作明細（分頁；可只看衝突）。使用者在 app 內核准、套用或復原之後，status 會是 draft、approved、applying、applied、partially_applied、undoing、undone 或 failed，可用來確認結果。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

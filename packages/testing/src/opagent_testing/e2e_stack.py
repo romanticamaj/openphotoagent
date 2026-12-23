@@ -33,17 +33,47 @@ from .hfserver import HfFile, HfServer
 
 REPO = Path(__file__).resolve().parents[4]
 FIX = REPO / "fixtures" / "photos"
-SIGLIP_REPO = "openphotoagent/siglip2-so400m-patch14-384-onnx"
+SIGLIP_REPO = "onnx-community/siglip2-so400m-patch14-384-ONNX"
 QWEN_REPO = "Qwen/Qwen3-VL-8B-Instruct-GGUF"
 REV = "0123456789abcdef0123456789abcdef01234567"
 # small stand-ins for the pinned weights; sizes are what the recorded server really serves
-SIGLIP = [("vision_model_int8.onnx", 600_000), ("text_model_int8.onnx", 400_000), ("tokenizer.json", 20_000)]
+SIGLIP = [("onnx/vision_model_fp16.onnx", 600_000), ("onnx/text_model_fp16.onnx", 400_000), ("tokenizer.json", 20_000)]
 QWEN = [("Qwen3VL-8B-Instruct-Q4_K_M.gguf", 6_000_000), ("mmproj-Qwen3VL-8B-Instruct-F16.gguf", 1_000_000)]
 DEAD = "http://127.0.0.1:9"  # discard port: connection refused → NET_UNREACHABLE
 
 
 def _files(spec: list[tuple[str, int]], seed0: int) -> list[HfFile]:
     return [HfFile(p, n, seed=seed0 + i) for i, (p, n) in enumerate(spec)]
+
+
+# Raw doctor facts the worker would otherwise read from the machine running the suite. Pages and snapshots must
+# look the same on every host (VIS-005): the e2e home is a scratch dir, its free space says nothing about the app.
+HOST_FACTS: dict[str, Any] = {"disk": {"models_free": 500 * 1024**3}}
+
+
+def ready_models(photos: str, registry: Path, vlm_p: float) -> tuple[Any, Any]:
+    """Construct the same deterministic pair in the Playwright and disposable API stacks."""
+    from opagent_inference.fake import FakeBackend
+
+    if photos == "library":
+        from .e2e_scenes import models
+
+        return models(FIX, registry, vlm_p)
+    return FakeBackend(vlm_p=vlm_p, vectors="semantic"), FakeBackend(scores="mixed", vectors="semantic")
+
+
+def pin_host_facts(worker: Any) -> None:
+    worker.doctor_env = {**worker.doctor_env, **HOST_FACTS}
+
+
+class _Gone:
+    """The client of a worker whose process is no more."""
+
+    def __getattr__(self, _name: str) -> Any:
+        def fail(*_a: Any, **_k: Any) -> Any:
+            raise httpx.ConnectError("process gone")
+
+        return fail
 
 
 class Stack:
@@ -59,6 +89,9 @@ class Stack:
         siglip, qwen = _files(SIGLIP, 0), _files(QWEN, 10)
         self.default_rate_bps = rate_bps
         self.hf = HfServer(SIGLIP_REPO, siglip, more={QWEN_REPO: qwen}, rate_bps=rate_bps).start()
+        # the optional face model comes in a release zip (ADR-0085); random bytes here, never its weights
+        kids = HfFile("w600k_r50.onnx", 1_000_000, seed=40)
+        kids_zip = self.hf.release("deepinsight/insightface/releases/download/v0.7/buffalo_l.zip", kids)
         self.registry = base / "registry"
         if self.registry.exists():
             shutil.rmtree(self.registry)
@@ -66,7 +99,7 @@ class Stack:
         pins = [
             {
                 "model": "siglip2-so400m-384",
-                "variant": "onnx-int8",
+                "variant": "onnx-fp16",
                 "revision": REV,
                 "files": [{"path": f.path, "size": f.size, "sha256": f.sha256, "lfs_oid": f.sha256} for f in siglip],
             },
@@ -76,8 +109,14 @@ class Stack:
                 "revision": REV,
                 "files": [{"path": f.path, "size": f.size, "sha256": f.sha256, "lfs_oid": f.sha256} for f in qwen],
             },
+            {
+                "model": "insightface-buffalo-l",
+                "variant": "onnx-fp32",
+                "revision": REV,
+                "files": [{"path": kids.path, "size": kids.size, "sha256": kids.sha256, "archive_size": kids_zip.size}],
+            },
         ]
-        (self.registry / "pins.lock").write_text(json.dumps({"schema_version": 1, "pins": pins}))
+        (self.registry / "pins.lock").write_text(json.dumps({"schema_version": 1, "pins": pins}), encoding="utf-8")
         self.pg = EmbeddedPg(self.home / "pg")
         self.dsn = self.pg.start()
         from opagent_db.schema import create_all
@@ -87,6 +126,7 @@ class Stack:
         self.worker: Any = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._retired: list[Any] = []
         self.app = self._app()
 
     # ---- app ---------------------------------------------------------------
@@ -201,7 +241,12 @@ class Stack:
                     {"k": keep},
                 )
                 have = c.execute(text("SELECT count(*) FROM asset_embedding")).scalar_one()
+                spaces = c.execute(text("SELECT space_id, count(*) FROM asset_embedding GROUP BY 1 ORDER BY 1")).all()
             eng.dispose()
+            if len(spaces) > 1:
+                # the page counts one space and this counts them all. Seen once in CI (4 shown, 12 kept) and never
+                # reproduced: say which spaces there were, instead of failing later on a number
+                raise RuntimeError(f"drop-embeddings: vectors in more than one space (id, rows): {spaces}")
             return {"searchable": int(have), "total": int(total)}
 
         @ctl.post("/bulk-library")
@@ -249,6 +294,53 @@ class Stack:
             group named 小明 and a few low-margin faces left as suggestions for review."""
             return self.face_library(**(body or {}))
 
+        @ctl.post("/find-person-library")
+        def find_person_library(body: dict[str, bool] | None = None) -> dict[str, Any]:
+            """Photos of two people on disk, scanned, with a face backend on the worker; faces stay off until the test
+            turns them on. ``assets``: file name -> asset id; ``queries``: where the photos to search with are.
+            ``many``: more photos of the two."""
+            from opagent_db.schema import engine_for
+            from sqlalchemy import text
+
+            from . import e2e_faces
+
+            backend = e2e_faces.ByContent()
+            queries = self.base / "queries"
+            e2e_faces.write(self.photos / "people", queries, backend, **(body or {}))
+            client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
+            src = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "people"}).json()["id"]
+            client.post(f"/api/v1/sources/{src}/scan").raise_for_status()
+            self._wait(client, lambda: self._scan_done(src), 60)
+            self.worker.face_backend = self.worker._face_default = backend
+            # the other model is there to be used once it is chosen and its download is in (FACE-UI-093)
+            reg = self.app.state.opa.registry()
+            other = e2e_faces.Kids(backend)
+            for key, fake in (("auraface-v1", backend), ("insightface-buffalo-l", other)):
+                fake.fingerprint = reg.face_fingerprint(key)
+                self.worker.face_models[key] = fake
+            eng = engine_for(self.dsn)
+            with eng.begin() as c:
+                rows = c.execute(text("SELECT rel_path, asset_id FROM asset_location")).all()
+                c.execute(  # the usual face model is on the disk, as on any machine that has found faces
+                    text(
+                        "INSERT INTO installation(id, worker_id, kind, key, status)"
+                        " VALUES ('e2e-auraface', 'local', 'model', 'auraface-v1@onnx-fp32', 'installed')"
+                    )
+                )
+            eng.dispose()
+            return {"assets": {r.rel_path.rsplit("/", 1)[-1]: r.asset_id for r in rows}, "queries": str(queries)}
+
+        @ctl.get("/faces-found")
+        def faces_found() -> dict[str, int]:
+            from opagent_db.schema import engine_for
+            from sqlalchemy import text
+
+            eng = engine_for(self.dsn)
+            with eng.connect() as c:
+                n = c.execute(text("SELECT count(*) FROM face")).scalar_one()
+            eng.dispose()
+            return {"faces": int(n)}
+
         @ctl.get("/client-config")
         def client_config(client: str) -> dict[str, Any]:
             """Where the connect wizard will write (a sandboxed home with an existing config, MCP-PAT-002)."""
@@ -292,12 +384,22 @@ class Stack:
         return {"base": str(self.base), "photos": str(self.photos), "sorted": str(self.sorted)}
 
     # ---- scenario ----------------------------------------------------------
+    JOIN_S = 15.0
+
     def _stop_worker(self) -> None:
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(15)
+            self._thread.join(self.JOIN_S)
+            if self._thread.is_alive():
+                # in the middle of a slow batch (16 photos at 6 s each): it went on storing vectors in the scenarios
+                # after this one, and their search answered from those few (E2E-S-002, E2E-S-003)
+                self.worker.client = _Gone()
         self._stop = threading.Event()
         self._thread = None
+        for w in [*self._retired, self.worker]:
+            if w is not None:
+                w.close()
+        self._retired = []
 
     def _wipe_db(self) -> None:
         from opagent_db.schema import engine_for, metadata
@@ -432,7 +534,10 @@ class Stack:
         os.environ["OPAGENT_CLI_PATH"] = str(self.base / "app" / "bin" / "opagent")
         p = mcp_clients.config_path("claude-desktop")
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"mcpServers": {"other": {"command": "/usr/bin/other-server"}}}, indent=2) + "\n")
+        p.write_text(
+            json.dumps({"mcpServers": {"other": {"command": "/usr/bin/other-server"}}}, indent=2) + "\n",
+            encoding="utf-8",
+        )
         (self.home / "data" / "secrets").mkdir(parents=True, exist_ok=True)
         shutil.rmtree(self.home / "data" / "secrets")
 
@@ -451,7 +556,7 @@ class Stack:
                 shutil.copy2(f, self.photos / "other" / f.name)
         run = Path(self.web_dist).parent / "e2e" / ".run" if self.web_dist else self.base / ".run"
         run.mkdir(parents=True, exist_ok=True)
-        (run / "tree.json").write_text(json.dumps(self.tree()))
+        (run / "tree.json").write_text(json.dumps(self.tree()), encoding="utf-8")
 
     def reset(
         self,
@@ -479,19 +584,30 @@ class Stack:
             {"alias": "photos", "path": str(self.photos), "mode": "ro"},
             {"alias": "sorted", "path": str(self.sorted), "mode": "rw"},
         ]
+        scene_library = photos == "library" and organize == "by-content-12" and models == "ready"
+        registry = self.registry
+        if scene_library:
+            registry = self.registry.with_name("scene-registry")
+            shutil.copytree(self.registry, registry, dirs_exist_ok=True)
+        self.app.state.opa.registry_dir = registry
+        backend, embedder = (
+            ready_models("library" if scene_library else "trip", registry, vlm_p) if models == "ready" else (None, None)
+        )
         self.worker = WorkerAgent(
             client,
             roots=roots,
             home=wh,
-            backend=FakeBackend(vlm_p=vlm_p, vectors="semantic") if models == "ready" else None,
-            embedder=FakeBackend(scores="mixed", vectors="semantic") if models == "ready" else None,
+            backend=backend,
+            embedder=embedder,
             worker_id="local",
             hw_profile=hw,
             models_root=wh / "models",
             download_sources=[self.hf.url if net == "on" else DEAD],
         )
+        self.worker.archive_base = self.hf.url if net == "on" else DEAD
         # stand-in models are a few MB: do not make the suite depend on the host's spare gigabytes (06 §2.5 reserve)
         self.worker.download_reserve_floor = 0
+        pin_host_facts(self.worker)
         if models == "ready":  # caption text models for R2 (ADR-0014); semantic fakes, cross-lingual keywords
             self.worker.text_embedders = {
                 "qwen3-embedding-0.6b": FakeBackend(vectors="semantic"),
@@ -552,15 +668,9 @@ class Stack:
     def restart(self) -> dict[str, bool]:
         from opagent_worker.agent import WorkerAgent
 
-        class _Dead:
-            def __getattr__(self, _name: str) -> Any:
-                def fail(*_a: Any, **_k: Any) -> Any:
-                    raise httpx.ConnectError("process gone")
-
-                return fail
-
         old = self.worker
-        old.client = _Dead()
+        self._retired.append(old)  # its files stay open until the next reset, like a dying process's handles
+        old.client = _Gone()
         self._stop.set()
         self._stop = threading.Event()
         client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
@@ -577,6 +687,7 @@ class Stack:
         )
         # stand-in models are a few MB: do not make the suite depend on the host's spare gigabytes (06 §2.5 reserve)
         self.worker.download_reserve_floor = 0
+        pin_host_facts(self.worker)
         self.worker.text_embedders = old.text_embedders
         self.worker.register()
         self._thread = threading.Thread(target=self.worker.run_forever, args=(self._stop,), daemon=True)

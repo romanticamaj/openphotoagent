@@ -1,14 +1,5 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import en from "@opa/i18n/locales/en.json";
-import zhTW from "@opa/i18n/locales/zh-TW.json";
-import errorsEn from "@opa/i18n/errors.en.json";
-import errorsZh from "@opa/i18n/errors.zh-TW.json";
-import soloEn from "@opa/i18n/errors.solo.en.json";
-import soloZh from "@opa/i18n/errors.solo.zh-TW.json";
-import checksEn from "@opa/i18n/checks.en.json";
-import checksZh from "@opa/i18n/checks.zh-TW.json";
-
 type Entries = Record<string, Record<string, string>>;
 /** Check ids contain dots ("decode.heic"); flatten them so they don't read as nested i18next keys. */
 export const checkKey = (id: string) => id.replace(/\./g, "_");
@@ -33,20 +24,92 @@ function pseudo(v: unknown): unknown {
   return v;
 }
 
-const forced = new URLSearchParams(globalThis.location?.search ?? "").get("lang");
-const lng =
-  forced === "pseudo" ? "pseudo" : (forced ?? navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh-TW" : "en";
+export function initialLanguage(search: string, system: string): string {
+  const forced = new URLSearchParams(search).get("lang");
+  if (forced === "pseudo") return forced;
+  let stored = null;
+  try { stored = localStorage.getItem("opa.language"); } catch { /* session only */ }
+  const preferred = stored === "zh-TW" || stored === "en" ? stored : system;
+  return (forced ?? preferred).toLowerCase().startsWith("zh") ? "zh-TW" : "en";
+}
+const lng = initialLanguage(globalThis.location?.search ?? "", navigator.language ?? "");
+i18n.on("languageChanged", (language) => {
+  document.documentElement.lang = language === "pseudo" ? "en" : language;
+});
 void i18n.use(initReactI18next).init({
-  resources: {
-    "zh-TW": { translation: { ...zhTW, errors: withSolo(errorsZh as Entries, soloZh as Entries), checks: flat(checksZh as Entries) } },
-    en: { translation: { ...en, errors: withSolo(errorsEn as Entries, soloEn as Entries), checks: flat(checksEn as Entries) } },
-    pseudo: {
-      translation: pseudo({ ...en, errors: withSolo(errorsEn as Entries, soloEn as Entries), checks: flat(checksEn as Entries) }) as Record<string, unknown>,
-    },
-  },
+  resources: {},
+  partialBundledLanguages: true,
   lng,
-  fallbackLng: "en",
+  fallbackLng: false,
   // one placeholder syntax everywhere: `{name}`, as in the generated error catalog (06 §4.7)
   interpolation: { escapeValue: false, prefix: "{", suffix: "}" },
 });
+
+async function catalog(language: "zh-TW" | "en"): Promise<Record<string, unknown>> {
+  if (language === "zh-TW") {
+    const [base, errors, solo, checks] = await Promise.all([
+      import("@opa/i18n/locales/zh-TW.json?opa-features"),
+      import("@opa/i18n/errors.zh-TW.json"),
+      import("@opa/i18n/errors.solo.zh-TW.json"),
+      import("@opa/i18n/checks.zh-TW.json"),
+    ]);
+    return { ...base.default, errors: withSolo(errors.default as Entries, solo.default as Entries), checks: flat(checks.default as Entries) };
+  }
+  const [base, errors, solo, checks] = await Promise.all([
+    import("@opa/i18n/locales/en.json?opa-features"),
+    import("@opa/i18n/errors.en.json"),
+    import("@opa/i18n/errors.solo.en.json"),
+    import("@opa/i18n/checks.en.json"),
+  ]);
+  return { ...base.default, errors: withSolo(errors.default as Entries, solo.default as Entries), checks: flat(checks.default as Entries) };
+}
+
+/** A partial i18next resource bundle must never mask a missing screen. Retry failed requests. */
+export function loadOnce<T>(fetcher: (language: string) => Promise<T>) {
+  const pending = new Map<string, Promise<T>>();
+  return (language: string): Promise<T> => {
+    const cached = pending.get(language);
+    if (cached) return cached;
+    const request = fetcher(language).catch((error) => {
+      pending.delete(language);
+      throw error;
+    });
+    pending.set(language, request);
+    return request;
+  };
+}
+
+function register(language: string, strings: object) {
+  i18n.addResourceBundle(language, "translation", language === "pseudo" ? pseudo(strings) : strings, true, true);
+}
+
+const loadLibrary = loadOnce(async (language) => {
+  const base = language === "zh-TW"
+    ? await import("@opa/i18n/locales/zh-TW.json?opa-library")
+    : await import("@opa/i18n/locales/en.json?opa-library");
+  register(language, base.default);
+});
+
+export const loadLanguage = loadOnce(async (language) => {
+  const [, extra] = await Promise.all([loadLibrary(language), catalog(language === "zh-TW" ? "zh-TW" : "en")]);
+  register(language, extra);
+});
+
+/** Code and translations start together, and React reveals the screen only when both are ready. */
+export async function withLanguage<T>(page: Promise<T>): Promise<T> {
+  return (await Promise.all([page, loadLanguage(i18n.language)]))[0];
+}
+
+let selection = 0;
+export async function switchLanguage(language: string): Promise<void> {
+  const request = ++selection;
+  await loadLanguage(language);
+  if (request !== selection) return;
+  await i18n.changeLanguage(language);
+  if (language === "en" || language === "zh-TW") {
+    try { localStorage.setItem("opa.language", language); } catch { /* session only */ }
+  }
+}
+
+export const i18nReady = globalThis.location?.pathname === "/" ? loadLibrary(lng) : loadLanguage(lng);
 export default i18n;
