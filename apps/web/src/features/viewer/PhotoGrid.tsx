@@ -28,6 +28,7 @@ function firstPhoto(): void {
 }
 
 export type GridPos = { bucket: number; index: number };
+const ACTION = "btn btn-md rounded-[var(--radius-md)] px-4 font-semibold";
 /** Its own component: the activity query ticks every second, and the grid must not render with it. */
 function EmptyLibrary() {
   const { t, i18n } = useTranslation();
@@ -40,8 +41,8 @@ function EmptyLibrary() {
       {working ? null : (
         <>
           <p className="max-w-md text-[var(--text-muted)]">{videos ? t("viewer.onlyVideosHint", { n: videos.toLocaleString(i18n.language) }) : t("viewer.emptyHint")}</p>
-          {videos ? <Link to="/videos" className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-4 font-semibold">{t("viewer.toVideos")}</Link> : null}
-          <Link to="/import" className="btn btn-md rounded-[var(--radius-md)] bg-[var(--accent)] px-4 font-semibold text-[var(--accent-fg)]">
+          {videos ? <Link to="/videos" className={`${ACTION} bg-[var(--accent)] text-[var(--accent-fg)]`}>{t("viewer.toVideos")}</Link> : null}
+          <Link to="/import" className={`${ACTION} ${videos ? "border border-[var(--border)]" : "bg-[var(--accent)] text-[var(--accent-fg)]"}`}>
             {t("viewer.emptyAction")}
           </Link>
         </>
