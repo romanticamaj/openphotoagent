@@ -285,6 +285,33 @@ def op_dict(row: Any) -> dict[str, Any]:
     return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in d.items()}
 
 
+ETA_SHOWN = ("none", "rough", "precise", "stalled")
+
+
+def shown_eta(row: Any) -> dict[str, Any]:
+    """The estimate as something outside the app reads it: "estimating" and "unknown" are no estimate yet, and an
+    operation that is over has none left (MCP-TOOL-048)."""
+    eta = row.eta if isinstance(row.eta, dict) else {}
+    state = eta.get("state") if row.status not in ("succeeded", "failed", "cancelled") else "none"
+    if state not in ETA_SHOWN or state == "none":
+        return {"state": "none"}
+    seconds = {k: eta[k] for k in ("p10_s", "p50_s", "p90_s") if isinstance(eta.get(k), int | float)}
+    return {"state": state, **seconds}
+
+
+def elapsed_ms(row: Any, clock: Any) -> int:
+    """How long it has really been at it, pauses left out: what the ETA measured, or else since it started."""
+    if row.active_ms:
+        return int(row.active_ms)
+    eta = row.eta if isinstance(row.eta, dict) else {}
+    if eta.get("active_s") is not None:
+        return int(eta_active_s(eta, clock.now().timestamp()) * 1000)
+    if row.started_at is None:
+        return 0
+    end = row.finished_at or (clock.now() if row.status == "running" else row.updated_at) or row.started_at
+    return max(0, int((end - row.started_at).total_seconds() * 1000))
+
+
 def observe_progress(conn: Any, clock: Any, op_id: str, progress: dict[str, Any]) -> None:
     """Every progress report feeds the ETA (invariant 9). ``fraction`` wins over done/total; neither means unknown."""
     done, total = progress.get("done"), progress.get("total")

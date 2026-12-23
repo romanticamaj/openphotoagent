@@ -151,6 +151,18 @@ _POSSIBLE = {
     "type": "integer",
     "description": "可能是這些人、但 app 還不確定也沒有人確認的照片數。不包含在結果與張數裡，請分開說明。",
 }
+_LATE = "幾秒內答不完時回傳 job_id 與 status=queued；稍後用 get_job_status 查這個 job_id，答案在 result。"
+_QUEUED: dict[str, Any] = {"job_id": {"type": "string"}, "status": {"enum": ["done", "queued"]}}
+_EFFECT = {
+    "type": "object",
+    "description": "核准後真正會發生的事：copied、moved、trashed 是檔案數（唯讀來源的 move 只會複製）；"
+    "exact_copies_left_out 是內容相同而不處理的檔案；similar_left_out 是搜尋結果合併掉、沒有包含的相似照片；"
+    "unconfirmed 是分類還沒有人確認、會放進 other 的張數。請照這些數字告訴使用者。",
+    "properties": {
+        k: {"type": "integer"}
+        for k in ("copied", "moved", "trashed", "exact_copies_left_out", "similar_left_out", "unconfirmed")
+    },
+}
 _CHANGED = {"type": "integer", "description": "實際加入或移出的張數；原本就在（或不在）相簿裡的算在 unchanged"}
 _WITHHELD = {"type": ["string", "null"], "description": "scope_missing / policy / privacy_results_only"}
 _PLAN_STATUS = {
@@ -270,6 +282,7 @@ TOOLS: list[Tool] = [
         "以自然語言與/或結構化條件搜尋使用者照片庫（hybrid：語意向量 + 全文 + 標籤）。請盡量把日期、地點、標籤拆進 "
         "filters；query 放剩下的視覺描述。若查詢是中文，請另外填 semantic_text_en（英文視覺描述）以提升語意比對。"
         "return_selection=true 時回傳 selection_id，代表完整結果集。"
+        "sort 套用在整個結果，跨頁都有效；結果只保留最相關的一部分時，degraded 會列出 sort，表示不是全部照片的順序。"
         "tags_all／tags_any／tags_none 請用 list_tags 回傳的 key。"
         "degraded 列出這次沒有套用的條件（例如 camera、favorite、place）或無法使用的檢索方式；"
         "不是空的時候，結果包含不符合該條件的照片，total_estimate 不能當成精確數字引用。" + UNTRUSTED_NOTE,
@@ -501,7 +514,7 @@ TOOLS: list[Tool] = [
     _t(
         "describe_photo",
         "描述照片",
-        "即時請本機 VLM 回答關於某張照片的問題（消耗 GPU）。答案是不可信文字。",
+        "即時請本機 VLM 回答關於某張照片的問題（消耗 GPU）。答案是不可信文字。" + _LATE,
         _in(
             {
                 "id": _ID,
@@ -658,14 +671,31 @@ TOOLS: list[Tool] = [
     _t(
         "get_job_status",
         "工作進度",
-        "工作的狀態、計數、預估剩餘時間（eta.state/p50）與等待原因。",
+        "工作的狀態、計數、預估剩餘時間（eta.state/p50）與等待原因。也接受 describe_photo、verify_photos、"
+        "compare_photos 逾時後回傳的 job_id：完成後答案在 result。只查得到這個權杖自己的工作與授權資料夾內的工作。",
         _in({"job_id": _ID}, ["job_id"]),
         _out(
             {
                 "job_id": {"type": "string"},
                 "kind": {"type": "string"},
-                "status": {"type": "string"},
-                "counters": {"type": "object"},
+                "status": {
+                    "type": "string",
+                    "description": "queued、running、paused、waiting（見 waiting_reason）、awaiting_approval、"
+                    "applying、completed、failed、cancelled 等",
+                },
+                "counters": {"type": "object", "description": "各狀態的張數；review 是正在等使用者確認的張數"},
+                "progress": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "done": {"type": ["number", "null"]},
+                        "total": {"type": ["number", "null"]},
+                        "unit": {"enum": ["items", "bytes"]},
+                    },
+                },
+                "result": {
+                    "type": "object",
+                    "description": "describe_photo、verify_photos、compare_photos 逾時後的答案，格式與原工具相同",
+                },
                 "eta": {
                     "type": "object",
                     "properties": {
@@ -684,7 +714,7 @@ TOOLS: list[Tool] = [
     _t(
         "cancel_job",
         "取消工作",
-        "取消 MCP 發起的標註工作。",
+        "取消這個權杖自己用 run_labeling_job 發起的標註工作。",
         _in({"job_id": _ID}, ["job_id"]),
         _out({"job_id": {"type": "string"}, "status": {"type": "string"}}, ["status"]),
         {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
@@ -700,7 +730,8 @@ TOOLS: list[Tool] = [
         "例：{date:YYYY}/{date:MM}/{stem}{ext}。可用變數：{stem}（原檔名）、{ext}（含點的副檔名）、"
         "{date:YYYY}、{date:MM}、{date:DD}、{date:YYYY-MM}、{date:YYYY-MM-DD}、"
         "{taken_at:%Y-%m}（strftime 只能寫在變數內）、"
-        "{category}、{category_key}；沒有拍攝日期的照片使用檔案時間。"
+        "{category}、{category_key}；沒有拍攝日期的照片使用檔案時間；分類還沒有人確認的照片會放進 other。"
+        "資料夾與檔名不能用 CON、NUL 等保留名稱、換行或看不見的字元，也不能是 .opagent-trash。"
         "計畫建立後，請使用者到 app 的「連接 AI 助手」頁面檢查並親自核准；AI 助手不能核准或套用。"
         "之後可用 get_organize_plan 查看 status。",
         _in(
@@ -729,6 +760,7 @@ TOOLS: list[Tool] = [
                 "summary": {"type": "object"},
                 "sample_actions": {"type": "array", "maxItems": 20, "items": {"type": "object"}},
                 "conflicts": {"type": "integer"},
+                "effect": _EFFECT,
                 "approval_required": {"const": True},
                 "plan_uri": {"type": "string"},
                 "estimate": {"type": "object"},
@@ -759,6 +791,7 @@ TOOLS: list[Tool] = [
                 "status": {"type": "string"},
                 "approval": {"type": ["object", "null"]},
                 "summary": {"type": "object"},
+                "effect": _EFFECT,
                 "actions": {"type": "array", "items": {"type": "object"}},
                 "next_cursor": {"type": ["string", "null"]},
             },
@@ -893,7 +926,7 @@ TOOLS: list[Tool] = [
     _t(
         "verify_photos",
         "逐張檢查照片",
-        "請本機 VLM 逐張判斷照片是否符合條件（yes/no/unsure + 分數 + 簡短理由）。",
+        "請本機 VLM 逐張判斷照片是否符合條件（yes/no/unsure + 分數 + 簡短理由）。" + _LATE,
         _in(
             {
                 "photo_ids": {"type": "array", "items": _ID, "minItems": 1, "maxItems": 24},
@@ -901,7 +934,7 @@ TOOLS: list[Tool] = [
             },
             ["photo_ids", "condition"],
         ),
-        _out({"results": {"type": "array", "items": {"type": "object"}}}),
+        _out({"results": {"type": "array", "items": {"type": "object"}}, **_QUEUED}),
         {"readOnlyHint": True, "idempotentHint": False, "openWorldHint": False},
         "photos:describe",
         available_from="0.3.0",
@@ -909,7 +942,7 @@ TOOLS: list[Tool] = [
     _t(
         "compare_photos",
         "比較照片",
-        "請本機 VLM 比較 2–4 張照片。",
+        "請本機 VLM 比較 2–4 張照片。" + _LATE,
         _in(
             {
                 "photo_ids": {"type": "array", "items": _ID, "minItems": 2, "maxItems": 4},
@@ -917,7 +950,7 @@ TOOLS: list[Tool] = [
             },
             ["photo_ids"],
         ),
-        _out({"answer": {"$ref": "#/$defs/UntrustedText"}}),
+        _out({"answer": {"$ref": "#/$defs/UntrustedText"}, **_QUEUED}),
         {"readOnlyHint": True, "idempotentHint": False, "openWorldHint": False},
         "photos:describe",
         available_from="0.3.0",

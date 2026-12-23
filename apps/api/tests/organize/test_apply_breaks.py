@@ -183,7 +183,15 @@ def test_core_tpl_026_a_persons_own_template_is_checked_before_any_work(embedded
             "/api/v1/jobs", json={**body, "preset": "by-date", "target": {**body["target"], "sub_path": sub}}
         )
         assert r.status_code == 422 and r.json()["code"] == "PATH_INVALID", (sub, r.text)
+    pre = {"source_id": src, "preset": key}
+    r = client.post("/api/v1/previews", json=pre)
+    assert r.status_code == 422 and r.json()["code"] == "TEMPLATE_INVALID", r.text
+    ok = client.post("/api/v1/previews", json={**pre, "preset": "by-date"})
+    assert ok.status_code == 201, ok.text
+    for tpl in ("CON/{stem}{ext}", "a\u202e/{stem}{ext}"):
+        r = client.post(f"/api/v1/previews/{ok.json()['id']}/rerender", json={"path_template": tpl})
+        assert r.status_code == 422 and r.json()["code"] == "TEMPLATE_INVALID" and "CON" in r.json()["params"]["detail"]
     cat = {"key": "x", "name": "美\u202e食"}
     r = client.post("/api/v1/jobs", json={**body, "preset": "custom", "categories": [cat]})
     assert r.status_code == 422 and r.json()["code"] == "TEMPLATE_INVALID", r.text
-    assert _sql(embedded_pg.dsn, "select count(*) from job")[0][0] == 0
+    assert _sql(embedded_pg.dsn, "select count(*) from job where kind <> 'preview'")[0][0] == 0

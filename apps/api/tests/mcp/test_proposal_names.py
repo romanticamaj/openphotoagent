@@ -37,7 +37,7 @@ def test_tool_043_names_no_disk_takes_are_refused_when_proposed(m):
         assert code(_args(tpl))["code"] == "TEMPLATE_INVALID", tpl
     for path in (".opagent-trash", "x/.Opagent-Trash/y", "CON", "a\u2060b"):
         assert code(_args(path=path))["code"] == "PATH_INVALID", path
-    m.sql("update search_doc set category = 'tra' || chr(8206) || 'vel' where asset_id=:a", a=m.ids[0])
+    m.sql("update result set category = 'tra' || chr(8206) || 'vel' where asset_id=:a", a=m.ids[0])
     assert code(_args("{category}/{stem}{ext}"))["code"] == "CATEGORY_NAME_INVALID"
     assert m.sql("select count(*) from output_plan").scalar() == 0
     assert m.ok(pat, "propose_organize", _args())["summary"]["actions"] == 2  # the category is not in this one

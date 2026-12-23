@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import time
 from typing import Any
@@ -55,6 +56,8 @@ SWITCH_OFF = {
     ),
     "faces_enabled": ("MCP_FACES_DISABLED", "人臉功能沒有開放給 AI 助手。請使用者在 app 的人臉設定開啟後再試。"),
 }
+INTERNAL = ("INTERNAL", "app 內部發生錯誤，這次呼叫沒有完成。請稍後再試；如果一直發生，請使用者查看 app 的紀錄。")
+_logger = logging.getLogger("opagent.api.mcp")
 DEFERRED_RATE = frozenset({"propose_organize"})
 WRITE_TOOLS = {"update_labels", "run_labeling_job", "cancel_job", "propose_organize", "apply_organize", "undo_organize"}
 
@@ -158,7 +161,7 @@ def _auth(st: AppState, req: Request) -> Token | None:
 
 
 def _client_info(msg: dict[str, Any], req: Request) -> tuple[str | None, str | None]:
-    params = msg.get("params") or {}
+    params = _params(msg)
     meta = params.get("_meta") or {}
     ci = meta.get("io.modelcontextprotocol/clientInfo") or params.get("clientInfo") or {}
     name = ci.get("name") or req.headers.get("x-opa-client-name")
@@ -166,7 +169,7 @@ def _client_info(msg: dict[str, Any], req: Request) -> tuple[str | None, str | N
 
 
 def _protocol(msg: dict[str, Any], req: Request) -> str:
-    params = msg.get("params") or {}
+    params = _params(msg)
     v = req.headers.get("mcp-protocol-version") or params.get("protocolVersion")
     v = v or (params.get("_meta") or {}).get("io.modelcontextprotocol/protocolVersion")
     # 2026-07-28 has no session to remember a negotiated version: a request that names none (or one this server
@@ -255,7 +258,7 @@ def _loopback_base(req: Request) -> str | None:
 
 def handle(st: AppState, tok: Token, msg: dict[str, Any], req: Request) -> dict[str, Any] | None:
     rid, method = msg.get("id"), msg["method"]
-    params = msg.get("params") or {}
+    params = _params(msg)
     if "id" not in msg:
         return None
     proto = _protocol(msg, req)
@@ -409,9 +412,7 @@ def _call(
     v = jsonschema.Draft202012Validator(tool.definition()["inputSchema"])
     errors = sorted(v.iter_errors(args), key=lambda e: list(e.path))
     if errors:
-        e0 = errors[0]
-        where = "/".join(str(p) for p in e0.path) or "(root)"
-        err = ToolError("INVALID_ARGUMENT", f"{where}: {e0.message}"[:300])
+        err = ToolError("INVALID_ARGUMENT", _why_invalid(errors[0]))
         _log(st, tok, msg, req, **base, status="error", error_code=err.code, latency_ms=ms())
         return {"jsonrpc": "2.0", "id": rid, "result": _error_result(err)}
     # A tool with its own budget takes that token only once the request proved valid (MCP-RATE-006); until then
@@ -450,6 +451,11 @@ def _call(
         except HTTPException as e:  # a domain refusal from the shared REST code becomes a tool error, never a 500
             d: dict[str, Any] = e.detail if isinstance(e.detail, dict) else {}
             raise ToolError(str(d.get("code") or f"HTTP_{e.status_code}"), str(d.get("code") or e.detail)) from None
+        except ToolError:
+            raise
+        except Exception:  # said without its message, which may name files, and written to the log like any other call
+            _logger.exception("MCP tool %s failed", name)
+            raise ToolError(*INTERNAL) from None
     except ToolError as err:
         status = "rate_limited" if err.code == "RATE_LIMITED" else "error"
         _log(st, tok, msg, req, **base, status=status, error_code=err.code, latency_ms=ms())
@@ -482,6 +488,16 @@ def _call(
                 )
             )
     return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+def _why_invalid(e: Any) -> str:
+    """What to send instead, where the validator only says that a rule of the schema was broken (MCP-TOOL-054)."""
+    where = "/".join(str(p) for p in e.path)
+    if e.validator == "oneOf" and all("required" in o for o in e.validator_value):
+        return "請提供其中一項，而且只提供一項：" + "、".join(o["required"][0] for o in e.validator_value)
+    if e.validator in ("minProperties", "maxProperties") and e.schema.get("properties"):
+        return f"{where} 請提供其中一項，而且只提供一項：" + "、".join(e.schema["properties"])
+    return f"{where or '(root)'}: {e.message}"[:300]
 
 
 def _no_nul(v: Any) -> Any:
@@ -539,6 +555,12 @@ def _read_resource(
     except ToolError:
         _log(st, tok, msg, req, tool=None, args_redacted={"uri": uri[:200]}, args_hash="", status="error")
         return _rpc_error(rid, -32602, f"resource not found: {uri[:200]}")
+    except Exception:
+        _logger.exception("MCP resource failed")
+        red = {"uri": uri[:200]}
+        code = INTERNAL[0]
+        _log(st, tok, msg, req, tool=None, args_redacted=red, args_hash="", status="error", error_code=code)
+        return _rpc_error(rid, -32603, INTERNAL[1], {"code": code})
     _log(st, tok, msg, req, tool=None, args_redacted={"uri": uri[:200]}, args_hash="", status="ok")
     ttl = 60_000 if kind == "photo" else 5_000
     text = json.dumps(out, ensure_ascii=False, default=str)

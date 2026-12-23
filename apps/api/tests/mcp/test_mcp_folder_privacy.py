@@ -85,6 +85,8 @@ def test_fold_020_people_are_those_in_the_folders(people):
     assert [named[k] for k in ("total_estimate", "planner_explain")] == [
         unknown[k] for k in ("total_estimate", "planner_explain")
     ]
+    text = m.call(pat, "search_photos", {"filters": {"persons_any": ["p-in"]}})["result"]["content"][0]["text"]
+    assert "1 張可能" in text
     whole = m.ok(m.token(READ), "list_people", {})["people"]
     assert {(p["id"], p["photo_count"], p["possible_count"]) for p in whole} == {("p-in", 5, 2), ("p-out", 4, 1)}
 
@@ -304,7 +306,7 @@ def test_fold_023_a_plan_by_person_does_not_name_people(people):
     )
     m.sql("insert into index_outbox(asset_id) select id from asset")
     m.index()
-    mine = m.ok(
+    proposed = m.ok(
         blind,
         "propose_organize",
         {
@@ -313,7 +315,9 @@ def test_fold_023_a_plan_by_person_does_not_name_people(people):
             "target": {"source": "sorted", "path": "給外婆/外婆"},
             "path_template": "{stem}{ext}",
         },
-    )["plan_id"]
+    )
+    mine, sample = proposed["plan_id"], proposed["sample_actions"][0]
+    assert sample["from"]["path"]["text"] == f"{NEUTRAL}/0.jpg" and "外婆/0" not in sample["to"]["path"]["text"]
     act = m.ok(blind, "get_organize_plan", {"plan_id": mine})["actions"][0]
     assert act["to"]["path"]["text"] == f"給外婆/{NEUTRAL}/0.jpg" and act["from"]["path"]["text"] == f"{NEUTRAL}/0.jpg"
     assert m.ok(blind, "list_proposals", {})["proposals"][0]["target"]["path"]["text"] == f"給外婆/{NEUTRAL}"

@@ -16,7 +16,7 @@ import secrets
 import time
 import unicodedata
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_embedding, embedding_space, search_doc, worker, worker_task
@@ -59,6 +59,7 @@ class Filters(BaseModel):
     persons_all: list[str] | None = None  # 07 §3.3: only with faces on (403 FACE_SCOPE_REQUIRED otherwise)
     persons_any: list[str] | None = None
     persons_none: list[str] | None = None
+    review_state: Literal["pending", "approved", "corrected"] | None = None  # waiting for, or given by, a person
 
 
 class SearchIn(BaseModel):
@@ -74,6 +75,7 @@ class SearchIn(BaseModel):
     # client: the app's own search sets it, MCP and 問 AI only with faces:read on a workspace that opened faces to AI
     # assistants (MCP-SCOPE-010). Off by default, so a new caller fails closed.
     plan_persons: bool = False
+    sort: Literal["relevance", "taken_at_desc", "taken_at_asc"] = "relevance"  # of the whole result (MCP-TOOL-050)
     soft_only: bool = False  # 「只看開心」: only the photos that show the query's expression (SRCH-CNC-012)
     lang: str = "zh-TW"  # the language of tag_names (IMP-022)
 
@@ -296,6 +298,12 @@ def _where(f: Filters, snapshot: str | None, *, possible_people: bool = False) -
         w.append(who.op("&&")(cast(f.persons_any, ARRAY(Text))))
     if f.persons_none:
         w.append(or_(search_doc.c.person_ids.is_(None), ~search_doc.c.person_ids.overlap(f.persons_none)))
+    if f.review_state == "pending":
+        from opagent_db.schema import review
+
+        w.append(search_doc.c.asset_id.in_(select(review.c.asset_id).where(review.c.status == "pending")))
+    elif f.review_state:
+        w.append(search_doc.c.review_state == f.review_state)
     if f.within is not None:
         w.append(_within(f.within))
     if snapshot:
@@ -558,6 +566,12 @@ def _llm_plan(st: AppState, q: str) -> dict[str, Any] | None:
             return None
         time.sleep(0.02)  # noqa: TID251
     return None
+
+
+def _order(body: SearchIn) -> tuple[Any, Any]:
+    taken = search_doc.c.taken_at
+    by = taken.asc() if body.sort == "taken_at_asc" else taken.desc()
+    return by.nulls_last(), search_doc.c.asset_id
 
 
 def run_search(
@@ -966,14 +980,14 @@ def run_search(
                 # every concept required: fewer than a route's limit is the whole answer, not the top of a longer
                 # list (SRCH-R2-010: 「最相關的 2 張」)
                 capped = False
+            if body.sort != "relevance":  # the whole match set in the order asked for, not a page of it
+                rest = select(tail_q.subquery().c.asset_id)
+                found = or_(search_doc.c.asset_id.in_(ranked or ["-"]), search_doc.c.asset_id.in_(rest))
+                ranked = [r[0] for r in c.execute(select(search_doc.c.asset_id).where(found).order_by(*_order(body)))]
+                n_tail = 0
         else:
             ranked = [
-                r[0]
-                for r in c.execute(
-                    select(search_doc.c.asset_id)
-                    .where(and_(*where))
-                    .order_by(search_doc.c.taken_at.desc().nulls_last(), search_doc.c.asset_id)
-                )
+                r[0] for r in c.execute(select(search_doc.c.asset_id).where(and_(*where)).order_by(*_order(body)))
             ]
             scores, matched = {}, {a: ["filter"] for a in ranked}
         off = int(cur["o"]) if cur else 0
@@ -1102,7 +1116,7 @@ def run_search(
             if a in maybe_rows
         ],
         "weak_from": total - len(weak)
-        if weak
+        if weak and body.sort == "relevance"
         else None,  # expressions that rank, with how many photos show them (SRCH-CNC-007)
         "total_capped": capped,  # the vector route hit K: `total` is a lower bound
         "related": [

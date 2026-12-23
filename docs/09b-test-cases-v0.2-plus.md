@@ -387,8 +387,8 @@
 | MCP-TOOL-027 | `compare_photos` | 2–4 張 | v0.3 |
 | MCP-TOOL-029 | `search_videos` | 本機唯讀、可選修改日期與分頁，時間點只代表畫面命中，不回傳可讀路徑、媒體或向量 | v0.4 tools |
 | MCP-TOOL-030 | 回歸：`verify_photos` 的結果沒有 `uri` | worker 回傳兩張的判斷 | HTTP 200、不是 isError；content 沒有 `resource_link`（曾因 `KeyError: uri` 回 500）；`search_photos` 的結果仍附連結 | v0.3 |
-| MCP-TOOL-031 | `search_photos` 的 `degraded` 據實 | `review_state:pending`、`media_kind:raw`、`duplicates:only`、`similar_to`、`camera`、`favorite` | 每個沒有套用的條件都列在 `degraded`，文字摘要也說明；`any`、`include` 等預設值不列 | v0.2 |
-| MCP-TOOL-032 | `count_photos` 回傳 `degraded` | `camera`、`favorite`、`rating_min`、`place`、`review_state`、`media_kind`、`duplicates:only` | 與 `search_photos` 相同的清單；全部套用時為 `[]`；outputSchema 含 `degraded` | v0.3 |
+| MCP-TOOL-031 | `search_photos` 的 `degraded` 據實 | `media_kind:screenshot`、`media_kind:raw`、`duplicates:only`、`similar_to`、`camera`、`favorite`（`review_state` 自 MCP-TOOL-052 起會套用） | 每個沒有套用的條件都列在 `degraded`，文字摘要也說明；`any`、`include` 等預設值不列 | v0.2 |
+| MCP-TOOL-032 | `count_photos` 回傳 `degraded` | `camera`、`favorite`、`rating_min`、`place`、`media_kind`、`duplicates:only`（`review_state` 自 MCP-TOOL-052 起會套用） | 與 `search_photos` 相同的清單；全部套用時為 `[]`；outputSchema 含 `degraded` | v0.3 |
 | MCP-TOOL-033 | 計畫與工作不以被忽略的條件建立 | `propose_organize` 的 `scope.filters` 含 `favorite` | `FILTER_NOT_SUPPORTED`，`unsupported` 列出條件，沒有建立計畫；改用標籤則成功 | v0.2 |
 | MCP-TOOL-034 | `path_template` 必須指到檔名 | `{date:YYYY}/{date:MM}`、`{date:YYYY}/{stem}`、`{stem}{ext}/{date:YYYY}`、`%Y/%m/{stem}{ext}` | `TEMPLATE_INVALID`，附 `hint` 與 `example`，沒有建立計畫；`{date:YYYY}/{date:MM}/{stem}{ext}` 與 `{taken_at:%Y}/{stem}{ext}` 成功 | v0.2 |
 | MCP-TOOL-035 | `update_labels` 需要實際變更 | 不存在的 category；只有 note；與現況相同的 category 或標籤 | `CATEGORY_UNKNOWN`（訊息指向 `list_categories`）／`NO_CHANGE`，不寫入 review；`list_categories` 列出全部可用的 key（含 0 張的） | v0.2 |
@@ -401,7 +401,15 @@
 | MCP-TOOL-043 | 提案的資料夾與檔名必須是可用的名稱 | `path_template` 含保留名稱、換行、雙向或零寬字元、`.opagent-trash`；`target.path` 同樣；照片分類名稱含看不見的字元且樣板用到 `{category}` | `TEMPLATE_INVALID`（訊息說明規則）／`PATH_INVALID`／`CATEGORY_NAME_INVALID`，沒有建立計畫 | v1.0 |
 | MCP-TOOL-044 | 回歸：AI 助手不會默默改掉使用者的答案 | 使用者在 app 內修正、確認或略過；`update_labels` 改同一欄、改另一欄、帶 `overwrite_person_answers`；助手改自己先前寫的 | 同一欄保留並計入 `kept_person_answers`；其他欄照常；明確指定才覆蓋；助手自己的答案可再改 | v1.0 |
 | MCP-TOOL-045 | 確定與可能的人物張數分開說 | `list_people`、`count_photos`、`search_photos`、`find_photos_of_person`（含以名字搜尋、兩人同框）；`find_photos_of_person` 帶 `camera` | 四個工具的確定張數一致，`possible_count` 另列；與人物無關的計數沒有這一欄；`degraded` 列出沒有套用的條件 | v1.0 |
+| MCP-TOOL-046 | 回歸：逾時後才完成的答案查得到 | `describe_photo`、`verify_photos`、`compare_photos` 逾時回 `job_id`；worker 之後完成或失敗；另一個權杖查同一個 id | `get_job_status` 依序為 queued、running、completed 並在 `result` 給出與原工具相同格式的答案（曾回 NOT_FOUND）；失敗為 failed、不含路徑；其他權杖回 NOT_FOUND | v1.0 |
 | MCP-TOOL-047 | 相簿回報實際變更 | 加入已在相簿的照片、移出不在的照片 | `count` 是真正加入或移出的張數，其餘在 `unchanged` | v1.0 |
+| MCP-TOOL-048 | 回歸：工作在每一種狀態的回應都符合 outputSchema，且與 `list_operations` 相同 | 排隊、執行、暫停、等待、完成、失敗、取消 × ETA 為 estimating、unknown、rough、precise、stalled、沒有；實際暫停後過一段時間 | 兩個 tool 的狀態、`eta.state`、經過時間一致；`eta.state` 只有 none／rough／precise／stalled（曾回 estimating）；暫停時為 paused；經過時間不含暫停（曾為 null 或 0） | v1.0 |
+| MCP-TOOL-049 | 回歸：套用完成後進度為全部 | 6 個檔案的計畫，最後一次進度為 5／6，之後完成 | 進行中 applying、5／6；完成後 6／6（曾停在 29／30），`counters.done` 為 6 | v1.0 |
+| MCP-TOOL-050 | 回歸：`sort` 套用在整個結果 | 6 張不同日期、每頁 2 張，有與沒有 query；結果只保留最相關的一部分 | 三頁合起來依日期排序（曾只排目前這一頁）；只保留一部分時 `degraded` 含 `sort` | v1.0 |
+| MCP-TOOL-051 | 回歸：無效日期說明正確格式 | `last year`、`2024-13-45`、`2024/01/01`、空字串，經每一個接受日期的 tool | `INVALID_ARGUMENT`，訊息含例子 2024-01-31（曾回 500），並寫入呼叫紀錄 | v1.0 |
+| MCP-TOOL-052 | 等使用者確認的照片算得到、篩得到 | 4 張待確認，之後確認與修正各 1 張；`review_state` 為 pending／approved／corrected | `get_job_status.counters.review` 為 4、再為 2；`search_photos` 與 `count_photos` 依狀態篩選，`degraded` 為空 | v1.0 |
+| MCP-TOOL-053 | 提案說出真正會發生的事 | 移動 8 張，其中 6 張來自唯讀來源、1 張另有相同副本；2 張分類未確認；選取結果合併了 2 張相似照片 | `effect` 與文字說明為複製 6、移動 2、另有 1 個相同檔案不處理；未確認的放進 other 並計數（樣板沒有用到分類時為 0）；相似照片 2 張未包含；計畫本身仍是 8 個移動 | v1.0 |
+| MCP-TOOL-054 | 錯誤訊息說出該送什麼 | `update_labels` 沒有或同時有 `id` 與 `selection_id`；`run_labeling_job` 的 scope 為空或兩項；不存在的分類 | 訊息列出可用的欄位；`CATEGORY_UNKNOWN` 列出全部 key | v1.0 |
 
 ### 3.2 MCP-SCOPE：授權矩陣（每 tool × 每 scope）
 
@@ -439,6 +447,7 @@
 | MCP-SCOPE-013 | 來源資料夾計數與提案邊界 | 只授權父來源下一個子資料夾，指定輸出路徑 | list_folders 不得透露兄弟資料夾筆數。提案拒絕絕對路徑且不新增草稿 | I/S | #68 |
 | MCP-SCOPE-014 | 追蹤工具依 scope 隱藏 | 只有 `videos:read`、只有 `photos:read`、加上 `organize:propose` 的權杖 | 沒有 `photos:read` 時三個工具都不列出、呼叫回 `-32601`（`insufficient_scope`）；`list_proposals` 需要 `organize:propose`；沒有新增 scope，預設 PAT 仍只有 `photos:read` | I/S | #68 |
 | MCP-SCOPE-015 | 看不到別的權杖與 app 內建立的計畫 | 兩個各限定資料夾的權杖各提出一份計畫；不限資料夾的權杖；把計畫來源改為 assistant／video；影片索引與影片複製的工作；計畫內容移出授權資料夾 | `list_proposals` 只有自己的計畫；`list_operations` 只有依 `get_organize_plan` 規則看得到的計畫；assistant／video 來源與 `video.*` 工作永不列出；回應不含對方的 plan id 或權杖 id | S | #68 |
+| MCP-SCOPE-016 | 回歸：不能用 id 查或取消別人的工作 | 限定資料夾的權杖查別的權杖在資料夾外的工作；不限資料夾的權杖取消別人的工作；`job://` 資源 | 看不到的回 NOT_FOUND；取消只限自己發起的工作 | I/S | #68 |
 | MCP-PREF-001 | 回歸，同時停用 MCP 與收緊縮圖權限 | PostgreSQL 同時提交兩組不同設定 | 僅覆寫明示欄位，兩個結果都保留。關閉後的下一個呼叫立即拒絕 | I/S | #68、#70 |
 | MCP-PREF-002 | 回歸，其他設定不可恢復過期授權 | 工作區同時更新助手、整合、人臉偏好或索引版本。舊記錄可能是空物件或 null | 兩處更新都保留，明確清除或取代的區段不殘留舊設定。相同欄位以最後寫入為準 | I/S | #68、#70 |
 | MCP-PREF-003 | 回歸，隱私設定儲存中 | 快速重按開關、調整縮圖或從連線修復重送 | 同一時間只送一次，停用整組設定並顯示進度，最後依伺服器確認值顯示 | C | #68、#70 |
@@ -535,6 +544,7 @@
 | MCP-AUD-002 | 參數遮蔽 | 呼叫含 500 個 photo_ids | 只記數量與 args_hash；query 文字保留 | U | #72 |
 | MCP-AUD-003 | append-only | 嘗試 UPDATE／DELETE | 拒絕（DB 權限 + trigger） | S | #72 |
 | MCP-AUD-004 | 副作用同步 audit_log | `update_labels` 成功 | `audit_log` 有對應列；UI「已連線的 App」顯示最近呼叫與影像數 | I/E | #72 |
+| MCP-AUD-005 | 回歸：失敗的呼叫也留下紀錄 | tool 或資源處理時發生未預期的例外，訊息含路徑 | 回 `INTERNAL`（資源為 -32603），不含例外訊息；`mcp_call_log` 有一筆 error（曾回 500 且沒有紀錄） | I | #72 |
 
 ### 3.6 MCP-INJ：prompt injection 紅隊集（05 §3.9、07 §5.3、10 §8.10）
 
@@ -1665,6 +1675,7 @@
 | REV-105 | 整批不對，以及點掉的照片 | 全部點掉；只看點掉的 | 可以往下看而不送出任何確認；只列那幾張，不改掉記住的看法 | C | #44 |
 | REV-106 | 鍵盤、名稱與放大 | 方向鍵、Tab、放大後拿掉 | 照片區只占一次 Tab；每張名稱不同；放大可直接判斷 | C | #44 |
 | REV-107 | 還有誰在等，以伺服器為準（回歸，P1） | 點掉的照片逐張答完；別的視窗復原；點掉超過 200 張；`POST /reviews/waiting` | 答完的不再列為「還在等」；還有沒看過的就不說「都看過了」；跳過點掉的找到後面的 | C/I/E | #44 |
+| REV-108 | 只做分析的工作可以取回確認（回歸，P1） | 工作完成但沒有計畫、計畫已捨棄、計畫失敗而沒有寫入；計畫套用中、已套用、部分套用、復原中、已復原 | 前者可取回；後者 409 `REVIEW_ALREADY_APPLIED` | I | #44 |
 | ORG-039 | 門檻試算（回歸） | 降低樣本門檻並建立計畫 | 預覽標示試算範圍與正式預設，不送無效的事後重算 | C | #46 |
 | ORG-040 | 從活動開啟 AI 草稿 | 授權已撤銷、提案已變更、已有正式申請 | 回傳來源及不可核准的原因，不公開授權祕密，不得從一般計畫決定正式申請 | I/C | #69 |
 | ORG-041 | 不支援的舊 AI 提案 | 建立連結、缺少輸出內容的附加檔、未知或空動作 | 顯示真實動作，不能當成複製，直接或正式核准皆未排入 Worker | I/C/S | #69 |

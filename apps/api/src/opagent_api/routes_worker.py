@@ -703,6 +703,10 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             "benchmark": on_benchmark_complete,
             "embed_captions": on_captions_embedded,
         }.get(t.kind)
+        if t.kind == "apply" and body.ok:
+            # the worker reports before each file, never after the last one: 29 of 30 for ever (MCP-TOOL-049)
+            n = {"done": len(body.result.get("results") or []), "total": len(t.payload.get("actions") or [])}
+            c.execute(update(operation).where(operation.c.id == t.id).values(progress={**n, "unit": "files"}))
         if t.kind in TASK_OP_TYPES:
             waiting = body.result.get("status") == "waiting"
             rs = body.result.get("status")

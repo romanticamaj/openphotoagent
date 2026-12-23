@@ -4,7 +4,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "請本機 VLM 逐張判斷照片是否符合條件（yes/no/unsure + 分數 + 簡短理由）。",
+  "description": "請本機 VLM 逐張判斷照片是否符合條件（yes/no/unsure + 分數 + 簡短理由）。幾秒內答不完時回傳 job_id 與 status=queued；稍後用 get_job_status 查這個 job_id，答案在 result。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -34,11 +34,20 @@
   "outputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "job_id": {
+        "type": "string"
+      },
       "results": {
         "items": {
           "type": "object"
         },
         "type": "array"
+      },
+      "status": {
+        "enum": [
+          "done",
+          "queued"
+        ]
       }
     },
     "type": "object"

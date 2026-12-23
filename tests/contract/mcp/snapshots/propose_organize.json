@@ -5,7 +5,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "建立整理的預覽計畫：只會產生預覽，不會改動任何檔案，也不會搬動任何照片。action 目前接受 copy、move、trash（移到各來源內可復原的垃圾桶）；優先使用 copy，其餘 action 會被拒絕。衝突政策只支援 rename；唯讀來源的 move 只會複製。target 必須是 list_folders 中 writable=true 的資料夾。path_template 是 target 之下的完整相對路徑，最後一段必須是檔名並包含 {stem} 與 {ext}，例：{date:YYYY}/{date:MM}/{stem}{ext}。可用變數：{stem}（原檔名）、{ext}（含點的副檔名）、{date:YYYY}、{date:MM}、{date:DD}、{date:YYYY-MM}、{date:YYYY-MM-DD}、{taken_at:%Y-%m}（strftime 只能寫在變數內）、{category}、{category_key}；沒有拍攝日期的照片使用檔案時間。計畫建立後，請使用者到 app 的「連接 AI 助手」頁面檢查並親自核准；AI 助手不能核准或套用。之後可用 get_organize_plan 查看 status。",
+  "description": "建立整理的預覽計畫：只會產生預覽，不會改動任何檔案，也不會搬動任何照片。action 目前接受 copy、move、trash（移到各來源內可復原的垃圾桶）；優先使用 copy，其餘 action 會被拒絕。衝突政策只支援 rename；唯讀來源的 move 只會複製。target 必須是 list_folders 中 writable=true 的資料夾。path_template 是 target 之下的完整相對路徑，最後一段必須是檔名並包含 {stem} 與 {ext}，例：{date:YYYY}/{date:MM}/{stem}{ext}。可用變數：{stem}（原檔名）、{ext}（含點的副檔名）、{date:YYYY}、{date:MM}、{date:DD}、{date:YYYY-MM}、{date:YYYY-MM-DD}、{taken_at:%Y-%m}（strftime 只能寫在變數內）、{category}、{category_key}；沒有拍攝日期的照片使用檔案時間；分類還沒有人確認的照片會放進 other。資料夾與檔名不能用 CON、NUL 等保留名稱、換行或看不見的字元，也不能是 .opagent-trash。計畫建立後，請使用者到 app 的「連接 AI 助手」頁面檢查並親自核准；AI 助手不能核准或套用。之後可用 get_organize_plan 查看 status。",
   "inputSchema": {
     "$defs": {
       "FolderRef": {
@@ -267,6 +267,30 @@
       },
       "conflicts": {
         "type": "integer"
+      },
+      "effect": {
+        "description": "核准後真正會發生的事：copied、moved、trashed 是檔案數（唯讀來源的 move 只會複製）；exact_copies_left_out 是內容相同而不處理的檔案；similar_left_out 是搜尋結果合併掉、沒有包含的相似照片；unconfirmed 是分類還沒有人確認、會放進 other 的張數。請照這些數字告訴使用者。",
+        "properties": {
+          "copied": {
+            "type": "integer"
+          },
+          "exact_copies_left_out": {
+            "type": "integer"
+          },
+          "moved": {
+            "type": "integer"
+          },
+          "similar_left_out": {
+            "type": "integer"
+          },
+          "trashed": {
+            "type": "integer"
+          },
+          "unconfirmed": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
       },
       "estimate": {
         "type": "object"

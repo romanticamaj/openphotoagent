@@ -4,7 +4,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "請本機 VLM 比較 2–4 張照片。",
+  "description": "請本機 VLM 比較 2–4 張照片。幾秒內答不完時回傳 job_id 與 status=queued；稍後用 get_job_status 查這個 job_id，答案在 result。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -67,6 +67,15 @@
     "properties": {
       "answer": {
         "$ref": "#/$defs/UntrustedText"
+      },
+      "job_id": {
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "done",
+          "queued"
+        ]
       }
     },
     "type": "object"

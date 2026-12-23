@@ -1181,6 +1181,22 @@
             ],
             "title": "Persons None"
           },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "corrected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
           "scope": {
             "anyOf": [
               {
@@ -3063,6 +3079,16 @@
             "default": false,
             "title": "Soft Only",
             "type": "boolean"
+          },
+          "sort": {
+            "default": "relevance",
+            "enum": [
+              "relevance",
+              "taken_at_desc",
+              "taken_at_asc"
+            ],
+            "title": "Sort",
+            "type": "string"
           }
         },
         "title": "SearchIn",
@@ -3497,6 +3523,22 @@
               }
             ],
             "title": "Persons None"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "corrected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
           },
           "scope": {
             "anyOf": [

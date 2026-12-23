@@ -526,6 +526,13 @@ def create_preview(body: PreviewIn, req: Request) -> dict[str, Any]:
         s = c.execute(select(source).where(source.c.id == body.source_id)).first()
         if s is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        from . import organize
+
+        try:
+            organize.check_rules(c, body.preset, body.categories)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "PRESET_NOT_FOUND", "preset": body.preset}) from None
+        organize.check_target(body.target.sub_path if body.target else "")
         jid = uuid7(st.clock)
         params = body.model_dump()
         params["target"] = body.target.model_dump() if body.target else {"root_alias": s.root_alias, "sub_path": ""}
