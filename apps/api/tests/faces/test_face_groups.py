@@ -597,6 +597,31 @@ def test_mgt_027_undoing_a_no_or_an_answer_about_known_faces_removes_nobody(f):
 
 
 @pytest.mark.integration
+@pytest.mark.tc("FACE-MGT-029")
+def test_mgt_029_a_split_whose_person_was_merged_says_where_to_begin(f):
+    f.enable()
+    ids = _library(f, people=(1, 2, 3), per=6)
+    f.post("/faces/cluster")
+    p1, p2, p3 = (f.sql("select person_id from face where id=:i", i=ids[k][0]).scalar() for k in (1, 2, 3))
+    f.post(f"/people/{p2}/name", {"name": "Hua"})
+    f.post(f"/people/{p3}/name", {"name": "Mei"})
+    new = f.post(f"/people/{p1}/split", {"face_ids": ids[1][:3]})["person_id"]
+    split = lambda: next(i for i in f.get(f"/people/{p1}/history")["items"] if i["kind"] == "split")
+    assert "joined" not in split()
+    f.post(f"/people/{new}/merge", {"into": p2})
+    assert split()["undoable"] is False and split()["joined"] == {"id": p2, "name": "Hua"}
+    f.post(f"/people/{p2}/merge", {"into": p3})  # and they into another: the last one is taken back first
+    assert split()["joined"] == {"id": p3, "name": "Mei"}
+    for who in (p3, p2):
+        f.post(f"/people/{who}/history/{newest(f, who)['id']}/undo")
+    assert split()["undoable"] and "joined" not in split()
+    f.post(f"/people/{p1}/history/{split()['id']}/undo")
+    assert "joined" not in split()
+    assert f.sql("select count(*) from face where person_id=:p", p=p1).scalar() == 6
+    assert f.sql("select count(*) from face where person_id=:p", p=p2).scalar() == 6
+
+
+@pytest.mark.integration
 @pytest.mark.tc("FACE-MGT-028")
 def test_mgt_028_the_same_person_can_be_taken_back(f):
     f.enable()

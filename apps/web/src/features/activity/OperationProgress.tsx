@@ -8,7 +8,7 @@ import type { Op } from "./model";
 export type Variant = "inline" | "compact" | "card" | "full";
 
 /** 06 §6.2: progress + ETA state + elapsed time, accumulated locally between events (ACT-007). */
-export function OperationProgress({ op, variant = "compact", eta: showEta = true }: { op: Op; variant?: Variant; /** false: the caller says it beside the count */ eta?: boolean }) {
+export function OperationProgress({ op, variant = "compact", eta: showEta = true, sayElapsed = false }: { op: Op; variant?: Variant; /** false: the caller says it beside the count */ eta?: boolean; /** the time is alone in its line: say that it is the time so far */ sayElapsed?: boolean }) {
   const { t, i18n } = useTranslation();
   const running = op.status === "running";
   const clock = useMemo(() => new ElapsedClock(), []);
@@ -49,7 +49,7 @@ export function OperationProgress({ op, variant = "compact", eta: showEta = true
       <div className="flex justify-between text-xs tabular-nums text-[var(--text-muted)]">
         <span>{t(`activity.status.${op.status}`, { defaultValue: op.status })}</span>
         {eta && running && showEta ? <span data-eta={eta}>{etaLabel ?? t(`activity.eta.${eta}`, { defaultValue: eta })}</span> : null}
-        <span data-testid="elapsed">{formatDuration(elapsed, i18n.language)}</span>
+        <span data-testid="elapsed">{sayElapsed ? t("faces.model.elapsed", { elapsed: formatDuration(elapsed, i18n.language) }) : formatDuration(elapsed, i18n.language)}</span>
       </div>
       {variant === "full" && Array.isArray(op.phases) ? (
         <ol className="op-stepper" aria-label={t("activity.phases")}>

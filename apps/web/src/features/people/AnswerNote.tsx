@@ -24,10 +24,13 @@ export function AnswerNote({ answers, history, listed = false }: {
             {fresh ? <span>{t("faces.find.fresh", { n: n(fresh) })}</span> : null}
             {listed ? null : <button type="button" className="underline" onClick={answers.undo}>{t("faces.undoReview")}</button>}
           </>
-        ) : older ? (
+        ) : older || (history?.done && !listed) ? (
           <>
+            {history!.done ? <span>{t("faces.history.back", { what: history!.done })}</span> : null}
+            {older ? <>
             <span className="older-what text-[var(--text-muted)]">{t("faces.history.last", { what: text(older) })}</span>
             <button type="button" className="underline" onClick={() => void history!.undo(older)}>{t("faces.undoReview")}</button>
+            </> : null}
             {history!.failed ? <span role="alert">{history!.failed}</span> : null}
           </>
         ) : null}

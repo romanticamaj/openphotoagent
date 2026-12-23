@@ -564,6 +564,43 @@ test.describe("找一個人", () => {
     await done.getByRole("button", { name: "合併" }).click();
     await expect(done.getByRole("link", { name: "小華" })).toHaveAttribute("href", new RegExp(`/people/${taken.person_id}$`));
     expect([...(await photos(a)), ...(await photos(taken.person_id))].sort()).toEqual(all);
+
+    // [FACE-UI-112] joined to them, the split cannot be taken back first: it says where to begin, and that way works
+    await expect(done).toContainText("要復原，先到小華復原合併");
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    const row = page.getByTestId("person-history").locator("li").filter({ hasText: "要復原，先到小華復原合併" });
+    await expect(row).toHaveCount(1);
+    await row.getByRole("link", { name: "小華" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("小華的所有照片");
+    await expect(page.getByTestId("answer-note")).toContainText("合併了");
+    await page.getByTestId("answer-note").getByRole("button", { name: "復原" }).click();
+    await expect(page.getByTestId("answer-note")).toContainText("已復原：合併了");
+    await page.goto(`/people/${a}`);
+    await page.getByRole("button", { name: "最近的更動" }).click();
+    await page.getByTestId("person-history").locator("li").filter({ hasText: "拆出" }).first().getByRole("button", { name: "復原" }).click();
+    const ask = page.getByRole("alertdialog");
+    await expect.poll(async () => (await ask.count()) || (await photos(a)).length).toBeTruthy();
+    if (await ask.count()) await ask.getByRole("button", { name: "復原" }).click();
+    await expect.poll(async () => (await photos(a)).length).toBe(all.length - 1); // the one 小華 had is still theirs
+  });
+
+  test("[FACE-UI-111] 回歸：手機上看得到「復原」要復原的是什麼，按了之後說復原了什麼（P1：一點就靜靜撤銷整次合併）", async ({ page, request }) => {
+    const { a, photos } = await mixedUp(page, request);
+    const all = (await photos(a)).length;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/people/${a}`);
+    const note = page.getByTestId("answer-note");
+    const what = note.getByText(/^上次：合併了 \d+ 張$/);
+    await expect(what).toBeVisible();
+    expect((await what.boundingBox())!.width).toBeGreaterThan(80); // not hidden from the eye and kept for a screen reader
+    const undo = note.getByRole("button", { name: "復原" });
+    expect((await undo.boundingBox())!.x + (await undo.boundingBox())!.width).toBeLessThanOrEqual(390);
+    await undo.click();
+    const said = note.getByText(/^已復原：合併了 \d+ 張$/);
+    await expect(said).toBeInViewport();
+    expect((await photos(a)).length).toBeLessThan(all);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await axe(page, "undone on a phone");
   });
 
   test("[FACE-UI-110] 兩個分頁：一邊拆開後另一邊再拆，說改過、不拆出多的人；一邊復原後另一邊再復原，說已經復原過", async ({ page, request, context }) => {

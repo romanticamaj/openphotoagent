@@ -600,3 +600,63 @@ describe("one page for a person", () => {
     expect((await screen.findByTestId("timeline-batch")).dataset.person).toBe("p1 小明");
   });
 });
+
+describe("an undo that says what it is, and where it went (review round 166)", () => {
+  const change = (more: Record<string, unknown> = {}) => ({ id: "51", at: "2026-12-23T00:00:00Z", kind: "merged", yes: 0, no: 0, assigned: 17, undoable: true, undone: false, ...more });
+  const page = () => {
+    s.person.mockResolvedValue({ id: "p1", name: "小明", asset_count: 1, cover: null, faces: [{ id: "f-b1", asset_id: "b1", ch: null, bbox: [0, 0, 1, 1] }] });
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [] });
+    s.takeBack.mockResolvedValue({ restored: 17 });
+  };
+
+  it("[FACE-UI-111] 回歸：復原上次的更動後，說復原了什麼（P1：手機上一點就撤銷整次合併，沒有任何訊息）", async () => {
+    page();
+    s.history.mockResolvedValue({ items: [change()] });
+    ui({ person: "p1" });
+    const note = await screen.findByTestId("answer-note");
+    await waitFor(() => expect(note.textContent).toContain("上次：合併了 17 張"));
+    s.history.mockResolvedValue({ items: [change({ undoable: false, undone: true })] });
+    fireEvent.click(within(note).getByRole("button", { name: "復原" }));
+    await waitFor(() => expect(s.takeBack).toHaveBeenCalledWith("p1", "51"));
+    await waitFor(() => expect(screen.getByTestId("answer-note").textContent).toBe("已復原：合併了 17 張"));
+  });
+
+  it("[FACE-UI-112] 拆出來的人已合併到別人：紀錄說要先到哪裡復原合併，可以過去", async () => {
+    page();
+    s.history.mockResolvedValue({ items: [change({ kind: "split", assigned: 15, undoable: false, from: { id: "p1", name: "小明" }, into: { id: "p9", name: null }, joined: { id: "p4", name: "小華" } })] });
+    ui({ person: "p1" });
+    fireEvent.click(await screen.findByRole("button", { name: "最近的更動" }));
+    const row = (await screen.findByTestId("person-history")).querySelector("li")!;
+    expect(row.textContent).toContain("要復原，先到小華復原合併");
+    expect(within(row).getByRole("link", { name: "小華" }).getAttribute("href")).toBe("/people/p4");
+  });
+});
+
+describe("saving to someone already here: why some are left out, before it is pressed", () => {
+  const two = async (why: unknown[], assigned: number, theirs: string[]) => {
+    s.query.mockResolvedValue({ handle: "fq_1", faces: [{ index: 0, bbox: [0.1, 0.1, 0.2, 0.2], score: 0.9, crop: "data:," }] });
+    s.people.mockResolvedValue({ people: [{ id: "p1", name: "小明", asset_count: 2, cover: null }] });
+    s.person.mockResolvedValue({ id: "p1", name: "小明", asset_count: 2, cover: null, faces: theirs.map((id) => ({ id })) });
+    s.find.mockResolvedValue({ sure: [hit("a", 0.9), hit("b", 0.8), hit("c", 0.7)], maybe: [] });
+    s.would.mockImplementation(async (b: { person_id?: string }) => (b.person_id ? { assigned, skipped: 1, skipped_why: why } : { assigned: 3, skipped: 0, skipped_why: [] }));
+    ui();
+    fireEvent.change(screen.getByTestId("find-file"), { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
+    fireEvent.change(await screen.findByLabelText("這個人是誰？"), { target: { value: "小明" } });
+  };
+  const elsewhere = [{ reason: "confirmed_elsewhere", person_id: "p2", name: "小華", count: 1 }];
+
+  it("[FACE-UI-113] 按之前就說哪些不會加入、為什麼", async () => {
+    await two(elsewhere, 2, []);
+    await screen.findByRole("button", { name: "存給小明（新增 2 張）" });
+    expect((await screen.findByTestId("save-why")).textContent).toBe("1 張你確認過是小華。");
+    expect(s.save).not.toHaveBeenCalled();
+  });
+
+  it("[FACE-UI-113] 回歸：一部分已經是他的、其餘是別人的，全部不能存時兩種都說（原本說全是別人的）", async () => {
+    await two(elsewhere, 2, ["f-a", "f-b"]);
+    const button = await screen.findByRole("button", { name: "存給小明（新增 0 張）" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByText(/都已經是別人的/)).toBeNull();
+    expect((await screen.findByTestId("save-why")).textContent).toBe("2 張已經存在小明裡。1 張你確認過是小華。");
+  });
+});

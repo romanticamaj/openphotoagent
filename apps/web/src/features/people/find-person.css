@@ -166,7 +166,7 @@ span.found-count { display: inline-flex; align-items: center; }
   /* one line, moved sideways: the person joining the references does not push the photos down */
   .find-refs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .find-refs > li { flex: none; }
-  /* the photos start in the first half of a phone's screen: one line of buttons, and the last change without its words */
+  /* the photos start in the first half of a phone's screen: one line of buttons, and the last change on one line. Its words stay: without them 「復原」 took a whole merge back unseen (FACE-UI-111) */
   .find-person > .person-header { flex-wrap: wrap; gap: 6px 12px; }
   .find-person:has(> .person-header) { gap: 4px; padding-top: 8px; }
   .find-person:has(> .person-header) .found-bar { padding-block: 6px; gap: 6px; }
@@ -174,7 +174,9 @@ span.found-count { display: inline-flex; align-items: center; }
   .person-acts { flex: 1 0 100%; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
   .person-acts > * { flex: none; }
   .person-acts button, .person-history li button, .person-history > button { min-height: var(--control-lg); }
-  .older-what { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .older-what { max-width: 58vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .face-model-agree { min-height: var(--control-lg); }
+  .face-model-agree input { width: 24px; height: 24px; }
   .find-more { display: block; max-width: 240px; margin: 6px 0 0; }
 }
 /* the counts and the actions a line each, moved sideways: stacked, they took 265 px while photos were chosen */

@@ -23,6 +23,7 @@ import { useAnswers } from "./useAnswers";
 import { RecentChanges, usePersonHistory } from "./history";
 import { MixedFaces, NamePerson, WhoIsThis, whoIsIt } from "./WhoIsThis";
 import { LeftOutLine } from "./LeftOut";
+import { WhyNot } from "./WhyNot";
 import { PartedNote, SplitPeople, type Parted } from "./SplitPerson";
 import { useReferences, type Problem, type Reference } from "./useReferences";
 import "./find-person.css";
@@ -181,17 +182,6 @@ function PersonTitle({ name }: { name: string }) {
   const { t } = useTranslation();
   const [before, after] = t("faces.find.titleOf", { name: "\u0000" }).split("\u0000");
   return <>{before}<bdi translate="no">{name}</bdi>{after}</>;
-}
-
-/** Why some of the found photos were not added: 「2 張你確認過是小華」 (FACE-UI-105). */
-function WhyNot({ why, skipped, me }: { why?: SkippedWhy[]; skipped: number; me: string }) {
-  const { t, i18n } = useTranslation();
-  if (!why?.length) return skipped ? <span>{t("faces.find.savedSkipped", { n: skipped.toLocaleString(i18n.language) })}</span> : null;
-  return why.map((w, i) => (
-    <span key={i} className="tnum">
-      {t([`faces.why.${w.reason}`, "faces.why.other"], { n: w.count.toLocaleString(i18n.language), name: w.name ? shortName(w.name) : t("faces.leftOut.someone"), me })}
-    </span>
-  ));
 }
 
 /** 「不是」 for more than this many asks first */

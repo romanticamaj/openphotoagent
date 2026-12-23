@@ -1944,6 +1944,19 @@ def _would(c: Any, tokens: dict[str, str]) -> dict[str, tuple[bool, bool]]:
     return {r.token: (True, r.lost > 0 and r.lost >= r.have and not r.back) for r in rows}
 
 
+def _joined(c: Any, pids: set[str]) -> dict[str, dict[str, Any]]:
+    """For each of these people who was merged into someone: who they are part of now, at the end of every merge. That
+    merge is taken back before anything of theirs (FACE-MGT-029)."""
+    q = text(
+        "WITH RECURSIVE up(start, id, into_, name, n) AS ("
+        " SELECT id, id, merged_into, display_name, 0 FROM person WHERE id = ANY(:p)"
+        " UNION ALL SELECT u.start, p.id, p.merged_into, p.display_name, u.n + 1"
+        " FROM up u JOIN person p ON p.id = u.into_ WHERE u.n < 100)"
+        " SELECT start, id, name FROM up WHERE into_ IS NULL AND n > 0"
+    )
+    return {r.start: {"id": r.id, "name": r.name} for r in c.execute(q, {"p": list(pids)})}
+
+
 def _about(pid: str) -> Any:
     """The decisions about this person: a merge is the one's it went into; a split is also the one's it came from."""
     d = audit_log.c.details
@@ -1973,6 +1986,7 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
             r.id: r.display_name
             for r in c.execute(select(person.c.id, person.c.display_name).where(_ids(person.c.id, ends)))
         }
+        joined = _joined(c, {r.target for r in logs if r.details.get("taken_from")})
         same = c.execute(_declined(pid)).first() is not None
         counts: dict[str, dict[str, int]] = {}  # an entry from before they were written down
         old = [r.details["token"] for r in logs if "yes" not in r.details]
@@ -2009,6 +2023,8 @@ def person_history(pid: str, req: Request) -> dict[str, Any]:
             kind, yes, no, assigned = "split", 0, 0, yes + assigned
             sides = {"from": d["taken_from"], "into": r.target}
             ends_of = {k: {"id": who, "name": called.get(who)} for k, who in sides.items()}
+            if r.target in joined and not d.get("undone") and d["token"] not in undoing:
+                ends_of["joined"] = joined[r.target]
         if no and not yes and not assigned:
             kind = "removed"
         can, removes = undoing.get(d["token"], (False, False))

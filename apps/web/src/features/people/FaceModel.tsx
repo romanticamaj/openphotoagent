@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { StudioIcon } from "../../components/StudioIcon";
 import { api, ApiError, type FaceModel, type Operation } from "../../lib/api";
+import { formatDate } from "../../lib/dates";
 import { etaText, formatBytes, rangeText } from "../../lib/format";
 import { fromApi, type Op } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
@@ -69,6 +70,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const [agree, setAgree] = useState(false);
+  const [stopped, setStopped] = useState(false); // called off, a moment ago
   const [declined, setDeclined] = useState(() => recall(DECLINED) !== null);
   const choose = useChoose();
   const using = model.id === KIDS;
@@ -94,6 +96,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
   }, [moving, qc]);
   const act = useMutation({
     mutationFn: (what: "pauseOp" | "resumeOp" | "cancelOp") => api[what](moving!.operation_id),
+    onSuccess: (_, what) => setStopped(what === "cancelOp"),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["operations"] });
       return qc.invalidateQueries({ queryKey: ["face-settings"] });
@@ -112,6 +115,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
   const start = (id: string, accept: boolean) => {
     if (sent.current) return; // a second click comes before the button has changed
     sent.current = pressed.current = true;
+    setStopped(false);
     choose.mutate({ id, accept }, { onSettled: () => void (sent.current = false) });
   };
   const decline = (no: boolean) => {
@@ -138,6 +142,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
       ) : (
         <p>{t(using ? "faces.model.using" : "faces.model.what")}</p>
       )}
+      {stopped && !moving && !using ? <p role="status">{t("faces.model.stopped")}</p> : null}
       {problem && stage !== "declined" ? (
         <div role="alert" className="find-trouble">
           <StudioIcon name="alert" />
@@ -159,6 +164,7 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
         other ? (
           <div>
             <Button variant="ghost" disabledReason={busy} onClick={() => start(back?.id ?? other, false)}>{t(back ? "faces.model.back" : "faces.model.backAgain")}</Button>
+            {back ? <p className="text-sm text-[var(--text-muted)]">{t("faces.model.until", { when: formatDate(back.until, "dateTime", i18n.language) })}</p> : null}
             {!back && first?.estimate?.photos ? <p className="tnum text-sm text-[var(--text-muted)]">{time(first.estimate)}</p> : null}
           </div>
         ) : null
@@ -169,9 +175,11 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
             {kids.installed ? null : <li className="tnum">{t("faces.model.size", { size: formatBytes(kids.size_bytes, i18n.language) })}</li>}
             <li>{t("faces.model.cost")}</li>
             {kids.estimate?.photos ? <li className="tnum">{time(kids.estimate)}</li> : null}
+            <li>{t("faces.model.return")}</li>
             <li>
               <strong>{t("faces.model.terms")}</strong>{" "}
               {kids.license_url?.startsWith("https://") ? <a href={kids.license_url} target="_blank" rel="noreferrer" className="underline">{t("faces.model.termsLink")}</a> : null}
+              {kids.model_name || kids.source ? <span data-testid="face-model-source" className="block text-xs text-[var(--text-muted)]" translate="no">{[kids.model_name, kids.source].filter(Boolean).join(" · ")}</span> : null}
             </li>
           </ul>
           <label className="face-model-agree">
@@ -187,7 +195,6 @@ function Card({ model, kids }: { model: FaceModel; kids: FaceModel["choices"][nu
             </Button>
             <Button variant="ghost" onClick={() => decline(true)}>{t("faces.model.no")}</Button>
           </div>
-          {kids.model_name || kids.source ? <p data-testid="face-model-source" className="text-xs text-[var(--text-muted)]" translate="no">{[kids.model_name, kids.source].filter(Boolean).join(" · ")}</p> : null}
         </>
       )}
     </section>
@@ -232,7 +239,7 @@ function Moving({ moving: m, op, toKids, acting, failed, act }: {
           {eta ? t(mine?.eta?.state === "rough" ? "faces.model.left" : "faces.model.eta", { eta }) : null}
         </p>
       ) : null}
-      <OperationProgress op={shown} eta={false} />
+      <OperationProgress op={shown} eta={false} sayElapsed />
       {waits ? <p>{waits}</p> : null}
       <p className="text-sm text-[var(--text-muted)]">{t(m.paused ? "faces.model.held" : "faces.model.meanwhile")}</p>
       <div className="flex flex-wrap gap-2" aria-busy={acting || undefined}>

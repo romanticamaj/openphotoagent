@@ -1743,7 +1743,9 @@
       "undone": "Undone",
       "all": "All {n}",
       "split": "Split {n} from {name}",
-      "same": "Said to be one person"
+      "same": "Said to be one person",
+      "back": "Undone: {what}",
+      "joined": "To undo this, first undo the merge into <who/>"
     },
     "find": {
       "title": "Find a person",
@@ -1915,7 +1917,9 @@
       "saveMoreMost": "Save up to {n} certain photos to {name}",
       "saveMost": "Save as a person (up to {n} photos)",
       "saveToMost": "Save to {name} (up to {n} more)",
-      "savedNone": "No new photos were added."
+      "savedNone": "No new photos were added.",
+      "noneNew": "There is nothing new to save. The reasons are below.",
+      "theirsAlready": "{n} are already saved to {name}."
     },
     "model": {
       "title": "Better with children",
@@ -1967,7 +1971,11 @@
       "look": "Have a look",
       "hintNo": "No thanks",
       "time": "{n} photos, about {range}, in the background.",
-      "held": "Paused. Press “Resume” to go on. Your photos can still be found."
+      "held": "Paused. Press “Resume” to go on. Your photos can still be found.",
+      "return": "For 7 days after the change you can switch back at once; later you still can, but every face is computed again. Everything you named and confirmed is kept.",
+      "until": "Until {when} you can switch back at once; after that every face is computed again.",
+      "stopped": "Cancelled. The original face recognition stays.",
+      "elapsed": "{elapsed} so far"
     },
     "leftOut": {
       "someone": "someone else",

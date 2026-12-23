@@ -4,12 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
-import { api, ApiError } from "../../lib/api";
+import { api, ApiError, type SkippedWhy } from "../../lib/api";
 import { fitName, NAME_MAX, shortName } from "./names";
+import { WhyNot } from "./WhyNot";
 
 export type SaveTo = { person_id: string; name: string } | { name: string };
 
-export function SaveAsPerson({ faces, save, would }: { /** every certain face of the search */ faces: string[]; /** how many of them a save would really take */ would: (to: string | null) => Promise<{ assigned: number }>; save: (to: SaveTo) => Promise<unknown> }) {
+export function SaveAsPerson({ faces, save, would }: { /** every certain face of the search */ faces: string[]; /** how many of them a save would really take */ would: (to: string | null) => Promise<{ assigned: number; skipped?: number; skipped_why?: SkippedWhy[] }>; save: (to: SaveTo) => Promise<unknown> }) {
   const count = faces.length;
   const { t, i18n } = useTranslation();
   const n = (x: number) => x.toLocaleString(i18n.language);
@@ -35,6 +36,7 @@ export function SaveAsPerson({ faces, save, would }: { /** every certain face of
   const theirs = faces.filter((f) => has.has(f)).length;
   const all = faces.length - theirs;
   const fresh = to && !them.data ? null : told.data ? Math.max(0, told.data.assigned - theirs) : all;
+  const why = told.data?.skipped_why ?? [];
   const most = told.isError ? "Most" : ""; // it cannot be known: no more than this
   const choices = picked || !typed ? [] : named.filter((p) => p.name.toLowerCase().includes(typed.toLowerCase()) && p.name !== typed).slice(0, 5);
   const submit = async () => {
@@ -75,9 +77,16 @@ export function SaveAsPerson({ faces, save, would }: { /** every certain face of
           className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2"
         />
       </label>
-      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : fresh === 0 && (to || told.data) ? { code: "ALL_THEIRS", message: t(all ? "faces.find.noneFree" : "faces.find.allTheirs") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
+      <Button type="submit" disabledReason={state === "busy" ? { code: "BUSY", message: t("common.working") } : fresh === 0 && (to || told.data) ? { code: "ALL_THEIRS", message: t(!all ? "faces.find.allTheirs" : theirs ? "faces.find.noneNew" : "faces.find.noneFree") } : typed ? null : { code: "NAME_REQUIRED", message: t("faces.nameFirst") }}>
         {to ? t(`faces.find.saveTo${most}`, { name: shortName(to.name), n: n(fresh ?? count) }) : t(`faces.find.save${most}`, { n: n(fresh ?? count) })}
       </Button>
+      {/* said before it is pressed: the number on the button is less than what was found (FACE-UI-113) */}
+      {why.length && fresh !== null ? (
+        <p data-testid="save-why" className="find-note">
+          {to && theirs ? <span className="tnum">{t("faces.find.theirsAlready", { n: n(theirs), name: shortName(to.name) })}</span> : null}
+          <WhyNot why={why} skipped={told.data?.skipped ?? 0} me={to ? shortName(to.name) : t("faces.thisPerson")} />
+        </p>
+      ) : null}
       {choices.length ? (
         <ul aria-label={t("faces.find.someoneHere")}>
           {choices.map((p) => (

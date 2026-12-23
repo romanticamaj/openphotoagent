@@ -2,12 +2,13 @@
 // after a reload, on another day, or from another page.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { FaceCrop } from "../../components/FaceCrop";
 import { api, ApiError, type PersonChange } from "../../lib/api";
 import { formatDate } from "../../lib/dates";
 import { codeOf, unlessGone } from "./codes";
 import { shortName } from "./names";
+import { PersonLink } from "./PersonLink";
 
 type Undo = { item: PersonChange; /** whose change it is, when it is not this one's own entry */ of: string };
 export type History = {
@@ -18,6 +19,8 @@ export type History = {
   undoAll: (list: Undo[]) => Promise<boolean>;
   /** why the last one was not taken back, in words */
   failed: string | null;
+  /** what was just taken back, in words (FACE-UI-111) */
+  done: string | null;
   /** an undo that takes a person away, waiting for a yes (FACE-UI-098) */
   asking: Undo[] | null;
   answer: (yes: boolean) => void;
@@ -30,11 +33,14 @@ export function usePersonHistory(person: string | null, on: boolean, onUndone: (
   const q = useQuery({ queryKey: ["person-history", person], queryFn: () => api.personHistory(person!), enabled: Boolean(person) && on, retry: unlessGone });
   const [failed, setFailed] = useState<string | null>(null);
   const [asking, setAsking] = useState<Undo[] | null>(null);
+  const text = useChangeText();
+  const [done, setDone] = useState<{ person: string | null; what: string } | null>(null);
   const refresh = () => {
     for (const k of ["people", "people-named", "asset", "person", "person-history", "person-candidates", "split-suggestion"]) void qc.invalidateQueries({ queryKey: [k] });
   };
   const run = async (list: Undo[]) => {
     setFailed(null);
+    setDone(null);
     try {
       for (const { item, of } of [...list].reverse()) await api.undoPersonChange(of, item.id);
     } catch (e) {
@@ -46,6 +52,7 @@ export function usePersonHistory(person: string | null, on: boolean, onUndone: (
     const mine = list.find(({ item, of }) => item.removes_person && (item.into ? item.into.id === person : of === person));
     if (mine) onGone(mine.item.from?.id ?? null);
     else {
+      setDone({ person, what: list.map(({ item }) => text(item)).join(" · ") });
       refresh();
       onUndone();
     }
@@ -63,6 +70,7 @@ export function usePersonHistory(person: string | null, on: boolean, onUndone: (
     undo: (item) => (person ? undoAll([{ item, of: person }]) : Promise.resolve(false)),
     undoAll,
     failed,
+    done: done?.person === person ? done.what : null,
     asking,
     answer: (yes) => {
       setAsking(null);
@@ -84,6 +92,11 @@ export function useChangeText(): (c: PersonChange) => string {
     if (c.yes && c.no) return t("faces.history.both", { yes: n(c.yes), no: n(c.no) });
     return t(c.yes ? "faces.history.yes" : "faces.history.no", { n: n(c.yes || c.no) });
   };
+}
+
+/** Who was split off is part of someone else since: that is taken back first, on their page (FACE-UI-112). */
+export function JoinedFirst({ who, linked = false }: { who: { id: string; name: string | null }; /** the link to them is beside it already */ linked?: boolean }) {
+  return <Trans i18nKey="faces.history.joined" components={{ who: linked ? <bdi translate="no">{who.name ? shortName(who.name) : null}</bdi> : <PersonLink id={who.id} name={who.name} /> }} />;
 }
 
 const NEWEST = 3;
@@ -109,6 +122,7 @@ export function RecentChanges({ history }: { history: History }) {
             <span>{text(c)}</span>
             {c.undone ? <span className="text-[var(--text-muted)]">{t("faces.history.undone")}</span> : null}
             {c.undoable ? <button type="button" className="underline" onClick={() => void history.undo(c)}>{t("faces.undoReview")}</button> : null}
+            {c.joined && !c.undoable && !c.undone ? <span><JoinedFirst who={c.joined} /></span> : null}
           </li>
         ))}
       </ul>

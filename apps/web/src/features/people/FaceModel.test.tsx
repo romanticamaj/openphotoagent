@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
+import { formatDate } from "../../lib/dates";
 import i18n from "../../lib/i18n";
 
 const s = vi.hoisted(() => ({ settings: vi.fn(), choose: vi.fn(), ops: vi.fn(), pause: vi.fn(), resume: vi.fn(), cancel: vi.fn(), people: vi.fn() }));
@@ -290,5 +291,35 @@ describe("an optional face model for children", () => {
     await none();
     s.settings.mockResolvedValue(settings());
     await none("opa.faces.model.no");
+  });
+});
+
+describe("the way back, before and after (review round 166)", () => {
+  it("[FACE-UI-114] 同意之前就說可以換回、多久、名字會保留；模型是誰做的和條款在一起，都在勾選之前", async () => {
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    expect(c.textContent).toMatch(/換好後 7 天內可以馬上換回.*之後.*重新計算/);
+    expect(c.textContent).toMatch(/命名和確認過的都會保留/);
+  });
+
+  it("[FACE-UI-114] 換好後說到哪一天之前可以馬上換回", async () => {
+    const until = new Date(Date.now() + 5 * 86400e3);
+    s.settings.mockResolvedValue(settings({ id: KIDS, previous: { id: "auraface-v1", until: until.toISOString() } }, { installed: true, accepted: true }));
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    await within(c).findByRole("button", { name: "換回原本的" });
+    expect(c.textContent).toContain(`${formatDate(until, "dateTime", "zh-TW")}前可以馬上換回`);
+  });
+
+  it("[FACE-UI-114] 進度的時間說是已經過的；取消後說已取消", async () => {
+    s.settings.mockResolvedValue(settings({ switching: moving() }));
+    listed = [op("running", { active_ms: 6000 })];
+    s.cancel.mockResolvedValue({});
+    ui(<FaceSettingsPage />);
+    const c = await card();
+    await waitFor(() => expect(within(c).getByTestId("elapsed").textContent).toMatch(/^已經過 /));
+    s.settings.mockResolvedValue(settings());
+    fireEvent.click(within(c).getByRole("button", { name: "取消，維持原本的" }));
+    await waitFor(() => expect(c.textContent).toContain("已取消，維持原本的辨識方式"));
   });
 });

@@ -12,6 +12,7 @@ import { codeOf } from "./codes";
 import { Asked } from "./ConfirmNo";
 import { Listed } from "./Listed";
 import { fitName, NAME_MAX, shortName } from "./names";
+import { JoinedFirst } from "./history";
 import { PersonLink } from "./PersonLink";
 
 const SOME = 4;
@@ -317,6 +318,7 @@ export function PartedNote({ parted, onMerged, undo, failed }: { parted: Parted[
           </span>
         ) : <span key={p.person}>{t("faces.split.unnamed")}</span>,
       )}
+      {parted.map((p) => (p.merged ? <span key={p.person}><JoinedFirst who={{ id: p.person, name: p.name }} linked /></span> : null))}
       {undo ? <button type="button" className="underline" onClick={undo}>{t("faces.undoReview")}</button> : null}
       {failed || mergeFailed ? <span role="alert">{mergeFailed ? t("faces.find.saveFailed") : failed}</span> : null}
     </div>
