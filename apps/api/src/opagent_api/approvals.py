@@ -25,11 +25,10 @@ def _st(req: Request) -> AppState:
 
 
 def ui_only(req: Request) -> None:
-    auth = req.headers.get("authorization", "")
-    if auth.casefold().startswith("bearer opagent_pat_"):
-        raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
-    from .security import browser_request_ok
+    from .security import browser_request_ok, carries_pat
 
+    if carries_pat(req.headers.get("authorization", "")):
+        raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
     if req.headers.get("x-opa-ui") != "1" or not browser_request_ok(req.app.state.opa, req.headers):
         raise HTTPException(403, detail={"code": "CSRF_CHECK_FAILED"})
 
@@ -92,9 +91,11 @@ def direct_blocker(c: Any, p: Any, j: Any, kind: str, *, lock: bool = False) -> 
 
 def guard_direct(c: Any, req: Request, p: Any, j: Any, kind: str) -> None:
     """The regular plan page cannot sidestep a formal decision (ADR-0066). No permission is granted to a PAT."""
+    from .security import carries_pat
+
     params = j.params or {}
     proposal = params.get("origin") in ("mcp", "assistant")
-    if proposal or req.headers.get("authorization", "").casefold().startswith("bearer opagent_pat_"):
+    if proposal or carries_pat(req.headers.get("authorization", "")):
         ui_only(req)
     blocker = direct_blocker(c, p, j, kind, lock=True)
     if blocker == "APPROVAL_REQUIRED":

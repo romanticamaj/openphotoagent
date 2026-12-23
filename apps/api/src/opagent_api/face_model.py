@@ -14,7 +14,6 @@ before there was a space), ``next`` (a switch under way) and ``previous``. Every
 from __future__ import annotations
 
 import functools
-import hmac
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +35,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, insert, select, text, update
 
 from . import faces as fc
+from . import security
 from .approvals import ui_only
 from .operations import ensure_operation, observe_progress, set_op_status
 from .state import DEFAULT_WS, AppState
@@ -63,8 +63,7 @@ def may_control(c: Any, req: Request, op: Any, *, tray: bool = False) -> None:
         from .multiuser import require_role
 
         require_role(req, "face:admin")
-    auth = req.headers.get("authorization", "")
-    if tray and st.launch_token and hmac.compare_digest(auth.encode(), f"Bearer {st.launch_token}".encode()):
+    if tray and security.is_launch_bearer(st, req.headers.get("authorization", "")):
         return  # 「全部繼續」 in the tray has the launch token alone
     ui_only(req)
 

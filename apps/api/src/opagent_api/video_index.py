@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 import math
 import re
@@ -16,7 +15,7 @@ from opagent_db.schema import operation, source, video, video_frame, worker, wor
 from sqlalchemy import func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from . import approvals, preflight, routes_public
+from . import approvals, preflight, routes_public, security
 from .operations import ensure_operation, set_op_status
 from .state import DEFAULT_WS, AppState
 
@@ -29,10 +28,10 @@ def local_ui(req: Request, *, tray: bool = False) -> AppState:
     if st.multi_user or req.client is None or req.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
         raise HTTPException(403, detail={"code": "LOCAL_ONLY"})
     auth = req.headers.get("authorization", "")
-    if auth.casefold().startswith("bearer opagent_pat_"):
+    if security.carries_pat(auth):
         raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
     # Tray bulk controls carry the launch header alone. It never substitutes for UI consent on data routes.
-    if tray and st.launch_token and hmac.compare_digest(auth.encode(), f"Bearer {st.launch_token}".encode()):
+    if tray and security.is_launch_bearer(st, auth):
         return st
     approvals.ui_only(req)
     return st

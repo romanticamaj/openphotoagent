@@ -62,11 +62,27 @@ def approval_trust(st: Any) -> str:
     return "launch-token" if st.launch_token else "local-processes"
 
 
+PAT_PREFIX = "opagent_pat_"
+
+
+def bearer(authorization: str) -> str | None:
+    """The credential of a ``Bearer`` header, or ``None``. The scheme is case-insensitive and any white space may
+    stand between the two (RFC 9110 §11.4); every reader of the header goes through here (MCP-PAT-012)."""
+    parts = authorization.split()
+    return parts[1] if len(parts) == 2 and parts[0].casefold() == "bearer" else None
+
+
+def carries_pat(authorization: str) -> bool:
+    """A personal access token anywhere in the header, whatever scheme or spacing it is written with."""
+    return PAT_PREFIX in authorization.casefold()
+
+
 def is_launch_bearer(st: Any, authorization: str) -> bool:
     token = getattr(st, "launch_token", None)  # some callers hand in a partial state
-    if not token or not authorization.startswith("Bearer "):
+    cred = bearer(authorization)
+    if not token or cred is None:
         return False
-    return hmac.compare_digest(authorization[7:].encode(), str(token).encode())
+    return hmac.compare_digest(cred.encode(), str(token).encode())
 
 
 def _host_ok(host: str, extra: frozenset[str] = frozenset()) -> bool:
@@ -98,6 +114,25 @@ def browser_request_ok(st: Any, headers: Any) -> bool:
         return True
     lan = getattr(st, "lan_password_hash", None) is not None
     return _origin_ok(origin, headers.get("host", ""), lan, getattr(st, "allowed_hosts", None) or frozenset())
+
+
+class PatGuard:
+    """A PAT is an AI client's credential and never the person's: no state-changing ``/api/v1`` request may carry one,
+    in any run mode and next to any session (invariant 5, MCP-PAT-012). MCP has its own endpoints. One place, by
+    method, so that a new route a person presses is covered without anyone remembering it."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] == "http"
+            and scope.get("method") not in ("GET", "HEAD", "OPTIONS")
+            and str(scope.get("path", "")).startswith("/api/")
+            and any(k.lower() == b"authorization" and carries_pat(v.decode("latin-1")) for k, v in scope["headers"])
+        ):
+            return await _deny(scope, receive, send, 403, "UI_SESSION_REQUIRED")
+        return await self.app(scope, receive, send)
 
 
 class DesktopGuard:

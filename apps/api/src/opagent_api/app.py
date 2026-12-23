@@ -159,6 +159,7 @@ def create_app(
     st.data_fp = data_fp
     app.add_api_route("/healthz", healthz, methods=["GET"])
 
+    app.add_middleware(security.PatGuard)  # inside the guards: they answer for who is asking at all
     app.add_middleware(security.DesktopGuard, state=st)
     from . import multiuser
 

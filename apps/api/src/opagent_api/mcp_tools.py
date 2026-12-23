@@ -66,6 +66,7 @@ class Ctx:
     client: str
     media_count: int = 0
     media_bytes: int = 0
+    gpu_ms: int = 0  # VLM time this call used; one answered later is counted from its task (MCP-RATE-009)
     images: list[dict[str, Any]] | None = None
     base_url: str | None = None  # the loopback address this request was answered on, when it is one
     charge: Any = None  # takes the tool's own rate token once the request proved valid (MCP-RATE-006)
@@ -879,31 +880,40 @@ def _asset_scope(ctx: Ctx, scope: dict[str, Any], limit: int) -> list[str]:
 
 
 def run_labeling_job(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
-    from .organize import start_label_job
+    from .organize import start_label_job_in
 
     with ctx.st.engine.begin() as c:
-        running = c.execute(
-            select(func.count())
-            .select_from(job)
-            .where(
-                job.c.params["origin"].astext == "mcp",
-                job.c.kind == "label",
-                job.c.status.in_(["queued", "running", "paused"]),
-            )
-        ).scalar_one()
+        _job_slot(c)  # refused before the photos are looked up
+    ids = _asset_scope(ctx, args["scope"], MCP_JOB_MAX_ITEMS)
+    with ctx.st.engine.begin() as c:
+        # counted and written in one transaction: eight at once each read "none yet" and seven started (MCP-RATE-008)
+        c.execute(select(func.pg_advisory_xact_lock(func.hashtext("mcp.label-jobs"))))
+        _job_slot(c)
+        out = start_label_job_in(
+            ctx.st,
+            c,
+            ids,
+            only_unlabeled=bool(args.get("only_unlabeled", True)),
+            priority=args.get("priority") or "normal",
+            origin={"origin": "mcp", "token_id": ctx.tok.id, "client": ctx.client},
+        )
+    return {**out, "mode": "dry_run"}
+
+
+def _job_slot(c: Any) -> None:
+    running = c.execute(
+        select(func.count())
+        .select_from(job)
+        .where(
+            job.c.params["origin"].astext == "mcp",
+            job.c.kind == "label",
+            job.c.status.in_(["queued", "running", "paused"]),
+        )
+    ).scalar_one()
     if running >= MCP_JOBS_CONCURRENT:
         raise ToolError(
             "MCP_JOB_LIMIT", f"同時最多 {MCP_JOBS_CONCURRENT} 個由 AI 助手發起的工作；更大的工作請在 app 內建立"
         )
-    ids = _asset_scope(ctx, args["scope"], MCP_JOB_MAX_ITEMS)
-    out = start_label_job(
-        ctx.st,
-        ids,
-        only_unlabeled=bool(args.get("only_unlabeled", True)),
-        priority=args.get("priority") or "normal",
-        origin={"origin": "mcp", "token_id": ctx.tok.id, "client": ctx.client},
-    )
-    return {**out, "mode": "dry_run"}
 
 
 # ---------------------------------------------------------------- labels
@@ -1726,6 +1736,8 @@ def _vlm(ctx: Ctx, mode: str, ids: list[str], text_: str) -> dict[str, Any] | No
                 s = srcs[loc.source_id]
                 items.append({"asset_id": aid, "root_alias": s.root_alias, "rel": _full(s, loc.rel_path)})
         tid = uuid7(ctx.st.clock)
+        # whose question it is: the answer and the GPU time are that token's (MCP-RATE-009, MCP-TOOL-046)
+        asked = {"token_id": ctx.tok.id, "day": ctx.st.clock.now().date().isoformat()}
         w = c.execute(select(worker.c.id).order_by(worker.c.last_heartbeat_at.desc().nulls_last()).limit(1)).scalar()
         c.execute(
             insert(worker_task).values(
@@ -1733,7 +1745,12 @@ def _vlm(ctx: Ctx, mode: str, ids: list[str], text_: str) -> dict[str, Any] | No
                 kind="vlm_ask",
                 lane="interactive",
                 worker_id=w,
-                payload={"mode": mode, "items": items, "text": text_},
+                payload={
+                    "mode": mode,
+                    "items": items,
+                    "text": text_,
+                    "mcp": asked,
+                },
             )
         )
     self_tid = tid
@@ -1747,6 +1764,16 @@ def _vlm(ctx: Ctx, mode: str, ids: list[str], text_: str) -> dict[str, Any] | No
         if row is not None and row.status in ("done", "failed"):
             return dict(row.result or {}) | {"task_id": self_tid}
         time.sleep(0.05)  # noqa: TID251
+    with ctx.st.engine.begin() as c:  # from here on the task itself is what gets charged, unless it just finished
+        waiting = c.execute(
+            update(worker_task)
+            .where(worker_task.c.id == self_tid, worker_task.c.status.not_in(("done", "failed")))
+            .values(payload=worker_task.c.payload.op("||")({"mcp": {**asked, "late": True}}))
+            .returning(worker_task.c.id)
+        ).first()
+        if waiting is None:
+            res = c.execute(select(worker_task.c.result).where(worker_task.c.id == self_tid)).scalar()
+            return dict(res or {}) | {"task_id": self_tid}
     return {"queued": True, "task_id": self_tid}
 
 
@@ -1756,6 +1783,7 @@ def describe_photo(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     out = _vlm(ctx, "describe", [args["id"]], args.get("question") or "詳細描述這張照片") or {}
     if out.get("queued"):
         return {"job_id": out["task_id"], "status": "queued"}
+    ctx.gpu_ms = int(out.get("latency_ms") or 0)
     return {
         "answer": untrusted(out.get("answer") or "", "vlm_caption"),
         "model_version": out.get("model") or "",
@@ -1769,6 +1797,7 @@ def verify_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     out = _vlm(ctx, "verify", ids, args["condition"]) or {}
     if out.get("queued"):
         return {"results": [], "job_id": out["task_id"], "status": "queued"}
+    ctx.gpu_ms = int(out.get("latency_ms") or 0)
     res = [
         {
             "id": r["asset_id"],
@@ -1786,6 +1815,7 @@ def compare_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     out = _vlm(ctx, "compare", ids, args.get("question") or "比較這些照片") or {}
     if out.get("queued"):
         return {"answer": None, "job_id": out["task_id"], "status": "queued"}
+    ctx.gpu_ms = int(out.get("latency_ms") or 0)
     return {"answer": untrusted(out.get("answer") or "", "vlm_caption")}
 
 

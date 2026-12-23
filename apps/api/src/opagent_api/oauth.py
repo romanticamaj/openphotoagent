@@ -39,6 +39,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from opagent_db.schema import oauth_client, oauth_code, oauth_grant, oauth_refresh
 from sqlalchemy import insert, select, update
 
+from .security import bearer
 from .state import AppState
 
 router = APIRouter()  # control plane: discovery, authorize, token, grants
@@ -812,7 +813,8 @@ async def mcp(req: Request) -> Any:
     if not await run_in_threadpool(mcp_server.mcp_enabled, st):  # every transport honours mcp.enabled (PF-060)
         return mcp_server.disabled_response()
     auth = req.headers.get("authorization", "")
-    claims = await run_in_threadpool(verify_access, st, auth[7:]) if auth.startswith("Bearer ") else None
+    access = bearer(auth)
+    claims = await run_in_threadpool(verify_access, st, access) if access else None
     if claims is None or claims["ws"] != st.ws_id:
         return JSONResponse(
             {"error": "invalid_token"},
@@ -820,6 +822,8 @@ async def mcp(req: Request) -> Any:
             headers={"WWW-Authenticate": www_authenticate(st, "invalid_token" if auth else None)},
         )
     perms = await run_in_threadpool(user_permissions, st, str(claims["sub"]), st.ws_id)
+    if not perms:  # a deactivated account's token opens nothing at all, tools/list included (MU-RBAC-004)
+        return JSONResponse(mcp_server._rpc_error(None, *mcp_server.FORBIDDEN), status_code=403)
     scopes = frozenset(s for s in str(claims["scope"]).split() if s not in NEVER and SCOPE_PERMISSION.get(s) in perms)
     try:
         msg = await req.json()

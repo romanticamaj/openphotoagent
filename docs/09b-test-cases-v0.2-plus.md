@@ -518,6 +518,9 @@
 | MCP-RATE-004 | propose 限制 | 1 小時第 11 次；單計畫 10,001 動作 | 拒絕 | I | #72 |
 | MCP-RATE-005 | faces 列舉防護 | `find_photos_of_person` 61 次／分鐘 | 429 | I | #84 |
 | MCP-RATE-006 | 被拒絕的提案不消耗提案額度 | 12 次無效 `path_template` 後連續 11 次有效提案 | 前 10 次成功，第 11 次 `RATE_LIMITED`（記為 rate_limited）且沒有留下計畫；無效請求仍受一般速率限制 | I | #72 |
+| MCP-RATE-007 | 回歸：`resources/read` 也受速率限制 | 1 分鐘內讀 `photo://` 151 次 | 第 151 次為 JSON-RPC 錯誤 -32029，`data.code` 為 `RATE_LIMITED` 並附 `retry_after_s`，記為 rate_limited；與對應的 tool 共用額度 | I | #72 |
+| MCP-RATE-008 | 回歸：標註工作的上限在同一交易內計算 | 同時送出 8 個 `run_labeling_job` | 恰好 2 個開始，其餘 `MCP_JOB_LIMIT`（曾開始 7 個） | I | #72 |
+| MCP-RATE-009 | 回歸：每一種 VLM 呼叫都計入 GPU 秒數 | `verify_photos`、`compare_photos`；`describe_photo` 逾時後才由 worker 完成 | 呼叫紀錄的 `gpu_ms` 為實際時間（曾為 0）；較晚完成的答案由該工作計入同一權杖當天的額度，等待中的以 5 秒計；其他權杖不受影響 | I | #72 |
 | MCP-AUD-001 | 每次呼叫都記錄 | 呼叫 27 個 tool 各一次（含被拒） | `mcp_call_log` 27 列；欄位齊全（client_info、transport、args_redacted、status、latency） | I | #72 |
 | MCP-AUD-002 | 參數遮蔽 | 呼叫含 500 個 photo_ids | 只記數量與 args_hash；query 文字保留 | U | #72 |
 | MCP-AUD-003 | append-only | 嘗試 UPDATE／DELETE | 拒絕（DB 權限 + trigger） | S | #72 |
@@ -577,6 +580,7 @@
 | MCP-PAT-009 | 每次連線分離 | 先後建立兩份相同或不同用戶端設定 | 每份設定各自綁定授權，無法跨用戶端或使用已撤銷設定。拒絕無 UI header 取得設定 | I/S | #60 |
 | MCP-PAT-010 | 失效與備份 | 憑證儲存失敗，已有其他 MCP server 與私有 env，指定測試 home | 失敗時權杖作廢、顯示設定時遮蔽舊值、隔離 APPDATA、保留既有設定 | I/S | #60 |
 | MCP-PAT-011 | 授權資料夾 | 輸入絕對路徑、父目錄、空片段或保留名 | 不可將不合規的路徑正規化為較寬的授權 | S | #68 |
+| MCP-PAT-012 | 回歸：PAT 永遠不能代表使用者 | 核准、套用、復原、捨棄、覆核（單張、批次、取回、等待、略過）、建立權杖、設定、暫停／繼續／取消工作；標頭寫成 `bearer  `（兩個空白）、Tab、兩個 Authorization；桌面版另帶有效的瀏覽器工作階段 | 一律 403 `UI_SESSION_REQUIRED`（兩個空白曾通過）；所有讀取標頭的地方共用 `security.bearer`；`/mcp/v1/rpc` 不受影響 | U/I/S | #68 |
 | MCP-TRN-009 | 完整 stdio | 以 Codex TOML 提供的命令執行，隔離本機測試環境 | 完成初始化、列出及搜尋影片，環境既有 token 或 server 不影響精靈授權，撤銷即時生效 | I/S | #60 |
 | MCP-TRN-010 | 中文名稱的助手完整操作 | 以本機精靈產生的命令與獨立憑證啟動，限制可讀的旅行目錄和輸出 | 只傳送允許的照片影片資料，唯讀模式擋提案，正常模式可送草稿並在 app 看見，不能核准，撤銷後拒絕 | I/S | #60 |
 | MCP-TRN-011 | 修復說明是文字不是鍵 | `NOT_FOUND`、`PATH_INVALID`、`INVALID_ARGUMENT`、`SCOPE_TOO_LARGE`、`SELECTION_EMPTY`、`TEMPLATE_INVALID` | `fixes[].label` 為 zh-TW 文案（曾為 `mcp folder scope`） | C | #72 |
@@ -1399,6 +1403,7 @@
 | MU-RBAC-001 | ws_viewer 不可寫 | 對每個寫入 REST 端點與每個寫入 MCP tool 以 ws_viewer 呼叫 | 全部 403（端點清單由路由表自動列舉，新端點沒有標 permission 時測試失敗） | I/S | #12 |
 | MU-RBAC-002 | 角色矩陣 | 6 個角色 × 代表性動作（建立 Job、核准套用、管理 Worker、管理成員、覆核） | 結果與 02 §1.3 表格一致 | C | #12 |
 | MU-RBAC-003 | 套用需要 output:apply | ws_editor 建立計畫並嘗試核准 | 403；ws_admin 可核准 | I | #12 |
+| MU-RBAC-004 | 回歸：角色限制每一種 MCP 方法，不只 tools/call | 權杖擁有者停用後呼叫 `resources/read`、`resources/list`、`prompts/list`、`tools/list`、`initialize`、`tools/call`；擁有者降為 ws_viewer | 停用：一律 403 `FORBIDDEN_ROLE`（曾仍能讀 `photo://`）；降級：`tools/list` 與 `get_capabilities` 只剩角色允許的範圍 | I/S | #12 |
 | MU-AUTH-001 | 密碼登入 | argon2id 雜湊；錯誤密碼；限速 | HttpOnly、Secure、SameSite=Lax 的 session cookie 與 CSRF token；連續錯誤後限速 | I/S | #12 |
 | MU-AUTH-002 | OIDC 登入 | 假 OIDC provider；authorization code + PKCE | 首次登入建立使用者（依 email 對應邀請）；state 或 nonce 錯誤時拒絕；簽章金鑰輪替後仍可驗證 | I/S | #12 |
 | MU-AUTH-003 | 單人模式升級 | 既有單人資料庫開啟多人模式 | 原 owner 成為 org_owner；資料保留；開啟後一律需要登入 | I | #12 |
