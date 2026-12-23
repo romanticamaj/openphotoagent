@@ -760,3 +760,37 @@ def test_video_toolbar_bulk_pause_needs_authority(lib):
     assert (
         m.client.get(f"{API}/videos", headers={**m.ui, "Authorization": "bearer opagent_pat_fake"}).status_code == 403
     )
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-001")
+def test_the_index_keeps_its_elapsed_and_paused_time_across_reloads(lib):
+    """回歸（影片對抗審查）：active_ms 與 paused_ms 永遠是 0，重新整理後經過時間從頭算（不變量 9）。"""
+    m = lib
+    clock = m.client.app.state.opa.clock
+    oid = _start(m)
+    clock.advance(30)  # waiting in the queue is not working
+    assert _get(m, f"/operations/{oid}")["active_ms"] == 0
+    task = _lease(m, oid)
+    clock.advance(12)
+    _page(m, task, [clip("a.mp4")])
+    clock.advance(3)
+    row = _get(m, f"/operations/{oid}")
+    assert (row["active_ms"], row["paused_ms"]) == (15_000, 0)
+    # the browser adds what passes after this answer, against the server's clock
+    assert row["server_now_ms"] == row["updated_at_ms"] == round(clock.now().timestamp() * 1000)
+    assert next(o for o in _get(m, "/operations") if o["id"] == oid)["active_ms"] == 15_000
+    _post(m, f"{API}/operations/{oid}/pause")
+    _page(m, task, [])
+    _finish(m, task, status="paused")
+    clock.advance(60)
+    row = _get(m, f"/operations/{oid}")
+    assert (row["status"], row["active_ms"], row["paused_ms"]) == ("paused", 15_000, 60_000)
+    _post(m, f"{API}/operations/{oid}/resume")
+    task = _lease(m, oid)
+    clock.advance(5)
+    _page(m, task, [clip("a.mp4")])
+    _finish(m, task, indexed=1)
+    clock.advance(100)
+    row = _get(m, f"/operations/{oid}")
+    assert (row["status"], row["active_ms"], row["paused_ms"]) == ("succeeded", 20_000, 60_000)
