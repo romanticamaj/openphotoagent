@@ -826,14 +826,14 @@ async def mcp(req: Request) -> Any:
         return JSONResponse(mcp_server._rpc_error(None, *mcp_server.FORBIDDEN), status_code=403)
     scopes = frozenset(s for s in str(claims["scope"]).split() if s not in NEVER and SCOPE_PERMISSION.get(s) in perms)
     try:
-        msg = await req.json()
+        msg = mcp_server.parse(await req.body())
     except ValueError:
         return JSONResponse(mcp_server._rpc_error(None, -32700, "parse error"))
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return JSONResponse(mcp_server._rpc_error(None, -32600, "invalid request"))
     if msg.get("method") == "tools/call":
         tool = mcp_server.BY_NAME.get(  # type: ignore[attr-defined]
-            str((msg.get("params") or {}).get("name") or "")
+            str(mcp_server._params(msg).get("name") or "")
         )
         if tool is not None and tool.scope not in scopes:
             return JSONResponse(

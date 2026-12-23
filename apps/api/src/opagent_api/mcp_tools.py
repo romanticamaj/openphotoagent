@@ -1250,6 +1250,7 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if not ids:
         raise ToolError("SELECTION_EMPTY", "沒有符合的照片")
     folded = _folded(ctx, args["scope"].get("selection_id"), len(ids))
+    asked = _asked_folders(ctx, args["scope"])
     with ctx.st.engine.begin() as c:
         alias, sub = _writable_target(ctx, c, args["target"])
         srcs = _sources(c)
@@ -1268,12 +1269,16 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             .order_by(asset_location.c.asset_id, asset_location.c.rel_path)
         ).all()
         first: dict[str, Any] = {}
-        copies = 0  # the same photo in a second place: one file is enough at the destination
+        copies = elsewhere = 0  # the same photo in a second place: one file is enough at the destination
         for r in rows:
             s = srcs[r.source_id]
-            if location_visible(ctx, s, r.rel_path):
-                copies += r.asset_id in first
-                first.setdefault(r.asset_id, r)
+            if not location_visible(ctx, s, r.rel_path):
+                continue
+            if asked is not None and not any(r.source_id == i and _inside(_full(s, r.rel_path), p) for i, p in asked):
+                elsewhere += 1  # never taken in place of the one in the folder that was named (MCP-TOOL-055)
+                continue
+            copies += r.asset_id in first
+            first.setdefault(r.asset_id, r)
         picked = [first[a] for a in ids if a in first]
         if not picked or len(picked) != len(ids):
             raise ToolError("SELECTION_CHANGED", "來源已變更，請重新搜尋並選取照片。")
@@ -1295,6 +1300,7 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             raise ToolError("CATEGORY_NAME_INVALID", "有照片的分類名稱含有看不見的字元，不能當資料夾名稱。")
         # a suggestion nobody confirmed decides no folder, here as in the app's own plans (labels_for)
         unconfirmed = {a for a, (_cat, settled) in given.items() if not settled}
+        by_ai = _said_by_assistant(c, given)
         items = [
             PlanItem(
                 asset_id=r.asset_id,
@@ -1339,6 +1345,9 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                         "exact_copies_left_out": copies,
                         "similar_left_out": folded,
                         "unconfirmed": len(unconfirmed),
+                        "copies_elsewhere": elsewhere,
+                        "without_category": sum(cat is None for cat, _settled in given.values()),
+                        "labelled_by_assistant": len(by_ai),
                     },
                 },
             )
@@ -1402,6 +1411,40 @@ def propose_organize(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _asked_folders(ctx: Ctx, scope: dict[str, Any]) -> list[tuple[str, str]] | None:
+    """(source, folder) the question was limited to, or ``None``: a photo may also lie elsewhere (MCP-TOOL-055)."""
+    if sel := scope.get("selection_id"):
+        now, key = ctx.st.clock.now(), ctx.tok.scope_key
+        body = ctx.signer().open("sel", sel, token_id=ctx.tok.id, scope_key=key, now=now)["q"]
+    elif scope.get("filters"):
+        with ctx.st.engine.begin() as c:
+            body = _search_body(ctx, c, {"filters": scope["filters"], "parse_query": False})
+    else:
+        return None
+    folders = body["filters"].get("scope")
+    return [(f["source_id"], f["path"]) for f in folders] if folders else None
+
+
+def _said_by_assistant(c: Any, given: dict[str, Any]) -> set[str]:
+    """Photos that go where an assistant's own label sends them: settled, but not by the person (MCP-TOOL-056)."""
+    from opagent_db.schema import review
+
+    from . import labels
+
+    mine = set(
+        c.execute(
+            select(review.c.asset_id).where(
+                review.c.asset_id.in_(list(given)),
+                review.c.source.startswith("mcp:"),
+                review.c.status == "corrected",
+                review.c.corrected["category"].astext.is_not(None),
+            )
+        ).scalars()
+    )
+    person = labels.person_answered(c, list(mine)) if mine else {}
+    return {a for a in mine if "category" not in person.get(a, set())}
+
+
 def _folded(ctx: Ctx, sel: str | None, taken: int) -> int:
     """Look-alikes a selection leaves out because the search folded them into their group's photo."""
     if not sel:
@@ -1428,7 +1471,10 @@ def _effect(c: Any, params: dict[str, Any], acts: Sequence[Any]) -> dict[str, in
     }
     left = params.get("left_out")
     keys = ("exact_copies_left_out", "similar_left_out", "unconfirmed")
-    return {**out, **{k: int(left.get(k) or 0) for k in keys}} if isinstance(left, dict) else out
+    if not isinstance(left, dict):
+        return out
+    more = ("copies_elsewhere", "without_category", "labelled_by_assistant")  # said only when there are any
+    return {**out, **{k: int(left.get(k) or 0) for k in keys}, **{k: int(left[k]) for k in more if left.get(k)}}
 
 
 def _covered(folders: list[dict[str, str]], wid: str | None, alias: str, path: str) -> bool:
@@ -1887,6 +1933,12 @@ def _will(e: dict[str, int], action: str) -> str:
         said.append(f"另有 {e['similar_left_out']} 張相似照片在搜尋結果中被合併，沒有包含在內")
     if e.get("unconfirmed"):
         said.append(f"{e['unconfirmed']} 張的分類還沒有人確認，會放進 other")
+    if e.get("copies_elsewhere"):
+        said.append(f"指定的資料夾以外另有 {e['copies_elsewhere']} 個相同的檔案，不會動到")
+    if e.get("without_category"):
+        said.append(f"{e['without_category']} 張還沒有分類，會放進「未知」")
+    if e.get("labelled_by_assistant"):
+        said.append(f"{e['labelled_by_assistant']} 張的分類是 AI 助手寫的，沒有人確認過")
     return "；".join(said)
 
 
@@ -2049,9 +2101,20 @@ VLM_WAIT_S = 5.0
 VLM_WAIT: ContextVar[float | None] = ContextVar("vlm_wait", default=None)
 
 
+def _still_paid_for(ctx: Ctx, c: Any) -> None:
+    """Counted and written in one transaction: twelve questions at once each saw a second left (MCP-RATE-010)."""
+    from .mcp_server import budget_spent, gpu_over
+
+    c.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"mcp.vlm.{ctx.tok.id}"))))
+    if over := gpu_over(c, ctx.st.clock.now(), ctx.tok):
+        raise budget_spent(over)
+
+
 def _vlm(ctx: Ctx, mode: str, ids: list[str], text_: str) -> dict[str, Any] | None:
     """``vlm_ask`` RPC on the interactive lane; ``None`` when the worker does not answer in time (queued)."""
     import time
+
+    from .ask import AssistantToken
 
     with ctx.st.engine.begin() as c:
         srcs = _sources(c)
@@ -2068,6 +2131,9 @@ def _vlm(ctx: Ctx, mode: str, ids: list[str], text_: str) -> dict[str, Any] | No
         tid = uuid7(ctx.st.clock)
         # whose question it is: the answer and the GPU time are that token's (MCP-RATE-009, MCP-TOOL-046)
         asked = {"token_id": ctx.tok.id, "day": ctx.st.clock.now().date().isoformat()}
+        if not isinstance(ctx.tok, AssistantToken):
+            asked["outside"] = True  # another program's: it waits behind the person's own (_lease_one)
+        _still_paid_for(ctx, c)
         w = c.execute(select(worker.c.id).order_by(worker.c.last_heartbeat_at.desc().nulls_last()).limit(1)).scalar()
         c.execute(
             insert(worker_task).values(

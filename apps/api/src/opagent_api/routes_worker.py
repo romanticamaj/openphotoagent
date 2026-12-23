@@ -315,7 +315,9 @@ def _lease_one(
                 # … and a download cancelled before it began never begins (DL-038)
                 "AND NOT EXISTS (SELECT 1 FROM operation o WHERE o.id = worker_task.id AND (o.status = 'paused' "
                 "OR (o.status = 'cancelled' AND worker_task.kind = 'download'))) "
-                "ORDER BY (kind = 'face_purge') DESC, (lane = 'interactive') DESC, created_at, id "
+                # what the person approved or asked does not wait behind another program's questions (MCP-RATE-010)
+                "ORDER BY (kind = 'face_purge') DESC, (kind IN ('apply','undo')) DESC, "
+                "(lane = 'interactive') DESC, coalesce((payload->'mcp'->>'outside')::boolean, false), created_at, id "
                 "LIMIT 1 FOR UPDATE SKIP LOCKED"
             ),
             {

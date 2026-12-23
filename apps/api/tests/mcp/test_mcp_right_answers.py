@@ -369,3 +369,111 @@ def test_tool_054_messages_say_what_to_send(m):
         assert all(k in sc["message"] for k in ("scope", "photo_ids", "selection_id", "folders")), sc
     sc = _err(m, "update_labels", {"id": m.ids[0], "category": "nope"})
     assert sc["code"] == "CATEGORY_UNKNOWN" and "travel" in sc["message"] and "food" in sc["categories"]
+
+
+# ---------------------------------------------------------------- second review: only what was asked for
+def _twice(m):
+    """Each photo lies in ``dups/a`` and in ``dups/b``; ``dups/a`` sorts first."""
+    ids = [m.add(f"dups/a/{i}.jpg", category="travel", source=m.inbox) for i in range(3)]
+    for i, a in enumerate(ids):
+        m.sql(
+            "insert into asset_location(id, asset_id, source_id, rel_path, mtime, missing, size)"
+            " values (:l, :a, :s, :r, now(), false, 1000)",
+            l=f"b{i}",
+            a=a,
+            s=m.inbox,
+            r=f"dups/b/{i}.jpg",
+        )
+    m.sql("insert into index_outbox(asset_id) select id from asset on conflict do nothing")
+    m.index()
+    return ids
+
+
+@pytest.mark.integration
+@pytest.mark.security
+@pytest.mark.tc("MCP-TOOL-055")
+@pytest.mark.parametrize("action", ["trash", "move", "copy"])
+@pytest.mark.parametrize("how", ["filters", "selection"])
+def test_tool_055_a_plan_takes_files_from_the_folder_that_was_named(m, action, how):
+    """回歸（複查 N1）：範圍是 dups/b，計畫卻把 dups/a 的檔案丟進垃圾桶。"""
+    _twice(m)
+    where = [{"source": "inbox", "path": "dups/b"}]
+    scope = {"filters": {"folders": where}}
+    if how == "selection":
+        found = m.ok(m.pat, "search_photos", {"filters": {"folders": where}, "return_selection": True})
+        scope = {"selection_id": found["selection_id"]}
+    args = {"scope": scope, "action": action, "target": {"source": "sorted"}, "path_template": "{stem}{ext}"}
+    out = m.ok(m.pat, "propose_organize", args)
+    acts = m.ok(m.pat, "get_organize_plan", {"plan_id": out["plan_id"]})["actions"]
+    assert sorted(a["from"]["path"]["text"] for a in acts) == [f"dups/b/{i}.jpg" for i in range(3)]
+    # the copies in the other folder were not part of the question
+    assert out["effect"]["exact_copies_left_out"] == 0
+    assert out["effect"]["copies_elsewhere"] == 3
+
+
+@pytest.mark.integration
+@pytest.mark.tc("MCP-TOOL-055")
+def test_tool_055_copies_inside_the_folder_are_the_ones_left_out(m):
+    _twice(m)
+    where = {"filters": {"folders": [{"source": "inbox", "path": "dups"}]}}
+    args = {"scope": where, "action": "trash", "target": {"source": "sorted"}, "path_template": "{stem}{ext}"}
+    raw = m.call(m.pat, "propose_organize", args)["result"]
+    effect = raw["structuredContent"]["effect"]
+    assert effect["exact_copies_left_out"] == 3 and "copies_elsewhere" not in effect
+
+
+@pytest.mark.integration
+@pytest.mark.tc("MCP-TOOL-056")
+def test_tool_056_the_folder_unknown_and_the_assistants_own_labels_are_said(m):
+    new = m.add("new/0.jpg", source=m.inbox)
+    m.sql("delete from result where asset_id = :a", a=new)
+    m.index()
+    m.ok(m.token(["photos:read", "labels:write"]), "update_labels", {"id": m.ids[0], "category": "food"})
+    args = {
+        "scope": {"photo_ids": [*m.ids, new]},
+        "action": "copy",
+        "target": {"source": "sorted"},
+        "path_template": "{category}/{stem}{ext}",
+    }
+    raw = m.call(m.pat, "propose_organize", args)["result"]
+    out = _valid("propose_organize", raw["structuredContent"])
+    assert (out["effect"]["without_category"], out["effect"]["labelled_by_assistant"]) == (1, 1)
+    text = raw["content"][0]["text"]
+    assert "1 張還沒有分類" in text and "1 張的分類是 AI 助手寫的" in text
+
+
+@pytest.mark.integration
+@pytest.mark.security
+@pytest.mark.tc("MCP-TRN-016")
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"_meta": "x"},
+        {"_meta": ["x"]},
+        {"clientInfo": ["x"]},
+        {"clientInfo": "x"},
+        {"_meta": {"io.modelcontextprotocol/clientInfo": 7}},
+        {"protocolVersion": {"a": 1}},
+    ],
+)
+def test_trn_016_odd_envelopes_are_answered(m, params):
+    assert "result" in m.rpc(m.pat, "initialize", params).json()
+    ok = m.rpc(m.pat, "tools/call", {"name": "count_photos", "arguments": {}, **params})
+    assert ok.status_code == 200 and ok.json()["result"]["isError"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.security
+@pytest.mark.tc("MCP-TRN-016")
+@pytest.mark.parametrize(
+    "body",
+    [
+        r'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"count_photos","arguments":{"query":"\ud800"}}}',
+        r'{"jsonrpc":"2.0","id":"\udfff","method":"ping"}',
+        "[" * 100_000,
+    ],
+)
+def test_trn_016_text_that_is_none_is_a_parse_error(m, body):
+    head = {"Authorization": f"Bearer {m.pat}", "Content-Type": "application/json"}
+    r = m.client.post("/mcp/v1/rpc", content=body, headers=head)
+    assert r.status_code == 200 and r.json()["error"]["code"] == -32700

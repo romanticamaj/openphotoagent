@@ -159,3 +159,48 @@ def test_rate_009_an_answer_that_came_later_is_paid_for(m):
     assert out["isError"] and out["structuredContent"]["code"] == "GPU_BUDGET_EXCEEDED"
     other = m.token(["photos:read", "photos:describe"])
     assert m.ok(other, "describe_photo", {"id": m.ids[0]})["status"] == "queued"  # each token pays its own
+
+
+@pytest.mark.integration
+@pytest.mark.tc("MCP-RATE-010")
+def test_rate_010_questions_at_once_do_not_overrun_the_budget(m):
+    """回歸（複查 N5）：剩 1 秒時同時送 12 個問題，每個都看到還有額度。"""
+    m.client.app.state.opa.vlm_wait_s = 0.3
+    pat = m.token(["photos:read", "photos:describe"])
+    tid = m.sql("select id from mcp_token order by created_at desc, id desc limit 1").scalar()
+    m.sql(
+        "insert into mcp_call_log(at, token_id, transport, method, status, gpu_ms)"
+        " values (now(), :t, 'http', 'tools/call', 'ok', 599000)",
+        t=tid,
+    )
+    gate, outs = threading.Barrier(8), []
+
+    def go(i):
+        gate.wait()
+        outs.append(m.call(pat, "verify_photos", {"photo_ids": m.ids, "condition": f"有海 {i}"})["result"])
+
+    ts = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    refused = [o["structuredContent"]["code"] for o in outs if o["isError"]]
+    assert refused == ["GPU_BUDGET_EXCEEDED"] * 7
+    assert m.sql("select count(*) from worker_task where kind='vlm_ask'").scalar() == 1
+
+
+@pytest.mark.integration
+@pytest.mark.tc("MCP-RATE-010")
+def test_rate_010_waiting_questions_do_not_stand_before_the_person(m):
+    m.client.app.state.opa.vlm_wait_s = 0.01
+    pat = m.token(["photos:read", "photos:describe"])
+    asked = [m.ok(pat, "describe_photo", {"id": a})["job_id"] for a in m.ids[:3]]
+    for tid, kind in (("own", "vlm_ask"), ("approved", "apply")):  # later than the questions
+        m.sql(
+            "insert into worker_task(id, kind, lane, worker_id, payload, status, created_at)"
+            " values (:i, :k, 'interactive', 'w1', '{}', 'pending', now() + interval '1 minute')",
+            i=tid,
+            k=kind,
+        )
+    head = {"worker_id": "w1", "boot_id": "b"}
+    m.client.post("/worker-api/v1/register", json={**head, "roots": [{"alias": "photos", "mode": "ro"}]}, headers=m.ui)
+    order = [m.client.post("/worker-api/v1/lease", json=head).json()["id"] for _ in range(5)]
+    assert order == ["approved", "own", *asked]

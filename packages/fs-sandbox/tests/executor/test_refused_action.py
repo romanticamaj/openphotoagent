@@ -109,3 +109,89 @@ def test_out_exe_025_a_redirected_copy_that_breaks_is_closed_too(env):
 
 def _violation(*_a, **_k):
     raise PathViolation("symlink", "sorted", "ok")
+
+
+def _moves(env, n):
+    out = []
+    for i in range(n):
+        p = env.tree.sorted / "in" / f"{i}.jpg"
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(b"photo %d" % i)
+        digest = blake3.blake3(p.read_bytes()).hexdigest()
+        out.append(Action(f"a{i}", "move", "sorted", f"in/{i}.jpg", "sorted", f"ok/{i}.jpg", digest))
+    return out
+
+
+class _Held:
+    """Files another program holds open, as Windows has it: they can be read, not moved or removed."""
+
+    def __init__(self, inner, *held):
+        self._inner, self.held = inner, set(held)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def _check(self, p):
+        if p.name in self.held or p.as_posix().endswith(tuple(self.held)):
+            raise PermissionError(errno.EBUSY, "in use")
+
+    def rename_noreplace(self, a, b):
+        self._check(a)
+        return self._inner.rename_noreplace(a, b)
+
+    def unlink(self, p):
+        self._check(p)
+        return self._inner.unlink(p)
+
+
+@pytest.mark.chaos
+@pytest.mark.tc("OUT-EXE-030")
+def test_out_exe_030_a_source_in_use_is_left_as_it_was_and_the_rest_goes_on(env):
+    acts = _moves(env, 4)
+    env.ex.fs = _Held(env.fs, "in/1.jpg")
+    rep = env.ex.apply("p", acts, move_confirmed=True)
+    assert [(r.status, r.error) for r in rep.results] == [
+        ("done", None),
+        ("failed", "FS_FILE_LOCKED"),
+        ("done", None),
+        ("done", None),
+    ]
+    assert rep.status == "partially_applied" and env.journal.open_intents() == []
+    assert (env.tree.sorted / "in/1.jpg").read_bytes() == b"photo 1"  # where it was, and in no second place
+    assert sorted(p.name for p in (env.tree.sorted / "ok").iterdir()) == ["0.jpg", "2.jpg", "3.jpg"]
+    env.ex.fs = env.fs
+    assert {r.status for r in env.ex.undo("p")} == {"undone"}
+    assert sorted(p.name for p in (env.tree.sorted / "in").iterdir()) == [f"{i}.jpg" for i in range(4)]
+
+
+@pytest.mark.chaos
+@pytest.mark.tc("OUT-EXE-030")
+def test_out_exe_030_what_cannot_be_taken_back_either_costs_only_itself(env):
+    acts = _moves(env, 3)
+    env.ex.fs = _Held(env.fs, "in/1.jpg", "ok/1.jpg")
+    rep = env.ex.apply("p", acts, move_confirmed=True)
+    assert [(r.status, r.error) for r in rep.results] == [
+        ("done", None),
+        ("failed", "APPLY_INTERRUPTED"),
+        ("done", None),
+    ]
+    assert [aid for _p, aid, *_ in env.journal.open_intents()] == ["a1"]  # nobody says that nothing was written
+
+
+@pytest.mark.chaos
+@pytest.mark.tc("OUT-EXE-031")
+def test_out_exe_031_recovery_closes_what_it_can(env):
+    """One file still in use must not leave every later one open."""
+    acts = _moves(env, 3)
+    env.ex.fs = held = _Held(env.fs, "in/0.jpg", "ok/0.jpg", "in/2.jpg", "ok/2.jpg")
+    env.ex.apply("p", acts, move_confirmed=True)
+    assert [aid for _p, aid, *_ in env.journal.open_intents()] == ["a0", "a2"]
+    held.held = {"in/0.jpg", "ok/0.jpg"}
+    with pytest.raises(OSError):
+        env.ex.recover(plan_id="p")
+    assert [aid for _p, aid, *_ in env.journal.open_intents()] == ["a0"]
+    held.held = set()
+    env.ex.recover(plan_id="p")
+    assert env.journal.open_intents() == [] and not list((env.tree.sorted / "in").iterdir())
+    assert {r.status for r in env.ex.undo("p")} == {"undone"}
+    assert len(list((env.tree.sorted / "in").iterdir())) == 3

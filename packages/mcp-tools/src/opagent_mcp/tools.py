@@ -157,10 +157,15 @@ _EFFECT = {
     "type": "object",
     "description": "核准後真正會發生的事：copied、moved、trashed 是檔案數（唯讀來源的 move 只會複製）；"
     "exact_copies_left_out 是內容相同而不處理的檔案；similar_left_out 是搜尋結果合併掉、沒有包含的相似照片；"
-    "unconfirmed 是分類還沒有人確認、會放進 other 的張數。請照這些數字告訴使用者。",
+    "unconfirmed 是分類還沒有人確認、會放進 other 的張數；copies_elsewhere 是指定資料夾以外、不會動到的相同檔案；"
+    "without_category 是還沒有分類的張數；labelled_by_assistant 是分類由 AI 助手寫、沒有人確認過的張數"
+    "（這三項為 0 時不列）。請照這些數字告訴使用者。",
     "properties": {
         k: {"type": "integer"}
-        for k in ("copied", "moved", "trashed", "exact_copies_left_out", "similar_left_out", "unconfirmed")
+        for k in (
+            *("copied", "moved", "trashed", "exact_copies_left_out", "similar_left_out", "unconfirmed"),
+            *("copies_elsewhere", "without_category", "labelled_by_assistant"),
+        )
     },
 }
 _CHANGED = {"type": "integer", "description": "實際加入或移出的張數；原本就在（或不在）相簿裡的算在 unchanged"}

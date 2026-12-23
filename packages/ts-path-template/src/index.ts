@@ -86,7 +86,7 @@ function fixReserved(s: string): string {
 // the undo folder: nothing is ever organized into it
 const TRASH_NAME = ".opagent-trash";
 const ILLEGAL = new Set([..."<>:\"|?*\\/"]);
-const HIDDEN = /^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]$/u;
+const HIDDEN = /^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u115f\u1160\u2800\u3164\uffa0]$/u;
 
 function reservedBase(seg: string): string | null {
   const base = pyRstrip(seg.split(".")[0], (ch) => ch === " " || ch === ".");

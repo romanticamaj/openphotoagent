@@ -19,6 +19,9 @@ from opagent_core.path_template import (
 
 D = datetime(2025, 7, 14, 10, 0, tzinfo=UTC)
 BAD = [
+    "\u3164/{stem}{ext}",
+    "a\uffa0b/{stem}{ext}",
+    "\u2800/{stem}{ext}",
     "CON/{stem}{ext}",
     "con/{stem}{ext}",
     "a/NUL/{stem}{ext}",
@@ -124,7 +127,20 @@ def test_core_tpl_026_what_cannot_be_seen():
         assert hidden_char(text) is None and without_hidden(text) == text and (not text or segment_ok(text)), ascii(
             text
         )
-    for bad in ("\n", "\t", "\x00", "\x7f", "\u200b", "\u200d", "\u202e", "\u2066", "\u2028", "\u2029", "\ud800"):
+    for bad in (
+        "\n",
+        "\t",
+        "\x00",
+        "\x7f",
+        "\u200b",
+        "\u200d",
+        "\u202e",
+        "\u2066",
+        "\u2028",
+        "\u2029",
+        "\ud800",
+        "\u3164",
+    ):
         for text in (bad, "a" + bad, bad + "a", "a" + bad + "b"):
             assert hidden_char(text) == bad and without_hidden(text) == text.replace(bad, ""), ascii(text)
             assert not segment_ok(text)

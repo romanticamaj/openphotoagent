@@ -141,11 +141,33 @@ class Executor:
         (OUT-EXE-024). One already in the journal is closed the way a crash is: finished or taken back (OUT-EXE-025)."""
         mine = [e for e in self.journal.entries(plan_id) if e["action_id"] == a.action_id]
         if mine and mine[-1]["phase"] in ("intent", "redirect"):
-            self.recover(plan_id=plan_id)
+            # what cannot be closed now (the file is still in use) stays open for the undo or the next start, and is
+            # said to be uncertain: the actions after it have nothing to do with it (OUT-EXE-030)
+            with contextlib.suppress(OSError, PathViolation, RootNotAllowed, RootUnavailable):
+                self.recover(plan_id=plan_id, action_id=a.action_id)
             last = [e for e in self.journal.entries(plan_id) if e["action_id"] == a.action_id][-1]
             if last["phase"] == "done":
                 return ActionResult(a.action_id, "done", last["post_state"]["dst_rel"])
+            if last["phase"] != "rolled_back":
+                return ActionResult(a.action_id, "failed", error="APPLY_INTERRUPTED")
         return ActionResult(a.action_id, "failed", error=error)
+
+    def _withdraw(self, plan_id: str, a: Action, seq: int, src: SafePath, dst: SafePath, created: list[Path]) -> bool:
+        """Take back this action's own new file when the original could not be moved away (it is open in another
+        program): the original is where it was and nothing else is left (OUT-EXE-030). Only on proof of both."""
+        trash = self.sb.open_write(src.alias, posixpath.join(TRASH_DIR, plan_id, src.rel))
+        if (
+            self.fs.exists(trash.real)
+            or not self.fs.exists(src.real)
+            or self.fs.read_hash(src.real) != a.src_hash
+            or src.real.samefile(dst.real)
+            or not self._owns_output(seq, dst)
+            or self.fs.read_hash(dst.real) != a.src_hash
+        ):
+            return False
+        self.fs.unlink(dst.real)
+        self._rollback(plan_id, a, "move", created, dst.alias, "SOURCE_IN_USE")
+        return True
 
     def _free_name(self, alias: str, rel: str) -> str:
         n = 1
@@ -256,7 +278,16 @@ class Executor:
                 post["steps"] = steps
                 self.journal.done(seq, post)
                 return ActionResult(a.action_id, "done", dst.rel, "PLAN_STALE", conflict, downgraded=True)
-            post["trash_rel"] = self._trash(plan_id, src)
+            try:
+                post["trash_rel"] = self._trash(plan_id, src)
+            except InterruptedError:
+                raise
+            except OSError as e:
+                if not self._withdraw(plan_id, a, seq, src, dst, created):
+                    raise
+                self._raise_if_waiting(e, dst.alias, a.src_alias)
+                code = "FS_FILE_LOCKED" if _is_lock_error(e) else "TRASH_FAILED"
+                return ActionResult(a.action_id, "failed", error=code)
             post["trashed_at"] = self.clock.now().isoformat() if self.clock is not None else None
             steps.append({"op": "trash_move", "pre": {"src_rel": src.rel}, "post": {"trash_rel": post["trash_rel"]}})
         post["steps"] = steps
@@ -538,74 +569,92 @@ class Executor:
             removed += 1
         return removed
 
-    def recover(self, plan_id: str | None = None) -> dict[str, Any]:
+    def recover(self, plan_id: str | None = None, action_id: str | None = None) -> dict[str, Any]:
         """Crash recovery (02 §6.2): every intent without done/rolled_back is rolled forward if its dst was
-        committed with the expected hash, otherwise rolled back; stray temp files are removed. Idempotent."""
+        committed with the expected hash, otherwise rolled back; stray temp files are removed. Idempotent. One that
+        cannot be closed does not keep the others open; the first such error is raised at the end (OUT-EXE-031)."""
         completed: list[str] = []
         rolled: list[str] = []
         tmp_removed = 0
         requested = plan_id
+        stuck: Exception | None = None
         for plan_id, aid, intent, redirect_rel in self.journal.open_intents():
-            if requested is not None and plan_id != requested:
+            if (requested is not None and plan_id != requested) or action_id not in (None, aid):
                 continue
             crash_point("recovery_mid")
-            op = intent["op"]
-            args = intent["args"]
-            dst_alias, dst_rel = args["dst"]
-            dst_rel = redirect_rel or dst_rel
-            dst = self.sb.open_write(dst_alias, dst_rel)
-            tmp_removed += self._recover_temp(dst, intent, requested is None, plan_id)
-            expected = args.get("digest") if op == "write_sidecar" else args.get("src_hash")
-            planned = list(args.get("planned_dirs", []))
-            matches = self.fs.exists(dst.real) and self.fs.read_hash(dst.real) == expected
-            # The commit can be followed by an external edit while the original is already
-            # in trash. Keep a reversible record in this case, even if the output disappeared.
-            moved = False
-            if op == "move":
-                src = self.sb.open_write(*args["src"])
-                trash_rel = posixpath.join(TRASH_DIR, plan_id, src.rel)
-                trash = self.sb.open_write(src.alias, trash_rel)
-                moved = self.fs.exists(trash.real) and not self.fs.exists(src.real)
-            if matches or moved:
-                post: dict[str, Any] = {
-                    "dst_rel": dst.rel,
-                    "dst_hash": expected,
-                    "created_dirs": planned,
-                    "recovered": True,
-                    "steps": [],
-                }
-                if op == "write_sidecar" and args.get("backup_rel"):
-                    post["backup_rel"] = args["backup_rel"]
-                if op == "trash_move":
-                    post["trash_rel"] = dst.rel
-                if op == "move":
-                    if not matches or not self._owns_output(intent["seq"], dst):
-                        post["restore_conflict"] = "UNDO_TARGET_MODIFIED"
-                    elif self.fs.exists(src.real):
-                        if (
-                            self.fs.exists(trash.real)
-                            or self.fs.read_hash(src.real) != expected
-                            or src.real.samefile(dst.real)
-                        ):
-                            post["restore_conflict"] = "UNDO_SOURCE_OCCUPIED"
-                        else:
-                            self._trash(plan_id, src)
-                    elif not self.fs.exists(trash.real) or self.fs.read_hash(trash.real) != expected:
-                        post["restore_conflict"] = "UNDO_TRASH_EXPIRED"
-                    post["trash_rel"] = trash_rel
-                self.journal.done(intent["seq"], post)
-                completed.append(aid)
-            else:
-                if op == "write_sidecar" and args.get("backup_rel"):
-                    previous = intent["pre_state"].get("dst", {})
-                    self._restore_sidecar_backup(dst, args["backup_rel"], previous.get("hash"))
-                for d in reversed(planned):
-                    p = self.sb.open_write(dst_alias, d).real
-                    if self.fs.is_empty_dir(p):
-                        self.fs.rmdir(p)
-                self.journal.record(plan_id, aid, op, "rolled_back", {"error": "RECOVERED_ROLLBACK"})
-                rolled.append(aid)
+            try:
+                done, tmp = self._close(plan_id, aid, intent, redirect_rel, requested is None)
+            except InterruptedError:
+                raise
+            except (OSError, PathViolation, RootNotAllowed, RootUnavailable) as e:
+                stuck = stuck or e
+                continue
+            tmp_removed += tmp
+            (completed if done else rolled).append(aid)
+        if stuck is not None:
+            raise stuck
         return {"completed": completed, "rolled_back": rolled, "tmp_removed": tmp_removed}
+
+    def _close(
+        self, plan_id: str, aid: str, intent: dict[str, Any], redirect_rel: str | None, full: bool
+    ) -> tuple[bool, int]:
+        """(finished rather than taken back, temp files removed) for one open intent."""
+        op = intent["op"]
+        args = intent["args"]
+        dst_alias, dst_rel = args["dst"]
+        dst_rel = redirect_rel or dst_rel
+        dst = self.sb.open_write(dst_alias, dst_rel)
+        tmp_removed = self._recover_temp(dst, intent, full, plan_id)
+        expected = args.get("digest") if op == "write_sidecar" else args.get("src_hash")
+        planned = list(args.get("planned_dirs", []))
+        matches = self.fs.exists(dst.real) and self.fs.read_hash(dst.real) == expected
+        # The commit can be followed by an external edit while the original is already
+        # in trash. Keep a reversible record in this case, even if the output disappeared.
+        moved = False
+        if op == "move":
+            src = self.sb.open_write(*args["src"])
+            trash_rel = posixpath.join(TRASH_DIR, plan_id, src.rel)
+            trash = self.sb.open_write(src.alias, trash_rel)
+            moved = self.fs.exists(trash.real) and not self.fs.exists(src.real)
+        if matches or moved:
+            post: dict[str, Any] = {
+                "dst_rel": dst.rel,
+                "dst_hash": expected,
+                "created_dirs": planned,
+                "recovered": True,
+                "steps": [],
+            }
+            if op == "write_sidecar" and args.get("backup_rel"):
+                post["backup_rel"] = args["backup_rel"]
+            if op == "trash_move":
+                post["trash_rel"] = dst.rel
+            if op == "move":
+                if not matches or not self._owns_output(intent["seq"], dst):
+                    post["restore_conflict"] = "UNDO_TARGET_MODIFIED"
+                elif self.fs.exists(src.real):
+                    if (
+                        self.fs.exists(trash.real)
+                        or self.fs.read_hash(src.real) != expected
+                        or src.real.samefile(dst.real)
+                    ):
+                        post["restore_conflict"] = "UNDO_SOURCE_OCCUPIED"
+                    else:
+                        self._trash(plan_id, src)
+                elif not self.fs.exists(trash.real) or self.fs.read_hash(trash.real) != expected:
+                    post["restore_conflict"] = "UNDO_TRASH_EXPIRED"
+                post["trash_rel"] = trash_rel
+            self.journal.done(intent["seq"], post)
+            return True, tmp_removed
+        else:
+            if op == "write_sidecar" and args.get("backup_rel"):
+                previous = intent["pre_state"].get("dst", {})
+                self._restore_sidecar_backup(dst, args["backup_rel"], previous.get("hash"))
+            for d in reversed(planned):
+                p = self.sb.open_write(dst_alias, d).real
+                if self.fs.is_empty_dir(p):
+                    self.fs.rmdir(p)
+            self.journal.record(plan_id, aid, op, "rolled_back", {"error": "RECOVERED_ROLLBACK"})
+            return False, tmp_removed
 
     def purge_trash(self, retention_days: int = 30) -> list[str]:
         """Delete ``.opagent-trash/<plan>`` folders whose moves are older than the retention (default 30 days).

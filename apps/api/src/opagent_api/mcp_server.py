@@ -162,8 +162,7 @@ def _auth(st: AppState, req: Request) -> Token | None:
 
 def _client_info(msg: dict[str, Any], req: Request) -> tuple[str | None, str | None]:
     params = _params(msg)
-    meta = params.get("_meta") or {}
-    ci = meta.get("io.modelcontextprotocol/clientInfo") or params.get("clientInfo") or {}
+    ci = _dict(_dict(params.get("_meta")).get("io.modelcontextprotocol/clientInfo") or params.get("clientInfo"))
     name = ci.get("name") or req.headers.get("x-opa-client-name")
     return plain(name, 100) or None, plain(ci.get("version"), 50) or None
 
@@ -171,7 +170,7 @@ def _client_info(msg: dict[str, Any], req: Request) -> tuple[str | None, str | N
 def _protocol(msg: dict[str, Any], req: Request) -> str:
     params = _params(msg)
     v = req.headers.get("mcp-protocol-version") or params.get("protocolVersion")
-    v = v or (params.get("_meta") or {}).get("io.modelcontextprotocol/protocolVersion")
+    v = v or _dict(params.get("_meta")).get("io.modelcontextprotocol/protocolVersion")
     # 2026-07-28 has no session to remember a negotiated version: a request that names none (or one this server
     # does not speak) is an older client, and gets answers it can read (MCP-TRN-012)
     return v if v in PROTOCOLS else PROTOCOLS[-1]
@@ -191,7 +190,7 @@ async def rpc(req: Request) -> Any:
             content={"code": "MCP_TOKEN_INVALID", "message": "需要有效的 OpenPhotoAgent 存取權杖（PAT）"},
         )
     try:
-        msg = await req.json()
+        msg = parse(await req.body())
     except ValueError:
         return JSONResponse(_rpc_error(None, -32700, "parse error"))
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
@@ -229,9 +228,23 @@ def _role_denied(st: AppState, tok: Token, msg: dict[str, Any]) -> dict[str, Any
     return _rpc_error(msg.get("id"), *FORBIDDEN)
 
 
+def _dict(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
 def _params(msg: dict[str, Any]) -> dict[str, Any]:
-    p = msg.get("params")
-    return p if isinstance(p, dict) else {}
+    return _dict(msg.get("params"))
+
+
+def parse(body: bytes) -> Any:
+    """One JSON-RPC message, or ``ValueError``. Half a surrogate pair is no text: nothing could store or answer it
+    (MCP-TRN-016)."""
+    try:
+        msg = json.loads(body)
+        json.dumps(msg, ensure_ascii=False).encode()
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    return msg
 
 
 def _local_video(st: AppState, req: Request) -> bool:
@@ -319,40 +332,47 @@ def _log(st: AppState, tok: Token, msg: dict[str, Any], req: Request, **row: Any
         )
 
 
-GPU_WAITING_MS = 5_000
+GPU_WAITING_MS, GPU_PHOTO_MS = 5_000, 1_000
 
 
 def _gpu_over(st: AppState, tok: Token, tool: str) -> int:
     """Seconds until tomorrow (UTC) when today's VLM time for this token reached the budget, else 0."""
     if tool not in GPU_TOOLS:
         return 0
+    with st.engine.begin() as c:
+        return gpu_over(c, st.clock.now(), tok)
+
+
+def gpu_over(c: Any, now: Any, tok: Token) -> int:
     from datetime import datetime, timedelta
 
     from sqlalchemy import func
 
-    now = st.clock.now()
     day = datetime(now.year, now.month, now.day, tzinfo=now.tzinfo)
-    with st.engine.begin() as c:
-        used = c.execute(
-            select(func.coalesce(func.sum(mcp_call_log.c.gpu_ms), 0)).where(
-                mcp_call_log.c.token_id == tok.id, mcp_call_log.c.at >= day
-            )
-        ).scalar_one()
-        # answers that came after the call was over: the log cannot be amended, the task knows (MCP-RATE-009). One
-        # still waiting counts as what was already waited for it, or a burst of them would be free.
-        for t in c.execute(
-            select(worker_task.c.status, worker_task.c.result).where(
-                worker_task.c.kind == "vlm_ask",
-                worker_task.c.payload["mcp"].contains(
-                    {"token_id": tok.id, "day": now.date().isoformat(), "late": True}
-                ),
-            )
-        ):
-            ms = (t.result or {}).get("latency_ms")
-            used += int(ms or 0) if t.status in ("done", "failed") else GPU_WAITING_MS
+    used = c.execute(
+        select(func.coalesce(func.sum(mcp_call_log.c.gpu_ms), 0)).where(
+            mcp_call_log.c.token_id == tok.id, mcp_call_log.c.at >= day
+        )
+    ).scalar_one()
+    # Answers that came after the call was over: the log cannot be amended, the task knows (MCP-RATE-009). A question
+    # still waiting counts as what it will take, or a burst of them would be free (MCP-RATE-010).
+    for t in c.execute(
+        select(worker_task.c.status, worker_task.c.result, worker_task.c.payload).where(
+            worker_task.c.kind == "vlm_ask",
+            worker_task.c.payload["mcp"].contains({"token_id": tok.id, "day": now.date().isoformat()}),
+        )
+    ):
+        if t.status not in ("done", "failed"):
+            used += max(GPU_WAITING_MS, GPU_PHOTO_MS * len(t.payload.get("items") or []))
+        elif t.payload["mcp"].get("late"):
+            used += int((t.result or {}).get("latency_ms") or 0)
     if int(used) < GPU_SECONDS_PER_DAY * 1000:
         return 0
     return max(1, int((day + timedelta(days=1) - now).total_seconds()))
+
+
+def budget_spent(over: int) -> ToolError:
+    return ToolError("GPU_BUDGET_EXCEEDED", "今天的 GPU 預算已用完，明天再試", retry_after_s=over)
 
 
 def _take(st: AppState, tok: Token, tool: str) -> int:
@@ -426,7 +446,7 @@ def _call(
     over = _gpu_over(st, tok, name)
     if over:  # 600 GPU-seconds a day per token (05 §3.7, MCP-RATE-002)
         _log(st, tok, msg, req, **base, status="rate_limited", error_code="GPU_BUDGET_EXCEEDED", latency_ms=ms())
-        err = ToolError("GPU_BUDGET_EXCEEDED", "今天的 GPU 預算已用完，明天再試", retry_after_s=over)
+        err = budget_spent(over)
         return {"jsonrpc": "2.0", "id": rid, "result": _error_result(err)}
     ctx = handlers.Ctx(
         st=st,
@@ -457,7 +477,7 @@ def _call(
             _logger.exception("MCP tool %s failed", name)
             raise ToolError(*INTERNAL) from None
     except ToolError as err:
-        status = "rate_limited" if err.code == "RATE_LIMITED" else "error"
+        status = "rate_limited" if err.code in ("RATE_LIMITED", "GPU_BUDGET_EXCEEDED") else "error"
         _log(st, tok, msg, req, **base, status=status, error_code=err.code, latency_ms=ms())
         return {"jsonrpc": "2.0", "id": rid, "result": _error_result(err)}
     result = handlers.wrap(ctx, name, out)

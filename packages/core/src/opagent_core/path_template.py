@@ -127,6 +127,7 @@ def sanitize_segment(value: str, limit: int = MAX_SEGMENT_BYTES) -> str:
 TRASH_NAME = ".opagent-trash"  # the undo folder: nothing is ever organized into it
 _ILLEGAL = set('<>:"|?*\\/')
 _HIDDEN = {"Cc", "Cf", "Zl", "Zp", "Cs"}
+_BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")  # letters and symbols that are drawn as nothing
 
 
 def _reserved_base(seg: str) -> str | None:
@@ -136,6 +137,8 @@ def _reserved_base(seg: str) -> str | None:
 
 
 def _hidden(s: str, i: int) -> bool:
+    if s[i] in _BLANK:
+        return True
     if unicodedata.category(s[i]) not in _HIDDEN:
         return False
     joins = s[i] == "\u200d" and 0 < i < len(s) - 1 and unicodedata.category(s[i + 1]) == "So"

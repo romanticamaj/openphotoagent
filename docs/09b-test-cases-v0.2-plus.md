@@ -410,6 +410,8 @@
 | MCP-TOOL-052 | 等使用者確認的照片算得到、篩得到 | 4 張待確認，之後確認與修正各 1 張；`review_state` 為 pending／approved／corrected | `get_job_status.counters.review` 為 4、再為 2；`search_photos` 與 `count_photos` 依狀態篩選，`degraded` 為空 | v1.0 |
 | MCP-TOOL-053 | 提案說出真正會發生的事 | 移動 8 張，其中 6 張來自唯讀來源、1 張另有相同副本；2 張分類未確認；選取結果合併了 2 張相似照片 | `effect` 與文字說明為複製 6、移動 2、另有 1 個相同檔案不處理；未確認的放進 other 並計數（樣板沒有用到分類時為 0）；相似照片 2 張未包含；計畫本身仍是 8 個移動 | v1.0 |
 | MCP-TOOL-054 | 錯誤訊息說出該送什麼 | `update_labels` 沒有或同時有 `id` 與 `selection_id`；`run_labeling_job` 的 scope 為空或兩項；不存在的分類 | 訊息列出可用的欄位；`CATEGORY_UNKNOWN` 列出全部 key | v1.0 |
+| MCP-TOOL-055 | 回歸：計畫只從指定的資料夾取檔 | 同一張照片在 `dups/a` 與 `dups/b`，範圍（篩選或 selection）只給 `dups/b`，copy／move／trash | 來源全是 `dups/b`；其他資料夾的副本列在 `effect.copies_elsewhere`，不算進 `exact_copies_left_out` | v0.2 |
+| MCP-TOOL-056 | 沒有分類與 AI 自己寫的分類要說明 | 樣板含 `{category}`，1 張沒分析過、1 張分類由 MCP 寫入 | `effect.without_category`、`labelled_by_assistant` 各為 1，文字摘要也說明 | v0.2 |
 
 ### 3.2 MCP-SCOPE：授權矩陣（每 tool × 每 scope）
 
@@ -540,6 +542,7 @@
 | MCP-RATE-007 | 回歸：`resources/read` 也受速率限制 | 1 分鐘內讀 `photo://` 151 次 | 第 151 次為 JSON-RPC 錯誤 -32029，`data.code` 為 `RATE_LIMITED` 並附 `retry_after_s`，記為 rate_limited；與對應的 tool 共用額度 | I | #72 |
 | MCP-RATE-008 | 回歸：標註工作的上限在同一交易內計算 | 同時送出 8 個 `run_labeling_job` | 恰好 2 個開始，其餘 `MCP_JOB_LIMIT`（曾開始 7 個） | I | #72 |
 | MCP-RATE-009 | 回歸：每一種 VLM 呼叫都計入 GPU 秒數 | `verify_photos`、`compare_photos`；`describe_photo` 逾時後才由 worker 完成 | 呼叫紀錄的 `gpu_ms` 為實際時間（曾為 0）；較晚完成的答案由該工作計入同一權杖當天的額度，等待中的以 5 秒計；其他權杖不受影響 | I | #72 |
+| MCP-RATE-010 | 同時送出的問題不超支，也不排在使用者前面 | 剩 1 秒額度時同時 8 個 `verify_photos`；3 個外部問題之後才有使用者的問題與已核准的計畫 | 只接受 1 個，其餘 `GPU_BUDGET_EXCEEDED`；領取順序為已核准的計畫、使用者的問題、外部問題 | v0.2 |
 | MCP-AUD-001 | 每次呼叫都記錄 | 呼叫 27 個 tool 各一次（含被拒） | `mcp_call_log` 27 列；欄位齊全（client_info、transport、args_redacted、status、latency） | I | #72 |
 | MCP-AUD-002 | 參數遮蔽 | 呼叫含 500 個 photo_ids | 只記數量與 args_hash；query 文字保留 | U | #72 |
 | MCP-AUD-003 | append-only | 嘗試 UPDATE／DELETE | 拒絕（DB 權限 + trigger） | S | #72 |
@@ -609,6 +612,7 @@
 | MCP-TRN-013 | 宣告的清單都有回應 | `resources/list`、`prompts/list`、`resources/templates/list`、未知方法 | 前兩者回空清單；樣板清單不變；未知方法仍為 `-32601` | C | #60 |
 | MCP-TRN-014 | 回歸：伺服器錯誤不會結束 stdio | 連續 5 個請求，前 4 個分別得到 500 純文字、非 JSON、503、非物件的 JSON | 各自回 `-32603`（不轉送內容），第 5 個正常回應；程序不結束 | U | #60 |
 | MCP-TRN-015 | stdio 帶上協商的版本 | `initialize` 回 `2026-07-28` 之後的請求 | 之後每個請求帶 `MCP-Protocol-Version: 2026-07-28`；協商前不帶 | U | #60 |
+| MCP-TRN-016 | 形狀不對的信封也有回應 | `_meta`、`clientInfo`、`protocolVersion` 為字串、陣列、數字；文字含單獨的 surrogate；巢狀過深 | 前者照常回答；後兩者為 -32700，不回 500 | v0.2 |
 | MCP-UI-001 | 選取 Codex | 預設照片唯讀、勾選影片與指定來源 | 顯示精確授權摘要與 TOML，可複製及關閉，沒有自動寫入 | C | #61 |
 | MCP-UI-002 | 限制範圍與提案 | 只允許影片，資料夾清單未選，切換照片 | 勾選不會隱性擴權，送出前說明外送和人工審核 | C | #68 |
 | MCP-UI-003 | 建立失敗與重試 | 已建立憑證但無法產生設定 | 提示如何重試、保留既有連線，不重複產生憑證 | C | #61 |

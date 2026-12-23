@@ -1,5 +1,8 @@
 {
  "bad": [
+  "\u3164/{stem}{ext}",
+  "a\uffa0b/{stem}{ext}",
+  "\u2800/{stem}{ext}",
   "CON/{stem}{ext}",
   "con/{stem}{ext}",
   "a/NUL/{stem}{ext}",

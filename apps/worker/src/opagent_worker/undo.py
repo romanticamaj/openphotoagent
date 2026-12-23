@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from collections.abc import Callable
 from typing import Any
 
@@ -41,19 +42,40 @@ def reverse_all(
 ) -> dict[str, Any]:
     """``unsure``: actions nobody could tell the outcome of when the apply broke off (OUT-EXE-029). The journal decides
     now: what it holds is reversed and reported, what it does not hold never happened and is left out of the rows."""
-    if not unsure:
+    if not isinstance(ids, list):
         return {"results": reverse(executor, pid, ids, control)}
-    with contextlib.suppress(Exception):  # one that still cannot be closed is reported below
-        executor.recover(plan_id=pid)
-    known = {e["action_id"] for e in executor.journal.entries(pid) if e["phase"] == "done"}
-    still_open = {aid for plan, aid, *_ in executor.journal.open_intents() if plan == pid}
-    rows = reverse(executor, pid, [*ids, *(a for a in unsure if a in known)], control)
-    rows += [
-        {"action_id": a, "status": "conflict", "error": "UNDO_INTERRUPTED"}
-        for a in unsure
-        if a in still_open and a not in known
-    ]
-    return {"results": rows, "unsure_checked": True}
+    try:
+        return _settled(executor, pid, ids, unsure or [], control)
+    except (OSError, sqlite3.OperationalError):
+        # The disk or the journal is busy. Everything done so far is in the journal or is found again by its hash, so
+        # asking once more is safe; what the error said may name files (OUT-UNDO-025).
+        rows = [{"action_id": a, "status": "conflict", "error": "UNDO_INTERRUPTED"} for a in [*ids, *(unsure or [])]]
+        return {"results": rows, "unsure_checked": True}
+
+
+def _settled(
+    executor: Executor, pid: str, ids: list[str], unsure: list[str], control: Callable[[], str | None]
+) -> dict[str, Any]:
+    def open_ones() -> set[str]:
+        return {aid for plan, aid, *_ in executor.journal.open_intents() if plan == pid}
+
+    if open_ones() & {*ids, *unsure}:  # also in a retry: the file may be free by now (OUT-UNDO-024)
+        with contextlib.suppress(Exception):  # one that still cannot be closed is reported below
+            executor.recover(plan_id=pid)
+    entries = executor.journal.entries(pid)
+    known = {e["action_id"] for e in entries if e["phase"] == "done"}
+    still_open = open_ones() - known
+    taken_back = {e["action_id"] for e in entries if e["phase"] == "rolled_back"} - known - still_open
+    rows = {
+        r["action_id"]: r
+        for r in reverse(executor, pid, [a for a in [*ids, *unsure] if a in known or a in ids], control)
+    }
+    for a in [*ids, *unsure]:
+        if a in still_open:
+            rows[a] = {"action_id": a, "status": "conflict", "error": "UNDO_INTERRUPTED"}
+        elif a in taken_back and a in ids:  # nothing of it is left on the disk, and the journal says so
+            rows[a] = {"action_id": a, "status": "undone", "error": None}
+    return {"results": [rows[a] for a in [*ids, *unsure] if a in rows], "unsure_checked": True}
 
 
 def reverse(executor: Executor, pid: str, ids: Any, control: Callable[[], str | None]) -> list[dict[str, Any]]:
