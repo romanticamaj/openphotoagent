@@ -716,3 +716,15 @@ def test_a_stopped_copy_tells_where_the_rest_was_going(movie):
     assert plan["status"] == "partially_applied" and plan["outcome"]["failed"] == 0
     assert [a["status"] for a in plan["actions"]] == ["done", "planned"]
     assert plan["video_copy"] == {"target": body["target"], "layout": "flat"}  # enough to ask for the rest again
+
+
+@pytest.mark.tc("VID-COPY-020")
+def test_no_space_is_asked_for_what_is_there_already(movie):
+    """回歸：沒有需要複製的影片，仍寫「估計需 17 KB」。"""
+    m = movie
+    for conflict, needed in (("exists_same", []), ("none", [8192])):
+        oid = start(m)
+        found = [{"dst_rel": "精選/2024/03/看海.mov", "conflict": conflict}]
+        finish(m, lease(m), {"status": "done", "items": [proof(m)], "destinations": found})
+        plan = m.client.get(f"{PLAN}/{status(m, oid)['plan_id']}", headers=m.ui).json()
+        assert [row["required_bytes"] for row in plan["output_space"]] == needed

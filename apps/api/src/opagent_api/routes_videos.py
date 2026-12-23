@@ -16,7 +16,7 @@ from opagent_db.schema import Vector, operation, video, video_frame, worker_task
 from sqlalchemy import DateTime, Float, and_, case, cast, false, func, literal, or_, select, true, union_all
 from sqlalchemy.dialects import postgresql
 
-from . import routes_public, search, video_index
+from . import routes_public, search, video_index, video_play
 from .labels import tokenizer
 from .state import AppState
 
@@ -128,23 +128,48 @@ def _has(column: Any, term: str) -> Any:
     return column.op("~")(f"(?:^|[^A-Za-z]|[a-z](?=[A-Z])){anycase}")
 
 
+def _read(q: str, today: date) -> tuple[list[DateTerm], str]:
+    """(dates, the words beside them: what is to be seen). 「去年」 and its like count from today by the
+    photo search's own rules; a bare year beside other words is a date too (VID-022)."""
+    from opagent_search.planner import relative_dates
+
+    if (relative := relative_dates(q, today)) is not None:
+        start, end, scene = relative
+        return [DateTerm("", span=(start, end))], scene
+    dates, words = split_dates(q)
+    rest = words.split()
+    years = [w for w in rest if re.fullmatch(r"(?:19|20)\d\d", w) and int(w) <= today.year]
+    if len(years) == 1 and not dates and len(rest) > 1:
+        dates = [DateTerm(years[0], year=int(years[0]))]
+        words = " ".join(w for w in rest if w != years[0])
+    return dates, words
+
+
 def _on(day: Any, term: DateTerm) -> Any:
+    if term.span is not None:
+        return and_(day >= term.span[0], day < term.span[1])
     parts = ((term.year, 1, 4), (term.month, 6, 2), (term.day, 9, 2))
     return and_(*(func.substr(day, at, n) == f"{value:0{n}d}" for value, at, n in parts if value is not None))
 
 
-def _metadata(v: Any, q: str, day: Any) -> Any:
+def _written(v: Any, day: Any, d: DateTerm) -> Any:
+    return or_(_on(day, d), _has(v.rel_path, d.raw.lower())) if d.raw else _on(day, d)
+
+
+def _metadata(v: Any, q: str, day: Any, dates: list[DateTerm], words: str) -> Any:
     if not q:
         return literal("all")
-    dates, words = split_dates(q)
-    terms = [*words.lower().split(), *(d.raw.lower() for d in dates)]
+    # as it was typed, a date in a name included: 「去年」 also finds the folder 去年精選
+    typed = split_dates(q)
+    terms = [*typed[1].lower().split(), *(d.raw.lower() for d in typed[0])]
     names = [_has(v.name, term) for term in terms]
     paths = [_has(v.rel_path, term) for term in terms]
-    days = [func.strpos(day, term) > 0 for term in words.lower().split()] + [_on(day, d) for d in dates]
+    beside = [_has(v.rel_path, term) for term in words.lower().split()]
+    days = [func.strpos(day, term) > 0 for term in words.lower().split()]
     return case(
         (and_(*names), "name"),
         (and_(*paths), "folder"),
-        (and_(*(or_(p, d) for p, d in zip(paths, days, strict=True))), "date"),
+        (and_(*(or_(p, d) for p, d in zip(beside, days, strict=True)), *(_written(v, day, d) for d in dates)), "date"),
     )
 
 
@@ -237,19 +262,20 @@ def search_videos(
             names = person_aliases(c)
 
     query, raw = None, None
-    dates, scene = split_dates(q)  # a date beside a scene limits the scene, it is not part of the picture (VID-018)
+    dates, scene = _read(q, date.fromisoformat(search._local_today(st)))
+    # a date beside a scene limits the scene, it is not part of the picture (VID-018)
     if visual and scene:
         tok = tokenizer()
         query = tok.video_vector_text(scene, person_names=names)
         if suggest and offset == 0:
-            raw = tok.raw_visual_text(scene, person_names=names)
+            raw = tok.raw_visual_text(split_dates(q)[1], person_names=names)
     hits = _visual(st, visible, query, fp, summary.wid)
     similar = _visual(st, visible, raw, fp, summary.wid) if raw else None
     status = "available" if hits is not None else "unavailable" if visual and scene else "unused"
     # A date filter follows the source calendar. Ranking follows the actual instant, even across offsets.
     day = func.left(_stamp(v, date_basis), 10)
-    meta = _metadata(v, q, day)
-    written = and_(true(), *(or_(_on(day, d), _has(v.rel_path, d.raw.lower())) for d in dates))
+    meta = _metadata(v, q, day, dates, scene)
+    written = and_(true(), *(_written(v, day, d) for d in dates))
     cols = [
         v.id,
         v.source_id,
@@ -370,8 +396,9 @@ def videos(
     suggest: bool = False,
     date_basis: DateBasis = "modified",
 ) -> dict[str, Any]:
-    return search_videos(
-        video_index.local_ui(req),
+    st = video_index.local_ui(req)
+    page = search_videos(
+        st,
         q,
         source_id,
         limit,
@@ -383,6 +410,11 @@ def videos(
         plan_persons=True,
         date_basis=date_basis,
     )
+    shown = [*page["items"], *page.get("suggested", [])]
+    ready = video_play.ready(st, [v["id"] for v in shown])
+    for v in shown:
+        v["play_ready"] = v["id"] in ready
+    return page
 
 
 @router.get(

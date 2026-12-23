@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
-from opagent_core.video import FORMATS, MAX_VIDEO_MS, PLAY_DIR, play_key
+from opagent_core.video import FORMATS, MAX_VIDEO_MS, PLAY_DIR, play_key, play_work
 from opagent_fs.safepath import PathViolation, RootNotAllowed, RootUnavailable, check_rel
 
 from . import videos
@@ -230,6 +230,34 @@ def _leftovers(agent: WorkerAgent, where: Path) -> None:
             f.unlink(missing_ok=True)
 
 
+def _looked(agent: WorkerAgent, p: dict[str, Any], tool: str, args: list[str], stream: BinaryIO, path: Any) -> Any:
+    """(sound track, length, fits as it is, ms of work)"""
+    picture, sound, length = _probe(tool, args, stream)
+    length = length or p["duration_ms"]
+    as_is = _fits(picture, FORMATS[path.real.suffix.lower()]) and p["size_bytes"] <= agent.play_cache_bytes // 2
+    return sound, length, as_is, play_work(length or 60_000, int(picture["width"]), int(picture["height"]))
+
+
+def probe(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
+    """Asked before anything starts: a copy or a conversion, and how much work (VID-PLAY-020). Makes nothing."""
+    try:
+        _checked(agent, p)
+        tools, _ = videos._tools()
+        if tools is None:
+            raise _Problem("VIDEO_DECODER_MISSING")
+        path = agent.sb.resolve(p["root_alias"], p["rel"])
+        with agent.sb.open_read(path) as stream:
+            _same(p, os.fstat(stream.fileno()))
+            _, _, as_is, work = _looked(agent, p, tools[0], videos._input(path), stream, path)
+        # until this computer has shown its own: measured 11 to 14 times real time with 24 threads
+        speed = max(3000, min(12_000, 500 * (os.cpu_count() or 2)))
+        return {"mode": "copy" if as_is else "convert", "work_ms": max(1, work), "speed": speed}
+    except _Problem as problem:
+        return {"error": str(problem)}
+    except (OSError, ValueError, OverflowError, PathViolation, RootUnavailable, subprocess.SubprocessError):
+        return {"error": "VIDEO_PLAY_FAILED"}
+
+
 def _make(agent: WorkerAgent, p: dict[str, Any], lease: Lease) -> dict[str, Any]:
     tools, issue = videos._tools()
     if tools is None:
@@ -244,9 +272,7 @@ def _make(agent: WorkerAgent, p: dict[str, Any], lease: Lease) -> dict[str, Any]
     try:
         with agent.sb.open_read(path) as stream:
             _same(p, os.fstat(stream.fileno()))
-            picture, sound, length = _probe(tools[0], args, stream)
-            length = length or p["duration_ms"]
-            as_is = _fits(picture, FORMATS[path.real.suffix.lower()]) and p["size_bytes"] <= limit // 2
+            sound, length, as_is, work = _looked(agent, p, tools[0], args, stream, path)
             video, need = ["-c:v", "copy"], p["size_bytes"]
             if not as_is:
                 name = _encoder(tools[1])
@@ -266,7 +292,7 @@ def _make(agent: WorkerAgent, p: dict[str, Any], lease: Lease) -> dict[str, Any]
             def on_time(ms: int, last: bool = False) -> None:
                 lease.check()
                 now = agent.clock.monotonic()
-                if last or now - told[0] >= 0.5:
+                if last or now - told[0] >= 0.5 or (ms and not state["done"]):  # the first movement is told at once
                     told[0] = now
                     state["done"] = max(state["done"], min(ms, length) if length else ms)
                     lease.poll(state)
@@ -286,7 +312,7 @@ def _make(agent: WorkerAgent, p: dict[str, Any], lease: Lease) -> dict[str, Any]
             on_time(length or state["done"], last=True)
         part.replace(final)
         _make_room(where, limit, made, final)
-        return {"status": "done", "mode": state["mode"], "size_bytes": made}
+        return {"status": "done", "mode": state["mode"], "size_bytes": made, "work_ms": max(1, work)}
     finally:
         part.unlink(missing_ok=True)
 

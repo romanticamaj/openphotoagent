@@ -2501,7 +2501,7 @@
   },
   "videoPlay": {
     "playFrom": "從 {at} 播放",
-    "first": "第一次播放要先準備，最多約 {time}",
+    "first": "第一次播放要先準備，約 {time}",
     "firstUnknown": "第一次播放要先準備一下",
     "preparing": "正在準備播放。可以先關閉，完成後再回來看。",
     "stopping": "正在取消…",
@@ -2526,6 +2526,10 @@
     "VIDEO_PLAY_UNSUPPORTED": "本機引擎需要更新才能播放影片。",
     "VIDEO_SOURCE_CHANGED": "原檔有變動。更新影片索引後再播放。",
     "VIDEO_SOURCE_UNAVAILABLE": "找不到原檔。請確認磁碟已連接、檔案仍在原處。",
-    "WORKER_OFFLINE": "本機引擎沒有回應。稍後再試一次。"
+    "WORKER_OFFLINE": "本機引擎沒有回應。稍後再試一次。",
+    "tilePreparing": "準備播放中",
+    "tilePreparingPct": "準備播放中 {n}%",
+    "tileReady": "可以播放",
+    "unmute": "開啟聲音"
   }
 }

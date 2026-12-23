@@ -8,7 +8,7 @@ import type { Op } from "./model";
 export type Variant = "inline" | "compact" | "card" | "full";
 
 /** 06 §6.2: progress + ETA state + elapsed time, accumulated locally between events (ACT-007). */
-export function OperationProgress({ op, variant = "compact", eta: showEta = true, sayElapsed = (x) => x }: { op: Op; variant?: Variant; /** false: the caller says it beside the count */ eta?: boolean; /** the time in words, where it stands alone. The caller's: this is in the first chunk, their words may not be */ sayElapsed?: (time: string) => string }) {
+export function OperationProgress({ op, variant = "compact", eta: showEta = true, unknown = false, sayElapsed = (x) => x }: { op: Op; variant?: Variant; /** false: the caller says it beside the count */ eta?: boolean; /** nothing is known about how far it is yet: a moving bar instead of 0 % */ unknown?: boolean; /** the time in words, where it stands alone. The caller's: this is in the first chunk, their words may not be */ sayElapsed?: (time: string) => string }) {
   const { t, i18n } = useTranslation();
   const running = op.status === "running";
   const clock = useMemo(() => new ElapsedClock(), []);
@@ -40,7 +40,8 @@ export function OperationProgress({ op, variant = "compact", eta: showEta = true
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={pct}
+        aria-valuenow={unknown ? undefined : pct}
+        data-unknown={unknown || undefined}
         aria-label={t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type })}
         className="h-1.5 w-full rounded bg-[var(--surface-2)]"
       >

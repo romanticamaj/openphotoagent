@@ -48,12 +48,12 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-it("[VID-PLAY-UI-001] shows the still at once, prepares only when asked, then plays muted from the match", async () => {
+it("[VID-PLAY-UI-001] shows the still at once, prepares only when asked, then plays from the match", async () => {
   m.playVideo.mockResolvedValue(real.preparing);
   show();
   const start = await screen.findByRole("button", { name: /從 00:10 播放/ });
   await waitFor(() => expect(document.querySelector('.film-stage img[src="blob:frame"]')).toBeTruthy());
-  expect(await screen.findByText(/最多約.*5 秒/)).toBeTruthy();
+  expect(await screen.findByText(/要先準備，約.*5 秒/)).toBeTruthy(); // learned from this computer, no longer an upper bound
   expect(m.playVideo).not.toHaveBeenCalled();
   expect(movie()).toBeNull();
   m.videoPlayback.mockResolvedValue(real.preparing);
@@ -65,7 +65,7 @@ it("[VID-PLAY-UI-001] shows the still at once, prepares only when asked, then pl
   m.videoPlayback.mockResolvedValue(real.ready);
   await waitFor(() => expect(movie()).toBeTruthy(), { timeout: 3000 });
   expect(movie().getAttribute("src")).toBe(real.ready.url);
-  expect(movie().controls && movie().muted && movie().hasAttribute("playsinline")).toBe(true);
+  expect(movie().controls && movie().hasAttribute("playsinline")).toBe(true);
   loaded();
   expect(movie().currentTime).toBe(10);
   expect(play).toHaveBeenCalledTimes(1);
@@ -192,4 +192,80 @@ it("[VID-PLAY-UI-008] time codes have a fraction only where whole seconds are no
   many.unmount();
   show({ duration_ms: 3000, frames_ms: [300, 1500, 2700], at_ms: 1500, matched_at_ms: 1500 });
   expect(strip()).toEqual(["00:00.3", "00:01.5相似畫面", "00:02.7"]);
+});
+
+it("[VID-PLAY-UI-010] a moment needs no warning; only a wait worth knowing has a number", async () => {
+  for (const [state, text] of [[{ mode: "copy", estimate_s: 1 }, null], [{ mode: "convert", estimate_s: 3 }, null],
+    [{ mode: "copy", estimate_s: 12 }, /約.*12 秒/], [{ mode: null, estimate_s: 75 }, /要先準備一下/]] as const) {
+    m.videoPlayback.mockResolvedValue({ ...real.none, ...state });
+    const view = show();
+    await waitFor(() => expect(m.videoPlayback).toHaveBeenCalled());
+    await waitFor(() => expect(document.querySelector(".film-start")!.getAttribute("data-asked")).toBe("true"));
+    const note = document.querySelector(".film-start small");
+    if (text) expect(note!.textContent).toMatch(text);
+    else expect(note).toBeNull();
+    expect(note?.textContent ?? "").not.toMatch(/75|1 分/);
+    view.unmount();
+    m.videoPlayback.mockClear();
+  }
+});
+
+it("[VID-PLAY-UI-011] the bar says when it does not know yet, then moves with the work, over the picture", async () => {
+  const at = (progress: object | null, status = "running") => ({ ...real.preparing, operation: { ...real.preparing.operation, status, progress } });
+  m.videoPlayback.mockResolvedValue(at(null, "queued"));
+  show();
+  const bar = await screen.findByRole("progressbar");
+  expect(bar.hasAttribute("aria-valuenow")).toBe(false); // waiting: not 0 %
+  expect(bar.getAttribute("data-unknown")).toBe("true");
+  expect(bar.closest(".film-stage")).toBeTruthy(); // the chapters below stay where they are
+  m.videoPlayback.mockResolvedValue(at({ done: 0, total: 20_000, unit: "ms" }));
+  await new Promise((r) => setTimeout(r, 700));
+  expect(screen.getByRole("progressbar").getAttribute("data-unknown")).toBe("true"); // begun, nothing to show for it
+  m.videoPlayback.mockResolvedValue(at({ done: 5000, total: 20_000, unit: "ms" }));
+  await waitFor(() => expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25"), { timeout: 2000 });
+  expect(screen.getByRole("progressbar").hasAttribute("data-unknown")).toBe(false);
+  expect(screen.getByText("25%")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "取消準備" }).closest(".film-stage")).toBeTruthy();
+});
+
+it("[VID-PLAY-UI-012] pressing play is asking for sound; after a long wait, or where it is refused, it says that it is muted", async () => {
+  m.playVideo.mockResolvedValue(real.ready);
+  const first = show();
+  fireEvent.click(await screen.findByRole("button", { name: /播放/ }));
+  await waitFor(() => expect(movie()).toBeTruthy());
+  loaded();
+  expect(movie().muted).toBe(false);
+  expect(screen.queryByRole("button", { name: "開啟聲音" })).toBeNull();
+  first.unmount();
+  // the browser refuses sound: it plays all the same
+  play.mockImplementationOnce(() => Promise.reject(new DOMException("no", "NotAllowedError")));
+  const second = show();
+  fireEvent.click(await screen.findByRole("button", { name: /播放/ }));
+  await waitFor(() => expect(movie()).toBeTruthy());
+  loaded();
+  const sound = await screen.findByRole("button", { name: "開啟聲音" });
+  expect(movie().muted).toBe(true);
+  expect(play).toHaveBeenCalledTimes(3);
+  fireEvent.click(sound);
+  expect(movie().muted).toBe(false);
+  expect(screen.queryByRole("button", { name: "開啟聲音" })).toBeNull();
+  second.unmount();
+  // ready after more than ten seconds: nobody expects a sudden sound any more
+  const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+  m.playVideo.mockResolvedValue(real.preparing);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /播放/ }));
+  m.videoPlayback.mockResolvedValue(real.ready);
+  now.mockReturnValue(12_000);
+  await waitFor(() => expect(movie()).toBeTruthy(), { timeout: 2000 });
+  loaded();
+  expect(movie().muted).toBe(true);
+  expect(await screen.findByRole("button", { name: "開啟聲音" })).toBeTruthy();
+  now.mockRestore();
+});
+
+it("[VID-PLAY-UI-008] a time code has one decimal at most", () => {
+  show({ duration_ms: 6041, frames_ms: [604, 3020, 5436], at_ms: 3020, matched_at_ms: 3020 });
+  const strip = within(screen.getByRole("group", { name: "跳到這個時間點" })).getAllByRole("button").map((b) => b.textContent);
+  expect(strip).toEqual(["00:00.6", "00:03相似畫面", "00:05.4"]); // 回歸：00:03.02
 });

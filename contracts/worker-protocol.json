@@ -2704,6 +2704,11 @@
             "title": "Video Play V1",
             "type": "boolean"
           },
+          "video_probe_v1": {
+            "default": false,
+            "title": "Video Probe V1",
+            "type": "boolean"
+          },
           "worker_id": {
             "title": "Worker Id",
             "type": "string"
@@ -5524,6 +5529,7 @@
     "video_estimate",
     "video_index",
     "video_play",
+    "video_play_probe",
     "vlm_ask"
   ],
   "x-welcome": {

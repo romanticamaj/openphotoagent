@@ -78,12 +78,18 @@ test("[VID-E2E-002] 真的播放：從命中的時刻開始、章節、鍵盤，
   await page.goto("/videos?q=" + encodeURIComponent("海邊"));
   await page.locator(".film-tile").first().click();
   await expect(page.locator(".film-stage img")).toBeVisible(); // the still is there before anything is prepared
+  await expect(page.locator(".film-start[data-asked=true]")).toBeVisible();
+  await expect(page.locator(".film-start small")).toHaveCount(0); // a copy takes a moment: nothing to warn about
+  const chapters = page.locator(".film-strip");
+  const place = await chapters.boundingBox();
   await page.getByRole("button", { name: "從 00:03 播放" }).click();
+  await page.waitForTimeout(150);
+  expect(await chapters.boundingBox()).toEqual(place); // the progress lies over the picture
   const video = page.locator(".film-stage video[data-shown=true]");
   await expect(video).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => at(page)).toBeGreaterThan(3.2); // it plays, from the moment that matched
   expect(await at(page)).toBeLessThan(6);
-  expect(await page.evaluate(() => document.querySelector("video")!.muted)).toBe(true);
+  expect(await page.evaluate(() => document.querySelector("video")!.muted)).toBe(false); // the press on play allows it
   // the address carries no name, no id of the video and not the app's token
   const src = (await video.getAttribute("src"))!;
   expect(src).toMatch(/^\/api\/v1\/videos\/playback\/[\w-]{43}$/);
@@ -98,6 +104,7 @@ test("[VID-E2E-002] 真的播放：從命中的時刻開始、章節、鍵盤，
   expect(await at(page)).toBeCloseTo(3, 1);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".film-tile").first()).toContainText("可以播放");
 
   // the copy is kept: opened again, the video is there without preparing
   await page.locator(".film-tile").first().click();
@@ -130,6 +137,9 @@ test.describe("手機", () => {
     const box = (await video.boundingBox())!;
     expect(box.height).toBeGreaterThan(400);
     await expect(page.locator(".film-keys")).toBeHidden();
+    expect((await page.getByRole("button", { name: "關閉影片預覽" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.getByRole("button", { name: "關閉影片預覽" }).tap();
+    expect((await page.getByRole("button", { name: "管理索引" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
@@ -156,6 +166,8 @@ test("[VID-E2E-004] 索引說得出已完成、略過與壞檔；日期、連續
   await expect(page.getByRole("heading", { name: "1 部影片" })).toBeVisible();
   await expect(page.getByText("其中 1 支不在目前的結果裡")).toBeVisible();
   await page.getByRole("checkbox", { name: /clip-01/ }).check();
+  await expect(page.getByRole("button", { name: "複製 2 支影片…" })).toBeVisible();
+  await page.reload();
   await expect(page.getByRole("button", { name: "複製 2 支影片…" })).toBeVisible();
 
   // everything is indexed: said before starting again

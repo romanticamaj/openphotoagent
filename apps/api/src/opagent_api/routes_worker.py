@@ -80,6 +80,7 @@ class RegisterIn(BaseModel):
     output_replay: bool = False  # can reconcile a lost apply/undo with the local journal
     video_copy_v1: bool = Field(default=False, strict=True)
     video_play_v1: bool = Field(default=False, strict=True)
+    video_probe_v1: bool = Field(default=False, strict=True)
     app_version: str | None = None  # the product version the worker was built as (desktop bundles must match)
     quick_suggest: bool = False
 
@@ -117,6 +118,7 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         "output_replay": body.output_replay,
         "video_copy_v1": body.video_copy_v1,
         "video_play_v1": body.video_play_v1,
+        "video_probe_v1": body.video_probe_v1,
         "app_version": body.app_version,
         "quick_suggest": body.quick_suggest,
     }

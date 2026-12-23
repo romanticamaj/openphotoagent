@@ -43,7 +43,8 @@ FRAME_LIMIT = 48
 MAX_DECODE_SECONDS = 40.0
 SAMPLES = ((20_000, 3), (60_000, 5), (300_000, 13), (1_800_000, 21))  # clip length in ms -> frames
 # What one video takes, in seconds: priors for the estimate, measured on the reference computer and rounded up
-OPEN_S, STILL_S, EMBED_S, KNOWN_S = 0.2, 0.4, 0.1, 0.01
+OPEN_S, STILL_S, EMBED_S, KNOWN_S = 0.1, 0.2, 0.05, 0.01
+LEARN_FROM_S = 3.0  # of expected work
 GUESSED_BYTES_PER_S = 1_500_000  # a phone's 12 Mbps, to guess the length of a clip nobody has opened
 
 
@@ -185,17 +186,40 @@ def _cost(agent: WorkerAgent, path: SafePath, ffmpeg: bool, fp: str | None) -> t
     return OPEN_S + frames * (STILL_S + (EMBED_S if fp else 0)), False
 
 
+def _pace_key(embedding: bool) -> str:
+    return "video-index-pace:" + ("embed" if embedding else "frames")
+
+
+def _pace(agent: WorkerAgent, embedding: bool) -> float:
+    """How this computer's own runs compare with the priors above (VID-IDX-008)."""
+    saved = agent.cache.get(_pace_key(embedding))
+    return float(saved["ratio"]) if saved else 1.0
+
+
+def _learn(agent: WorkerAgent, embedding: bool, expected: float, took: float) -> None:
+    """After a run: half what was known, half what this one showed. A handful of clips says too little."""
+    if expected < LEARN_FROM_S or took <= 0:
+        return
+    ratio = min(20.0, max(0.05, took / expected))
+    if agent.cache.get(_pace_key(embedding)):
+        ratio = (ratio + _pace(agent, embedding)) / 2
+    agent.cache.put(_pace_key(embedding), {"ratio": ratio})
+
+
 def _costs(agent: WorkerAgent, alias: str, files: list[tuple[str, os.stat_result]], ffmpeg: bool) -> dict[str, Any]:
     """What is indexed already passes in an instant, so it must not count as work that was done (VID-IDX-003)."""
     emb = _local_embedder(agent) if ffmpeg else None
     fp = emb.describe().model_fingerprint if emb is not None else None
-    out: dict[str, Any] = {"known": 0, "each": {}}
+    out: dict[str, Any] = {"known": 0, "each": {}, "fresh": {}}  # fresh: the priors alone, to compare with
+    pace = _pace(agent, fp is not None)
     for rel, _ in files:
         try:
             seconds, known = _cost(agent, agent.sb.resolve(alias, rel), ffmpeg, fp)
         except PathViolation:
             continue
-        out["each"][rel] = seconds
+        out["each"][rel] = seconds if known else seconds * pace
+        if not known:
+            out["fresh"][rel] = seconds
         out["known"] += known
     return out
 
@@ -555,7 +579,7 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
     page: list[dict[str, Any]] = []
     costs = _costs(agent, p["root_alias"], files, tools is not None)
     work = sum(costs["each"].values())
-    spent = 0.0
+    spent = expected = took = 0.0
 
     def send(done: int) -> str | None:
         body = {
@@ -591,8 +615,12 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
             spent += costs["each"].get(rel, 0.0)
             try:
                 path = agent.sb.resolve(p["root_alias"], rel)
+                begun = agent.clock.monotonic()
                 page.append(_entry(agent, path, st, tools, emb, issue))
                 count += 1
+                if rel in costs["fresh"]:
+                    expected += costs["fresh"][rel]
+                    took += agent.clock.monotonic() - begun
             except PathViolation:  # invalid names or a symlink swapped into the tree
                 left_out.append({"rel": rel, "reason": "name"})
             if (
@@ -604,6 +632,7 @@ def index(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, Any]
                 if stopped := send(done):
                     return {"status": stopped}
                 last = agent.clock.monotonic()
-    finally:
+    finally:  # also when it is stopped: what it showed until then counts
+        _learn(agent, tools is not None and emb is not None, expected, took)
         agent.cache.flush()
     return {"indexed": count, "skipped": {"total": len(left_out), "items": left_out[:NAMED]}}

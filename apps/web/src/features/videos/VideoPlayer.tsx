@@ -16,6 +16,8 @@ import { Frame, lengthCode, timeCode } from "./VideoFrame";
 
 export type PlayerKeys = { key: (e: KeyboardEvent<HTMLElement>) => void };
 const STEP_S = 5;
+const WORTH_SAYING_S = 3; // a shorter wait needs no warning
+const STARTLING_MS = 10_000; // after a longer one a sudden sound would be a surprise
 
 /**
  * The sampled still is there at once. A copy the browser can play is made when it is asked for (ADR-0089) and takes
@@ -37,6 +39,8 @@ export function VideoPlayer({ clip, match, keys, manage }: {
   const moment = useRef(at / 1000); // where the video is, or will start
   const wanted = useRef(false); // play was pressed: it starts by itself once it can
   const [shown, setShown] = useState(false);
+  const pressed = useRef(0);
+  const [muted, setMuted] = useState(false);
   const [tall, setTall] = useState(false);
   const [source, setSource] = useState<string>();
   const again = useRef(false);
@@ -68,6 +72,8 @@ export function VideoPlayer({ clip, match, keys, manage }: {
 
   const start = () => {
     wanted.current = true;
+    pressed.current = performance.now();
+    setMuted(false);
     again.current = false;
     setBroken(false);
     make.mutate();
@@ -76,6 +82,17 @@ export function VideoPlayer({ clip, match, keys, manage }: {
     setIndex(n);
     moment.current = frames[n] / 1000;
     if (video.current) video.current.currentTime = moment.current;
+  };
+  // Pressing play asks for the sound as well. A browser may refuse it once the press is long ago: then it plays
+  // without, and says so (VID-PLAY-UI-012).
+  const run = (v: HTMLVideoElement) => {
+    const quietly = () => {
+      v.muted = true;
+      setMuted(true);
+      void v.play().catch(() => undefined);
+    };
+    if (performance.now() - pressed.current > STARTLING_MS) quietly();
+    else void v.play().catch((e: unknown) => { if (e instanceof DOMException && e.name === "NotAllowedError") quietly(); });
   };
   const toggle = () => {
     const v = video.current;
@@ -117,14 +134,16 @@ export function VideoPlayer({ clip, match, keys, manage }: {
   const failure = broken ? "broken" : make.error ? problemCode(make.error) ?? "VIDEO_PLAY_FAILED" : now?.status === "failed" ? now.error ?? "VIDEO_PLAY_FAILED" : null;
   const preparing = !failure && (make.isPending || now?.status === "preparing");
   const estimate = now?.estimate_s;
+  const { done: at_ms = 0, total = 0 } = op?.progress ?? {};
+  const done = total ? Math.round((100 * at_ms) / total) : 0;
   return <>
     <div ref={stage} tabIndex={-1} className="film-stage" data-tall={tall} data-playing={shown}>
       <Frame key={shown ? "still" : at} id={clip.id} at={shown ? first ?? at : at} onSize={(w, h) => setTall(h > w)} />
-      {source && !broken ? <video ref={video} key={source} src={source} controls muted playsInline preload="auto" data-shown={shown}
+      {source && !broken ? <video ref={video} key={source} src={source} controls playsInline preload="auto" data-shown={shown}
         aria-label={t("videoPlay.player", { name: clip.name })}
         onLoadedMetadata={(e) => {
           e.currentTarget.currentTime = moment.current;
-          if (wanted.current) void e.currentTarget.play().catch(() => undefined);
+          if (wanted.current) run(e.currentTarget);
         }}
         onLoadedData={() => setShown(true)}
         onTimeUpdate={(e) => {
@@ -132,6 +151,7 @@ export function VideoPlayer({ clip, match, keys, manage }: {
           const ms = moment.current * 1000 + 50;
           setIndex(Math.max(0, frames.findLastIndex((f) => f <= ms)));
         }}
+        onVolumeChange={(e) => { if (!e.currentTarget.muted) setMuted(false); }}
         onError={() => {
           setShown(false);
           if (again.current) return setBroken(true);
@@ -140,25 +160,32 @@ export function VideoPlayer({ clip, match, keys, manage }: {
           void state.refetch().then((r) => { if (r.data?.url) return endpoint(r.data.url).then((x) => setSource(x.url)); });
         }} /> : null}
       {!shown && <span className="film-playhead" aria-live="polite">{code(at)}{clip.duration_ms !== null ? " / " + lengthCode(clip) : ""}</span>}
-      {!source && !preparing && !failure && !readOnlyDemo() ? <div className="film-start">
+      {!source && !preparing && !failure && !readOnlyDemo() ? <div className="film-start" data-asked={state.isFetched}>
         <button type="button" data-first="" onClick={start} aria-label={t("videoPlay.playFrom", { at: code(at) })}><StudioIcon name="play" size={30} /></button>
-        {now?.status === "none" ? <small>{estimate ? t("videoPlay.first", { time: formatDuration(estimate * 1000, i18n.language) }) : t("videoPlay.firstUnknown")}</small> : null}
+        {now?.status !== "none" || (now.mode && (estimate ?? 0) <= WORTH_SAYING_S) ? null :
+          <small>{now.mode && estimate ? t("videoPlay.first", { time: formatDuration(estimate * 1000, i18n.language) }) : t("videoPlay.firstUnknown")}</small>}
+      </div> : null}
+      {muted && shown ? <button type="button" className="film-muted" onClick={() => {
+        if (video.current) video.current.muted = false;
+        setMuted(false);
+        video.current?.focus({ preventScroll: true });
+      }}>{t("videoPlay.unmute")}</button> : null}
+      {preparing ? <div className="film-preparing">
+        <p role="status">{t(op?.status === "cancelling" || control.isPending ? "videoPlay.stopping" : op?.status === "paused" ? "videoPlay.paused" : "videoPlay.preparing")}</p>
+        {done ? <strong className="tnum">{t("common.percent", { n: done })}</strong> : null}
+        {op ? <OperationProgress op={fromApi(op)} variant="inline" unknown={!done} /> : null}
+        {op?.status === "paused" ? <Button onClick={() => control.mutate("resume")}>{t("videoPlay.resume")}</Button> : null}
+        {op && op.status !== "cancelling" ? <Button variant="ghost" onClick={() => { wanted.current = false; control.mutate("cancel"); }}>{t("videoPlay.cancel")}</Button> : null}
+      </div> : null}
+      {failure ? <div className="film-preparing" role="alert">
+        <StudioIcon name="alert" />
+        <p>{t([`videoPlay.${failure}`, "videoPlay.VIDEO_PLAY_FAILED"])}</p>
+        <Button onClick={start}>{t("videoPlay.retry")}</Button>
+        {failure === "VIDEO_NO_SPACE" ? <Link to="/system/doctor" className="touch-link">{t("videoPlay.storage")}</Link> : null}
+        {failure === "VIDEO_SOURCE_CHANGED" ? <Button variant="ghost" onClick={manage}>{t("videoPlay.update")}</Button> : null}
+        {["VIDEO_DECODER_MISSING", "VIDEO_DECODER_UNSUPPORTED", "VIDEO_ENCODER_MISSING"].includes(failure) ? <DecoderHelp /> : null}
       </div> : null}
     </div>
-    {preparing ? <div className="film-preparing">
-      <p role="status">{t(op?.status === "cancelling" || control.isPending ? "videoPlay.stopping" : op?.status === "paused" ? "videoPlay.paused" : "videoPlay.preparing")}</p>
-      {op ? <OperationProgress op={fromApi(op)} variant="inline" /> : null}
-      {op?.status === "paused" ? <Button onClick={() => control.mutate("resume")}>{t("videoPlay.resume")}</Button> : null}
-      {op && op.status !== "cancelling" ? <Button variant="ghost" onClick={() => { wanted.current = false; control.mutate("cancel"); }}>{t("videoPlay.cancel")}</Button> : null}
-    </div> : null}
-    {failure ? <div className="film-preparing" role="alert">
-      <StudioIcon name="alert" />
-      <p>{t([`videoPlay.${failure}`, "videoPlay.VIDEO_PLAY_FAILED"])}</p>
-      <Button onClick={start}>{t("videoPlay.retry")}</Button>
-      {failure === "VIDEO_NO_SPACE" ? <Link to="/system/doctor" className="touch-link">{t("videoPlay.storage")}</Link> : null}
-      {failure === "VIDEO_SOURCE_CHANGED" ? <Button variant="ghost" onClick={manage}>{t("videoPlay.update")}</Button> : null}
-      {["VIDEO_DECODER_MISSING", "VIDEO_DECODER_UNSUPPORTED", "VIDEO_ENCODER_MISSING"].includes(failure) ? <DecoderHelp /> : null}
-    </div> : null}
     {frames.length > 1 ? <div ref={strip} className="film-strip" role="group" aria-label={t("film.frames")}>
       {frames.map((ms, n) => (
         <button key={ms} type="button" data-chapter="" aria-pressed={n === index} onClick={() => jump(n)}>

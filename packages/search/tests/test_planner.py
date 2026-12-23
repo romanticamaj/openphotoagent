@@ -315,3 +315,34 @@ def test_plan_034_the_words_around_a_date_are_not_things_to_find(gz):
     assert P("2024年自拍的照片", gz)["text"].startswith("自拍")
     assert "拍手" in P("2024年拍手的小孩", gz)["text"]
     assert P("letters from home", gz)["text"] == "letters from home"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-035")
+def test_plan_035_weeks_and_days_near_today(gz):
+    """Today is Sunday 2026-11-01; a week begins on Monday. 「去年今天」 keeps its own meaning (SRCH-PLAN-024)."""
+    for q, lo, hi, text in (
+        ("上週的貓", "2026-10-19", "2026-10-26", "貓"),
+        ("上個禮拜 海邊", "2026-10-19", "2026-10-26", "海邊"),
+        ("這週", "2026-10-26", "2026-11-02", ""),
+        ("昨天", "2026-10-31", "2026-11-01", ""),
+        ("前天的貓", "2026-10-30", "2026-10-31", "貓"),
+        ("今天", "2026-11-01", "2026-11-02", ""),
+    ):
+        p = P(q, gz)
+        assert p["filters"].get("taken_at") == {"from": lo, "to": hi} and p["text"] == text, (q, p)
+    assert P("上週末", gz)["filters"] == {}  # not the whole week
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-035")
+def test_plan_035_relative_dates_for_other_searches():
+    from datetime import date
+
+    from opagent_search.planner import relative_dates
+
+    today = date(2026, 11, 1)
+    assert relative_dates("去年六月在海邊", today) == ("2025-06-01", "2025-07-01", "海邊")
+    assert relative_dates("上個月", today) == ("2026-10-01", "2026-11-01", "")
+    for q in ("海邊", "七月 海邊", "2023 dog", "", "年年有餘"):
+        assert relative_dates(q, today) is None, q

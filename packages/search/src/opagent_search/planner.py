@@ -207,6 +207,20 @@ def _dates(t: _Text, today: date, tz: str, explain: list[str]) -> dict[str, str]
         first = date(today.year, today.month, 1)
         explain.append(f"「這個月」→ {first:%Y-%m}")
         return _range(first, _next_month(first.year, first.month))
+    # a week, from Monday, and the days around today (SRCH-PLAN-035)
+    monday = today - timedelta(days=today.weekday())
+    for pattern, start, days in (
+        (r"上個?(?:週|周|星期|禮拜)(?!末|日|天|[一二三四五六])", monday - timedelta(days=7), 7),
+        (r"(?:這個?|本)(?:週|周|星期|禮拜)(?!末|日|天|[一二三四五六])", monday, 7),
+        (r"昨[天日]", today - timedelta(days=1), 1),
+        (r"前天", today - timedelta(days=2), 1),
+    ):
+        m = t.take(pattern)
+        if m:
+            end = start + timedelta(days=days)
+            last = end - timedelta(days=1)
+            explain.append(f"「{m.group(0)}」→ {_iso(start)}" + (f" – {_iso(last)}" if days > 1 else ""))
+            return _range(start, end)
     # a range of days, 「2026年6月16日到6月22日」 「2026/6/16~6/22」: both days, the last one included; its parts are
     # not words (SRCH-PLAN-029: only the first day was used and 「到、6、月、22、日」 became things to find)
     m = t.take(
@@ -249,6 +263,9 @@ def _dates(t: _Text, today: date, tz: str, explain: list[str]) -> dict[str, str]
             lo, hi = mid - timedelta(days=days), mid + timedelta(days=days)
             explain.append(f"「{year} 年的今天前後 {days} 天」→ {_iso(lo)} – {_iso(hi)}")
             return _range(lo, hi + timedelta(days=1))
+    if year is None and t.take_word("今天"):
+        explain.append(f"「今天」→ {_iso(today)}")
+        return _range(today, today + timedelta(days=1))
     for word in LUNAR_NEW_YEAR:
         if t.take_word(word):
             y = year
@@ -343,6 +360,24 @@ def _dates(t: _Text, today: date, tz: str, explain: list[str]) -> dict[str, str]
             explain.append(f"「{year}」→ {year} 年")
         return _range(date(year, 1, 1), date(year + 1, 1, 1))
     return None
+
+
+_RELATIVE = re.compile(r"[前去今]年|[上這]個月|上月|本月|[上這本]個?(?:週|周|星期|禮拜)|昨[天日]|前天|今天")
+
+
+def relative_dates(q: str, today: date, tz: str = "Asia/Taipei") -> tuple[str, str, str] | None:
+    """(from, to, the other words) when a search counts from today, 「去年六月」 「上週」, by the rules of the photo
+    search. Everything else, a bare 七月 for one, is None: the caller reads written dates its own way (VID-022)."""
+    if not _RELATIVE.search(q):
+        return None
+    from opagent_core.video import digit_months
+
+    t = _Text(digit_months(q))
+    span = _dates(t, today, tz, [])
+    if not span or "from" not in span:
+        return None
+    _when_words(t)
+    return span["from"], span["to"], t.rest()
 
 
 def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | None:

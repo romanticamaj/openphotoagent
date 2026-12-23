@@ -947,3 +947,35 @@ def test_files_nobody_can_watch_do_not_come_first(lib):
     pages = [_get(m, "/videos", limit=1, offset=n)["items"][0]["name"] for n in range(3)]
     assert pages == ["old.mp4", "older.mp4", "newest broken.mp4"]
     assert _get(m, "/videos", q="broken")["items"][0]["name"] == "newest broken.mp4"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-022")
+def test_a_bare_year_and_relative_dates_limit_the_scene(lib, monkeypatch):
+    """回歸：「2023 dog」不限年份；「去年 海邊」不比對畫面。今天是 2026-01-02。"""
+    from opagent_api import search
+
+    m = lib
+    m.sql(
+        "update worker set capabilities = jsonb_set(capabilities,'{models}',jsonb_build_object('embed',CAST(:fp AS text)))",
+        fp=FP,
+    )
+    days = {"y25.mp4": "2025-06-10", "y23.mp4": "2023-06-10", "dec.mp4": "2025-12-05", "week.mp4": "2025-12-24"}
+    _index(m, [clip(n, d, ([1, 0],)) for n, d in days.items()] + [clip("去年精選/old.mp4", "2010-01-01")])
+    asked = []
+    monkeypatch.setattr(search, "query_vector", lambda st, q, space, **kw: asked.append(q) or [1, 0])
+    for q, names, sent in (
+        ("2023 beach", {"y23.mp4"}, "beach"),
+        ("beach 2023", {"y23.mp4"}, "beach"),
+        ("去年 海邊", {"y25.mp4", "dec.mp4", "week.mp4"}, "beach"),
+        ("去年六月在海邊", {"y25.mp4"}, "beach"),
+        ("上個月海邊", {"dec.mp4", "week.mp4"}, "beach"),
+        ("上週 海邊", {"week.mp4"}, "beach"),
+        ("今年 海邊", set(), "beach"),
+        ("上個月", {"dec.mp4", "week.mp4"}, None),
+        ("去年", {"y25.mp4", "dec.mp4", "week.mp4", "old.mp4"}, None),  # and the folder of that name
+        ("2077 beach", set(), None),  # no year anyone has filmed in: a word, and the picture is not asked for it
+    ):
+        asked.clear()
+        assert {v["name"] for v in _get(m, "/videos", q=q)["items"]} == names, q
+        assert asked == ([sent] if sent else []), q
