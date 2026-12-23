@@ -172,3 +172,36 @@ def test_dl_036_a_queued_download_can_be_paused(env):
     assert c.post(f"/api/v1/operations/{op_id}/resume").status_code in (200, 202)
     r = c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui)
     assert r.status_code == 200 and op_id in str(r.json()["id"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("pressed", ["paused", "cancelling"])
+@pytest.mark.tc("DL-039")
+def test_dl_039_a_progress_report_does_not_undo_a_pause(env, pressed):
+    """回歸：回報進度的當下按暫停，狀態先變「已暫停」，馬上又被改回「下載中」，下載照樣跑完（FACE-UI-093 在 CI 偶發失敗）。
+
+    The press is held open until the report is waiting for it, so the order is the bad one every time."""
+    from opagent_db.schema import engine_for, operation
+    from sqlalchemy import text, update
+
+    c, ui = env["client"], {"X-OPA-UI": "1"}
+    op_id = c.post("/api/v1/workers/w1/installs", json={"variant": "siglip2-so400m-384@onnx-fp16"}).json()[
+        "operation_id"
+    ]
+    task = c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()
+    url, body = f"/worker-api/v1/tasks/{task['id']}/progress", {"progress": {"done": 1, "total": 9, "unit": "bytes"}}
+    assert c.post(url, json=body, headers=ui).json()["control"] is None
+    out = []
+    eng = engine_for(env["dsn"])
+    with eng.connect() as press, eng.connect() as watch:
+        press.execute(update(operation).where(operation.c.id == op_id).values(status=pressed))
+        th = threading.Thread(target=lambda: out.append(c.post(url, json=body, headers=ui).json()), daemon=True)
+        th.start()
+        blocked = text(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        _poll(lambda: watch.execute(blocked).scalar() or watch.rollback())
+        press.commit()
+        th.join(10)
+    assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == pressed
+    assert out[0]["control"] == {"paused": "pause", "cancelling": "cancel"}[pressed]  # the worker hears of it at once

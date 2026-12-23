@@ -184,8 +184,8 @@ def _op(c: Any, oid: str | None) -> Any:
 
 def _wait(st: AppState, c: Any, op: Any, reason: str) -> None:
     if (op.status, op.waiting_reason) != ("waiting", reason):
-        set_op_status(c, st.clock, op.id, "running")
-        set_op_status(c, st.clock, op.id, "waiting", reason)
+        set_op_status(c, st.clock, op.id, "running", only_from=RUNS)
+        set_op_status(c, st.clock, op.id, "waiting", reason, only_from=RUNS)
 
 
 def _progress(c: Any, st: AppState, oid: str, done: int, total: int) -> None:
@@ -606,7 +606,7 @@ def missing(req: Request, after: str = "", limit: int = 32, offline: str = "", c
             if waiting:
                 _wait(st, c, _op(c, nxt["operation_id"]), "SOURCE_OFFLINE")
             elif rows:
-                set_op_status(c, st.clock, nxt["operation_id"], "running")
+                set_op_status(c, st.clock, nxt["operation_id"], "running", only_from=RUNS)
         if not rows and not after and not waiting:
             _finish(st)
     photos: dict[str, dict[str, Any]] = {}

@@ -413,7 +413,7 @@ def _policy_wait(c: Any, st: AppState, reason: str | None) -> None:
                 operation.c.type == "job.label", operation.c.status == "running", operation.c.id.in_(busy)
             )
         ).all():
-            set_op_status(c, st.clock, oid, "waiting", reason)
+            set_op_status(c, st.clock, oid, "waiting", reason, only_from=("running",))
     else:
         for (oid,) in c.execute(
             select(operation.c.id).where(
@@ -422,7 +422,7 @@ def _policy_wait(c: Any, st: AppState, reason: str | None) -> None:
                 operation.c.waiting_reason.in_(POLICY_REASONS),
             )
         ).all():
-            set_op_status(c, st.clock, oid, "running")
+            set_op_status(c, st.clock, oid, "running", only_from=("waiting",))
 
 
 @router.post("/leases")
@@ -605,7 +605,8 @@ def task_progress(task_id: str, body: ProgressIn, req: Request) -> dict[str, Any
             .values(payload=payload, lease_expires_at=st.clock.now() + timedelta(seconds=LEASE_S))
         )
 
-        op = c.execute(select(operation.c.status).where(operation.c.id == task_id)).first()
+        # held until this report is written: a pause pressed after a plain read was overwritten (DL-039)
+        op = c.execute(select(operation.c.status).where(operation.c.id == task_id).with_for_update()).first()
         op_status = op.status if op else None
         if body.progress is not None and op is not None:
             keep = c.execute(select(operation.c.progress).where(operation.c.id == task_id)).scalar() or {}

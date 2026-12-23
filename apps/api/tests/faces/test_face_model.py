@@ -261,6 +261,29 @@ def test_mdl_003_the_switch_runs_behind_the_old_results_and_keeps_every_decision
 
 
 @pytest.mark.integration
+@pytest.mark.tc("OP-026")
+def test_op_026_asking_for_more_faces_does_not_undo_a_pause(f, monkeypatch):
+    """回歸：Worker 要下一批臉時，先看有沒有暫停、再設為進行中；在這中間按暫停會被蓋掉（同 DL-039）。"""
+    from opagent_api import face_model
+
+    f.enable()
+    _library(f, people=(1, 2), per=4)
+    f.switch()
+    op = f.op()[0].id
+    session = face_model.fc.bio_session
+
+    def pressed_now(st):
+        monkeypatch.setattr(face_model.fc, "bio_session", session)
+        f.post(f"/operations/{op}/pause")
+        return session(st)
+
+    monkeypatch.setattr(face_model.fc, "bio_session", pressed_now)
+    f.ask()
+    assert [o.status for o in f.op()] == ["paused"]
+    assert f.ask()["items"] == []
+
+
+@pytest.mark.integration
 @pytest.mark.tc("FACE-MDL-004")
 def test_mdl_004_paused_resumed_cancelled_and_offline(f):
     f.enable()

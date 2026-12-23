@@ -48,13 +48,22 @@ def ensure_operation(conn: Any, clock: Any, op_id: str, op_type: str, subject: d
         )
 
 
-def set_op_status(conn: Any, clock: Any, op_id: str, target: str, waiting_reason: str | None = None) -> None:
+def set_op_status(
+    conn: Any,
+    clock: Any,
+    op_id: str,
+    target: str,
+    waiting_reason: str | None = None,
+    only_from: tuple[str, ...] | None = None,
+) -> None:
+    """``only_from``: for a caller that decided on a status it read earlier. It is looked at again under the lock, or a
+    pause pressed in between is overwritten (OP-026)."""
     row = conn.execute(
         select(operation.c.status, operation.c.seq, operation.c.type, operation.c.eta, operation.c.started_at)
         .where(operation.c.id == op_id)
         .with_for_update()
     ).first()
-    if row is None or row.status == target:
+    if row is None or row.status == target or (only_from is not None and row.status not in only_from):
         return
     cur = OpStatus(row.status)
     if (cur, OpStatus(target)) not in OP_TRANSITIONS:
@@ -310,7 +319,7 @@ def observe_job(conn: Any, clock: Any, job_id: str) -> None:
         return
     prog = row.progress or {}
     if row.status in ("pending", "queued") and done > 0:  # its items are moving: the job is running (OP-020)
-        set_op_status(conn, clock, job_id, "running")
+        set_op_status(conn, clock, job_id, "running", only_from=("pending", "queued"))
     started = row.started_at or conn.execute(select(operation.c.started_at).where(operation.c.id == job_id)).scalar()
     if started is not None:  # the rate counts from the start, not from the first report (ETA-029)
         from opagent_core.eta import seed_eta
