@@ -745,3 +745,32 @@ def test_video_files_that_are_left_out_are_counted_and_named(video_worker, decod
         clip.with_name(f"n{n:02}.dv").write_bytes(b"data")
     many = w.client.task(w, "video_index")["skipped"]
     assert many["total"] == 83 and len(many["items"]) == 50
+
+
+@pytest.mark.unit
+@pytest.mark.tc("VID-IDX-008")
+def test_the_estimate_learns_from_this_computers_own_runs(video_worker, decoder, monkeypatch):
+    """回歸：新影片的預估約為實際的兩倍。"""
+    w, clip = video_worker
+    entry, pace = videos._entry, 0.5
+
+    def timed(*a, **kw):
+        w.clock.advance(pace)
+        return entry(*a, **kw)
+
+    monkeypatch.setattr(videos, "_entry", timed)
+
+    def fresh(batch):
+        for n in range(40):
+            clip.with_name(f"{batch}{n}.mp4").write_bytes(f"{batch}{n}".encode())
+        return w.client.task(w, "video_estimate")["estimated_seconds"]
+
+    fresh("a")
+    w.client.task(w, "video_index")
+    assert fresh("b") == pytest.approx(20, abs=2)  # 40 new ones at half a second; the known ones cost next to nothing
+    pace = 2.0  # a slower disk: it follows, not all at once
+    w.client.task(w, "video_index")
+    assert 30 < fresh("c") < 80
+    pace = 0.0  # nothing was measured: nothing is learned
+    w.client.task(w, "video_index")
+    assert 30 < fresh("d") < 80

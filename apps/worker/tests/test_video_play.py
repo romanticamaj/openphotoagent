@@ -344,3 +344,24 @@ def test_older_formats_are_indexed_and_played_through_the_same_guards(w, tools, 
     src.write_bytes(b"#EXTM3U\n#EXTINF:3,\na b.mp4\n")
     entry = videos._entry(w, w.sb.resolve("photos", f"{SECRET}/{name}"), src.stat(), tools, None, None)
     assert entry["frames"] == [] and entry["preview_issue"] == "decode_failed"
+
+
+@pytest.mark.tc("VID-PLAY-020")
+def test_before_it_starts_the_worker_can_tell_a_copy_from_a_conversion(w, fake):
+    """回歸：直接複製的影片寫「最多約 1 分 45 秒」，實際不到 1 秒。"""
+
+    def ask(**changes):
+        w.client.result = None
+        w._run_task({"id": "q", "kind": "video_play_probe", "payload": {**payload(w, fake.clip), **changes}})
+        return w.client.result["result"]
+
+    heavy = ask()
+    assert heavy["mode"] == "convert" and heavy["speed"] > 0
+    fake.info["streams"][0].update(codec_name="h264", pix_fmt="yuv420p", width=1920, height=1080)
+    same = ask()
+    assert same["mode"] == "copy" and heavy["work_ms"] > same["work_ms"] == 2000  # 4K is more work than 1080p
+    assert ask(rel="../x.mov") == {"error": "VIDEO_PLAY_INVALID"}
+    fake.info["streams"] = []
+    assert ask() == {"error": "VIDEO_UNREADABLE"}
+    assert not (w.home / "thumbs" / "videos").exists()  # looking makes nothing
+    assert "video_play_probe" in w._quick_lease()["only_kinds"]

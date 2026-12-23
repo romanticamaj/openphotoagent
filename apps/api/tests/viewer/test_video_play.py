@@ -251,8 +251,10 @@ GOLDEN = Path(__file__).resolve().parents[4] / "fixtures" / "golden" / "video-pl
 
 
 @pytest.mark.tc("VID-PLAY-018")
-def test_the_players_tests_use_what_the_api_really_sends(m):
+def test_the_players_tests_use_what_the_api_really_sends(probed):
     """As VID-COPY-017: the browser tests read this file. OPAGENT_UPDATE_GOLDEN=1 after an intended change."""
+    m = probed
+    m.answer = {"mode": "convert", "work_ms": 20_000, "speed": 4_000}
     seen = {"none": state(m)}
     start(m)
     task = lease(m)
@@ -273,3 +275,64 @@ def test_the_players_tests_use_what_the_api_really_sends(m):
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN.write_text(json.dumps(real, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     assert json.loads(GOLDEN.read_text(encoding="utf-8")) == real
+
+
+@pytest.fixture
+def probed(m, monkeypatch):
+    """The Worker's answer about a file, without a Worker."""
+    from opagent_api import routes_public
+
+    m.answer = {"mode": "convert", "work_ms": 20_000, "speed": 10_000}
+
+    def rpc(st, wid, kind, payload, **kw):
+        assert kind == "video_play_probe" and payload["key"] == KEY and kw["timeout_s"] <= 2
+        if isinstance(m.answer, Exception):
+            raise m.answer
+        return m.answer
+
+    monkeypatch.setattr(routes_public, "worker_rpc", rpc)
+    m.sql("update worker set capabilities = capabilities || '{\"video_probe_v1\": true}'")
+    return m
+
+
+@pytest.mark.tc("VID-PLAY-020")
+def test_copying_and_converting_are_estimated_and_learned_apart(probed):
+    m = probed
+
+    before = state(m)
+    assert (before["mode"], before["estimate_s"]) == ("convert", 2)
+    m.answer = {"mode": "copy", "work_ms": 20_000, "speed": 10_000}
+    before = state(m)
+    assert (before["mode"], before["estimate_s"]) == ("copy", 1)
+    for mode, seconds in (("convert", 8), ("copy", 2)):
+        start(m)
+        task = lease(m)
+        progress(m, task, 0)
+        m.clock.advance(seconds)
+        made = put(m)
+        finish(m, task, status="done", mode=mode, size_bytes=8192, work_ms=20_000)
+        made.unlink()
+    assert state(m)["estimate_s"] == 2  # 8,192 bytes took two seconds here
+    m.answer = {"mode": "convert", "work_ms": 40_000, "speed": 10_000}
+    assert state(m)["estimate_s"] == 16  # twice the work of the one that took eight
+    from fastapi import HTTPException
+
+    for bad in (HTTPException(504), {"error": "VIDEO_UNREADABLE"}, {"mode": "x"}, {"mode": "convert", "work_ms": "1"}):
+        m.answer = bad
+        assert state(m)["mode"] is None, bad  # not known: said as such, never a made-up number
+
+
+@pytest.mark.tc("VID-PLAY-021")
+def test_the_list_says_which_videos_can_be_watched_at_once(m):
+    def item():
+        [row] = m.client.get(f"{API}/videos", headers=m.ui).json()["items"]
+        return row
+
+    assert item()["play_ready"] is False
+    f = put(m)
+    os.utime(f, (1000, 1000))
+    assert item()["play_ready"] is True
+    assert f.stat().st_mtime == 1000  # listed is not watched
+    from opagent_api.routes_videos import search_videos
+
+    assert "play_ready" not in search_videos(m.client.app.state.opa)["items"][0]  # the MCP reader's answer is unchanged

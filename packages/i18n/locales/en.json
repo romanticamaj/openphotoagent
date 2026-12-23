@@ -2501,7 +2501,7 @@
   },
   "videoPlay": {
     "playFrom": "Play from {at}",
-    "first": "The first time takes a moment to prepare: up to about {time}",
+    "first": "The first time takes a moment to prepare: about {time}",
     "firstUnknown": "The first time takes a moment to prepare",
     "preparing": "Getting it ready to play. You can close this and come back later.",
     "stopping": "Cancelling…",
@@ -2526,6 +2526,10 @@
     "VIDEO_PLAY_UNSUPPORTED": "The local engine must be updated to play videos.",
     "VIDEO_SOURCE_CHANGED": "The original has changed. Update the video index, then play it.",
     "VIDEO_SOURCE_UNAVAILABLE": "The original was not found. Check that the disk is connected and the file is still there.",
-    "WORKER_OFFLINE": "The local engine is not responding. Try again in a moment."
+    "WORKER_OFFLINE": "The local engine is not responding. Try again in a moment.",
+    "tilePreparing": "Preparing to play",
+    "tilePreparingPct": "Preparing to play, {n}%",
+    "tileReady": "Ready to play",
+    "unmute": "Turn sound on"
   }
 }

@@ -79,6 +79,8 @@ class DateTerm:
     year: int | None = None
     month: int | None = None
     day: int | None = None
+    # instead of the parts: from this day up to, not including, that one (YYYY-MM-DD)
+    span: tuple[str, str] | None = None
 
 
 _ZH_NUMBERS = {"十": 10, **{c: n for n, c in enumerate("一二三四五六七八九", 1)}}
@@ -108,6 +110,17 @@ def _number(text: str) -> int:
     if len(tens) > 1 or len(ones) > 1:
         return 0
     return (_ZH_NUMBERS[tens] if tens else 1) * 10 + (_ZH_NUMBERS[ones] if ones else 0)
+
+
+def digit_months(text: str) -> str:
+    """「去年六月」 as 「去年6月」, for rules that read digits only."""
+    return re.sub(r"[一二三四五六七八九十]{1,3}(?=\s*月)", lambda m: str(_number(m[0]) or m[0]), text)
+
+
+def play_work(length_ms: int, width: int, height: int) -> int:
+    """How much a conversion has to do, in ms of 1080p video: half of it goes by the picture's size, the output being
+    1080p at most. Measured: 4K HEVC took 2.9 times as long as 1080p, this says 2.5 (ADR-0089)."""
+    return round(length_ms * (0.5 + 0.5 * width * height / (1920 * 1080)))
 
 
 def split_dates(query: str) -> tuple[list[DateTerm], str]:

@@ -519,6 +519,7 @@ sequenceDiagram
 | W→CP | `video_copy_prepare` 回報 | 成功回 `status=done` 和逐項 `video_id, generation, file_identity, src_hash, size_bytes, mtime_ns, at_ms, frame_hash`。停止時回 `paused` 或 `cancelled`。失敗回 `status=failed` 及 `VIDEO_COPY_INVALID`、`VIDEO_SOURCE_CHANGED`、`VIDEO_SOURCE_UNAVAILABLE`、`VIDEO_PREVIEW_UNAVAILABLE` 之一。進度單位為 bytes。準備、套用與復原用同一工作機，影片的 apply 和 undo 同樣要求 `video_copy=true`、`local_only=true`。工作期間每 20 秒以完整租約 ID 送空物件至 progress 續租，失聯或過期均停止，不傳原檔或絕對路徑。 |
 | CP→W | `video_play` | ADR-0089，限本機桌面版，需 `video_play_v1=true` 與目前的 `boot_id`。任務攜帶 `local_only=true`、`video_id, root_alias, sub_path, rel, size_bytes, modified_at, file_identity, duration_ms, key`。Worker 重算 `key`，不符即拒絕。只由快速迴圈領取，在獨立執行緒執行 |
 | W→CP | `video_play` 回報 | 進度為 `{done, total, unit: "ms", mode: copy\|convert}`。成功回 `status=done, mode, size_bytes`，API 確認副本存在才算完成。失敗回 `status=failed` 與 ADR-0089 的代碼，停止時回 `cancelled` 或 `paused` |
+| CP→W | `video_play_probe` | ADR-0089 補充，需 `video_probe_v1=true`，任務內容同 `video_play`。唯讀，回 `mode: copy\|convert, work_ms, speed` 或 `error` |
 | W→CP | `POST /scan-reports` | 掃描分頁：`[{source_id, rel_path, size, mtime, file_id, content_hash, exif, phash}]` |
 | W→CP | `POST /results` | 批次結果：`[{job_item_id, attempt, idempotency_key, status, outputs, error}]` |
 | W→CP | `PUT /assets/{hash}/thumb` · `POST /embeddings` | 依 egress 政策上傳 |

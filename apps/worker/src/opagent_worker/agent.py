@@ -94,13 +94,14 @@ RPC_KINDS = frozenset(
         "video_estimate",
         "video_index",
         "video_play",
+        "video_play_probe",
         "vlm_ask",
     }
 )
 
 
 # quick and read-only: a person is waiting on these, so they do not queue behind a scan (IMP-004)
-QUICK_KINDS = ("browse", "folder_preview", "folder_thumb", "video_estimate")
+QUICK_KINDS = ("browse", "folder_preview", "folder_thumb", "video_estimate", "video_play_probe")
 
 
 class _ScanReporter(NullReporter):
@@ -434,6 +435,7 @@ class WorkerAgent:
                 "output_replay": True,
                 "video_copy_v1": not self.remote,
                 "video_play_v1": not self.remote,
+                "video_probe_v1": not self.remote,
                 "app_version": _version(),
                 "models": models,
                 "quick_suggest": not self.remote and self.embedder is not None,
@@ -1156,6 +1158,11 @@ class WorkerAgent:
         from .video_play import play
 
         return play(self, p, task_id)
+
+    def _do_video_play_probe(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .video_play import probe
+
+        return probe(self, p)
 
     def _do_video_estimate(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
         from .videos import estimate

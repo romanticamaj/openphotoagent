@@ -19,10 +19,10 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from opagent_core.ids import uuid7
 from opagent_core.video import FORMATS, PLAY_DIR, play_key
-from opagent_db.schema import operation, perf_observation, source, video, worker_task
+from opagent_db.schema import operation, perf_observation, source, video, worker, worker_task
 from sqlalchemy import insert, select, update
 
-from . import video_copy, video_index
+from . import routes_public, video_copy, video_index
 from .operations import ensure_operation, op_dict, set_op_status, with_clock
 from .state import AppState
 
@@ -31,7 +31,8 @@ KIND, OP_TYPE = "video_play", "video.play"
 MEDIA = "/api/v1/videos/playback/"
 TICKET_TTL = timedelta(hours=6)  # since it was last read: a long pause is fine, a forgotten address is not
 MAX_TICKETS = 64
-UNKNOWN_SPEED = 4000.0  # ms of video per second of work, until this computer has shown its own
+UNKNOWN_SPEED = 4000.0  # ms of video per second, when nobody has looked into the file
+COPY_SPEED = 200e6  # bytes per second, until this computer has shown its own
 ERRORS = {
     "VIDEO_DECODER_MISSING",
     "VIDEO_DECODER_UNSUPPORTED",
@@ -110,19 +111,67 @@ def _address(st: AppState, key: str) -> str:
     return MEDIA + ticket
 
 
-def _estimate(c: Any, v: Any) -> int | None:
-    if not v.duration_ms:
-        return None
+def _learned(c: Any, mode: str) -> float | None:
+    """The middle of this computer's last five: bytes a second for a copy, ms of work a second for a conversion."""
     seen = perf_observation.c
-    speeds = sorted(
-        c.execute(
-            select(seen.items_per_s)
-            .where(seen.op_type == OP_TYPE, seen.items_per_s > 0)
-            .order_by(seen.at.desc(), seen.id.desc())
-            .limit(5)
-        ).scalars()
-    )
-    return math.ceil(int(v.duration_ms) / float(speeds[len(speeds) // 2] if speeds else UNKNOWN_SPEED))
+    rate = seen.bytes_per_s if mode == "copy" else seen.items_per_s
+    last = c.execute(
+        select(rate).where(seen.op_type == OP_TYPE, seen.variant == mode, rate > 0).order_by(seen.id.desc()).limit(5)
+    ).scalars()
+    speeds = sorted(last)
+    return float(speeds[len(speeds) // 2]) if speeds else None
+
+
+def _estimate(c: Any, v: Any, probe: dict[str, Any] | None) -> int | None:
+    if probe is None:  # nobody has looked into the file: the length alone, as if it had to be converted
+        return math.ceil(int(v.duration_ms) / (_learned(c, "convert") or UNKNOWN_SPEED)) if v.duration_ms else None
+    if probe["mode"] == "copy":
+        return math.ceil(int(v.size_bytes) / (_learned(c, "copy") or COPY_SPEED))
+    return math.ceil(int(probe["work_ms"]) / (_learned(c, "convert") or float(probe["speed"])))
+
+
+def _probe(st: AppState, v: Any, caps: dict[str, Any]) -> dict[str, Any] | None:
+    """Whether the file can be copied or has to be converted, from the Worker: the index does not know. A short
+    question outside any transaction; no answer means the estimate says less (VID-PLAY-020)."""
+    if caps.get("video_probe_v1") is not True or not caps.get("boot_id"):
+        return None
+    try:
+        out = routes_public.worker_rpc(
+            st, v.worker_id, "video_play_probe", _payload(v, caps["boot_id"]), timeout_s=2.0, transient=True
+        )
+    except HTTPException:
+        return None
+    numbers = [out.get(k) for k in ("work_ms", "speed")] if isinstance(out, dict) else []
+    if not numbers or out.get("mode") not in ("copy", "convert") or not all(type(n) is int and n > 0 for n in numbers):
+        return None
+    return out  # type: ignore[no-any-return]
+
+
+def ready(st: AppState, ids: list[str]) -> set[str]:
+    """Which of these can be watched at once. Looking at a list is not watching."""
+    if not ids:
+        return set()
+    with st.engine.begin() as c:
+        rows = c.execute(
+            select(video, source.c.root_alias).join(source, video.c.source_id == source.c.id).where(video.c.id.in_(ids))
+        ).all()
+    return {v.id for v in rows if _file(st, _key(v)) is not None}
+
+
+def _payload(v: Any, boot: str) -> dict[str, Any]:
+    return {
+        "local_only": True,
+        "boot_id": boot,
+        "video_id": v.id,
+        "root_alias": v.root_alias,
+        "sub_path": (v.sub_path or "").strip("/"),
+        "rel": v.rel_path,
+        "size_bytes": v.size_bytes,
+        "modified_at": v.modified_at,
+        "file_identity": v.file_identity,
+        "duration_ms": v.duration_ms,
+        "key": _key(v),
+    }
 
 
 def _latest(c: Any, v: Any, key: str) -> Any:
@@ -139,14 +188,15 @@ def _latest(c: Any, v: Any, key: str) -> Any:
     ).first()
 
 
-def _state(st: AppState, c: Any, v: Any) -> dict[str, Any]:
+def _state(st: AppState, c: Any, v: Any, probe: dict[str, Any] | None = None) -> dict[str, Any]:
     key = _key(v)
     out: dict[str, Any] = {
         "status": "none",
         "url": None,
         "operation": None,
         "error": None,
-        "estimate_s": _estimate(c, v),
+        "mode": probe["mode"] if probe else None,
+        "estimate_s": _estimate(c, v, probe),
         "duration_ms": v.duration_ms,
     }
     if (file := _file(st, key)) is not None:
@@ -164,7 +214,13 @@ def _state(st: AppState, c: Any, v: Any) -> dict[str, Any]:
 def playback(video_id: str, req: Request) -> dict[str, Any]:
     st = video_index.local_ui(req)
     with st.engine.begin() as c:
-        return _state(st, c, _row(c, video_id))
+        v = _row(c, video_id)
+        now = _state(st, c, v)
+        caps = c.scalar(select(worker.c.capabilities).where(worker.c.id == v.worker_id)) or {}
+    if now["status"] != "none" or (probe := _probe(st, v, caps)) is None:
+        return now
+    with st.engine.begin() as c:
+        return _state(st, c, v, probe)
 
 
 @router.post("/videos/{video_id}/playback", status_code=202)
@@ -184,19 +240,7 @@ def prepare(video_id: str, req: Request) -> dict[str, Any]:
                 kind=KIND,
                 lane="interactive",
                 worker_id=v.worker_id,
-                payload={
-                    "local_only": True,
-                    "boot_id": w.capabilities["boot_id"],
-                    "video_id": v.id,
-                    "root_alias": v.root_alias,
-                    "sub_path": (v.sub_path or "").strip("/"),
-                    "rel": v.rel_path,
-                    "size_bytes": v.size_bytes,
-                    "modified_at": v.modified_at,
-                    "file_identity": v.file_identity,
-                    "duration_ms": v.duration_ms,
-                    "key": key,
-                },
+                payload=_payload(v, w.capabilities["boot_id"]),
             )
         )
         subject = {"kind": "task", "id": oid, "video_id": v.id, "key": key[:16]}
@@ -236,12 +280,27 @@ def finish(st: AppState, c: Any, task: Any, ok: bool, result: dict[str, Any]) ->
     if result.get("status") in ("paused", "cancelled"):
         return ok, {"status": result["status"]}
     if ok and result.get("status") == "done" and _file(st, task.payload["key"]) is not None:
+        _remember(st, c, task, result)
         return True, {"status": "done"}
     code = result.get("error")
     c.execute(
         update(operation).where(operation.c.id == task.id).values(error={"code": code if code in ERRORS else FAILED})
     )
     return False, {"status": "failed"}
+
+
+def _remember(st: AppState, c: Any, task: Any, result: dict[str, Any]) -> None:
+    """How long it took, by kind of work, for the next estimate. Also when it was too short for a progress bar."""
+    mode, work = result.get("mode"), result.get("work_ms")
+    if mode not in ("copy", "convert") or type(work) is not int or work <= 0:
+        return
+    op = c.execute(select(operation).where(operation.c.id == task.id)).one()
+    seconds = with_clock(c, st.clock, [op_dict(op)])[0]["active_ms"] / 1000
+    if seconds <= 0:
+        return
+    rate = {"bytes_per_s": task.payload["size_bytes"] / seconds} if mode == "copy" else {"items_per_s": work / seconds}
+    row = {"worker_id": task.worker_id, "variant": mode, "op_type": OP_TYPE, "at": st.clock.now()}
+    c.execute(insert(perf_observation).values(**row, **rate))
 
 
 def recover(c: Any, clock: Any, worker_id: str, boot: str | None) -> None:

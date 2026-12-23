@@ -24,7 +24,8 @@
         "match": "all",
         "at_ms": 900,
         "date_source": "modified",
-        "matched_at_ms": null
+        "matched_at_ms": null,
+        "play_ready": false
       }
     ],
     "total": 1,
@@ -167,7 +168,7 @@
     "output_space": [
       {
         "root": "sorted",
-        "required_bytes": 8292,
+        "required_bytes": 8192,
         "queued_bytes": 0,
         "free_bytes": 47151341568,
         "insufficient": false

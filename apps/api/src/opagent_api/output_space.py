@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from opagent_db.schema import asset, output_action, source, worker, worker_task
-from sqlalchemy import BigInteger, func, select
+from sqlalchemy import BigInteger, func, or_, select
 
 
 def plan_worker(c: Any, j: Any) -> str | None:
@@ -37,6 +37,8 @@ def output_space(c: Any, plan_id: str, worker_id: str | None, *, lock: bool = Fa
         )
         .select_from(output_action.outerjoin(asset, output_action.c.asset_id == asset.c.id))
         .where(output_action.c.action.in_(("copy", "move")), output_action.c.dst_alias.is_not(None))
+        # a video the Worker found at the destination already is skipped: it asks for no space (VID-COPY-020)
+        .where(or_(output_action.c.video_ref.is_(None), output_action.c.conflict != "exists_same"))
         .group_by(output_action.c.dst_alias)
         .order_by(output_action.c.dst_alias)
     )
