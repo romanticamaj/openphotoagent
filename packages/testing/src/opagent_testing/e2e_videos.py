@@ -58,7 +58,7 @@ variants: [{{id: fixture, runtime: onnx, files: []}}]
     return FrameEncoder()
 
 
-def _clip(ffmpeg: str, target: Path, colours: list[str], size: str, *codec: str, seconds: float = 2) -> None:
+def clip(ffmpeg: str, target: Path, colours: list[str], size: str, *codec: str, seconds: float = 2) -> None:
     """One plain colour after another, ``seconds`` each, with a tone. Every option is ours; nothing is downloaded."""
     target.parent.mkdir(parents=True, exist_ok=True)
     parts = ";".join(f"color=c={c}:s={size}:r=10:d={seconds}[v{i}]" for i, c in enumerate(colours))
@@ -80,7 +80,7 @@ def write_clips(root: Path) -> None:
         raise RuntimeError("the video journeys need ffmpeg and ffprobe on PATH (ci.yml installs them)")
     h264, old = ("-c:v", "libx264", "-c:a", "aac"), ("-c:v", "mpeg4", "-c:a", "mp3")
     # The first plays as it is. The second has to be converted, and has the same file name.
-    _clip(ffmpeg, root / "holiday" / "clip-01.mp4", ["red", "blue", "green"], "640x360", *h264)
-    _clip(ffmpeg, root / "school" / "clip-01.mp4", ["white", "green", "red"], "640x360", *old)
-    _clip(ffmpeg, root / "school" / "portrait.mov", ["red"], "360x640", *h264, "-an", seconds=0.8)
+    clip(ffmpeg, root / "holiday" / "clip-01.mp4", ["red", "blue", "green"], "640x360", *h264)
+    clip(ffmpeg, root / "school" / "clip-01.mp4", ["white", "green", "red"], "640x360", *old)
+    clip(ffmpeg, root / "school" / "portrait.mov", ["red"], "360x640", *h264, "-an", seconds=0.8)
     (root / "school" / "broken.mp4").write_bytes(b"not a movie" * 100)

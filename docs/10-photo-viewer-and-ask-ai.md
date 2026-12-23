@@ -348,6 +348,8 @@ ThumbHash(內嵌) ─► 網格縮圖 256/512 (已快取) ─► 預覽 1024/204
 | **HDR**（Ultra HDR JPEG、ISO 21496-1 gain map、iPhone HDR HEIC） | 縮圖 SDR | 預覽輸出**帶 gain map 的 JPEG**（保留 HDR 資訊）；Chromium 116+ 與新版 Safari 支援 gain map 顯示，不支援者自動顯示 SDR base | 以 `@media (dynamic-range: high)` 決定是否請求 HDR 版；設定可「一律 SDR」；HDR AVIF（PQ/HLG）列為 v2【未驗證 WebView 支援】 |
 | **影片**（MP4/MOV、H.264/HEVC） | 封面幀縮圖 + 長度角標；hover 預覽（3 s 低解析 loop，可關） | Lightbox `<video>` 直接播原檔（桌面 asset protocol / Web 經 Range 串流）；WebView 不支援的編碼（如 HEVC on 部分 Windows、Linux）→ 顯示封面 + 「以系統播放器開啟」 | **範圍：只播放，不剪輯、不轉檔**；v1 不對影片做 AI 分析（只用封面幀做 caption/tag，標示「依封面幀」）；Live Photo 以 hover/長按播放其 MOV 部分 |
 
+> 影片播放以 ADR-0088 為準：不直接播原檔，由 Worker 做一份可播放的副本，API 以 HTTP Range 提供。
+
 **色彩管理**：
 
 - Worker 產預覽時以 ICC 判斷來源色域：sRGB → sRGB 輸出；Display P3 / Adobe RGB / ProPhoto → **轉成 Display P3 並內嵌 P3 ICC**（Adobe RGB 綠色區域部分在 P3 外，做 perceptual intent 映射）；無 ICC → 假設 sRGB。

@@ -3,6 +3,8 @@
 import re
 from datetime import UTC, datetime, timedelta
 
+import blake3
+
 FORMATS = {
     ".mp4": "mov",
     ".mov": "mov",
@@ -49,3 +51,14 @@ def creation_time(value: object, now: datetime) -> datetime | None:
     if utc.year in (1904, 1970) and utc == datetime(utc.year, 1, 1, tzinfo=UTC):
         return None
     return result
+
+
+MAX_VIDEO_MS = 604_800_000
+PLAY_DIR = "videos"  # under the thumbnail cache, beside the two-letter folders of the previews
+
+
+def play_key(root_alias: str, rel: str, size_bytes: int, modified_at: str, file_identity: str | None) -> str:
+    """The name of a video's playable copy in the derived cache (ADR-0088). The API and the Worker both work it out
+    from the index row, so a changed file gets a new one. It says nothing about the path, and it is not a secret."""
+    fields = (root_alias, rel, str(size_bytes), modified_at, file_identity or "")
+    return blake3.blake3(("video-play-v1\0" + "\0".join(fields)).encode("utf-8")).hexdigest()

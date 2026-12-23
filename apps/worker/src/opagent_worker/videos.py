@@ -47,6 +47,10 @@ class VideoWaiting(Exception):
     pass
 
 
+def child_env() -> dict[str, str]:
+    return {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG") if k in os.environ}
+
+
 def _capture(
     cmd: list[str], *, stdin: BinaryIO | int, timeout: float, limit: int
 ) -> subprocess.CompletedProcess[bytes]:
@@ -56,7 +60,7 @@ def _capture(
         stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        env={k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG") if k in os.environ},
+        env=child_env(),
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as process:
         assert process.stdout is not None
