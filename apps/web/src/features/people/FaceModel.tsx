@@ -239,7 +239,7 @@ function Moving({ moving: m, op, toKids, acting, failed, act }: {
           {eta ? t(mine?.eta?.state === "rough" ? "faces.model.left" : "faces.model.eta", { eta }) : null}
         </p>
       ) : null}
-      <OperationProgress op={shown} eta={false} sayElapsed />
+      <OperationProgress op={shown} eta={false} sayElapsed={(elapsed) => t("faces.model.elapsed", { elapsed })} />
       {waits ? <p>{waits}</p> : null}
       <p className="text-sm text-[var(--text-muted)]">{t(m.paused ? "faces.model.held" : "faces.model.meanwhile")}</p>
       <div className="flex flex-wrap gap-2" aria-busy={acting || undefined}>
