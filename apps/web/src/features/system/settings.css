@@ -1,0 +1,3 @@
+/* 設定 at 1440×900 (audit round 155, SHELL-006): the sections plus the frame's foot came to 11 px more than the
+   window, so the page scrolled with nothing to reach. Tighter gaps between sections; the frame's padding is not touched. */
+.studio-settings.page-shell { gap: 22px; }

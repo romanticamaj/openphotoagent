@@ -1,0 +1,234 @@
+/* 找一個人 (07 §4.5) */
+.find-person { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.find-person > .touch-row { justify-self: start; }
+.find-person[data-over] { outline: 2px dashed var(--accent); outline-offset: -8px; }
+
+.find-drop { display: grid; justify-items: center; gap: 14px; padding: clamp(32px, 9vh, 88px) 16px; border: 1.5px dashed var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-muted); text-align: center; }
+.find-person[data-over] .find-drop { border-color: var(--accent); background: var(--accent-wash); }
+
+/* the references: a face, its name or number, and × */
+.find-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; list-style: none; }
+.find-ref { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 8px 4px 4px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.find-ref-main { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+.find-ref-main > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-ref-face { flex: none; display: block; width: 48px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-2); }
+.find-ref-face > img { width: 100%; height: 100%; object-fit: cover; }
+.find-ref > :last-child { flex: none; }
+
+/* the photo, from this device, with its faces */
+.find-photo { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+.find-stage { position: relative; width: fit-content; max-width: 100%; overflow: hidden; border-radius: var(--radius-photo); }
+.find-stage > img { display: block; width: auto; max-width: 100%; height: auto; max-height: min(420px, 52vh); }
+.find-photo-broken { max-width: 40ch; color: var(--text-muted); font-size: 14px; }
+.find-box { position: absolute; border: 2px solid rgb(255 255 255 / 0.9); border-radius: var(--radius-sm); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }
+.find-box[data-several] { cursor: pointer; }
+.find-box[data-chosen] { border: 3px solid var(--accent); }
+.find-box > span { position: absolute; top: 2px; left: 2px; min-width: 18px; padding: 0 4px; border-radius: 999px; background: rgb(0 0 0 / 0.7); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
+.find-choice { display: grid; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.find-choice ul { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.find-face { display: grid; justify-items: center; gap: 4px; min-width: 72px; padding: 4px; border: 2px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 13px; }
+.find-face .face-crop { width: 72px; border-radius: var(--radius-sm); }
+.find-face:hover { border-color: var(--text-muted); }
+.find-face[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-wash); }
+
+.find-trouble { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.find-trouble > div { flex: 1 1 240px; }
+
+/* a line that moves while the search runs; still for someone who asked for no motion */
+.find-working { position: relative; overflow: hidden; padding-bottom: 12px; }
+.find-working::after { content: ""; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; background: var(--accent-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .find-working::after { width: 26%; animation: search-pass 1.25s cubic-bezier(.35, .08, .5, .95) infinite; }
+}
+
+/* what was saved, or was not */
+.find-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 14px; }
+.find-note:empty { display: none; }
+.find-note-failed { color: var(--danger); }
+.find-note-failed button { color: var(--text); }
+.find-partial { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 14px; }
+
+/* 「這是 小明 嗎？」, 「存成人物」 and what came of them, in one place of one height */
+.find-who { display: grid; align-content: center; gap: 10px; }
+.find-who[data-tall] { min-height: 92px; }
+.who-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--surface); }
+.who-faces { display: flex; align-items: center; gap: 6px; }
+.who-face { flex: none; display: block; width: 56px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-md); background: var(--surface-2); }
+.who-face > img { width: 100%; height: 100%; object-fit: cover; }
+.who-gap { align-self: stretch; margin-inline: 4px; border-left: 1px solid var(--border); }
+.who-words { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.who-acts { display: flex; gap: 8px; }
+.who-acts .btn { min-width: 72px; }
+.find-note:focus { outline: none; }
+.find-more { margin-left: 12px; color: var(--text-muted); font-size: 14px; }
+
+.who-faces figure { display: grid; justify-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.find-same { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; flex-basis: 100%; font-size: 14px; }
+/* a person's page: who it is, and buttons for the rest, in as little height as they need */
+.find-person:has(> .person-header) { gap: 10px; padding-top: 12px; }
+.find-person > .person-header { gap: 14px; }
+.find-person > .person-header > .face-crop { width: 48px; height: 48px; }
+.person-who { flex: 1 1 auto; min-width: 0; }
+.person-who .page-title { min-height: 0; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.find-person > [data-testid="find-said"]:has(> .sr-only:only-child) { position: absolute; } /* heard, not a gap above the photos */
+.person-who .page-title:focus { outline: none; }
+.person-facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; color: var(--text-muted); font-size: 13px; }
+.person-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.person-acts button { padding: 0 12px; min-height: var(--control-sm); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 13px; white-space: nowrap; }
+.person-acts button[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-wash); }
+.person-name { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.who-words .section-heading { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.found-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+/* a question over whatever it was asked from, the viewer included */
+.confirm-no { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 0.5); }
+.confirm-no > div { display: grid; gap: 14px; width: min(420px, 100%); padding: 24px; border-radius: var(--radius-lg); background: var(--surface); color: var(--text); overflow-wrap: anywhere; }
+.confirm-no .one-acts { flex-wrap: wrap; justify-content: flex-end; }
+.history-faces { display: flex; gap: 3px; }
+.history-faces > span { width: 28px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-2); }
+.person-history li { align-items: center; }
+.person-history li[data-undone] { color: var(--text-muted); }
+.person-history li[data-undone] .history-faces { opacity: 0.6; }
+.person-history > button { margin-top: 8px; color: var(--text-muted); }
+.person-history { font-size: 14px; }
+.person-history ul { display: grid; gap: 8px; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--surface); }
+.person-history li { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.person-history time { color: var(--text-muted); }
+
+/* 「存成人物」 */
+.find-save { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 14px 16px; border-radius: var(--radius-lg); background: var(--surface); }
+.find-save label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 550; }
+.find-save input { min-width: min(220px, 60vw); font-weight: 400; }
+.find-save ul { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.find-save > p { flex-basis: 100%; font-size: 14px; }
+.find-results:focus { outline: none; }
+
+/* the counts, the order and what can be done: always in view, over nothing (it takes its own room in the page) */
+.found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.found-bar { position: sticky; top: 0; z-index: 5; display: grid; gap: 8px; margin-inline: calc(-1 * var(--inset)); padding: 10px var(--inset); background: var(--bg); border-bottom: 1px solid var(--border); }
+.found-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.found-counts { display: flex; gap: 4px; margin-right: auto; }
+.found-count { min-height: var(--control-md); padding: 0 12px; border-radius: var(--radius-md); color: var(--text-muted); font-weight: 600; }
+span.found-count { display: inline-flex; align-items: center; }
+.found-count[aria-current] { background: var(--accent-wash); color: var(--accent-ink); }
+.found-count:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.found-bar .timeline-batch { margin: 0; }
+.found-body { position: relative; }
+.found-rail { --rail-h: calc(100dvh - var(--bar-height) - var(--found-bar) - 32px); position: sticky; top: calc(var(--found-bar) + 8px); z-index: 2; height: var(--rail-h); margin-bottom: calc(-1 * var(--rail-h)); pointer-events: none; }
+.found-rail > .scrubber { right: calc(-1 * var(--inset) + 6px); pointer-events: auto; }
+.found-rail > :not(.scrubber) { pointer-events: auto; }
+.found-head, .found-month { position: absolute; inset-inline: 0; display: flex; align-items: end; padding-bottom: 6px; }
+.found-head > div, .found-month > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; width: 100%; text-align: start; }
+.found-head p, .found-month span { color: var(--text-muted); font-size: 13px; }
+.found-month h4 { font-size: 14px; font-weight: 600; }
+.found-row { position: absolute; inset-inline: 0; }
+.found .tile { border-radius: var(--tile-radius); background-color: var(--surface-2); }
+.found .tile:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.found-face { position: absolute; border: 2px solid rgb(255 255 255 / 0.9); border-radius: var(--radius-sm); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }
+
+/* 不是 and 是 on a possible photo: one press each, at the thumb's edge of the tile */
+.found-answer { position: absolute; bottom: 0; z-index: 3; display: flex; justify-content: space-between; pointer-events: none; }
+.found-answer button { display: grid; place-items: center; width: var(--control-lg); height: var(--control-lg); pointer-events: auto; }
+.found-answer button > span { display: grid; place-items: center; margin: 6px; width: 28px; aspect-ratio: 1; border-radius: 999px; background: rgb(0 0 0 / 0.65); color: #fff; font-size: 14px; }
+/* 44 px to press, drawn small in its corner: the face stays in view */
+.found-answer button { align-items: end; }
+.found-answer button[data-answer="no"] { justify-items: start; }
+.found-answer button[data-answer="yes"] { justify-items: end; }
+/* on a certain photo only under the pointer: choosing photos, N and the viewer do the same */
+.found-answer[data-certain] { opacity: 0; }
+.tile:hover + .found-answer[data-certain], .found-answer[data-certain]:hover, .tile:focus-visible + .found-answer[data-certain] { opacity: 1; }
+@media (pointer: coarse) { .found-answer[data-certain] { display: none; } }
+.found-doubt { bottom: auto; top: 4px; left: auto; right: 4px; }
+.found-answer button[data-answer="yes"]:hover > span { background: var(--success); }
+.found-answer button[data-answer="no"]:hover > span { background: var(--danger); }
+
+/* one at a time */
+.one-by-one { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 16px clamp(16px, 4vw, 48px) 24px; overflow-y: auto; background: var(--bg); }
+.one-by-one:focus { outline: none; }
+.one-head { display: flex; align-items: center; gap: 14px; width: 100%; }
+.one-head > .icon-button { margin-left: auto; width: var(--control-lg); height: var(--control-lg); }
+.one-head > .tnum { color: var(--text-muted); }
+.one-faces { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 16px 24px; margin-block: auto; }
+.one-faces figcaption { margin-top: 6px; text-align: center; color: var(--text-muted); font-size: 13px; }
+.one-face { width: clamp(150px, min(30vw, 42vh), 340px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-lg); background: var(--surface-2); }
+.one-face > img { width: 100%; height: 100%; object-fit: cover; }
+.one-whole { max-width: min(340px, 86vw); max-height: 24vh; align-self: center; border-radius: var(--radius-photo); object-fit: contain; }
+.one-acts { display: flex; justify-content: center; gap: 12px; }
+.one-acts .btn { min-width: 96px; }
+.one-acts kbd { opacity: 0.7; font-size: 11px; }
+.one-done { display: grid; justify-items: center; gap: 16px; margin-block: auto; }
+
+@media (max-width: 720px), (pointer: coarse) { /* a finger */
+  .find-ref .icon-button { width: var(--control-lg); height: var(--control-lg); }
+  .find-for-mouse { display: none; }
+  .found-count { min-height: var(--control-lg); }
+  .who-face { width: 48px; }
+  .find-who[data-tall] { min-height: 190px; }
+  /* one line, moved sideways: the person joining the references does not push the photos down */
+  .find-refs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .find-refs > li { flex: none; }
+  /* the photos start in the first half of a phone's screen: one line of buttons, and the last change on one line. Its words stay: without them 「復原」 took a whole merge back unseen (FACE-UI-111) */
+  .find-person > .person-header { flex-wrap: wrap; gap: 6px 12px; }
+  .find-person:has(> .person-header) { gap: 4px; padding-top: 8px; }
+  .find-person:has(> .person-header) .found-bar { padding-block: 6px; gap: 6px; }
+  .find-person > .person-header > .person-who { flex: 1 1 0; }
+  .person-acts { flex: 1 0 100%; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .person-acts > * { flex: none; }
+  .person-acts button, .person-history li button, .person-history > button { min-height: var(--control-lg); }
+  .older-what { max-width: 58vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .face-model-agree { min-height: var(--control-lg); }
+  .face-model-agree input { width: 24px; height: 24px; }
+  .find-more { display: block; max-width: 240px; margin: 6px 0 0; }
+}
+/* the counts and the actions a line each, moved sideways: stacked, they took 265 px while photos were chosen */
+@media (max-width: 720px) { /* one line each */
+  .found-answer button > span { width: 22px; margin: 3px; }
+  .found-answer button svg { width: 12px; height: 12px; }
+  /* the counts and the order, then what can be done: 「一張一張確認」 and 「選取照片」 were off the screen to the right */
+  .found-bar:not(:has(.timeline-batch)) .found-bar-row { flex-wrap: wrap; overflow: visible; }
+  .found-bar:not(:has(.timeline-batch)) .found-count { padding-inline: 8px; }
+  .found-order select { max-width: 122px; }
+  /* why sharing or 問 AI is not offered is read, not cut: beside its button, on lines of its own */
+  .found-bar .timeline-batch [role="note"] { max-width: 128px; white-space: normal; line-height: 1.3; }
+  .found-bar-row > :has(> [data-not]) { order: -1; } /* first: the row moves sideways while photos are chosen */
+  .found-bar-row, .found-bar .timeline-batch { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .found-bar-row > *, .found-bar .timeline-batch > * { flex: none; white-space: nowrap; }
+  .found-bar:has(.timeline-batch) .found-order { display: none; }
+}
+/* two people under one name (FACE-UI-096, FACE-UI-100) */
+.split-card { align-items: flex-start; }
+.split-groups { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 28px; flex-basis: 100%; }
+.split-groups figure { display: grid; justify-items: start; gap: 4px; min-width: 0; font-size: 13px; color: var(--text-muted); }
+.split-groups .who-faces { flex-wrap: wrap; align-items: flex-start; }
+.split-face { position: relative; display: block; }
+.split-face > .who-face { width: 88px; padding: 0; border: 0; }
+.split-face > button.who-face:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+.split-look { position: absolute; right: 0; bottom: 0; display: grid; place-items: end; width: 32px; height: 32px; padding: 3px; color: #fff; }
+.split-look > svg { box-sizing: content-box; padding: 4px; border-radius: 999px; background: rgb(0 0 0 / 0.65); }
+.split-link { min-height: var(--control-sm); text-decoration: underline; font-size: 14px; }
+.split-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; flex-basis: 100%; color: var(--text-muted); font-size: 13px; }
+.split-card .find-save { flex-basis: 100%; padding: 0; border: 0; background: none; }
+.split-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--control-lg); font-weight: 600; text-align: start; }
+.split-line > :last-child { margin-left: auto; transform: rotate(90deg); }
+.split-line .who-face { width: 32px; border-radius: var(--radius-sm); }
+.split-card:not([data-open]) { padding: 0 12px; }
+.split-large { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; }
+.split-large .face-crop { width: 100%; aspect-ratio: 1; border-radius: var(--radius-md); }
+.split-large > img { width: 100%; max-height: 46vh; border-radius: var(--radius-md); object-fit: contain; }
+.confirm-no:has(.split-large) > div { width: min(640px, 100%); }
+
+/* photos more like someone else (FACE-UI-104) */
+.left-out button { min-height: 24px; }
+.left-photos { display: grid; gap: 12px; margin-top: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.left-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.left-head > .icon-button { margin-left: auto; }
+.left-head h3:focus { outline: none; }
+.left-photos ul { display: grid; grid-template-columns: repeat(auto-fill, 132px); gap: 14px 10px; padding: 0; list-style: none; }
+.left-photos li { display: grid; justify-items: start; align-content: start; gap: 6px; font-size: 13px; }
+.left-photos .tile { position: relative; display: block; width: 132px; height: 132px; overflow: hidden; border-radius: var(--tile-radius); background: var(--surface-2); }
+.left-photos .tile > img:not([style*="absolute"]) { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 720px), (pointer: coarse) {
+  .split-link, .split-look, .find-note button, .find-note a, .left-out button, .left-out a, .left-photos button:not(.tile), .left-photos a { min-height: var(--control-lg); }
+  .split-look { width: var(--control-lg); height: var(--control-lg); }
+  .find-note a, .left-out a, .left-photos a { display: inline-flex; align-items: center; }
+  .left-photos ul { justify-content: space-between; }
+}

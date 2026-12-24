@@ -1,0 +1,121 @@
+pageid,label,hard_case
+61831510,people,
+79568134,people,
+85446402,people,child
+125854992,people,child
+142529176,people,person in front of a crowd
+142529190,people,person in front of a crowd
+145072603,people,mirror selfie indoors
+185835304,people,group shot
+87569213,people,black and white portrait
+163013681,people,people eating at a table (people vs food vs events)
+51440157,landscape,
+61730997,landscape,
+76663173,landscape,snowy trees (landscape vs plants)
+92391933,landscape,
+116423165,landscape,mountains seen from a cave
+177384974,landscape,
+177451395,landscape,
+181431309,landscape,
+47485777,landscape,forest (landscape vs plants)
+51439386,food,
+51440907,food,
+104101424,food,
+128983668,food,drink
+129792392,food,person partly visible behind the bowls
+129793537,food,
+148489334,food,drink
+142172832,food,fruit market stall
+35058773,food,coffee cup next to receipts (food vs documents)
+180744061,food,decorated Christmas cake (food vs events)
+26592914,pets,
+51440423,pets,wild bird
+61369169,pets,dog on a leash; owner's legs visible (pets vs people)
+68608952,pets,
+76097663,pets,
+159419181,pets,bird
+146991616,pets,horse
+145352113,pets,cat sitting in a plant pot (pets vs plants)
+145478988,pets,dog small in a mountain scene (pets vs landscape)
+22032541,pets,butterfly on a flower (animals vs plants)
+36841656,documents,receipt
+157781570,documents,receipt photographed on a table
+153409514,documents,payment receipt screenshot
+77857571,documents,screenshot of a web page
+89800969,documents,screenshot of software
+195961513,documents,screenshot of settings
+111561298,documents,whiteboard
+155569964,documents,handwritten note
+13279857,documents,whiteboard with a person in front (documents vs people)
+153495275,documents,whiteboard at an outdoor stall (documents vs events)
+52063294,travel,landmark
+52063305,travel,landmark with a visitor
+61669089,travel,tourists at a viewpoint
+74307110,travel,selfie at a landmark (travel vs people)
+76639557,travel,ruins
+83467275,travel,tour group at a site
+126429167,travel,temple (travel vs architecture)
+146723126,travel,crowd at a famous fountain
+147849325,travel,temple (travel vs architecture)
+164481968,travel,tourists on a seaside terrace
+116251774,events,concert
+116251783,events,concert
+178862814,events,concert
+155934819,events,festival
+155938401,events,festival
+155939024,events,parade in a street
+155549741,events,parade
+203051506,events,graduation
+190835824,events,ceremony indoors
+114140762,events,bride and groom close-up (events vs people)
+24012965,architecture,interior
+25265833,architecture,facade with a person
+30179670,architecture,skyline at night
+35128571,architecture,facade
+84759689,architecture,
+121127051,architecture,interior living room
+125416700,architecture,black and white facade
+144423520,architecture,church interior
+127022537,architecture,ordinary street
+67119713,architecture,library interior
+81528752,plants,tree
+90887994,plants,
+97324764,plants,potted plant
+111102632,plants,
+120117726,plants,hanging pot indoors
+153898768,plants,tree in a forest (plants vs landscape)
+191750093,plants,
+46646340,plants,flower
+80152354,plants,flower
+145339967,plants,green wall inside a building (plants vs architecture)
+92487532,transport,bicycle
+93866539,transport,train
+99766965,transport,tram
+137885279,transport,motorcycle
+154856067,transport,train
+162356108,transport,train at a station
+142380555,transport,motorcycle wheel close-up
+81981042,transport,car
+51505686,transport,boats
+156361149,transport,rear of a vintage car close-up
+92685445,art,mural
+96206774,art,pottery in a museum case
+98964044,art,painting
+101682171,art,ice sculpture outdoors
+148552127,art,painted plates at a craft stall
+159441478,art,abstract collage
+199473046,art,mural on a building (art vs architecture)
+57673028,art,painted portrait (art vs people)
+58779806,art,woodblock print of people
+113157158,art,landscape drawing (art vs landscape)
+45048143,other,hammer
+72842598,other,keyboard
+91051776,other,wall texture
+58667931,other,chair
+82860295,other,broken bulb
+142381418,other,empty plate with a QR code (other vs food)
+18723998,other,cutlery set in a case (other vs food)
+130442270,other,toy
+144187120,other,empty bottle (other vs food)
+155874067,other,water bottle (other vs food)
+177580933,other,shoe rack

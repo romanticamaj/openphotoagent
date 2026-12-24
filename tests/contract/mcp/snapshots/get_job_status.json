@@ -1,0 +1,110 @@
+{
+  "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "工作的狀態、計數、預估剩餘時間（eta.state/p50）與等待原因。也接受 describe_photo、verify_photos、compare_photos 逾時後回傳的 job_id：完成後答案在 result。只查得到這個權杖自己的工作與授權資料夾內的工作。",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "job_id": {
+        "maxLength": 64,
+        "type": "string"
+      }
+    },
+    "required": [
+      "job_id"
+    ],
+    "type": "object"
+  },
+  "name": "get_job_status",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "counters": {
+        "description": "各狀態的張數；review 是正在等使用者確認的張數",
+        "type": "object"
+      },
+      "elapsed_ms": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "eta": {
+        "properties": {
+          "p50_s": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "none",
+              "rough",
+              "precise",
+              "stalled"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "job_id": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "progress": {
+        "properties": {
+          "done": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "unit": {
+            "enum": [
+              "items",
+              "bytes"
+            ]
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "result": {
+        "description": "describe_photo、verify_photos、compare_photos 逾時後的答案，格式與原工具相同",
+        "type": "object"
+      },
+      "status": {
+        "description": "queued、running、paused、waiting（見 waiting_reason）、awaiting_approval、applying、completed、failed、cancelled 等",
+        "type": "string"
+      },
+      "waiting_reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "job_id",
+      "status",
+      "eta"
+    ],
+    "type": "object"
+  },
+  "title": "工作進度"
+}

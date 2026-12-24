@@ -1,0 +1,109 @@
+{
+  "annotations": {
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "計畫狀態、摘要與動作明細（分頁；可只看衝突）。使用者在 app 內核准、套用或復原之後，status 會是 draft、approved、applying、applied、partially_applied、undoing、undone 或 failed，可用來確認結果。",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "conflicts_only": {
+        "default": false,
+        "type": "boolean"
+      },
+      "cursor": {
+        "maxLength": 2048,
+        "type": "string"
+      },
+      "limit": {
+        "default": 50,
+        "maximum": 200,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "plan_id": {
+        "maxLength": 64,
+        "type": "string"
+      }
+    },
+    "required": [
+      "plan_id"
+    ],
+    "type": "object"
+  },
+  "name": "get_organize_plan",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "actions": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "approval": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "effect": {
+        "description": "核准後真正會發生的事：copied、moved、trashed 是檔案數（唯讀來源的 move 只會複製）；exact_copies_left_out 是內容相同而不處理的檔案；similar_left_out 是搜尋結果合併掉、沒有包含的相似照片；unconfirmed 是分類還沒有人確認、會放進 other 的張數；copies_elsewhere 是指定資料夾以外、不會動到的相同檔案；without_category 是還沒有分類的張數；labelled_by_assistant 是分類由 AI 助手寫、沒有人確認過的張數（這三項為 0 時不列）。請照這些數字告訴使用者。",
+        "properties": {
+          "copied": {
+            "type": "integer"
+          },
+          "copies_elsewhere": {
+            "type": "integer"
+          },
+          "exact_copies_left_out": {
+            "type": "integer"
+          },
+          "labelled_by_assistant": {
+            "type": "integer"
+          },
+          "moved": {
+            "type": "integer"
+          },
+          "similar_left_out": {
+            "type": "integer"
+          },
+          "trashed": {
+            "type": "integer"
+          },
+          "unconfirmed": {
+            "type": "integer"
+          },
+          "without_category": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "plan_id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "summary": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "plan_id",
+      "status",
+      "actions"
+    ],
+    "type": "object"
+  },
+  "title": "讀取整理計畫"
+}

@@ -1,0 +1,283 @@
+// Review queue (04 §3.7, 03 §3.3「其他／不確定」): one photo at a time; 1–9 pick a candidate, 0 = other, Enter accepts
+// the suggestion, S skips; the next photo comes up automatically. New reviews from a running job join live (REV-005).
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "../../components/Button";
+import { EmptyState } from "../../components/EmptyState";
+import { api, mediaUrl, type Review } from "../../lib/api";
+import { waitForJob } from "../organize/OrganizeWizard";
+import { ReviewBatch } from "./ReviewBatch";
+import { waitingOf } from "./pages";
+import "./review.css";
+import { PageShell, PageTitle } from "../../components/PageShell";
+
+function candidateKeys(r: Review): string[] {
+  const raw = r.suggested?.candidates ?? [];
+  const keys = raw.map((c) => (typeof c === "string" ? c : (c.key ?? c.id ?? ""))).filter((k) => k && k !== "other");
+  const first = r.suggested?.category;
+  return [...new Set([...(first && first !== "other" ? [first] : []), ...keys])].slice(0, 9);
+}
+
+// why a photo is asking (decide.py): the model was unsure, the two models disagreed, or the category list was cut
+const REASONS = new Set(["low_confidence", "conflict", "shortlist"]);
+
+/** this many waiting: a category at a time is the way to begin (ADR-0087) */
+const MANY = 50;
+const HOW = "opa.review.how";
+type How = "one" | "batch";
+const recall = (): How | null => {
+  try {
+    const v = window.localStorage.getItem(HOW);
+    return v === "one" || v === "batch" ? v : null;
+  } catch {
+    return null;
+  }
+};
+
+export function ReviewPage({ jobId }: { jobId: string }) {
+  const { t, i18n } = useTranslation();
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const [askSkip, setAskSkip] = useState(false);
+  const [handled, setHandled] = useState<Set<string>>(() => new Set());
+  // the ones tapped away in 「一類一類看」, one at a time: those and no others
+  const [only, setOnly] = useState<{ category: string; ids: string[] } | null>(null);
+  const list = useQuery({
+    queryKey: ["reviews", jobId, only?.category, only?.ids],
+    queryFn: async () => {
+      if (!only) return api.reviews(jobId);
+      const { waiting } = await api.waitingReviews(only.ids);
+      return { count: waiting.length, items: waiting.length ? await waitingOf(jobId, only.category, (r) => waiting.includes(r.id), 50) : [] };
+    },
+    refetchInterval: 1000,
+  });
+  const preset = useQuery({ queryKey: ["preset", "by-content-12", i18n.language], queryFn: () => api.preset("by-content-12", i18n.language) });
+  const [how, setHow] = useState<How | null>(recall);
+  if (!how && list.data) setHow(list.data.count >= MANY ? "batch" : "one"); // once: it does not change as they are answered
+  const look = (h: How) => {
+    setHow(h);
+    setOnly(null);
+    try {
+      window.localStorage.setItem(HOW, h);
+    } catch {
+      /* asked by the number again next time */
+    }
+  };
+  const together = how === "batch" && !only;
+  const [batched, setBatched] = useState(false); // the last batch still says what it did, with its 「復原」
+  // Global reviews can cross jobs. Resolve each local category key against the current job.
+  // The next photo and its count are the keyboard user's signal to act. Keep both on the
+  // current item through the save and list refresh, including any intermediate polling result.
+  const [pending, setPending] = useState<{ review: Review; count: number } | null>(null);
+  const saving = pending !== null;
+  const cur = pending?.review ?? list.data?.items.find((r) => !handled.has(r.id));
+  const remaining = pending?.count ?? Math.max(0,
+    (list.data?.count ?? 0) - (list.data?.items ?? []).filter((r) => handled.has(r.id)).length,
+  );
+  const currentJobId = jobId || cur?.job_id || "";
+  const job = useQuery({ queryKey: ["job", currentJobId], queryFn: () => api.job(currentJobId), enabled: Boolean(currentJobId) });
+  const names = new Map((preset.data?.categories ?? []).map((c) => [c.key, c.name]));
+  const custom = (job.data?.params?.categories as Array<{ key: string; name: string }> | undefined) ?? [];
+  for (const c of custom) names.set(c.key, c.name);
+  const cands = cur ? candidateKeys(cur) : [];
+  const loadingNames = Boolean(currentJobId && !job.data && cands.some((key) => !names.has(key)));
+
+  const submitting = useRef(false);
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const act = useMutation({
+    mutationFn: ({ r, action, category }: { r: Review; action: "accept" | "correct" | "skip"; category?: string }) =>
+      api.actReview(r.id, action, category),
+    onMutate: ({ r }) => {
+      setHandled((h) => new Set(h).add(r.id));
+      setFailed((ids) => {
+        const next = new Set(ids);
+        next.delete(r.id);
+        return next;
+      });
+    },
+    onError: (_, { r }) => {
+      setHandled((ids) => {
+        const next = new Set(ids);
+        next.delete(r.id);
+        return next;
+      });
+      setFailed((ids) => new Set(ids).add(r.id));
+    },
+    onSettled: async () => {
+      // Each review can supersede the draft. Never offer the preceding plan during a save.
+      try {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["reviews", jobId] }),
+          qc.invalidateQueries({ queryKey: ["reviews", "count"] }), // the number in the sidebar goes along (REV-111)
+          jobId && qc.invalidateQueries({ queryKey: ["job", jobId] }),
+        ]);
+      } finally {
+        submitting.current = false;
+        setPending(null);
+      }
+    },
+  });
+  const skipRest = useMutation({
+    onSettled: () => { submitting.current = false; },
+    mutationFn: async () => {
+      await api.skipRest(jobId);
+      const j = await waitForJob(jobId, (x) => x.status === "awaiting_approval" && Boolean(x.plan_id));
+      void nav({ to: "/plans/$planId", params: { planId: j.plan_id! } });
+    },
+  });
+
+  // Guard synchronously: two hotkeys can arrive before React renders the pending state.
+  const submit = (decision: Parameters<typeof act.mutate>[0]) => {
+    if (submitting.current || saving || askSkip || loadingNames) return;
+    submitting.current = true;
+    setPending({ review: decision.r, count: remaining });
+    act.mutate(decision);
+  };
+  const busy = saving || skipRest.isPending ? { code: "BUSY", message: t("common.working") } : null;
+
+  useLayoutEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!cur || together || askSkip || e.repeat || e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,select,textarea") ||
+        (e.key === "Enter" && e.target.closest("button,a,summary,[role=button]")))) return;
+      if (e.key === "Enter") submit({ r: cur, action: "accept" });
+      else if (e.key === "0") submit({ r: cur, action: "correct", category: "other" });
+      else if (/^[1-9]$/.test(e.key) && cands[Number(e.key) - 1]) submit({ r: cur, action: "correct", category: cands[Number(e.key) - 1] });
+      else if (e.key.toLowerCase() === "s") submit({ r: cur, action: "skip" });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
+
+  if (list.isError) {
+    return <p role="alert">{t("review.loadError")} <Button onClick={() => void list.refetch()}>{t("organize.checkAgain")}</Button></p>;
+  }
+  if (loadingNames && job.isError) {
+    return <p role="alert">{t("review.loadError")} <Button onClick={() => void job.refetch()}>{t("organize.checkAgain")}</Button></p>;
+  }
+  if (loadingNames || (!cur && (list.isPending || saving))) return <p role="status" className="org-busy">{t("common.working")}</p>;
+  // said by hand once every photo has its answer: nothing has been copied yet (ADR-0087)
+  const nothing = (
+    <EmptyState
+        icon="review"
+        title={t("review.none")}
+        body={t("review.noneBody")}
+        action={job.isError
+          ? { label: t("organize.checkAgain"), onClick: () => void job.refetch() }
+          : !job.isFetching && job.data?.plan_id
+            ? { label: t("review.backToPlan"), onClick: () => void nav({ to: "/plans/$planId", params: { planId: job.data!.plan_id! } }) }
+            : undefined}
+      />
+  );
+  if (only && list.isSuccess && !cur && !saving) {
+    setOnly(null); // all of them answered: back to where they came from
+  }
+  if (list.isSuccess && !cur && !only && !(together && batched)) {
+    return (
+      <PageShell width="narrow" className="space-y-4">
+        <PageTitle>{t("review.title")}</PageTitle>
+        {nothing}
+      </PageShell>
+    );
+  }
+  return (
+    <PageShell width="narrow" className="review-page" aria-labelledby="review-h" onKeyDownCapture={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
+      {/* the title is where every page's title is; the photo and the choices share the row under it (SHELL-001) */}
+      <PageTitle id="review-h">
+        {t("review.title")} <span data-testid="review-remaining" className="tnum text-[var(--text-muted)]">{t("review.remaining", { n: remaining })}</span>
+      </PageTitle>
+      {remaining > 1 || together || only ? (
+        <div role="group" aria-label={t("review.batch.how")} className="review-how">
+          {(["one", "batch"] as const).map((h) => (
+            <button key={h} type="button" aria-pressed={h === (together ? "batch" : "one")} onClick={() => look(h)}>{t(h === "one" ? "review.batch.one" : "review.batch.title")}</button>
+          ))}
+        </div>
+      ) : null}
+      {together ? <ReviewBatch jobId={jobId} names={names} onOne={(category, ids) => (setHandled(new Set()), setOnly({ category, ids }))} onConfirmed={() => setBatched(true)} /> : (
+      <div className="review-studio">
+      <div className="flex items-center justify-center bg-[var(--canvas)]">
+        {cur && (
+          <img
+            key={cur.id}
+            data-testid="review-photo"
+            data-asset={cur.asset_id}
+            src={mediaUrl(cur.asset_id, "p1024", cur.ch)}
+            alt=""
+            className="max-h-[80vh] max-w-full object-contain"
+          />
+        )}
+      </div>
+      <aside className="space-y-4">
+        {cur ? (
+          <p data-testid="review-reason" className="review-reason">
+            {t(`review.why.${REASONS.has(cur.reason ?? "") ? cur.reason : "low_confidence"}`)}
+          </p>
+        ) : null}
+        {failed.size > 0 && <p className="review-error" role="alert">{t("review.saveError")}</p>}
+        <p id="review-keys" className="text-xs text-[var(--text-muted)]" role="status">
+          {saving ? t("common.working") : <span className="review-keys">{t("review.keys")}</span>}
+        </p>
+        {cur && (
+          <ol className="space-y-1">
+            {cands.map((k, i) => (
+              <li key={k}>
+                <button type="button" aria-disabled={busy ? true : undefined} aria-describedby="review-keys"
+                  className="w-full rounded-[var(--radius-sm)] px-2 py-1 text-left hover:bg-[var(--surface-2)] aria-disabled:opacity-50" onClick={() => submit({ r: cur, action: "correct", category: k })}>
+                  <kbd className="tnum">{i + 1}</kbd> {names.get(k) ?? k}
+                  {i === 0 ? ` · ${t("review.suggestion")} ${Math.round((cur.suggested?.confidence ?? 0) * 100)}%` : ""}
+                </button>
+              </li>
+            ))}
+            <li>
+              <button type="button" aria-disabled={busy ? true : undefined} aria-describedby="review-keys"
+                  className="w-full rounded-[var(--radius-sm)] px-2 py-1 text-left hover:bg-[var(--surface-2)] aria-disabled:opacity-50" onClick={() => submit({ r: cur, action: "correct", category: "other" })}>
+                <kbd>0</kbd> {t("review.other")}
+              </button>
+            </li>
+          </ol>
+        )}
+        {cur && (
+          <div className="flex flex-wrap gap-2">
+            <Button disabledReason={busy} onClick={() => submit({ r: cur, action: "accept" })}>{t("review.accept")}</Button>
+            <Button variant="ghost" disabledReason={busy} onClick={() => submit({ r: cur, action: "skip" })}>
+              {t("review.skip")}
+            </Button>
+          </div>
+        )}
+        {jobId && !only && (
+          <Button variant="ghost" disabledReason={busy} onClick={() => { if (!submitting.current) setAskSkip(true); }}>
+            {t("review.skipRest", { n: remaining })}
+          </Button>
+        )}
+      </aside>
+      </div>
+      )}
+      {cur ? null : nothing}
+      {askSkip && (
+        <div role="dialog" aria-modal="true" aria-labelledby="skip-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && !submitting.current && setAskSkip(false)}>
+          <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
+            <h2 id="skip-h" className="section-heading">{t("review.skipRestTitle")}</h2>
+            <p>{t("review.skipRestBody", { n: remaining })}</p>
+            {skipRest.isError && <p role="alert">{t("review.saveError")}</p>}
+            <div className="flex gap-2">
+              <Button autoFocus disabledReason={busy} onClick={() => {
+                if (submitting.current) return;
+                submitting.current = true;
+                skipRest.mutate();
+              }}>
+                {t("organize.skipAllToOther")}
+              </Button>
+              <Button variant="ghost" disabledReason={busy} onClick={() => { if (!submitting.current) setAskSkip(false); }}>
+                {t("organize.close")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </PageShell>
+  );
+}

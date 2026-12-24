@@ -1,0 +1,164 @@
+.photo-desk {
+  --desk-padding: var(--inset);
+  container: desk / inline-size; min-height: 0; position: relative; background: var(--canvas);
+}
+.desk-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: var(--page-top) var(--desk-padding) 13px;
+}
+/* the desk scrolls inside itself, edge to edge: its tool row carries the page frame's padding (SHELL-003) */
+.photo-desk.page-shell { padding: 0; }
+.desk-tools .tnum { font-size: 13px; color: var(--text-muted); }
+.desk-sizes { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--surface); margin-left: auto; }
+.desk-sizes button { display: grid; place-items: center; width: 35px; height: var(--control-sm); border-radius: var(--radius-sm); color: var(--text-muted); }
+.desk-sizes button[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-wash); }
+.desk-sizes button:hover { color: var(--text); }
+.desk-size-mark { display: grid; width: 15px; height: 15px; gap: 2px; }
+.desk-size-mark.size-standard { grid-template-columns: 1fr 1fr; }
+.desk-size-mark.size-compact { grid-template-columns: repeat(3,1fr); }
+.desk-size-mark i { display: block; background: currentColor; border-radius: 1px; }
+.desk-size-mark.size-comfortable i { border-radius: 2px; }
+.desk-pick { padding: 6px 14px; border-radius: var(--radius-md); border: 1px solid var(--border); min-height: 36px; font-weight: 550; }
+.desk-pick:hover { background: var(--surface-2); }
+.desk-pick[aria-pressed="true"] { color: var(--accent-ink); border-color: currentColor; }
+.desk-hint { margin: 0 var(--desk-padding) 10px; color: var(--text-muted); font-size: 13px; }
+.desk-scroll { padding-left: var(--desk-padding); }
+.desk-scroll .bucket-header { padding: 0 4px 0 0; align-items: center; min-height: 44px; line-height: 1.3; column-gap: 8px; background: var(--canvas); }
+.desk-scroll .bucket-header [role="columnheader"] { font-size: 17px; font-weight: 610; }
+.desk-scroll .bucket-header .tnum { font-size: 13px; font-weight: 480; }
+.desk-scroll .day-header { padding-left: 0; font-size: 13px; }
+.desk-scroll .tile { border-radius: var(--tile-radius); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 7%,transparent); }
+.desk-scroll .scrubber:hover { width: 64px; }
+.desk-scroll .scrubber .thumb { border-radius: var(--radius-photo); }
+.desk-loading { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 20px; color: var(--text-muted); }
+.desk-loading button { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 4px; }
+.desk-opening { position: absolute; bottom: 32px; left: 50%; transform: translateX(-50%); background: var(--surface); padding: 10px 18px; border-radius: var(--radius-md); }
+.photo-desk [data-testid="faces-optin-card"] {
+  margin: 0 var(--desk-padding) 9px; gap: 6px 14px; flex-wrap: wrap; padding: 8px 12px 8px 16px;
+  font-size: 13px; color: var(--text-muted); border: 0; flex: none;
+}
+.photo-desk [data-testid="faces-optin-card"] > span:first-child { flex: 1 1 310px; }
+.photo-desk [data-testid="faces-optin-card"] > span + span { gap: 14px; white-space: nowrap; flex: none; }
+.photo-desk [data-testid="faces-optin-card"] a { font-weight: 540; color: var(--text); text-underline-offset: 3px; }
+.photo-desk [data-testid="faces-optin-card"] button { padding-block: 6px; color: var(--text); }
+.photo-desk .on-this-day { margin: 0 var(--desk-padding) 6px; border: 0; padding: 12px 16px; }
+.photo-desk .on-this-day-tile { border-radius: var(--radius-md); }
+.photo-desk .on-this-day-year-head { row-gap: 3px; }
+.photo-desk .on-this-day-year-head span:last-child { overflow-wrap: anywhere; }
+@container desk (min-width: 600px) {
+  .on-this-day[data-years="1"] { display: flex; align-items: center; gap: 20px; }
+  .on-this-day[data-years="1"] > div:first-child { flex: none; display: grid; gap: 5px; align-content: center; }
+  .on-this-day[data-years="1"] > div:first-child button { margin-left: 0; justify-self: start; text-underline-offset: 3px; }
+  .on-this-day[data-years="1"] .on-this-day-years { min-width: 0; padding-top: 0; }
+  .on-this-day[data-years="1"] .on-this-day-year { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; max-width: 100%; }
+  .on-this-day[data-years="1"] ul { flex-wrap: wrap; }
+}
+@container desk (max-width: 540px) {
+  .desk-tools { gap: 8px; padding-bottom: 12px; }
+  .desk-tools .tnum { font-size: 12px; }
+  .desk-sizes button { width: 32px; height: var(--control-sm); }
+  .desk-pick { padding-inline: 9px; font-size: 13px; }
+  .desk-scroll .scrubber, .desk-scroll .scrubber:hover { width: 48px; }
+  .desk-scroll .scrubber .bubble { right: 52px; }
+  .photo-desk .on-this-day { padding: 10px 12px; max-height: min(32dvh, 230px); overflow-y: auto; flex-shrink: 0; }
+  .photo-desk .on-this-day-year { max-width: 100%; }
+  .photo-desk .on-this-day-year-head { flex-flow: row wrap; gap: 4px 8px; align-items: baseline; }
+  .photo-desk .on-this-day ul { flex-wrap: wrap; }
+  .photo-desk .on-this-day[data-single] { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; }
+  .on-this-day[data-single] > div, .on-this-day[data-single] .on-this-day-year { display: contents; }
+  .on-this-day[data-single] h2 { grid-area: 1 / 2; align-self: end; font-size: 14px; }
+  .on-this-day[data-single] > div:first-child button { grid-area: 1 / 3 / 3 / 4; min-height: var(--control-md); max-width: 74px; }
+  .on-this-day[data-single] .on-this-day-year-head { grid-area: 2 / 2; margin: 0; align-self: start; font-size: 12px; }
+  .on-this-day[data-single] ul { grid-area: 1 / 1 / 3 / 2; }
+  .on-this-day[data-single] .on-this-day-tile { width: 54px; height: 54px; }
+  .photo-desk [data-testid="faces-optin-card"] { padding: 8px 12px; gap: 4px 10px; line-height: 1.5; }
+  .photo-desk [data-testid="faces-optin-card"] > span + span { margin-left: auto; }
+}
+@media (max-height: 640px) {
+  .desk-tools { padding-bottom: 7px; }
+  .photo-desk .on-this-day { max-height: 22dvh; overflow-y: auto; }
+  .desk-scroll { min-height: 136px; }
+  .photo-desk { overflow-y: auto; }
+}
+@media (forced-colors: active) {
+  .desk-size-mark i { background: ButtonText; forced-color-adjust: none; }
+  .desk-sizes button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
+
+/* months that share a row (VIEW-080): the name only, above the month's first photo */
+.desk-scroll section[data-flow] .bucket-header { position: static; padding: 0; background: none; }
+.desk-scroll section[data-flow] .bucket-header [role="columnheader"] {
+  font-size: 14px; font-weight: 600; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* …on a phone, one range over a row of months with a photo or two each (VIEW-125): it is the row's, so it runs past
+   its own month's photo, over the months beside it (their names are not drawn) */
+.desk-scroll section[data-flow] .bucket-header [role="columnheader"][data-merged] { overflow: visible; text-overflow: clip; }
+
+/* the banners are one line each (audit round 152: they took 220 px before the first photo; VIEW-084/085) */
+.photo-desk [data-testid="faces-optin-card"][data-compact] {
+  flex-wrap: nowrap; gap: 10px; min-height: 36px; margin-bottom: 6px; padding: 2px 6px 2px 12px; line-height: 1.4;
+  background: color-mix(in oklab, var(--surface) 60%, transparent);
+}
+.photo-desk [data-testid="faces-optin-card"][data-compact] > span:first-child {
+  flex: 1 1 0; min-width: 0; /* the privacy sentence wraps instead of being cut (I18N-004) */
+}
+.photo-desk [data-testid="faces-optin-card"][data-compact] > span + span { gap: 6px; margin-left: 0; }
+.photo-desk [data-testid="faces-optin-card"][data-compact] button { padding: 4px 10px; min-height: var(--control-sm); }
+.photo-desk .on-this-day[data-compact] {
+  display: flex; align-items: center; gap: 12px; min-height: 40px; max-height: 44px; margin-bottom: 4px; padding: 2px 12px;
+  overflow: hidden; font-size: 13px; background: color-mix(in oklab, var(--surface) 60%, transparent); flex-shrink: 0;
+}
+.photo-desk .on-this-day[data-compact] > div:first-child { display: contents; }
+.photo-desk .on-this-day[data-compact] h2 { flex: none; font-size: 13px; }
+.photo-desk .on-this-day[data-compact] > div:first-child button {
+  order: 3; flex: none; margin-left: auto; min-height: var(--control-sm); max-width: none; white-space: nowrap;
+}
+.photo-desk .on-this-day[data-compact] .on-this-day-years { display: flex; flex-wrap: nowrap; gap: 12px; min-width: 0; padding-top: 0; overflow: hidden; }
+.photo-desk .on-this-day[data-compact] .on-this-day-year { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; }
+.photo-desk .on-this-day[data-compact] .on-this-day-year-head {
+  flex-flow: row nowrap; align-items: baseline; gap: 6px; margin: 0; font-size: 13px; white-space: nowrap; min-width: 0; overflow: hidden;
+}
+.photo-desk .on-this-day[data-compact] ul { flex: none; flex-wrap: nowrap; }
+/* …on a phone too: the single-photo card's grid places (above) do not apply to the one-line note, which read
+   「2 年前的今天」 above and 「那年今日」 below the line (VIEW-111) */
+.photo-desk .on-this-day[data-compact] :is(h2, .on-this-day-year-head, ul) { grid-area: auto; align-self: center; }
+.photo-desk .on-this-day[data-compact] .on-this-day-tile { width: 36px; height: 36px; border-radius: var(--radius-sm); }
+/* a phone, or any touch screen: 44 px to press on the thumbnail sizes, 「稍後」 and 「了解並設定」 (32, 32 and 18 px
+   drawn), drawn no bigger; taller only, they sit side by side (VIEW-114, as the top bar does: SRCH-UI-081) */
+@media (max-width: 720px), (pointer: coarse) {
+  .photo-desk :is(.desk-sizes button, [data-testid="faces-optin-card"] :is(a, button)) { position: relative; }
+  .photo-desk :is(.desk-sizes button, [data-testid="faces-optin-card"] :is(a, button))::after { content: ""; position: absolute; top: 50%; left: 0; width: 100%; height: max(100%, 44px); translate: 0 -50%; }
+}
+/* …and where the overlay is not enough (SHELL-026): the thumbnail sizes were 32 px wide, and the one-line note cut
+   「今天先不看」 to 40 px — it has room for 44 and its own 2 px above and below */
+@media (max-width: 720px), (pointer: coarse) { /* real sizes */
+  .photo-desk .desk-sizes button { width: var(--control-lg); }
+  .photo-desk .on-this-day[data-compact] { max-height: 48px; }
+  .photo-desk .on-this-day[data-compact] > div:first-child button { min-height: var(--control-lg); }
+}
+
+/* Nothing arrives above the photos once they are on screen (VIEW-159..162): the timeline keeps its box, unseen, until
+   the face hint above it is decided; 那年今日, read later, is a button over the first month's heading, in no one's way */
+.desk-scroll[data-held] { visibility: hidden; }
+.photo-desk .otd-float { position: relative; flex: none; height: 0; z-index: 3; }
+.photo-desk .otd-pill {
+  position: absolute; top: 4px; right: calc(var(--desk-padding) + 64px); min-height: var(--control-md); padding: 6px 14px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
+  font-size: 13px; font-weight: 550; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18);
+}
+.photo-desk .otd-pill:hover { background: var(--surface-2); }
+@media (pointer: coarse) { .photo-desk .otd-pill { min-height: var(--control-lg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .photo-desk .otd-pill { animation: otd-pill-in 180ms var(--ease) backwards; }
+  @keyframes otd-pill-in { from { opacity: 0; translate: 0 -4px; } }
+}
+/* a phone on its side: the two banners took 106 of 390 px; neither is shown, nor the button */
+@media (max-height: 479px) { /* desk landscape */
+  .photo-desk [data-testid="faces-optin-card"], .photo-desk .on-this-day, .photo-desk .otd-pill { display: none; }
+  /* its one-photo and compact forms are more specific selectors and showed anyway (VIEW-163) */
+  .photo-desk .on-this-day[data-single], .photo-desk .on-this-day[data-compact], .photo-desk .on-this-day[data-years] { display: none; }
+  /* end desk landscape */
+}
+
+/* a photo held over the timeline: what letting go does (FACE-UI-072) */
+.photo-desk[data-over] { position: relative; outline: 2px dashed var(--accent); outline-offset: -8px; }
+.desk-drop { position: absolute; z-index: 10; top: 72px; left: 50%; translate: -50% 0; padding: 12px 20px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-fg); font-weight: 600; pointer-events: none; }

@@ -1,0 +1,50 @@
+.connections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 21px; overflow-wrap: anywhere; }
+.connections-head { flex-wrap: wrap; gap: 12px; }
+.connect-prompts h3 { font-size: 17px; line-height: 1.4; font-weight: 600; }
+.connections > h2 { margin-bottom: -10px; }
+.connections:where(*) fieldset { min-width: 0; }
+.connections fieldset > label, .connect-wizard label { cursor: pointer; }
+.connections :is([role="alert"], .connect-warning) { color: var(--text); border-left: 3px solid var(--warning); padding: 8px 14px; }
+.connections > fieldset, .connections [data-testid="mcp-app"], .connect-empty, .mcp-inbox li {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px;
+}
+.connections [data-testid="mcp-app-usage"] { margin-top: 5px; font-size: 13px; }
+.connections > fieldset select { max-width: 100%; }
+.connect-empty, .connect-grants { color: var(--text-muted); }
+.connect-empty { padding: 25px; text-align: center; border-style: dashed; }
+.connect-grants { font-size: 13px; margin-top: 6px; }
+.connect-wizard { border: 1px solid var(--border); background: var(--surface); padding: clamp(15px, 2vw, 26px); border-radius: var(--radius-lg); }
+.connect-wizard, .connect-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.connect-wizard label, .connect-safety, .connect-actions, .connect-clients { display: flex; align-items: center; gap: 9px; }
+.connect-wizard legend { margin-bottom: 8px; font-weight: 570; }
+.connect-wizard label { min-height: 35px; padding-block: 4px; }
+.connect-wizard :is(small,.connect-explanation,.connect-prompts p,.connect-safety p) { font-size: 13px; color: var(--text-muted); }
+.connect-actions, .connect-clients { flex-wrap: wrap; }
+.connect-actions { align-items: flex-start; }
+.connect-actions > span { flex: 0 1 auto; }
+.connect-clients label { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 9px 13px; }
+.connect-clients label:hover { background: var(--surface-2); }
+.connect-clients label:has(:checked) { background: var(--accent-wash); border-color: var(--accent-ink); }
+.connect-permissions { padding-top: 4px; }
+.connect-explanation { margin-top: 8px; }
+.connect-permissions .connect-explanation { margin: 0 0 6px 25px; }
+.connect-warning { margin: 6px 0 8px 24px; font-size: 13px; }
+.connect-paths { max-height: min(45vh, 370px); overflow-y: auto; background: var(--bg); border-radius: var(--radius-md); margin-top: 12px; padding: 9px 14px; }
+.connect-paths fieldset { margin-top: 12px; }
+.connect-safety { background: var(--accent-wash); border-radius: var(--radius-lg); padding: 12px 15px; align-items: flex-start; }
+.connect-safety svg { color: var(--accent-ink); margin-top: 2px; }
+.connect-safety p { color: var(--text); }
+.connect-wizard pre { user-select: text; max-width: 100%; padding: 16px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); font-size: 13px; border-radius: var(--radius-md); }
+.connect-wizard [data-testid="mcp-credential"] svg { color: var(--success); }
+.connect-prompts { padding-top: 16px; border-top: 1px solid var(--border); }
+.connect-prompts p { margin-top: 8px; }
+.mcp-inbox > p, .mcp-inbox time, .mcp-inbox li p { display: block; font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+.mcp-inbox li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.mcp-inbox li strong { font-weight: 560; }
+.mcp-inbox a { background: var(--accent-wash); color: var(--accent-ink); border-radius: var(--radius-md); padding: 9px 13px; font-weight: 570; }
+.mcp-inbox a:hover { text-decoration: underline; }
+.mcp-inbox li > span { color: var(--text-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .connect-wizard, .connect-paths, .connect-prompts { animation: result-in 170ms var(--ease) both; }
+  .connect-clients label { transition: background-color 130ms ease, border-color 130ms ease; }
+}
