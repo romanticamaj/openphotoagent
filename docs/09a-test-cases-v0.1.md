@@ -1347,6 +1347,7 @@
 | VIEW-162 | 橫幅與等待狀態的樣式 | `photo-desk.css` | `.desk-scroll[data-held]` 不可見但佔位；浮動按鈕 `position: absolute`，動態只在 no-preference；高度不到 480 px 時兩個橫幅與按鈕都不顯示 | C | #— |
 | VIEW-163 | 回歸：橫放的手機上單張或精簡樣式的回憶也不顯示 | `photo-desk.css` 的 `max-height: 479px` 區塊 | `.on-this-day[data-single]`、`[data-compact]`、`[data-years]` 都是 `display: none` | C | #— |
 | VIEW-164 | 回歸：收尾很慢的甩動也關閉 | 140 px、205 ms、最後 100 ms 為 0.28 px/ms；另一次 900 ms 拖 140 px | 前者關閉（整個手勢不超過 300 ms 時也看平均速度）；後者不關 | C | #— |
+| VIEW-165 | 回歸：開啟照片的收尾只碰它開始時的頁面（CI 全過卻有一個未捕捉的錯誤） | 開啟後頁面拆掉，再過 700 ms | 不丟錯；記號與按鍵監聽都已移除 | C | #— |
 | SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
 | SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 
