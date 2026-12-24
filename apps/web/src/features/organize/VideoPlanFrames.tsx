@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { api, type Plan, type VideoSnapshot, videoFrame } from "../../lib/api";
-import { formatBytes, formatDuration } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { problemCode } from "../videos/problem";
+import { clock } from "../videos/VideoFrame";
 
 function Preview({ video, name, report }: {
   video: VideoSnapshot; name: string; report: (ready: boolean) => void;
@@ -27,7 +28,7 @@ function Preview({ video, name, report }: {
       alt={t("videoDraft.frame", { name })} onLoad={() => report(true)} onError={() => report(false)} />}
     <figcaption className="mt-1 break-all text-sm">
       <bdi>{name}</bdi>
-      <small className="tnum block text-[var(--text-muted)]">{formatDuration(video.at_ms, i18n.language)} · {formatBytes(video.size_bytes, i18n.language)}</small>
+      <small className="tnum block text-[var(--text-muted)]">{t("videoDraft.point", { at: clock(video.at_ms) })} · {formatBytes(video.size_bytes, i18n.language)}</small>
     </figcaption>
   </figure>;
 }

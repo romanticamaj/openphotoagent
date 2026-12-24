@@ -365,7 +365,8 @@ def _lease_one(
                 update(worker_task).where(worker_task.c.id == t.id).values(payload=payload).returning(worker_task)
             ).one()
         if t.kind in TASK_OP_TYPES:  # every long action is an Operation (06 §5, OP-001)
-            ensure_operation(c, st.clock, t.id, TASK_OP_TYPES[t.kind], {"kind": "task", "id": t.id})
+            media = {"media": "video"} if t.payload.get("video_copy") is True else {}
+            ensure_operation(c, st.clock, t.id, TASK_OP_TYPES[t.kind], {"kind": "task", "id": t.id, **media})
             set_op_status(c, st.clock, t.id, "running")
         if t.kind == "video_index":
             t = video_index.lease(c, st, t)

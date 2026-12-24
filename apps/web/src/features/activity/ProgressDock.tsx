@@ -52,10 +52,10 @@ export function waitNoteKey(type: string, scanning: boolean): string {
 
 /** The card's title and closing note say what is running (ACT-UI-020): photos only 「陸續出現」 while a scan or an
  * analysis runs; an undo puts files back, an apply writes them. */
-export function dockCopy(stages: Stage[]): { title: string; note: string } {
+export function dockCopy(stages: Stage[], videos = false): { title: string; note: string } {
   const types = stages.map((s) => s.type);
   if (types.length > 0 && types.every((x) => x === "output.undo")) return { title: "dock.titleUndo", note: "dock.undoNote" };
-  if (types.length > 0 && types.every((x) => x === "output.apply" || x === "output.undo")) return { title: "dock.title", note: "dock.applyNote" };
+  if (types.length > 0 && types.every((x) => x === "output.apply" || x === "output.undo")) return { title: videos ? "dock.titleVideo" : "dock.title", note: "dock.applyNote" };
   return { title: "dock.title", note: "dock.keepUsing" };
 }
 
@@ -143,7 +143,7 @@ function Dock() {
     );
   }
   const num = (n: number) => n.toLocaleString(i18n.language);
-  const copy = dockCopy(stages);
+  const copy = dockCopy(stages, ops.every((o) => (o.subject as { media?: string } | undefined)?.media === "video"));
   return (
     <aside data-testid="progress-dock" aria-label={t("dock.label")} className="progress-dock">
       <div className="flex items-center justify-between">

@@ -38,7 +38,9 @@ export function VideoPlayer({ clip, match, keys, manage }: {
   const video = useRef<HTMLVideoElement>(null);
   const moment = useRef(at / 1000); // where the video is, or will start
   const wanted = useRef(false); // play was pressed: it starts by itself once it can
+  const pointed = useRef(false); // the last chapter was pressed with a pointer: the next space is for the video
   const [shown, setShown] = useState(false);
+  const [started, setStarted] = useState(false); // it has played: from here the native controls are enough
   const pressed = useRef(0);
   const [muted, setMuted] = useState(false);
   const [tall, setTall] = useState(false);
@@ -90,6 +92,13 @@ export function VideoPlayer({ clip, match, keys, manage }: {
   };
   // Pressing play asks for the sound as well. A browser may refuse it once the press is long ago: then it plays
   // without, and says so (VID-PLAY-UI-012).
+  const begin = () => {
+    const v = video.current;
+    if (!v) return start();
+    pressed.current = performance.now();
+    run(v);
+    v.focus({ preventScroll: true }); // the button goes away
+  };
   const run = (v: HTMLVideoElement) => {
     const quietly = () => {
       v.muted = true;
@@ -112,12 +121,13 @@ export function VideoPlayer({ clip, match, keys, manage }: {
       if (el === video.current) return; // the native controls have their own keys, the same ones
       const v = video.current;
       if (e.key === " ") {
-        if (el.closest("button, a, summary, input, select")) return;
+        if (el.closest("button, a, summary, input, select") && !(pointed.current && el.closest("[data-chapter]"))) return;
         e.preventDefault();
         toggle();
       } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         const way = e.key === "ArrowLeft" ? -1 : 1;
+        pointed.current = false;
         if (v && !el.closest("[data-chapter]")) {
           const end = Number.isFinite(v.duration) ? v.duration : (clip.duration_ms ?? 0) / 1000;
           v.currentTime = Math.max(0, Math.min(end, v.currentTime + way * Math.min(STEP_S, end / 4)));
@@ -151,6 +161,7 @@ export function VideoPlayer({ clip, match, keys, manage }: {
           if (wanted.current) run(e.currentTarget);
         }}
         onLoadedData={() => setShown(true)}
+        onPlay={() => setStarted(true)}
         onTimeUpdate={(e) => {
           moment.current = e.currentTarget.currentTime;
           const ms = moment.current * 1000 + 50;
@@ -165,8 +176,8 @@ export function VideoPlayer({ clip, match, keys, manage }: {
           void state.refetch().then((r) => { if (r.data?.url) return endpoint(r.data.url).then((x) => setSource(x.url)); });
         }} /> : null}
       {!shown && <span className="film-playhead" aria-live="polite">{code(at)}{clip.duration_ms !== null ? " / " + lengthCode(clip) : ""}</span>}
-      {!source && !preparing && !failure && !readOnlyDemo() ? <div className="film-start" data-asked={state.isFetched}>
-        <button type="button" data-first="" onClick={start} aria-label={t("videoPlay.playFrom", { at: code(at) })}><StudioIcon name="play" size={30} /></button>
+      {(source ? shown && !started : !preparing) && !failure && !readOnlyDemo() ? <div className="film-start" data-asked={state.isFetched}>
+        <button type="button" data-first="" onClick={begin} aria-label={t("videoPlay.playFrom", { at: code(at) })}><StudioIcon name="play" size={30} /></button>
         {now?.status !== "none" || (now.mode && (estimate ?? 0) <= WORTH_SAYING_S) ? null :
           <small>{now.mode && estimate ? t("videoPlay.first", { time: formatDuration(estimate * 1000, i18n.language) }) : t("videoPlay.firstUnknown")}</small>}
       </div> : null}
@@ -191,9 +202,12 @@ export function VideoPlayer({ clip, match, keys, manage }: {
         {["VIDEO_DECODER_MISSING", "VIDEO_DECODER_UNSUPPORTED", "VIDEO_ENCODER_MISSING"].includes(failure) ? <DecoderHelp /> : null}
       </div> : null}
     </div>
-    {frames.length > 1 ? <div ref={strip} className="film-strip" role="group" aria-label={t("film.frames")}>
+    {frames.length > 1 ? <div ref={strip} className="film-strip" role="group" onBlur={() => { pointed.current = false; }} aria-label={t("film.frames")}>
       {frames.map((ms, n) => (
-        <button key={ms} type="button" data-chapter="" aria-pressed={n === index} onClick={() => jump(n)}>
+        <button key={ms} type="button" data-chapter="" aria-pressed={n === index} onClick={(e) => {
+          jump(n);
+          pointed.current = e.detail > 0;
+        }}>
           <Frame id={clip.id} at={ms} />
           <span>{code(ms)}</span>
           {match === ms ? <strong>{t(clip.match === "suggested" ? "visualReference.point" : "film.similar")}</strong> : null}

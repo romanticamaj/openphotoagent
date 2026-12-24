@@ -417,6 +417,14 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
   /* 今天先不看: its overlay was cut by the card that scrolls */
   .on-this-day > div:first-child button { min-height: var(--control-lg); }
 }
+/* a narrow window: while the words are typed the box has the whole bar (SRCH-UI-094; 59 px showed two words). What
+   makes room is out of sight and still in the Tab order: focus on it ends this and brings it back. A press on 清除 or
+   on a recent search moves the focus there first: the box must not shrink under the finger */
+@media (max-width: 720px) {
+  .search-field:not(:focus-within) button:not(#search-why) { position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+  .topbar:has(> .studio-search :focus):not(:has(.scope-toggle :focus)) > :not(.studio-search),
+  .topbar:has(> .studio-search :focus):not(:has(.scope-toggle :focus)) .scope-toggle { position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+}
 /* 「找一個人」 beside the words (FACE-UI-051): an icon as quiet as the magnifier, 44 px to press on a touch screen */
 .search-field .search-person { display: inline-grid; place-items: center; min-width: 30px; min-height: 30px; color: var(--text-muted); border-radius: var(--radius-sm); }
 .search-field .search-person:hover { color: var(--text); background: var(--surface-2); }

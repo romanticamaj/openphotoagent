@@ -15,6 +15,7 @@ import { fromApi } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
 import { DecoderHelp } from "./DecoderHelp";
 import { VideoPreview, VideoTile } from "./VideoPreview";
+import { CHOSEN } from "./chosen";
 import { VideoChoice, VideoPreparation, VideoResultsGrid } from "./VideoCopy";
 import "./videos.css";
 
@@ -34,7 +35,6 @@ function Issue({ message, retry, label }: { message: string; retry?: () => void;
   </div>;
 }
 
-const CHOSEN = "opa.videos.chosen";
 /** The selection of this tab, after a reload. Checked again by version when the copy is prepared. */
 function remembered(): VideoClip[] {
   try {
@@ -47,7 +47,7 @@ function remembered(): VideoClip[] {
 }
 
 /** One index at work, or resting: how far it is, and the ways to stop it or go on (VID-UI-023). */
-function IndexRun({ op, folder, refresh }: { op: Operation; folder: string; refresh: () => Promise<unknown> }) {
+function IndexRun({ op, folder, some, refresh }: { op: Operation; folder: string; /** there are videos to show already */ some: boolean; refresh: () => Promise<unknown> }) {
   const { t, i18n } = useTranslation();
   const act = useMutation({
     mutationFn: (what: "pause" | "resume" | "cancel") => what === "pause" ? api.pauseOp(op.id) : what === "resume" ? api.resumeOp(op.id) : api.cancelOp(op.id),
@@ -67,7 +67,7 @@ function IndexRun({ op, folder, refresh }: { op: Operation; folder: string; refr
       </Button>
       <Button variant="ghost" onClick={() => act.mutate("cancel")}>{t("film.cancel")}</Button>
     </span>}
-    <p role="status">{t("film.partial")}</p>
+    <p role="status">{t(some ? "film.partial" : "film.partialNone")}</p>
   </section>;
 }
 
@@ -312,7 +312,7 @@ function LocalVideos(filters: Filters) {
       {ops.isError ? <Issue message={t("film.failedOps")} retry={() => void ops.refetch()} /> : null}
       {problems.map((op) => <Issue key={op.id} message={(folderOf(op) ? folderOf(op) + " · " : "") + t("film.failedIndex")}
         retry={readOnlyDemo() ? undefined : () => void api.indexVideos(op.subject!.source_id!).finally(refreshOps)} />)}
-      {atWork.map((op) => <IndexRun key={op.id} op={op} folder={folderOf(op)} refresh={refreshOps} />)}
+      {atWork.map((op) => <IndexRun key={op.id} op={op} folder={folderOf(op)} some={Boolean(info?.indexed)} refresh={refreshOps} />)}
       {dropped.map((op) => <Cancelled key={op.id} op={op} folder={folderOf(op)} refresh={refreshOps} />)}
       {panel && sources.isSuccess && !missing ? <section className="film-setup">
         {firstIndex ? <EmptyState icon="video" title={t("film.ready")} body={t("film.note")}>{addFolder}</EmptyState> :
@@ -358,7 +358,7 @@ function LocalVideos(filters: Filters) {
             {!embedded && !readOnlyDemo() ? <Link to="/models" className="touch-link">{t("film.models")}</Link> : null}
           </p> : null}
         {q.trim() && visual && embedded > 0 && !movies.isError ? (
-          <VisualReferences<VideoClip> video key={JSON.stringify([source, q, from, to, basis, stamp])}
+          <VisualReferences<VideoClip> video more={list.some((item) => item.match === "visual")} key={JSON.stringify([source, q, from, to, basis, stamp])}
             itemId={(item) => item.id} exclude={new Set(list.map((item) => item.id))}
             request={async () => {
               const page = await query(0, true);

@@ -135,3 +135,32 @@ it("[OUT-EXE-029] a video copy that broke off keeps its undo while nobody can te
   show({ ...real.applied, status: "partially_applied", actions: lost, outcome: { done: 0, renamed: 0, same_skipped: 0, skipped: 0, failed: lost.length } });
   expect(await screen.findByRole("button", { name: /復原影片複製/ })).toBeTruthy();
 });
+
+it("[VID-DRAFT-UI-015] 回歸：畫面位置不寫成影片長度，執行中說影片，完成說得出複製到哪裡", async () => {
+  const at = action.video.at_ms;
+  show({ actions: [{ ...action, video: { ...action.video, at_ms: 3000 } }] });
+  const photo = await screen.findByRole("img", { name: NAME });
+  expect(at).toBeTypeOf("number");
+  expect(photo.closest("figure")?.textContent).toContain("選取的畫面 00:03");
+  expect(photo.closest("figure")?.textContent).not.toContain("3 秒");
+  cleanup();
+  show({ status: "applying" });
+  expect((await screen.findByTestId("plan-status")).textContent).toBe("複製影片中");
+  cleanup();
+  show(real.applied);
+  const done = real.applied.actions[0];
+  const folder = `${done.dst_alias}/${done.dst_rel.split("/").slice(0, -1).join("/")}`;
+  expect((await screen.findByTestId("outcome")).textContent).toContain(`已複製 1 支影片到 ${folder}`);
+});
+
+it("[VID-DRAFT-UI-016] 回歸：核准之後，影片頁不再勾著已經複製的影片", async () => {
+  sessionStorage.setItem("opa.videos.chosen", "[1]");
+  f.approve.mockResolvedValue({});
+  show();
+  fireEvent.load(await screen.findByRole("img", { name: NAME }));
+  const approve = screen.getByRole("button", { name: /核准.*複製/ });
+  await waitFor(() => expect(approve.getAttribute("aria-disabled")).not.toBe("true"));
+  expect(sessionStorage.getItem("opa.videos.chosen")).toBe("[1]"); // a draft that is given up keeps the selection
+  fireEvent.click(approve);
+  await waitFor(() => expect(sessionStorage.getItem("opa.videos.chosen")).toBeNull());
+});

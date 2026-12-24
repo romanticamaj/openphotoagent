@@ -290,3 +290,35 @@ it("[VID-UI-032] a clip the list knows to be ready does not load the list again"
   await waitFor(() => expect(movie()).toBeTruthy());
   expect(client.getQueryState(["videos", "q"])!.isInvalidated).toBe(false);
 });
+
+it("[VID-PLAY-UI-013] 回歸：以滑鼠點章節後，空白鍵播放；用鍵盤到章節時仍是按鈕自己的鍵", async () => {
+  m.videoPlayback.mockResolvedValue(real.ready);
+  show();
+  await waitFor(() => expect(movie()).toBeTruthy());
+  loaded();
+  const chapters = within(screen.getByRole("group", { name: "跳到這個時間點" })).getAllByRole("button");
+  act(() => chapters[2].focus());
+  fireEvent.click(chapters[2], { detail: 1 });
+  expect(movie().currentTime).toBe(18);
+  expect(document.activeElement).toBe(chapters[2]); // ← → still go on from here
+  fireEvent.keyDown(chapters[2], { key: " " });
+  expect(play).toHaveBeenCalledTimes(1);
+  act(() => chapters[0].focus());
+  fireEvent.click(chapters[0], { detail: 0 }); // Enter or space
+  fireEvent.keyDown(chapters[0], { key: " " });
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(pause).not.toHaveBeenCalled();
+});
+
+it("[VID-PLAY-UI-014] 回歸：已準備好的影片也有大播放鈕，開始播放後消失", async () => {
+  m.videoPlayback.mockResolvedValue(real.ready);
+  show();
+  await waitFor(() => expect(movie()).toBeTruthy());
+  loaded();
+  const big = screen.getByRole("button", { name: /從 00:10 播放/ });
+  fireEvent.click(big);
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(m.playVideo).not.toHaveBeenCalled(); // the copy is there
+  fireEvent.play(movie());
+  expect(screen.queryByRole("button", { name: /從 .* 播放/ })).toBeNull();
+});
