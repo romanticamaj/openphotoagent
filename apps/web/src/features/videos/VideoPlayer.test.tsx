@@ -269,3 +269,24 @@ it("[VID-PLAY-UI-008] a time code has one decimal at most", () => {
   const strip = within(screen.getByRole("group", { name: "跳到這個時間點" })).getAllByRole("button").map((b) => b.textContent);
   expect(strip).toEqual(["00:00.6", "00:03相似畫面", "00:05.4"]); // 回歸：00:03.02
 });
+
+it("[VID-UI-032] 回歸：準備不到一秒就好，活動清單來不及看到它；關閉後清單仍要說可以播放", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryDefaults(["videos"], { gcTime: Infinity });
+  client.setQueryData(["videos", "q"], { items: [clip] });
+  render(<QueryClientProvider client={client}><VideoPreview clip={clip} trigger={document.body.appendChild(document.createElement("button"))} onDismiss={close} /></QueryClientProvider>);
+  m.playVideo.mockResolvedValue(real.ready); // there with the very first answer
+  fireEvent.click(await screen.findByRole("button", { name: /從 00:10 播放/ }));
+  await waitFor(() => expect(movie()).toBeTruthy());
+  expect(client.getQueryState(["videos", "q"])!.isInvalidated).toBe(true);
+});
+
+it("[VID-UI-032] a clip the list knows to be ready does not load the list again", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryDefaults(["videos"], { gcTime: Infinity });
+  client.setQueryData(["videos", "q"], { items: [clip] });
+  m.videoPlayback.mockResolvedValue(real.ready);
+  render(<QueryClientProvider client={client}><VideoPreview clip={{ ...clip, play_ready: true }} trigger={document.body.appendChild(document.createElement("button"))} onDismiss={close} /></QueryClientProvider>);
+  await waitFor(() => expect(movie()).toBeTruthy());
+  expect(client.getQueryState(["videos", "q"])!.isInvalidated).toBe(false);
+});

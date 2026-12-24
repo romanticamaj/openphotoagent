@@ -69,6 +69,11 @@ export function VideoPlayer({ clip, match, keys, manage }: {
     else void endpoint(url).then((r) => { if (current) setSource(r.url); });
     return () => { current = false; };
   }, [url]);
+  // the list looks at what is running once a second: a copy that took less was never seen there (VID-UI-032)
+  const listed = clip.play_ready === true;
+  useEffect(() => {
+    if (url && !listed) void client.invalidateQueries({ queryKey: ["videos"] });
+  }, [client, listed, url]);
 
   const start = () => {
     wanted.current = true;
