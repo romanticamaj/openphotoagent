@@ -137,6 +137,7 @@ def _decoder() -> tuple[str, str] | None:
     return _tools()[0]
 
 
+HDR_TRANSFERS = ("arib-std-b67", "smpte2084")
 LEFT_OUT = {"video_format": "format", "cloud_placeholder": "cloud"}
 NAMED = 50  # of the files left out
 
@@ -297,6 +298,8 @@ def _duration(
             "V:0",
             "-show_entries",
             "stream=width,height,duration:format=duration:stream_tags=creation_time:format_tags=creation_time",
+            "-show_entries",  # adds to the above
+            "stream=color_transfer",
             "-of",
             "json",
             "fd:",
@@ -315,14 +318,34 @@ def _duration(
         return None
     if metadata is not None and now is not None:
         metadata.update(_creation_metadata(info, track, now))
+        if track.get("color_transfer") in HDR_TRANSFERS:
+            metadata["transfer"] = track["color_transfer"]
     for val in (track.get("duration"), info.get("format", {}).get("duration")):
         if val not in (None, "N/A") and 0 < float(val) <= 7 * 86400:
             return max(1, round(1000 * float(val)))
     return None
 
 
-def _still(stream: BinaryIO, tool: str, args: list[str], at: int, timeout: float = 10) -> bytes:
+def to_sdr(tool: str, transfer: str | None, end: str) -> str:
+    """Filters that give a phone's HDR picture (HLG, PQ) the colours of an ordinary one (ADR-0090). Empty for all other
+    clips, and when this ffmpeg was built without the filters: then the clip is shown as it was before."""
+    if transfer not in HDR_TRANSFERS:
+        return ""
+    names = {line.split()[1] for line in _run([tool, "-hide_banner", "-filters"]).splitlines() if b" " in line.strip()}
+    if not {b"zscale", b"tonemap"} <= names:
+        return ""
+    # What is white in an ordinary video is 203 nits here (BT.2408); only what is brighter is compressed.
+    return (
+        f",format=yuv444p10le,zscale=tin={transfer}:pin=bt2020:min=bt2020nc:t=linear:npl=203,format=gbrpf32le"
+        f",zscale=p=bt709,tonemap=tonemap=mobius:param=0.7:desat=0,zscale=t=bt709:{end}"
+    )
+
+
+def _still(
+    stream: BinaryIO, tool: str, args: list[str], at: int, timeout: float = 10, transfer: str | None = None
+) -> bytes:
     scale = f"scale='min({SIDE},iw)':'min({SIDE},ih)':force_original_aspect_ratio=decrease"
+    scale += to_sdr(tool, transfer, "m=gbr:r=pc,format=gbrp")
     jpeg = _run(
         [
             tool,
@@ -422,7 +445,7 @@ def file_identity(st: os.stat_result) -> str:
 
 
 def _cache_key(agent: WorkerAgent, path: SafePath, st: os.stat_result) -> str:
-    return f"video-v4:{file_identity(st)}:{agent.cache.key(path.real, st)}"
+    return f"video-v5:{file_identity(st)}:{agent.cache.key(path.real, st)}"
 
 
 def _vector_key(frame_hash: str, fingerprint: str) -> str:
@@ -456,6 +479,7 @@ def _extract(
     with agent.sb.open_read(path) as stream:
         duration = _duration(stream, tools[0], args, metadata, agent.clock.now())
         points = _sample_times(duration)
+        hdr = metadata.pop("transfer", None)
         for at in points:
             if at in kept:  # decoded by an earlier index of this very file
                 frames.append({"at_ms": at, "hash": kept[at]})
@@ -465,7 +489,7 @@ def _extract(
                 failure = "decode_timeout"
                 break
             try:
-                data = _still(stream, tools[1], args, at, min(remaining, 10))
+                data = _still(stream, tools[1], args, at, min(remaining, 10), hdr)
             except subprocess.TimeoutExpired:
                 failure = "decode_timeout"
                 break

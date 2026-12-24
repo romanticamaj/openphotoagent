@@ -456,3 +456,32 @@ def test_trn_015_relay_sends_the_version_agreed_at_initialize():
     relay.handle(init)
     relay.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     assert seen == [None, None, "2026-07-28"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("MCP-TRN-017")
+def test_the_official_client_understands_every_answer(live):
+    """The official SDK, not our own reading of the protocol: it also checks each answer against the tool's schema."""
+    import asyncio
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    lv, pat = live
+    env = {**os.environ, "OPAGENT_HOME": str(lv.home), "OPAGENT_TOKEN": pat}
+    env.pop("OPAGENT_SERVER", None)
+    cmd = StdioServerParameters(command=sys.executable, args=["-m", "opagent_cli", "mcp"], env=env)
+
+    async def talk():
+        async with stdio_client(cmd) as (read, write), ClientSession(read, write) as s:
+            hello = await s.initialize()
+            tools = [t.name for t in (await s.list_tools()).tools]
+            calls = [("search_photos", {"query": "貓"}), ("list_operations", {}), ("search_photos", {"nonsense": 1})]
+            return hello, tools, [await s.call_tool(name, args) for name, args in calls]
+
+    hello, tools, (found, operations, wrong) = asyncio.run(asyncio.wait_for(talk(), 60))
+    assert hello.server_info.name == "openphotoagent" and "search_photos" in tools
+    assert not [t for t in tools if "apply" in t or "approve" in t or "undo" in t]  # invariant 5
+    assert not found.is_error and found.structured_content and "1" in found.content[0].text
+    assert not operations.is_error
+    assert wrong.is_error and "nonsense" in wrong.content[0].text  # told, not a broken connection

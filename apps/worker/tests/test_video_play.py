@@ -15,6 +15,7 @@ from opagent_core.video import play_key
 from opagent_testing.e2e_videos import clip
 from opagent_worker import video_play, videos
 from opagent_worker.agent import WorkerAgent
+from PIL import Image
 
 H264 = ("-c:v", "libx264", "-c:a", "aac")
 SECRET = "旅行"
@@ -172,7 +173,7 @@ def fake(w, monkeypatch):
 
     def run(cmd, stream=None, timeout=10):
         state.calls.append(cmd)
-        return state.encoders if "-encoders" in cmd else json.dumps(state.info).encode()
+        return state.encoders if "-encoders" in cmd or "-filters" in cmd else json.dumps(state.info).encode()
 
     def convert(cmd, stream, target, on_time, clock):
         state.calls.append(cmd)
@@ -365,3 +366,75 @@ def test_before_it_starts_the_worker_can_tell_a_copy_from_a_conversion(w, fake):
     assert ask() == {"error": "VIDEO_UNREADABLE"}
     assert not (w.home / "thumbs" / "videos").exists()  # looking makes nothing
     assert "video_play_probe" in w._quick_lease()["only_kinds"]
+
+
+BARS = {"0xC04030": (192, 64, 48), "0x30A050": (48, 160, 80), "0x3050C0": (48, 80, 192), "0xB0B0B0": (176, 176, 176)}
+
+
+def hdr_clip(tool, path, transfer, size="160x240"):
+    """What a phone calls HDR: four known colours at the brightness of an ordinary video, in HLG or PQ."""
+    bars = "".join(f"color=c={c}:s={size}:r=10:d=1[c{i}];" for i, c in enumerate(BARS))
+    chain = (
+        f"{bars}[c0][c1][c2][c3]hstack=4,format=yuv444p,scale=out_color_matrix=bt709:out_range=tv,"
+        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,"
+        "zscale=t=linear:npl=203,format=gbrpf32le,"
+        f"zscale=p=bt2020:t={transfer}:m=bt2020nc:r=tv:npl=203,format=yuv420p10le"
+    )
+    tags = f"colorprim=bt2020:transfer={transfer}:colormatrix=bt2020nc"
+    cmd = [tool, "-v", "error", "-y", "-filter_complex", chain, "-c:v", "libx264", "-crf", "10", "-x264-params", tags]
+    subprocess.run([*cmd, str(path)], check=True, timeout=60)
+
+
+def assert_true_colours(im):
+    im = im.convert("RGB")
+    for i, want in enumerate(BARS.values()):
+        seen = im.getpixel((im.width * (2 * i + 1) // 8, im.height // 2))
+        assert max(abs(a - b) for a, b in zip(seen, want, strict=True)) <= 14, (seen, want)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-PLAY-022")
+@pytest.mark.parametrize("transfer", ["arib-std-b67", "smpte2084"])
+def test_an_hdr_clip_keeps_its_colours_when_it_plays(w, tools, transfer):
+    """回歸：Edge／WebView2 量到灰階 176 顯示成 126，整體暗了三分之一。"""
+    src = w.dir / "phone.mov"
+    hdr_clip(tools[1], src, transfer)
+    p = payload(w, src, 1000)
+    assert play(w, p)["status"] == "done"
+    v = streams(tools, out(w, p))[0]["video"]
+    assert (v["pix_fmt"], v["color_transfer"], v["color_primaries"], v["color_space"]) == ("yuv420p", *["bt709"] * 3)
+    picture = w.home / "seen.png"
+    subprocess.run([tools[1], "-v", "error", "-y", "-i", str(out(w, p)), "-frames:v", "1", str(picture)], check=True)
+    with Image.open(picture) as im:
+        assert_true_colours(im)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-009")
+@pytest.mark.parametrize("transfer", ["arib-std-b67", "smpte2084"])
+def test_the_stills_of_an_hdr_clip_are_not_washed_out(w, tools, transfer):
+    """回歸：縮圖與搜尋用的影格把紅色 (192,64,48) 存成 (138,73,51)。"""
+    src = w.dir / "phone.mov"
+    hdr_clip(tools[1], src, transfer, "342x574")  # scaled to an odd height
+    found = videos._extract(w, w.sb.resolve("photos", f"{SECRET}/phone.mov"), src.stat(), tools)
+    assert found["preview_issue"] is None and found["frames"]
+    with Image.open(videos._thumb(w, found["frames"][0]["hash"])) as im:
+        assert im.height % 2 == 1
+        assert_true_colours(im)
+
+
+@pytest.mark.tc("VID-PLAY-023")
+def test_a_decoder_without_the_colour_filters_still_plays_hdr(w, fake):
+    """The distribution's ffmpeg may lack zscale: then as before, and never a failure."""
+    fake.info["streams"][0]["color_transfer"] = "arib-std-b67"
+    p = payload(w, fake.clip)
+    assert play(w, p)["status"] == "done"
+    assert "tonemap" not in fake.calls[-1][fake.calls[-1].index("-vf") + 1]
+    fake.encoders += b" ... zscale V->V x\n .S. tonemap V->V x\n"
+    assert play(w, p)["status"] == "done"
+    assert "tonemap" in fake.calls[-1][fake.calls[-1].index("-vf") + 1]
+    # HDR in a stream that would otherwise be copied as it is
+    fake.info["streams"][0].update(codec_name="h264", pix_fmt="yuv420p", width=1920, height=1080)
+    assert play(w, p)["mode"] == "convert"
+    fake.info["streams"][0]["color_transfer"] = "bt709"
+    assert play(w, p)["mode"] == "copy"
