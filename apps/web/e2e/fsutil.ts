@@ -24,3 +24,19 @@ export function snapshot(root: string): Record<string, string> {
   walk(root);
   return out;
 }
+
+/** How many files there are under root right now, while the app may be removing them: a folder that goes between
+ * its parent's listing and its own holds none. `snapshot` stays strict; it is for a tree at rest. */
+export function countFiles(root: string): number {
+  const inside = (dir: string): number =>
+    readdirSync(dir, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? below(join(dir, e.name)) : 1), 0);
+  const below = (dir: string): number => {
+    try {
+      return inside(dir);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return 0;
+      throw e;
+    }
+  };
+  return inside(root);
+}
