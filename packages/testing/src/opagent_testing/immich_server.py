@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
+
+from .quiet_http import QuietHTTPServer
 
 
 class FakeImmich:
@@ -21,7 +23,7 @@ class FakeImmich:
         self.writes = 0
         self.up = True
         self._lock = threading.Lock()
-        self._httpd: ThreadingHTTPServer | None = None
+        self._httpd: QuietHTTPServer | None = None
         self._n = 0
 
     def _id(self, prefix: str) -> str:
@@ -162,7 +164,7 @@ class FakeImmich:
                         return self._send(200, [])
                 return self._send(404)
 
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self._httpd = QuietHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
         return self
 
