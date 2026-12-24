@@ -68,7 +68,7 @@ def play_key(root_alias: str, rel: str, size_bytes: int, modified_at: str, file_
     """The name of a video's playable copy in the derived cache (ADR-0089). The API and the Worker both work it out
     from the index row, so a changed file gets a new one. It says nothing about the path, and it is not a secret."""
     fields = (root_alias, rel, str(size_bytes), modified_at, file_identity or "")
-    return blake3.blake3(("video-play-v1\0" + "\0".join(fields)).encode("utf-8")).hexdigest()
+    return blake3.blake3(("video-play-v2\0" + "\0".join(fields)).encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)

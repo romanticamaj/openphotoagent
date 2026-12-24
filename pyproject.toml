@@ -66,6 +66,7 @@ dev = [
   "onnx",
   "hypothesis-jsonschema",
   "pytest-timeout>=2.4.0",
+  "mcp>=2.4",
 ]
 
 [tool.pytest.ini_options]

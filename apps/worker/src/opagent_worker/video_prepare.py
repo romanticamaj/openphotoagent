@@ -8,7 +8,7 @@ import stat
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import blake3
 from opagent_core.planner import suffixed
@@ -104,7 +104,21 @@ def _same(item: dict[str, Any], st: os.stat_result) -> None:
         raise _Problem(CHANGED)
 
 
-def _snapshot(agent: WorkerAgent, item: dict[str, Any], ffmpeg: str, progress: _Progress) -> dict[str, Any]:
+def _picture(
+    agent: WorkerAgent, item: dict[str, Any], tools: tuple[str, str], stream: BinaryIO, args: list[str]
+) -> bytes:
+    """The chosen frame, decoded now. An HDR clip has two true ones: as an index made before ADR-0090 has it, and in
+    ordinary colours. Only when the first is not the one that was seen is the clip asked whether it is HDR."""
+    data = videos._still(stream, tools[1], args, item["at_ms"])
+    if data and blake3.blake3(data).hexdigest() != item["frame_hash"]:
+        about: dict[str, str] = {}
+        videos._duration(stream, tools[0], args, about, agent.clock.now())
+        if "transfer" in about:
+            return videos._still(stream, tools[1], args, item["at_ms"], transfer=about["transfer"])
+    return data
+
+
+def _snapshot(agent: WorkerAgent, item: dict[str, Any], tools: tuple[str, str], progress: _Progress) -> dict[str, Any]:
     alias, rel = item["root_alias"], item["rel"]
     path = agent.sb.resolve(alias, rel)
     _same(item, path.real.stat(follow_symlinks=False))
@@ -123,7 +137,7 @@ def _snapshot(agent: WorkerAgent, item: dict[str, Any], ffmpeg: str, progress: _
         _same(item, os.fstat(stream.fileno()))
         # Do not reuse a cached thumbnail as evidence. Decode the exact frame from this same open file.
         try:
-            data = videos._still(stream, ffmpeg, videos._input(path), item["at_ms"])
+            data = _picture(agent, item, tools, stream, videos._input(path))
         except (OSError, ValueError, OverflowError, subprocess.SubprocessError) as exc:
             raise _Problem(NO_PREVIEW) from exc
         _same(item, os.fstat(stream.fileno()))
@@ -218,7 +232,7 @@ def prepare(agent: WorkerAgent, p: dict[str, Any], task_id: str) -> dict[str, An
             tools, _ = videos._tools()
             if not tools:
                 raise _Problem(NO_PREVIEW)
-            ready = [_snapshot(agent, item, tools[1], progress) for item in items]
+            ready = [_snapshot(agent, item, tools, progress) for item in items]
             progress.update()
             # The first file may have changed while the remaining large files were hashed.
             for item in items:

@@ -101,7 +101,7 @@ def _same(p: dict[str, Any], st: os.stat_result) -> None:
 
 
 def _probe(tool: str, args: list[str], stream: BinaryIO) -> tuple[dict[str, Any], dict[str, Any] | None, int | None]:
-    entries = "stream=codec_type,codec_name,pix_fmt,width,height,field_order,duration"
+    entries = "stream=codec_type,codec_name,pix_fmt,width,height,field_order,duration,color_transfer"
     entries += ":stream_disposition=attached_pic:format=duration"
     data = videos._run([tool, *args, "-show_entries", entries, "-of", "json", "fd:"], stream)
     info = json.loads(data) if data else {}
@@ -230,12 +230,18 @@ def _leftovers(agent: WorkerAgent, where: Path) -> None:
             f.unlink(missing_ok=True)
 
 
-def _looked(agent: WorkerAgent, p: dict[str, Any], tool: str, args: list[str], stream: BinaryIO, path: Any) -> Any:
-    """(sound track, length, fits as it is, ms of work)"""
-    picture, sound, length = _probe(tool, args, stream)
+def _looked(
+    agent: WorkerAgent, p: dict[str, Any], tools: tuple[str, str], args: list[str], stream: BinaryIO, path: Any
+) -> Any:
+    """(sound track, length, fits as it is, ms of work, the filters for HDR)"""
+    picture, sound, length = _probe(tools[0], args, stream)
+    sdr = videos.to_sdr(tools[1], picture.get("color_transfer"), "m=bt709:r=tv")
     length = length or p["duration_ms"]
-    as_is = _fits(picture, FORMATS[path.real.suffix.lower()]) and p["size_bytes"] <= agent.play_cache_bytes // 2
-    return sound, length, as_is, play_work(length or 60_000, int(picture["width"]), int(picture["height"]))
+    as_is = (
+        not sdr and _fits(picture, FORMATS[path.real.suffix.lower()]) and p["size_bytes"] <= agent.play_cache_bytes // 2
+    )
+    work = play_work(length or 60_000, int(picture["width"]), int(picture["height"]))
+    return sound, length, as_is, work * 2 if sdr else work, sdr  # measured: twice as long
 
 
 def probe(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
@@ -248,7 +254,7 @@ def probe(agent: WorkerAgent, p: dict[str, Any]) -> dict[str, Any]:
         path = agent.sb.resolve(p["root_alias"], p["rel"])
         with agent.sb.open_read(path) as stream:
             _same(p, os.fstat(stream.fileno()))
-            _, _, as_is, work = _looked(agent, p, tools[0], videos._input(path), stream, path)
+            _, _, as_is, work, _ = _looked(agent, p, tools, videos._input(path), stream, path)
         # until this computer has shown its own: measured 11 to 14 times real time with 24 threads
         speed = max(3000, min(12_000, 500 * (os.cpu_count() or 2)))
         return {"mode": "copy" if as_is else "convert", "work_ms": max(1, work), "speed": speed}
@@ -272,11 +278,11 @@ def _make(agent: WorkerAgent, p: dict[str, Any], lease: Lease) -> dict[str, Any]
     try:
         with agent.sb.open_read(path) as stream:
             _same(p, os.fstat(stream.fileno()))
-            sound, length, as_is, work = _looked(agent, p, tools[0], args, stream, path)
+            sound, length, as_is, work, sdr = _looked(agent, p, tools, args, stream, path)
             video, need = ["-c:v", "copy"], p["size_bytes"]
             if not as_is:
                 name = _encoder(tools[1])
-                video = ["-vf", "yadif=deint=interlaced," + SCALE, "-fpsmax", "60", "-c:v", name, *ENCODERS[name]]
+                video = ["-vf", "yadif=deint=interlaced," + SCALE + sdr, "-fpsmax", "60", "-c:v", name, *ENCODERS[name]]
                 video += ["-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*2)"]
                 # half of the highest rate: what clips come to in practice. The free space is looked at again at the end
                 need = min(limit, (length or 60_000) * (VIDEO_BPS // 2 + AUDIO_BPS) // 8000)
