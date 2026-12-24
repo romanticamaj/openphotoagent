@@ -1300,26 +1300,41 @@ class WorkerAgent:
 
     def _apply_output(self, p: dict[str, Any], task_id: str, executor: Executor, lease: Any) -> dict[str, Any]:
         actions = self._actions(p)
-        done = [0]
+        confirmed = bool(p.get("move_confirmed"))
+        entries = executor.journal.entries(p["plan_id"]) if task_id and p.get("output_epoch") else []
+        resuming = bool(task_id and p.get("output_epoch") and (lease is None or entries))
+        before = {e["action_id"] for e in entries if e["phase"] == "done"}  # by an attempt that was cut off
+        sizes = {a.action_id: int((a.payload or {}).get("size_bytes") or 0) for a in actions} if lease else {}
+        todo = [a.action_id for a in actions if a.action_id not in before]
+        at = [-2 if resuming else -1]  # the file of ``todo`` being worked on; a resumed run asks once before the first
+
+        def now() -> dict[str, Any]:
+            n = min(max(at[0], 0), len(todo))
+            progress: dict[str, Any] = {"done": len(actions) - len(todo) + n, "total": len(actions), "unit": "files"}
+            if whole := sum(sizes.values()):  # one video takes minutes: the count stands still (VID-COPY-021)
+                there = whole - sum(sizes[a] for a in todo[n:])
+                there += min(lease.copied(), sizes[todo[n]]) if n < len(todo) else 0
+                progress |= {"bytes_done": there, "bytes_total": whole, "fraction": there / whole}
+            return progress
 
         def control() -> str | None:
             """Between file actions: report progress and pick up pause/cancel from the control channel."""
             if self.apply_throttle_s:
                 threading.Event().wait(self.apply_throttle_s)
-            progress = {"done": done[0], "total": len(actions), "unit": "files"}
+            at[0] += 1
             value: str | None
             if lease is not None:
-                value = lease.poll(progress)
+                lease.watch(None)
+                value = lease.poll(now())
+                lease.tell = now if sum(sizes.values()) else None
             else:
-                r = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={"progress": progress})
+                r = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={"progress": now()})
                 if r.status_code != 200 or r.json().get("status") != "ok":
                     raise _Abandoned()
                 value = r.json().get("control")
-            done[0] += 1
             return value
 
-        confirmed = bool(p.get("move_confirmed"))
-        if task_id and p.get("output_epoch") and (lease is None or executor.journal.entries(p["plan_id"])):
+        if resuming:
             from .output_resume import resume_apply
 
             rep = resume_apply(executor, p["plan_id"], actions, confirmed, control)
@@ -1343,10 +1358,14 @@ class WorkerAgent:
         def control() -> str | None:
             if not task_id:
                 return None
+            if self.apply_throttle_s:
+                threading.Event().wait(self.apply_throttle_s)
+            # what the journal holds, so the page says what the disk says (OUT-UNDO-026)
+            now = {"done": executor.journal.restored(p["plan_id"]), "total": total, "unit": "files"}
             if lease is not None:
-                return "pause" if lease.poll() in ("pause", "cancel") else None
+                return "pause" if lease.poll(now) in ("pause", "cancel") else None
             try:
-                response = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={})
+                response = self.client.post(f"/worker-api/v1/tasks/{task_id}/progress", json={"progress": now})
                 data = response.json() if response.status_code == 200 else {}
                 if data.get("status") != "ok":
                     raise _Abandoned()
@@ -1354,6 +1373,7 @@ class WorkerAgent:
             except Exception as exc:
                 raise _Abandoned() from exc
 
+        total = sum(len(p[key]) for key in ("action_ids", "unsure_ids") if isinstance(p.get(key), list))
         with output(self, p, task_id, undo=True) as (executor, lease):
             return reverse_all(executor, p["plan_id"], p.get("action_ids"), p.get("unsure_ids"), control)
 

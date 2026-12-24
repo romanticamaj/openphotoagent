@@ -463,3 +463,39 @@ def test_old_worker_cannot_ignore_a_retry_subset(applied, downgrade_at):
     assert r.status_code == 204
     _register(m, replay=True)
     assert _lease(m)["payload"]["action_ids"] == ["b"]
+
+
+@pytest.mark.tc("OUT-UNDO-026")
+def test_an_undo_counts_what_is_back_while_it_runs(applied, local_worker, monkeypatch):
+    """回歸：復原 400 張時畫面全程「已復原 0／400」，磁碟上的檔案同時在減少。"""
+    m = applied
+    w, dst = local_worker
+    _produce(w, "p", "a", "b")
+    task = _start(m)
+    told, post = [], m.client.post
+
+    def watch(url, **kw):
+        r = post(url, **kw)
+        if url.endswith("/progress"):
+            told.append((_plan(m)["undo_progress"]["restored"], sum(not (dst / f"p-{n}.jpg").exists() for n in "ab")))
+        return r
+
+    monkeypatch.setattr(m.client, "post", watch)
+    results = w._do_undo(task["payload"], task["id"])["results"]
+    monkeypatch.undo()
+    assert told == [(0, 0), (1, 1)]  # the page says what the disk says
+    op = m.sql("select progress from operation where id=:t", t=task["id"]).scalar_one()
+    assert (op["done"], op["total"], op["unit"]) == (1, 2, "files")  # the activity card and its time left, too
+    assert _finish(m, task, results)["undo_progress"]["restored"] == 2
+
+
+@pytest.mark.tc("OUT-UNDO-026")
+@pytest.mark.parametrize("done, shown", [(99, 2), (-3, 0), (True, 0), (None, 0)])
+def test_a_count_that_cannot_be_is_not_shown(applied, done, shown):
+    m = applied
+    task = _start(m)
+    body = {"progress": {"done": done, "total": 2, "unit": "files"}}
+    m.client.post(f"{WORKER}/tasks/{task['id']}/progress", json=body, headers=m.ui)
+    assert _plan(m)["undo_progress"]["restored"] == shown
+    # the report decides at the end, whatever was counted on the way
+    assert _finish(m, task, [DONE, CONFLICT])["undo_progress"]["restored"] == 1

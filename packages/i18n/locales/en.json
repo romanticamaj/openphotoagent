@@ -106,7 +106,10 @@
     "elsewhere": "{n} of them are not in these results",
     "point": "Chosen frame {at}",
     "applying": "Copying videos",
-    "doneTo": "Copied {n} videos to {dest}"
+    "doneTo": "Copied {n} videos to {dest}",
+    "applyCount": "{done} of {total} videos",
+    "applyBytes": "Copied {done} of {total}",
+    "undoCount": "{done} of {total} videos restored"
   },
   "film": {
     "dateBasis": "Date field",

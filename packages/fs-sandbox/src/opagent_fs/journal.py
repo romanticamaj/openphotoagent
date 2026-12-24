@@ -151,6 +151,16 @@ class Journal:
                 current.pop(k, None)
         return [(k[0], k[1], v, redirect.get(k)) for k, v in current.items()]
 
+    def restored(self, plan_id: str) -> int:
+        """How many of a plan's files an undo has brought back so far, in every attempt; one that came back with a
+        warning is left to the report."""
+        row = self._db.execute(
+            "SELECT count(*) FROM journal WHERE plan_id=? AND phase='undone' "
+            "AND json_extract(coalesce(post_state, '{}'), '$.error') IS NULL",
+            (plan_id,),
+        ).fetchone()
+        return int(row[0])
+
     def entries(self, plan_id: str) -> list[dict[str, Any]]:
         rows = self._db.execute(
             "SELECT seq, action_id, op, phase, ref_seq, args, pre_state, post_state FROM journal "

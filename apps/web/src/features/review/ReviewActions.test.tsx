@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
@@ -115,4 +115,18 @@ it("[REV-093] 回歸：下一張和剩餘張數只在可接收下一個快捷鍵
     ["B", "correct", "art"],
     ["C", "correct", "other"],
   ]));
+});
+
+it("[REV-111] 回歸：每答一張，側欄的張數就跟著重新讀取（原本晚最多 10 秒：頁面 16、徽章 20）", async () => {
+  s.act.mockResolvedValue(undefined);
+  const count = vi.fn(async () => s.items.length);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const Badge = () => <b data-testid="badge">{useQuery({ queryKey: ["reviews", "count"], queryFn: count }).data}</b>;
+  render(<QueryClientProvider client={qc}><Badge /><ReviewPage jobId="j" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: /藝術/ });
+  await waitFor(() => expect(screen.getByTestId("badge").textContent).toBe("1"));
+  s.items = [];
+  fireEvent.keyDown(window, { key: "2" });
+  await waitFor(() => expect(screen.getByTestId("badge").textContent).toBe("0"));
+  expect(count).toHaveBeenCalledTimes(2);
 });

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { PlanPage } from "./PlanPage";
 
-const f = vi.hoisted(() => ({ plan: vi.fn(), approve: vi.fn(), discardPlan: vi.fn(), undo: vi.fn(), frame: vi.fn(), prepareVideoCopy: vi.fn(), nav: vi.fn() }));
+const f = vi.hoisted(() => ({ plan: vi.fn(), approve: vi.fn(), discardPlan: vi.fn(), undo: vi.fn(), operations: vi.fn(), frame: vi.fn(), prepareVideoCopy: vi.fn(), nav: vi.fn() }));
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: f }));
 vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()), useNavigate: () => f.nav,
@@ -163,4 +163,13 @@ it("[VID-DRAFT-UI-016] 回歸：核准之後，影片頁不再勾著已經複製
   expect(sessionStorage.getItem("opa.videos.chosen")).toBe("[1]"); // a draft that is given up keeps the selection
   fireEvent.click(approve);
   await waitFor(() => expect(sessionStorage.getItem("opa.videos.chosen")).toBeNull());
+});
+
+it("[VID-DRAFT-UI-018] 回歸：複製大影片時寫出位元組與「支影片」，進度條照位元組走", async () => {
+  const two = [0, 1].map((i) => ({ ...action, id: `a${i}`, status: "planned" }));
+  f.operations.mockResolvedValue([{ id: "op", type: "output.apply", status: "running", subject: { media: "video" },
+    progress: { done: 0, total: 2, unit: "files", bytes_done: 1_200_000_000, bytes_total: 4_800_000_000, fraction: 0.25 } }]);
+  show({ status: "applying", actions: two });
+  await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已複製 1.2 GB／4.8 GB · 0／2 支影片"));
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
 });

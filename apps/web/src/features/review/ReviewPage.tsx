@@ -110,6 +110,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
       try {
         await Promise.all([
           qc.invalidateQueries({ queryKey: ["reviews", jobId] }),
+          qc.invalidateQueries({ queryKey: ["reviews", "count"] }), // the number in the sidebar goes along (REV-111)
           jobId && qc.invalidateQueries({ queryKey: ["job", jobId] }),
         ]);
       } finally {

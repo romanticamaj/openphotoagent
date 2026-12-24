@@ -126,9 +126,9 @@
 .film-coverage p { color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) { .film-preparing [data-unknown] > div { width: 100% !important; opacity: .5; animation: none; } }
 @media (prefers-reduced-motion: no-preference) {
-  .film-tile, .film-dialog[open] { animation: result-in 180ms var(--ease) both; }
-  .film-tile:nth-child(3n+2) { animation-delay: 30ms; }
-  .film-tile:nth-child(3n+3) { animation-delay: 60ms; }
+  .film-dialog[open] { animation: result-in 180ms var(--ease) both; }
+  /* the cards themselves, with their box to tick: one after the other, the ones that stayed glide instead (MOTION-062) */
+  .film-grid > :not(.film-skeleton) { animation: film-in 220ms var(--ease) backwards; animation-delay: calc(min(var(--enter, 0), 11) * 24ms); }
   .film-image img { transition: scale 250ms var(--ease); }
   .film-tile:hover img { scale: 1.035; }
   .film-progress [role="progressbar"] > div { transition: width 300ms var(--ease); }
@@ -167,6 +167,10 @@
 /* an answer that takes less than 200 ms changes nothing in between (VID-UI-027) */
 .films > .search-progress { animation: film-late 1ms 200ms both; }
 .film-results[aria-busy="true"] { animation: film-wait 160ms 200ms both; }
+/* never from nothing: with one query after another every card is new, and the grid was empty for a frame (MOTION-064) */
+@keyframes film-in { from { opacity: .35; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* the page moves the focus to its title; nothing can be pressed there */
+.films h1:focus-visible { outline: none; }
 @keyframes film-late { from { visibility: hidden; } to { visibility: visible; } }
 @keyframes film-wait { to { opacity: .55; } }
 @media (max-width: 620px) {

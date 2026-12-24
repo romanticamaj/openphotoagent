@@ -6,6 +6,7 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import type { Plan, PlanAction } from "../../lib/api";
+import { formatBytes } from "../../lib/format";
 import { useActivity } from "../activity/ActivityHost";
 import { FolderIcon } from "./Destination";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
@@ -35,11 +36,11 @@ function topFolders(actions: PlanAction[]) {
   return [...groups].sort((a, b) => b[1].length - a[1].length);
 }
 
-function Meter({ done, total, label, text, testId }: { done: number; total: number; label: string; text: string; testId: string }) {
+function Meter({ done, total, label, text, testId, fraction = total ? done / total : 0 }: { done: number; total: number; label: string; text: string; testId: string; /** finer than the count: the bytes of large files */ fraction?: number }) {
   return (
     <div className="org-apply">
-      <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-valuetext={text} className="org-bar">
-        <div style={{ width: `${total ? (100 * done) / total : 0}%` }} />
+      <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={fraction * total === done ? total : 100} aria-valuenow={fraction * total === done ? done : Math.floor(100 * fraction)} aria-valuetext={text} className="org-bar">
+        <div style={{ width: `${100 * fraction}%` }} />
       </div>
       <p data-testid={testId} className="tnum text-sm text-[var(--text-muted)]">{text}</p>
     </div>
@@ -64,8 +65,14 @@ export function useApplyRun(plan: Plan) {
 }
 
 export function ApplyProgress({ plan }: { plan: Plan }) {
-  const { t } = useTranslation();
-  const { done, total } = useApplyRun(plan);
+  const { t, i18n } = useTranslation();
+  const { done, total, op } = useApplyRun(plan);
+  const { bytes_done: there, bytes_total: all, fraction } = (op?.progress ?? {}) as { bytes_done?: number; bytes_total?: number; fraction?: number };
+  if (plan.origin === "video") {
+    const count = t("videoDraft.applyCount", { done, total });
+    const size = all ? t("videoDraft.applyBytes", { done: formatBytes(there ?? 0, i18n.language), total: formatBytes(all, i18n.language) }) + " · " : "";
+    return <Meter done={done} total={total} fraction={all ? fraction : undefined} testId="apply-count" label={t("videoDraft.progress")} text={size + count} />;
+  }
   return <Meter done={done} total={total} testId="apply-count" label={t("organize.applyProgressLabel")} text={t("organize.applyCount", { done, total })} />;
 }
 
@@ -74,7 +81,7 @@ export function UndoProgress({ plan }: { plan: Plan }) {
   const { t } = useTranslation();
   const p = plan.undo_progress;
   if (!p || !p.total) return null;
-  return <Meter done={p.restored} total={p.total} testId="undo-count" label={t("organize.undoProgressLabel")} text={t("organize.undoCount", { done: p.restored, total: p.total })} />;
+  return <Meter done={p.restored} total={p.total} testId="undo-count" label={t("organize.undoProgressLabel")} text={t(plan.origin === "video" ? "videoDraft.undoCount" : "organize.undoCount", { done: p.restored, total: p.total })} />;
 }
 
 /** How many videos, and the very folders they are in: the file rows are folded (VID-DRAFT-UI-015). */

@@ -175,3 +175,46 @@ test("[VID-E2E-004] 索引說得出已完成、略過與壞檔；日期、連續
   await page.getByRole("button", { name: "管理索引" }).click();
   await expect(page.getByText(/4 部影片，3 部已有索引/)).toBeVisible();
 });
+
+test("[MOTION-063] 真的瀏覽器：換查詢時留下的影片滑過去，新出現的一張接一張；減少動態時直接到位", async ({ page, request }) => {
+  await addClips(request);
+  await build(page);
+  // every animation of the results as it starts: which card, a slide or an entrance, and how long it waits
+  const watch = () => page.evaluate(() => {
+    const seen: { name: string; kind: string; delay: number }[] = [];
+    (window as unknown as { seen: typeof seen }).seen = seen;
+    const known = new Set<Animation>();
+    const look = () => {
+      for (const a of document.getAnimations()) {
+        const e = a.effect as KeyframeEffect;
+        const card = (e.target as Element | null)?.closest?.(".film-grid > *");
+        if (known.has(a) || a instanceof CSSTransition || !card || card !== e.target) continue;
+        known.add(a);
+        seen.push({ name: card.querySelector(".film-filename")!.textContent!, kind: a instanceof CSSAnimation ? "enter" : "slide", delay: Number(e.getTiming().delay) });
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const seen = () => page.evaluate(() => (window as unknown as { seen: { name: string; kind: string; delay: number }[] }).seen);
+  const search = async (words: string, count: string) => {
+    await page.getByRole("searchbox").fill(words);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: count })).toBeVisible();
+  };
+  await search("portrait", "1 部影片");
+  await watch();
+  await search("2023年11月", "3 部影片"); // portrait stays, two come in
+  await expect.poll(async () => (await seen()).length).toBeGreaterThanOrEqual(2);
+  const first = await seen();
+  expect(first.filter((a) => a.name === "portrait.mov").every((a) => a.kind === "slide")).toBe(true);
+  expect(first.filter((a) => a.kind === "enter").map((a) => a.delay).sort((a, b) => a - b)).toEqual([0, 24]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+  await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running")); // the slides above
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await watch();
+  await search("portrait", "1 部影片");
+  await search("2023年11月", "3 部影片");
+  expect((await seen()).filter((a) => a.kind === "slide")).toEqual([]);
+});

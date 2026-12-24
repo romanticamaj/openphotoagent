@@ -5,8 +5,8 @@ from __future__ import annotations
 import os
 import stat
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,8 @@ from opagent_fs.fsops import FsOps
 from opagent_fs.safepath import PathViolation, RootNotAllowed, RootUnavailable
 
 from .agent import WorkerAgent, _Abandoned, _InvalidVideoCopy
+
+TELL_S = 1.0  # how often a long copy says how far it is
 
 
 class Lease:
@@ -28,6 +30,20 @@ class Lease:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._renew, name=f"video-lease-{task_id}", daemon=True)
         self.control: str | None = None
+        self.tell: Callable[[], dict[str, Any]] | None = None  # the progress of a copy that is under way
+        self._copy: Path | None = None
+        self._there = 0
+
+    def watch(self, tmp: Path | None) -> None:
+        """The temporary file that is being written now; None between two files."""
+        self._copy, self._there = tmp, 0
+
+    def copied(self) -> int:
+        """Bytes of it on the disk. Published under its own name it is gone from here: that is not less."""
+        if self._copy is not None:
+            with suppress(OSError):
+                self._there = max(self._there, self._copy.stat().st_size)
+        return self._there
 
     def check(self) -> None:
         if self._lost.is_set():
@@ -58,8 +74,17 @@ class Lease:
         from .agent import VIDEO_HEARTBEAT_S
 
         try:
-            while not self._stop.wait(VIDEO_HEARTBEAT_S):
-                self.poll()
+            waited, said = 0.0, 0
+            while not self._stop.wait(step := min(TELL_S, VIDEO_HEARTBEAT_S)):
+                waited += step
+                there = self.copied()
+                if self.tell is not None and there > said:
+                    self.poll(self.tell())
+                    waited = 0.0
+                elif waited >= VIDEO_HEARTBEAT_S:
+                    self.poll()
+                    waited = 0.0
+                said = there
         except _Abandoned:
             return
 
@@ -135,6 +160,18 @@ class _GuardedFs:
             )
         except (OSError, PathViolation, RootUnavailable, RootNotAllowed):
             return False
+
+    def write_tmp_copy(
+        self, src: Path, dst_dir: Path, *, on_create: Callable[[str, os.stat_result], None] | None = None
+    ) -> Path:
+        self._lease.check()
+
+        def created(name: str, info: os.stat_result) -> None:
+            if on_create:
+                on_create(name, info)
+            self._lease.watch(dst_dir / name)
+
+        return self._inner.write_tmp_copy(src, dst_dir, on_create=created)
 
     def rename_noreplace(self, src: Path, dst: Path) -> None:
         self._confirm(src)
