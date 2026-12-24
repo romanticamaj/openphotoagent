@@ -40,6 +40,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .problems import problem
+from .security import bearer
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -396,7 +397,7 @@ def token(body: TokenIn, req: Request) -> dict[str, Any]:
 
     st = _st(req)
     auth = req.headers.get("authorization", "")
-    refresh = auth[7:] if auth.startswith("Bearer ") else ""
+    refresh = bearer(auth) or ""
     now = st.clock.now()
     with st.engine.begin() as c:
         cred = c.execute(select(worker_credential).where(worker_credential.c.worker_id == body.worker_id)).first()
@@ -480,7 +481,7 @@ class ControlPlaneGuard:
             if path in OPEN_WORKER_PATHS:
                 return await self.app(scope, receive, send)
             auth = headers.get("authorization", "")
-            who = verify_worker_jwt(st, auth[7:]) if auth.startswith("Bearer ") else None
+            who = verify_worker_jwt(st, tok) if (tok := bearer(auth)) else None
             if who is None:
                 return await problem(401, "AUTH_REQUIRED")(scope, receive, send)
             sub, ws = who
@@ -494,11 +495,11 @@ class ControlPlaneGuard:
             from .oauth import verify_access
 
             auth = headers.get("authorization", "")
-            claims = await _run(verify_access, st, auth[7:]) if auth.startswith("Bearer ") else None
+            claims = await _run(verify_access, st, tok) if (tok := bearer(auth)) else None
             return await self._to(str(claims["ws"]) if claims else DEFAULT_WS, scope, receive, send)
         if path.startswith("/mcp/"):
             auth = headers.get("authorization", "")
-            pat_ws: str | None = await _run(_pat_workspace, st, auth[7:]) if auth.startswith("Bearer ") else None
+            pat_ws: str | None = await _run(_pat_workspace, st, tok) if (tok := bearer(auth)) else None
             return await self._to(pat_ws or DEFAULT_WS, scope, receive, send)
         if path.startswith("/api/v1") and path not in OPEN_PATHS:
             sid = _cookie(headers.get("cookie", ""))
@@ -531,8 +532,8 @@ class ControlPlaneGuard:
         headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
         auth = headers.get("authorization", "")
         who = None
-        if scope.get("path", "").startswith("/worker-api/") and auth.startswith("Bearer "):
-            who = await _run(verify_worker_jwt, self.state, auth[7:])
+        if scope.get("path", "").startswith("/worker-api/") and (tok := bearer(auth)):
+            who = await _run(verify_worker_jwt, self.state, tok)
         if who is None:
             await receive()  # websocket.connect
             return await send({"type": "websocket.close", "code": 4401})

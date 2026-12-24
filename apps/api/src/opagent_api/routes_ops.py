@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select, update
 
 from .events import replay
-from .operations import op_dict, set_op_status, sweep_retention
+from .operations import op_dict, set_op_status, sweep_retention, with_clock
 from .state import AppState
 
 router = APIRouter()
@@ -36,7 +36,7 @@ def list_operations(
         q = q.where(operation.c.status == "failed")
     with _st(req).engine.begin() as c:
         rows = c.execute(q.order_by(operation.c.created_at.desc(), operation.c.id).limit(limit)).all()
-        out = [op_dict(r) for r in rows]
+        out = with_clock(c, _st(req).clock, [op_dict(r) for r in rows])
         _with_job_state(c, out)
     return out
 
@@ -97,9 +97,9 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
 def get_operation(op_id: str, req: Request) -> dict[str, Any]:
     with _st(req).engine.begin() as c:
         r = c.execute(select(operation).where(operation.c.id == op_id)).first()
-    if r is None:
-        raise HTTPException(404, detail={"code": "NOT_FOUND"})
-    return op_dict(r)
+        if r is None:
+            raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        return with_clock(c, _st(req).clock, [op_dict(r)])[0]
 
 
 @router.post("/operations/sweep")
@@ -223,13 +223,25 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
 
             video_index.local_ui(req, tray=req.url.path.endswith("/operations/resume-all"))
             video_index.control(c, st, op_id, action)
-            return op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())
+            return with_clock(
+                c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
+            )[0]
         if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.copy.prepare":
             from . import video_copy, video_index
 
             video_index.local_ui(req)
             video_copy.control(c, st, op_id, action)
-            return op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())
+            return with_clock(
+                c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
+            )[0]
+        if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.play":
+            from . import video_index, video_play
+
+            video_index.local_ui(req)
+            video_play.control(c, st, op_id, action)
+            return with_clock(
+                c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
+            )[0]
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})

@@ -20,9 +20,11 @@ import socket
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
+
+from .quiet_http import QuietHTTPServer
 
 STATE: dict[str, Any] = {"faults": {}, "cancelled": 0, "requests": 0, "ready_at": 0.0, "args": {}}
 LOCK = threading.Lock()
@@ -215,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     args, _unknown = ap.parse_known_args(argv)
     STATE["args"] = vars(args)
     STATE["ready_at"] = time.monotonic() + args.fake_load_s
-    srv = ThreadingHTTPServer((args.host, args.port), H)
+    srv = QuietHTTPServer((args.host, args.port), H)
     srv.daemon_threads = True
     srv.serve_forever()
     return 0

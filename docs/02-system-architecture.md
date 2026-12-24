@@ -517,6 +517,9 @@ sequenceDiagram
 | W→CP | `POST /register`、`POST /lease`、`POST /tasks/{id}/progress`、`POST /tasks/{id}/complete` | 檔案套用與復原綁定核准時的 Worker。重領中斷的寫入須於註冊宣告選填的 `output_replay=true`，否則無工作回 204。回報時完整帶回該次領取的 opaque `id`，新租約不沿用舊值。舊進度收到 `ignored` 與 `control=cancel`，舊結果不生效。詳見 ADR-0072。 |
 | CP→W | `video_copy_prepare` | ADR-0079，限本機桌面版，需 `video_copy_v1=true`、`output_replay=true` 及有效 `boot_id`。任務攜帶 `video_copy=true`、`local_only=true`、`boot_id` 和 1 至 20 項 `items`。每項含 `video_id, generation, root_alias, sub_path, rel, size_bytes, modified_at, file_identity, at_ms, frame_hash`，路徑相對於根目錄。影片索引的 `file_identity` 為選填的 64 位小寫十六進位檔案身分摘要，缺少時不得準備複製。 |
 | W→CP | `video_copy_prepare` 回報 | 成功回 `status=done` 和逐項 `video_id, generation, file_identity, src_hash, size_bytes, mtime_ns, at_ms, frame_hash`。停止時回 `paused` 或 `cancelled`。失敗回 `status=failed` 及 `VIDEO_COPY_INVALID`、`VIDEO_SOURCE_CHANGED`、`VIDEO_SOURCE_UNAVAILABLE`、`VIDEO_PREVIEW_UNAVAILABLE` 之一。進度單位為 bytes。準備、套用與復原用同一工作機，影片的 apply 和 undo 同樣要求 `video_copy=true`、`local_only=true`。工作期間每 20 秒以完整租約 ID 送空物件至 progress 續租，失聯或過期均停止，不傳原檔或絕對路徑。 |
+| CP→W | `video_play` | ADR-0089，限本機桌面版，需 `video_play_v1=true` 與目前的 `boot_id`。任務攜帶 `local_only=true`、`video_id, root_alias, sub_path, rel, size_bytes, modified_at, file_identity, duration_ms, key`。Worker 重算 `key`，不符即拒絕。只由快速迴圈領取，在獨立執行緒執行 |
+| W→CP | `video_play` 回報 | 進度為 `{done, total, unit: "ms", mode: copy\|convert}`。成功回 `status=done, mode, size_bytes`，API 確認副本存在才算完成。失敗回 `status=failed` 與 ADR-0089 的代碼，停止時回 `cancelled` 或 `paused` |
+| CP→W | `video_play_probe` | ADR-0089 補充，需 `video_probe_v1=true`，任務內容同 `video_play`。唯讀，回 `mode: copy\|convert, work_ms, speed` 或 `error` |
 | W→CP | `POST /scan-reports` | 掃描分頁：`[{source_id, rel_path, size, mtime, file_id, content_hash, exif, phash}]` |
 | W→CP | `POST /results` | 批次結果：`[{job_item_id, attempt, idempotency_key, status, outputs, error}]` |
 | W→CP | `PUT /assets/{hash}/thumb` · `POST /embeddings` | 依 egress 政策上傳 |

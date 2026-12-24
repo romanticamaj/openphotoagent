@@ -68,7 +68,7 @@ describe("local video questions", () => {
     mount("找海邊影片");
     const first = await screen.findByRole("button", { name: /Beach\.mov/ });
     const second = screen.getByRole("button", { name: /Beach2\.mov/ });
-    expect(first.textContent).toContain("00:04.567");
+    expect(first.textContent).toMatch(/00:04\.5(?!\d)/); // one decimal at most (VID-PLAY-UI-008)
     expect(second.textContent).not.toContain("00:02");
     const link = screen.getByRole("link", { name: /影片/ });
     expect(link.getAttribute("href")).toBe("/videos");

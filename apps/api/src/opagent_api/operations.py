@@ -7,7 +7,7 @@ from typing import Any
 from opagent_core.eta import eta_active_s, live_eta, suspend_eta
 from opagent_core.operation import OP_TRANSITIONS, OpStatus
 from opagent_db.schema import event, operation, operation_event
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 
 # job status -> operation status path (06 §5.1: the Job is projected to an Operation 1:1)
 _PROJECTION = {
@@ -48,6 +48,46 @@ def ensure_operation(conn: Any, clock: Any, op_id: str, op_type: str, subject: d
         )
 
 
+WORKING = ("running", "pausing", "cancelling")  # a Worker is still at it until it has confirmed
+
+
+def _stretches(conn: Any, ids: list[str]) -> dict[str, Any]:
+    """When each operation got the status it has."""
+    e = operation_event.c
+    return {
+        r.operation_id: r.at
+        for r in conn.execute(
+            select(e.operation_id, func.max(e.at).label("at"))
+            .where(e.operation_id.in_(ids), e.kind.in_(("operation.created", "operation.status")))
+            .group_by(e.operation_id)
+        )
+    }
+
+
+def _clock_columns(conn: Any, op_id: str, status: str, now: Any) -> dict[str, int]:
+    """The time spent in the status that ends now: worked, paused, or neither (queued, waiting for something)."""
+    name = "active_ms" if status in WORKING else "paused_ms" if status == "paused" else None
+    since = _stretches(conn, [op_id]).get(op_id) if name else None
+    return {name: _ms(now - since)} if name and since else {}
+
+
+def _ms(delta: Any) -> int:
+    return max(0, round(float(delta.total_seconds()) * 1000))
+
+
+def with_clock(conn: Any, clock: Any, ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Worked and paused time up to this answer, and when it was given, so an elapsed time does not start again at
+    every reload (invariant 9, VID-IDX-001). The browser adds what passes afterwards."""
+    now = clock.now()
+    live = {o["id"]: "paused_ms" if o["status"] == "paused" else "active_ms" for o in ops}
+    since = _stretches(conn, [o["id"] for o in ops if o["status"] in (*WORKING, "paused")])
+    for o in ops:
+        if o["id"] in since:
+            o[live[o["id"]]] = int(o[live[o["id"]]] or 0) + _ms(now - since[o["id"]])
+        o["server_now_ms"] = o["updated_at_ms"] = round(now.timestamp() * 1000)
+    return ops
+
+
 def set_op_status(
     conn: Any,
     clock: Any,
@@ -74,6 +114,7 @@ def set_op_status(
         return None
     now = clock.now()
     seq = row.seq + 1
+    spent = _clock_columns(conn, op_id, row.status, now)
     if row.eta and target == "succeeded":
         _record_observation(conn, clock, op_id, row.type, row.eta)
     conn.execute(
@@ -88,6 +129,7 @@ def set_op_status(
             finished_at=now if target in ("succeeded", "failed", "cancelled") else None,
             # the first time it runs (OP-020): Activity's elapsed time and the card's 「已經過」 start here
             started_at=row.started_at or (now if target == "running" else None),
+            **{name: operation.c[name] + ms for name, ms in spent.items()},
         )
     )
     conn.execute(
@@ -283,6 +325,34 @@ def op_dict(row: Any) -> dict[str, Any]:
     if not d.get("error"):
         d["error"] = op_problem(d)
     return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in d.items()}
+
+
+ETA_SHOWN = ("none", "rough", "precise", "stalled")
+
+
+def shown_eta(row: Any) -> dict[str, Any]:
+    """The estimate as something outside the app reads it: "estimating" and "unknown" are no estimate yet, and an
+    operation that is over has none left (MCP-TOOL-048)."""
+    eta = row.eta if isinstance(row.eta, dict) else {}
+    state = eta.get("state") if row.status not in ("succeeded", "failed", "cancelled") else "none"
+    if state not in ETA_SHOWN or state == "none":
+        return {"state": "none"}
+    seconds = {k: eta[k] for k in ("p10_s", "p50_s", "p90_s") if isinstance(eta.get(k), int | float)}
+    return {"state": state, **seconds}
+
+
+def elapsed_ms(conn: Any, row: Any, clock: Any) -> int:
+    """How long it has really been at it, pauses left out: the same clock as the app's (VID-IDX-001)."""
+    spent = int(with_clock(conn, clock, [op_dict(row)])[0]["active_ms"] or 0)
+    if spent:
+        return spent
+    # done by a version that did not keep it: what the ETA measured, or else since it started
+    eta = row.eta if isinstance(row.eta, dict) else {}
+    if eta.get("active_s") is not None:
+        return int(eta_active_s(eta, clock.now().timestamp()) * 1000)
+    if row.started_at is None or row.status not in ("succeeded", "failed", "cancelled"):
+        return 0
+    return max(0, int(((row.finished_at or row.updated_at or row.started_at) - row.started_at).total_seconds() * 1000))
 
 
 def observe_progress(conn: Any, clock: Any, op_id: str, progress: dict[str, Any]) -> None:

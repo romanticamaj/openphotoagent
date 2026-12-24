@@ -760,3 +760,222 @@ def test_video_toolbar_bulk_pause_needs_authority(lib):
     assert (
         m.client.get(f"{API}/videos", headers={**m.ui, "Authorization": "bearer opagent_pat_fake"}).status_code == 403
     )
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-001")
+def test_the_index_keeps_its_elapsed_and_paused_time_across_reloads(lib):
+    """回歸（影片對抗審查）：active_ms 與 paused_ms 永遠是 0，重新整理後經過時間從頭算（不變量 9）。"""
+    m = lib
+    clock = m.client.app.state.opa.clock
+    oid = _start(m)
+    clock.advance(30)  # waiting in the queue is not working
+    assert _get(m, f"/operations/{oid}")["active_ms"] == 0
+    task = _lease(m, oid)
+    clock.advance(12)
+    _page(m, task, [clip("a.mp4")])
+    clock.advance(3)
+    row = _get(m, f"/operations/{oid}")
+    assert (row["active_ms"], row["paused_ms"]) == (15_000, 0)
+    # the browser adds what passes after this answer, against the server's clock
+    assert row["server_now_ms"] == row["updated_at_ms"] == round(clock.now().timestamp() * 1000)
+    assert next(o for o in _get(m, "/operations") if o["id"] == oid)["active_ms"] == 15_000
+    _post(m, f"{API}/operations/{oid}/pause")
+    _page(m, task, [])
+    _finish(m, task, status="paused")
+    clock.advance(60)
+    row = _get(m, f"/operations/{oid}")
+    assert (row["status"], row["active_ms"], row["paused_ms"]) == ("paused", 15_000, 60_000)
+    _post(m, f"{API}/operations/{oid}/resume")
+    task = _lease(m, oid)
+    clock.advance(5)
+    _page(m, task, [clip("a.mp4")])
+    _finish(m, task, indexed=1)
+    clock.advance(100)
+    row = _get(m, f"/operations/{oid}")
+    assert (row["status"], row["active_ms"], row["paused_ms"]) == ("succeeded", 20_000, 60_000)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-004")
+def test_progress_never_goes_back_after_a_pause_or_a_restart_and_the_known_ones_are_not_the_rate(lib):
+    m = lib
+    clock = m.client.app.state.opa.clock
+    oid = _start(m)
+    task = _lease(m, oid)
+
+    def report(task, done, fraction, took=10):
+        clock.advance(took)
+        body = {"done": done, "total": 10, "unit": "files", "known": 4, "fraction": fraction}
+        path = f"{WORKER}/tasks/{task['id']}/progress"
+        _post(m, path, {"cursor": task["payload"]["generation"], "progress": body})
+        return _get(m, f"/operations/{oid}")
+
+    seen = [report(task, 0, 0.0), report(task, 4, 0.0, took=0.1), report(task, 5, 0.17), report(task, 6, 0.33)]
+    # four of ten passed at once; each of the six that take time takes ten seconds: forty more, not fourteen
+    assert seen[-1]["eta"]["p50_s"] == pytest.approx(40, abs=3)
+    _post(m, f"{API}/operations/{oid}/pause")
+    _finish(m, task, status="paused")
+    _post(m, f"{API}/operations/{oid}/resume")
+    task = _lease(m, oid)
+    seen += [report(task, 0, 0.0), report(task, 6, 0.01)]  # it walks through the folder again
+    _post(m, f"{WORKER}/register", {"worker_id": "w1", "boot_id": "two", "roots": [{"alias": "photos", "mode": "ro"}]})
+    task = _lease(m, oid, boot="two")
+    seen += [report(task, 0, 0.0), report(task, 7, 0.5), report(task, 10, 1.0)]
+    progress = [(s["progress"]["done"], s["progress"]["fraction"]) for s in seen]
+    assert progress == sorted(progress), progress
+    assert progress[4] == (6, 0.33) and progress[-1] == (10, 1.0) and 0.33 < progress[-2][1] < 1
+    assert all(s["progress"]["total"] == 10 and s["progress"]["known"] == 4 for s in seen)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-005")
+def test_a_cancelled_index_says_how_many_are_missing(lib):
+    """回歸（影片對抗審查）：取消後沒有任何地方說被取消了，也不知道還有幾部沒有索引。"""
+    m = lib
+    oid = _start(m)
+    task = _lease(m, oid)
+    path = f"{WORKER}/tasks/{task['id']}/progress"
+    body = {"cursor": task["payload"]["generation"], "entries": [clip("a.mp4"), clip("b.mp4")]}
+    _post(m, path, {**body, "progress": {"done": 2, "total": 7, "unit": "files"}})
+    _post(m, f"{API}/operations/{oid}/cancel")
+    _post(m, path, {"cursor": task["payload"]["generation"], "progress": {"done": 2, "total": 7, "unit": "files"}})
+    _finish(m, task, status="cancelled")
+    op = _get(m, f"/operations/{oid}")
+    assert op["status"] == "cancelled" and op["result"] == {"indexed": 2, "total": 7, "missing": 5}
+    assert _get(m, "/videos")["indexed"] == 2  # what was done is kept
+    # cancelled before anything was counted: it does not make up a number
+    oid = _start(m)
+    _post(m, f"{API}/operations/{oid}/cancel")
+    assert _get(m, f"/operations/{oid}")["result"] is None
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-IDX-006")
+def test_files_that_were_left_out_are_counted_and_named_for_the_local_ui_only(lib):
+    m = lib
+    url = f"{API}/sources/{m.src}/videos/skipped"
+    assert m.client.get(url, headers=m.ui).json() == {"total": 0, "items": []}
+    task = _lease(m, _start(m))
+    _page(m, task, [clip("a.mp4")])
+    left = [{"rel": "旅行/old.rmvb", "reason": "format"}, {"rel": "cloud.mp4", "reason": "cloud"}]
+    junk = [{"rel": 5, "reason": "format"}, {"rel": "x.dv", "reason": "C:/private"}, "text"]
+    _finish(m, task, indexed=1, skipped={"total": 9, "items": left + junk})
+    assert m.client.get(url, headers=m.ui).json() == {"total": 9, "items": left}
+    assert m.client.get(url).status_code == 403
+    assert "rmvb" not in str(_get(m, f"/operations/{task['id']}"))
+    task = _lease(m, _start(m))
+    _page(m, task, [clip("a.mp4")])
+    _finish(m, task, indexed=1)
+    assert m.client.get(url, headers=m.ui).json() == {"total": 0, "items": []}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-017")
+def test_dates_as_people_write_them(lib):
+    """回歸（影片對抗審查）：2021年2月、2021/02、七月 都找不到。"""
+    m = lib
+    days = {"feb.mp4": "2021-02-03", "feb-later.mp4": "2021-02-20", "july.mp4": "2022-07-01", "nov.mp4": "2021-11-02"}
+    _index(m, [clip(f"x/{name}", day) for name, day in days.items()] + [clip("七月/plain.mp4", "2020-01-01")])
+    for q, names in {
+        "2021年2月": {"feb.mp4", "feb-later.mp4"},
+        "2021 年 2 月": {"feb.mp4", "feb-later.mp4"},
+        "2021/02": {"feb.mp4", "feb-later.mp4"},
+        "2021/2/3": {"feb.mp4"},
+        "2021.02.20": {"feb-later.mp4"},
+        "2021-2": {"feb.mp4", "feb-later.mp4"},
+        "2021年": {"feb.mp4", "feb-later.mp4", "nov.mp4"},
+        "2021年2月3日": {"feb.mp4"},
+        "七月": {"july.mp4", "plain.mp4"},  # the month, and a folder of that name
+        "十一月": {"nov.mp4"},
+        "7月1日": {"july.mp4"},
+        "2月 later": {"feb-later.mp4"},
+        "2021年2月later": {"feb-later.mp4"},
+        "2021-02-03": {"feb.mp4"},
+        "2021年13月": set(),
+        "2021/02/31": set(),
+    }.items():
+        found = _get(m, "/videos", q=q, visual=False)
+        assert {v["name"] for v in found["items"]} == names, q
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-018")
+def test_a_date_beside_a_scene_limits_the_scene(lib, monkeypatch):
+    from opagent_api import search
+
+    m = lib
+    m.sql(
+        "update worker set capabilities = jsonb_set(capabilities,'{models}',jsonb_build_object('embed',CAST(:fp AS text)))",
+        fp=FP,
+    )
+    _index(m, [clip("a.mp4", "2021-02-03", ([1, 0],)), clip("b.mp4", "2022-02-03", ([1, 0],))])
+    asked = []
+    monkeypatch.setattr(search, "query_vector", lambda st, q, space, **kw: asked.append(q) or [1, 0])
+    page = _get(m, "/videos", q="2021年2月 海邊")
+    assert [(v["name"], v["match"]) for v in page["items"]] == [("a.mp4", "visual")] and asked == ["beach"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-019")
+def test_short_words_match_words_or_their_beginning(lib):
+    """回歸（影片對抗審查）：cat 找到 vacation，sea 找到 chelsea。"""
+    m = lib
+    names = ["vacation.mp4", "my cat.mp4", "MyCat2.mp4", "cats_2021.mp4", "chelsea.mp4", "seaside.mp4", "IMG_0123.mp4"]
+    _index(m, [clip(n) for n in names] + [clip("education/x.mp4"), clip("看海/貓.mp4")])
+    for q, found in {
+        "cat": {"my cat.mp4", "MyCat2.mp4", "cats_2021.mp4"},
+        "SEA": {"seaside.mp4"},
+        "012": {"IMG_0123.mp4"},
+        "123": set(),
+        "IMG": {"IMG_0123.mp4"},
+        "海": {"貓.mp4"},
+        "mp4": {*names, "x.mp4", "貓.mp4"},
+        "cati": {"vacation.mp4", "x.mp4"},  # four letters: anywhere, as before
+        ".*": set(),
+    }.items():
+        assert {v["name"] for v in _get(m, "/videos", q=q, visual=False)["items"]} == found, q
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-020")
+def test_files_nobody_can_watch_do_not_come_first(lib):
+    m = lib
+    broken = {**clip("newest broken.mp4", "2026-06-20"), "preview_issue": "decode_failed"}
+    _index(m, [broken, clip("old.mp4", "2020-01-01", ([1, 0],)), clip("older.mp4", "2019-01-01", ([1, 0],))])
+    assert [v["name"] for v in _get(m, "/videos")["items"]] == ["old.mp4", "older.mp4", "newest broken.mp4"]
+    pages = [_get(m, "/videos", limit=1, offset=n)["items"][0]["name"] for n in range(3)]
+    assert pages == ["old.mp4", "older.mp4", "newest broken.mp4"]
+    assert _get(m, "/videos", q="broken")["items"][0]["name"] == "newest broken.mp4"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-022")
+def test_a_bare_year_and_relative_dates_limit_the_scene(lib, monkeypatch):
+    """回歸：「2023 dog」不限年份；「去年 海邊」不比對畫面。今天是 2026-01-02。"""
+    from opagent_api import search
+
+    m = lib
+    m.sql(
+        "update worker set capabilities = jsonb_set(capabilities,'{models}',jsonb_build_object('embed',CAST(:fp AS text)))",
+        fp=FP,
+    )
+    days = {"y25.mp4": "2025-06-10", "y23.mp4": "2023-06-10", "dec.mp4": "2025-12-05", "week.mp4": "2025-12-24"}
+    _index(m, [clip(n, d, ([1, 0],)) for n, d in days.items()] + [clip("去年精選/old.mp4", "2010-01-01")])
+    asked = []
+    monkeypatch.setattr(search, "query_vector", lambda st, q, space, **kw: asked.append(q) or [1, 0])
+    for q, names, sent in (
+        ("2023 beach", {"y23.mp4"}, "beach"),
+        ("beach 2023", {"y23.mp4"}, "beach"),
+        ("去年 海邊", {"y25.mp4", "dec.mp4", "week.mp4"}, "beach"),
+        ("去年六月在海邊", {"y25.mp4"}, "beach"),
+        ("上個月海邊", {"dec.mp4", "week.mp4"}, "beach"),
+        ("上週 海邊", {"week.mp4"}, "beach"),
+        ("今年 海邊", set(), "beach"),
+        ("上個月", {"dec.mp4", "week.mp4"}, None),
+        ("去年", {"y25.mp4", "dec.mp4", "week.mp4", "old.mp4"}, None),  # and the folder of that name
+        ("2077 beach", set(), None),  # no year anyone has filmed in: a word, and the picture is not asked for it
+    ):
+        asked.clear()
+        assert {v["name"] for v in _get(m, "/videos", q=q)["items"]} == names, q
+        assert asked == ([sent] if sent else []), q

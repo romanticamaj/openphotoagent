@@ -7,11 +7,12 @@ import io
 import random
 import threading
 import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 from opagent_testing.clock import AutoClock
+from opagent_testing.quiet_http import QuietHTTPServer
 from opagent_worker.downloads import CancelToken, DlFile, Downloader, DownloadError
 
 ASSET = "org/repo/releases/download/v1/pack.zip"
@@ -59,7 +60,7 @@ class Release:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd = QuietHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
 

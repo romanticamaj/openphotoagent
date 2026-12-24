@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import ARRAY, Text, any_, cast, insert, select
 
 from . import labels
+from .organize import check_target
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -185,6 +186,7 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
         if not wid:
             raise HTTPException(409, detail={"code": "PLAN_WORKER_UNAVAILABLE"})
         check_output_roots(c, wid, {r.root_alias for r in picked}, {body.target.root_alias})
+        check_target(body.target.sub_path)
         items = [
             PlanItem(
                 asset_id=r.asset_id,

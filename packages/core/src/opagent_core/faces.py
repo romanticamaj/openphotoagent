@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .path_template import sanitize_segment
+from .path_template import sanitize_segment, without_hidden
 
 THRESHOLDS: dict[str, float] = {  # AuraFace's; another model brings its own (registry ``defaults.thresholds``)
     "auto": 0.60,
@@ -292,7 +292,8 @@ def cohesive_merges(
 
 def folder_name(name: str) -> str:
     """A person's name as one safe path segment for ``{person}`` (FACE-MGT-005; CORE-TPL rules)."""
-    seg = sanitize_segment(name)
+    # put into a template: every character is one a template may hold, and none of it is a variable
+    seg = sanitize_segment(without_hidden(name).replace("{", "（").replace("}", "）"))
     return seg if seg not in ("", ".", "..") else "_"
 
 

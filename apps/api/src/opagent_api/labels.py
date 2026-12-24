@@ -201,6 +201,50 @@ def _said(answers: list[Any], field: str, kind: type) -> Any:
     return r.corrected[field] if r is not None and isinstance(r.corrected[field], kind) else None
 
 
+def library_labels(c: Any, ids: list[str]) -> dict[str, tuple[str | None, bool]]:
+    """(category key, whether that is settled) for photos no job of this plan analysed: the same rules as
+    ``labels_for`` — a person's answer first, a suggestion nobody confirmed is 「其他」 — over the library's results."""
+    pol = workspace_policy(c)
+    results = _library_results(c, ids, result.c.category, result.c.confidence, result.c.raw)
+    answers = _answers(c, ids)
+    out: dict[str, tuple[str | None, bool]] = {}
+    for a in ids:
+        human = _given_category(answers.get(a, []), None)
+        res = results.get(a)
+        if human is not None:
+            out[a] = (human["category"], True)
+        elif res is None:
+            out[a] = (None, True)
+        else:
+            o = model_outcome(res.raw, res.category, res.confidence, pol)
+            out[a] = (o.category if o.decision == "accepted" else "other", o.decision != "needs_review")
+    return out
+
+
+def person_answered(c: Any, ids: list[str]) -> dict[str, set[str]]:
+    """The fields of each photo whose standing answer is a person's: approved, corrected or skipped in the app, not
+    what an AI assistant wrote through MCP (its reviews say ``mcp:<client>``)."""
+    latest: dict[tuple[str, str], bool] = {}
+    for r in c.execute(
+        select(review, job.c.params)
+        .outerjoin(job, job.c.id == review.c.job_id)
+        .where(_in(review.c.asset_id, ids), review.c.status.in_(("corrected", "approved", "skipped")))
+        .order_by(review.c.asset_id, *_newest_first())
+    ):
+        said = r.corrected if isinstance(r.corrected, dict) else {}
+        fields = {f for f in ("tags", "caption") if f in said}
+        # an answer in a one-off job's own categories says nothing about the library's (_given_category)
+        if _domain(r.params) is None and (r.status != "corrected" or said.get("category")):
+            fields.add("category")
+        for f in fields:
+            latest.setdefault((r.asset_id, f), not str(r.source or "").startswith("mcp:"))
+    out: dict[str, set[str]] = {}
+    for (a, f), person in latest.items():
+        if person:
+            out.setdefault(a, set()).add(f)
+    return out
+
+
 def _library_results(c: Any, ids: list[str], *cols: Any) -> dict[str, Any]:
     """The newest model result of each photo. Private categorisation jobs must not replace a library's model labels."""
     rows = c.execute(

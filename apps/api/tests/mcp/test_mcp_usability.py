@@ -65,7 +65,7 @@ def test_tool_031_search_names_every_condition_it_did_not_apply(m):
     plain = m.ok(pat, "search_photos", {"filters": {"review_state": "any", "media_kind": "any"}})
     assert plain["degraded"] == []
     assert m.ok(pat, "search_photos", {"filters": {"duplicates": "include"}})["degraded"] == []
-    for name, value in (("review_state", "pending"), ("media_kind", "raw"), ("duplicates", "only")):
+    for name, value in (("media_kind", "screenshot"), ("media_kind", "raw"), ("duplicates", "only")):
         out = m.ok(pat, "search_photos", {"filters": {name: value}})
         assert out["degraded"] == [name], (name, out["degraded"])
     out = m.ok(pat, "search_photos", {"similar_to": m.ids[0], "filters": {"camera": "X100", "favorite": True}})
@@ -83,7 +83,13 @@ def test_tool_032_count_says_which_conditions_it_ignored(m):
     ignored = {"camera": "X100", "favorite": True, "rating_min": 4, "place": {"city": "Tainan"}}
     out = m.ok(pat, "count_photos", {"filters": ignored})
     assert out["count"] == 3 and set(out["degraded"]) == set(ignored)
-    for name, value in (("review_state", "corrected"), ("media_kind", "raw"), ("duplicates", "only")):
+    # review_state is applied since MCP-TOOL-052: nobody corrected any of these, and nothing was ignored
+    assert m.ok(pat, "count_photos", {"filters": {"review_state": "corrected"}}) | {"basis": ""} == {
+        "count": 0,
+        "basis": "",
+        "degraded": [],
+    }
+    for name, value in (("media_kind", "raw"), ("duplicates", "only")):
         assert m.ok(pat, "count_photos", {"filters": {name: value}})["degraded"] == [name]
     same = m.ok(pat, "search_photos", {"filters": ignored})["degraded"]
     assert sorted(same) == sorted(out["degraded"])

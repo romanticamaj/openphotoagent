@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { pageTitleKey, usePageArrival } from "./pageTitle";
 
 describe("each page says where you are (audit round 89)", () => {
-  it("[VID-UI-017] keeps focus inside video filters on query changes, but still announces navigation and outside searches", async () => {
+  it("[VID-UI-017] keeps focus inside video filters on query changes, and in the search field, but still announces navigation", async () => {
     vi.useFakeTimers();
     const main = document.createElement("main");
     main.id = "main";
-    main.innerHTML = '<h1>影片</h1><div class="film-filters"><input type="date"><input type="checkbox"></div><input type="search">';
+    main.innerHTML = '<h1>影片</h1><div class="film-filters"><input type="date"><input type="checkbox"></div><form role="search"><input type="search"></form>';
     document.body.append(main);
     const [date, visual, search] = main.querySelectorAll("input");
     const heading = main.querySelector("h1")!;
@@ -26,7 +26,7 @@ describe("each page says where you are (audit round 89)", () => {
       search.focus();
       heading.textContent = "影片";
       h.rerender({ path: "/videos?q=sea" });
-      expect(document.activeElement).toBe(heading);
+      expect(document.activeElement).toBe(search); // the next search is typed right away; the count is announced (ADR-0089)
       date.focus();
       heading.textContent = "搜尋";
       h.rerender({ path: "/search?q=sea" });

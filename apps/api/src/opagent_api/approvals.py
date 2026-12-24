@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import approval, audit_log, job, mcp_token, output_action, output_plan
+from opagent_mcp.sanitize import plain
 from pydantic import BaseModel
 from sqlalchemy import func, insert, select, update
 
@@ -25,11 +26,10 @@ def _st(req: Request) -> AppState:
 
 
 def ui_only(req: Request) -> None:
-    auth = req.headers.get("authorization", "")
-    if auth.casefold().startswith("bearer opagent_pat_"):
-        raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
-    from .security import browser_request_ok
+    from .security import browser_request_ok, carries_pat
 
+    if carries_pat(req.headers.get("authorization", "")):
+        raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
     if req.headers.get("x-opa-ui") != "1" or not browser_request_ok(req.app.state.opa, req.headers):
         raise HTTPException(403, detail={"code": "CSRF_CHECK_FAILED"})
 
@@ -92,9 +92,11 @@ def direct_blocker(c: Any, p: Any, j: Any, kind: str, *, lock: bool = False) -> 
 
 def guard_direct(c: Any, req: Request, p: Any, j: Any, kind: str) -> None:
     """The regular plan page cannot sidestep a formal decision (ADR-0066). No permission is granted to a PAT."""
+    from .security import carries_pat
+
     params = j.params or {}
     proposal = params.get("origin") in ("mcp", "assistant")
-    if proposal or req.headers.get("authorization", "").casefold().startswith("bearer opagent_pat_"):
+    if proposal or carries_pat(req.headers.get("authorization", "")):
         ui_only(req)
     blocker = direct_blocker(c, p, j, kind, lock=True)
     if blocker == "APPROVAL_REQUIRED":
@@ -166,12 +168,13 @@ def _view(c: Any, st: AppState, a: Any) -> dict[str, Any]:
         "plan_id": a.plan_id,
         "kind": a.kind,
         "status": status,
-        "client": a.client_name,
-        "grant": {"id": tok.id, "name": tok.name, "number": tok.seq} if tok else None,
+        # the grant is what the person made and named; ``client`` is what the program calls itself (MCP-APPR-016)
+        "client": plain(a.client_name, 100),
+        "grant": {"id": tok.id, "name": plain(tok.name, 100), "number": tok.seq} if tok else None,
         "requested_at": _aware(a.created_at).isoformat(),
         "expires_at": _aware(a.expires_at).isoformat(),
         "decided_at": _aware(a.decided_at).isoformat() if a.decided_at else None,
-        "note": a.note,
+        "note": plain(a.note),
         "counts": {k: int(v) for k, v in counts.items()},
     }
 

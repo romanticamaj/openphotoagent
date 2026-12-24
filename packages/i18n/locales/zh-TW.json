@@ -59,11 +59,11 @@
     "byDate": "按年、月分資料夾",
     "dateHelp": "依拍攝日期分組，無拍攝日期時採修改日期。",
     "flat": "全部放在同一個資料夾",
-    "collision": "同名時不覆寫。請在核准前核對實際路徑。",
+    "collision": "同名時不覆寫，會加上序號。準備好的計畫會寫出實際檔名。",
     "submit": "準備複製草稿",
     "size": "{n} 支影片 · {size}",
     "dest": "預計目的地",
-    "preparing": "正在核對 {done} / {total} 支影片",
+    "preparing": "正在核對影片 {done} / {total}",
     "stop": "取消準備",
     "resume": "繼續準備",
     "background": "稍後從活動查看",
@@ -90,7 +90,20 @@
     "VIDEO_COPY_UNSUPPORTED": "這台裝置尚未支援影片複製，請先更新。",
     "TARGET_NOT_WRITABLE": "目的地無法寫入，請選擇其他資料夾。",
     "WORKER_OFFLINE": "來源裝置已離線，請恢復連線再試。",
-    "MULTIPLE_WORKERS": "影片與目的地必須在同一台電腦。"
+    "MULTIPLE_WORKERS": "影片與目的地必須在同一台電腦。",
+    "summarySame": "{n} 支已經在目的地（內容相同），會略過。",
+    "allSame": "這 {n} 支影片都已經在目的地，沒有需要複製的。",
+    "nothing": "沒有需要複製的影片。",
+    "none": "沒有複製任何影片。",
+    "left": "已取消，還有 {n} 支沒有複製。",
+    "rest": "複製其餘 {n} 支",
+    "undoAskTitle": "復原這次影片複製？",
+    "undoAsk": "將移除這次複製出的 {n} 支影片，原檔不受影響。",
+    "undone": "已移除 {n} 支複製出的影片，原檔沒有變動。",
+    "NOTHING_TO_UNDO": "這次沒有複製任何影片，沒有需要復原的。",
+    "broken": "無法解碼，不能複製。請確認原檔是否完整。",
+    "noDecoder": "安裝或更新 FFmpeg 後，更新影片索引就能選取。",
+    "elsewhere": "其中 {n} 支不在目前的結果裡"
   },
   "film": {
     "dateBasis": "日期依據",
@@ -151,7 +164,7 @@
     "models": "查看模型",
     "busy": "正在建立索引",
     "partial": "索引尚未完成，這裡先顯示已整理好的結果。",
-    "paused": "索引已暫停，請到活動中心查看。",
+    "paused": "索引已暫停。",
     "last": "這個資料夾沒有找到支援的影片。",
     "working": "正在處理…",
     "done": "索引已完成",
@@ -178,14 +191,31 @@
     "reveal": "在檔案總管中顯示",
     "revealFail": "找不到原始檔，請檢查來源資料夾。",
     "close": "關閉影片預覽",
-    "frames": "預覽畫面",
-    "help": "使用 ← → 切換預覽畫面，按 Esc 關閉。",
+    "frames": "跳到這個時間點",
+    "help": "空白鍵播放或暫停，← → 移動，Esc 關閉。",
     "noFrame": "尚無預覽畫面",
     "frameError": "無法載入這個預覽畫面。",
     "sample": "擷取畫面",
     "similar": "相似畫面",
     "updateHint": "若新增了影片，請更新索引。",
-    "unavailable": "找不到指定的資料夾。"
+    "unavailable": "找不到指定的資料夾。",
+    "pause": "暫停",
+    "resume": "繼續",
+    "cancel": "取消",
+    "count": "已處理 {done} / {total} 部",
+    "cancelled": "索引已取消，還有 {n} 部沒有索引。已完成的部分會保留。",
+    "cancelledPlain": "索引已取消。已完成的部分會保留。",
+    "goOn": "繼續建立索引",
+    "estimateKnown": "約 {n} 部影片，{known} 部已有索引 · 預估 {time}",
+    "skipped": "{n} 個影片檔沒有收進來",
+    "skippedMore": "另有 {n} 個。",
+    "filters": "篩選",
+    "filtersOn": "篩選（{n}）",
+    "skipReason": {
+      "format": "不支援的格式",
+      "cloud": "只在雲端，尚未下載到這台電腦",
+      "name": "檔名或位置無法安全讀取"
+    }
   },
   "frameIssue": {
     "card_decoder_missing": "缺少 FFmpeg 或 FFprobe",
@@ -814,7 +844,9 @@
       "waiting": "等待中",
       "interrupted": "已中斷",
       "cancelled": "已取消",
-      "awaitingApproval": "等你核准"
+      "awaitingApproval": "等你核准",
+      "cancelling": "正在取消",
+      "pausing": "正在暫停"
     },
     "eta": {
       "rough": "大約",
@@ -841,7 +873,8 @@
       "preview.stage": "準備預覽",
       "model.load": "載入模型",
       "job.planWaiting": "整理計畫待核准",
-      "job.discarded": "已捨棄整理計畫（未變更檔案）"
+      "job.discarded": "已捨棄整理計畫（未變更檔案）",
+      "video.play": "準備播放影片"
     },
     "open": "活動",
     "resume": "繼續",
@@ -1065,7 +1098,10 @@
     "loading": "載入中…",
     "emptyHint": "選一個資料夾，先看裡面有什麼再加入。原檔不會被修改。",
     "emptyAction": "匯入照片",
-    "arriving": "照片馬上出現…"
+    "arriving": "照片馬上出現…",
+    "onlyVideos": "還沒有照片，你的影片在另一頁",
+    "onlyVideosHint": "照片頁只顯示照片。已索引的 {n} 部影片可以在「影片」搜尋和播放。",
+    "toVideos": "前往影片"
   },
   "lightbox": {
     "label": "照片檢視",
@@ -1666,9 +1702,12 @@
       "apply": "AI 助手請求套用整理",
       "undo": "AI 助手請求復原整理"
     },
-    "requestedBy": "由 {client}（grant #{grant}）於 {time} 提出",
-    "note": "附註",
+    "requestedBy": "由 {name}（grant #{grant}）於 {time} 提出",
+    "selfDeclared": "它自稱「{client}」，這個名稱未經確認",
+    "unknownGrant": "已移除的授權",
+    "note": "AI 助手寫的說明（不是 app 的確認）：",
     "count": "{action} {n} 張",
+    "undoes": "將復原：",
     "action": {
       "copy": "複製",
       "move": "移動",
@@ -1688,9 +1727,11 @@
     "typeToConfirm": "請輸入「{text}」確認",
     "needMoveConfirm": "請先確認移動",
     "approve": "核准並套用",
+    "approveUndo": "核准並復原",
     "reject": "拒絕",
     "follow": "查看進度",
-    "card": "{client} 請求整理 {n} 張照片",
+    "card": "{name} 請求整理 {n} 張照片",
+    "cardUndo": "{name} 請求復原整理過的 {n} 張照片",
     "open": "查看並決定"
   },
   "faces": {
@@ -2263,7 +2304,8 @@
     "addNew": "加入資料夾",
     "upToDate": "「{name}」的照片都已分析過；只會補上新增或有變動的照片。",
     "analysing": "已開始分析「{name}」，進度在左下角。",
-    "newOnDisk": "有 {n} 張新照片還沒加入"
+    "newOnDisk": "有 {n} 張新照片還沒加入",
+    "addVideos": "前往影片並建立索引"
   },
   "dock": {
     "label": "進度",
@@ -2456,5 +2498,38 @@
     "reverted": "已還原原圖",
     "undo": "復原",
     "open": "編輯"
+  },
+  "videoPlay": {
+    "playFrom": "從 {at} 播放",
+    "first": "第一次播放要先準備，約 {time}",
+    "firstUnknown": "第一次播放要先準備一下",
+    "preparing": "正在準備播放。可以先關閉，完成後再回來看。",
+    "stopping": "正在取消…",
+    "cancel": "取消準備",
+    "paused": "準備已暫停。",
+    "resume": "繼續準備",
+    "retry": "再試一次",
+    "player": "影片 {name}",
+    "broken": "這個視窗無法播放準備好的影片。可以在檔案總管中用其他程式開啟原檔。",
+    "storage": "查看儲存空間",
+    "update": "更新影片索引",
+    "VIDEO_DECODER_MISSING": "找不到 FFmpeg，無法準備播放。",
+    "VIDEO_DECODER_UNSUPPORTED": "FFmpeg 版本過舊，無法安全讀取影片。更新後再試一次。",
+    "VIDEO_ENCODER_MISSING": "這支影片需要轉檔，但這套 FFmpeg 沒有 H.264 編碼器。請換用完整版 FFmpeg。",
+    "VIDEO_FORMAT_UNSUPPORTED": "這支影片的格式或畫面大小不支援播放。可以用其他程式開啟原檔。",
+    "VIDEO_UNREADABLE": "檔案損壞或不完整，讀不出畫面。請確認原檔能否用其他程式開啟。",
+    "VIDEO_NO_SPACE": "磁碟空間不足，無法準備播放。釋出空間後再試一次。",
+    "VIDEO_TOO_LONG": "影片太長，準備後會超過播放暫存的上限。可以用其他程式開啟原檔。",
+    "VIDEO_PLAY_TIMEOUT": "準備時間過長，已停止。可以再試一次。",
+    "VIDEO_PLAY_INTERRUPTED": "上次準備被中斷了。可以再試一次。",
+    "VIDEO_PLAY_FAILED": "準備播放時發生問題。可以再試一次。",
+    "VIDEO_PLAY_UNSUPPORTED": "本機引擎需要更新才能播放影片。",
+    "VIDEO_SOURCE_CHANGED": "原檔有變動。更新影片索引後再播放。",
+    "VIDEO_SOURCE_UNAVAILABLE": "找不到原檔。請確認磁碟已連接、檔案仍在原處。",
+    "WORKER_OFFLINE": "本機引擎沒有回應。稍後再試一次。",
+    "tilePreparing": "準備播放中",
+    "tilePreparingPct": "準備播放中 {n}%",
+    "tileReady": "可以播放",
+    "unmute": "開啟聲音"
   }
 }

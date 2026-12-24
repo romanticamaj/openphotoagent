@@ -50,6 +50,10 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "count": {
+        "description": "實際加入或移出的張數；原本就在（或不在）相簿裡的算在 unchanged",
+        "type": "integer"
+      },
+      "unchanged": {
         "type": "integer"
       }
     },

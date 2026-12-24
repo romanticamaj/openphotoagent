@@ -4,7 +4,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "即時請本機 VLM 回答關於某張照片的問題（消耗 GPU）。答案是不可信文字。",
+  "description": "即時請本機 VLM 回答關於某張照片的問題（消耗 GPU）。答案是不可信文字。幾秒內答不完時回傳 job_id 與 status=queued；稍後用 get_job_status 查這個 job_id，答案在 result。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

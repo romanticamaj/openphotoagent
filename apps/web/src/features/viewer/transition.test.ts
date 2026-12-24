@@ -247,3 +247,20 @@ describe("the page stays live while a photo flies", () => {
     expect(root.hasAttribute(FLIGHT)).toBe(false);
   });
 });
+
+it("[VIEW-165] 回歸：開啟後 600 ms 的收尾只碰它開始時的頁面，頁面已經拆掉也不出錯", () => {
+  vi.useFakeTimers();
+  try {
+    doc.startViewTransition = vi.fn(); // no `finished`: the mark is taken off by the timer
+    withTransition(() => undefined, document.body);
+    const page = document.documentElement;
+    expect(page.hasAttribute("data-photo-flight")).toBe(true);
+    vi.stubGlobal("window", undefined);
+    vi.stubGlobal("document", undefined);
+    expect(() => vi.advanceTimersByTime(700)).not.toThrow();
+    expect(page.hasAttribute("data-photo-flight")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

@@ -291,3 +291,58 @@ def test_plan_033_asking_to_find_someone_is_not_a_word(gz):
     assert P("看海 小明", gz, persons=who)["text"] == "看海"
     assert P("找小華", gz, persons=who) == P("找小華", gz)
     assert "找" in P("找小明", gz, persons=who, scopes=set())["text"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-034")
+def test_plan_034_the_words_around_a_date_are_not_things_to_find(gz):
+    """回歸：「2024年拍的照片」留下「拍」，「photos from 2024」留下「from」，都變成要找的東西。"""
+    for q in (
+        "2024年拍的照片",
+        "2024年拍的",
+        "去年拍攝的相片",
+        "我2024年拍的照片",
+        "photos from 2024",
+        "photos taken in 2024",
+        "pictures shot in 2024",
+        "2024年在日本拍的照片",
+    ):
+        p = P(q, gz)
+        assert p["text"] == "" and p["filters"]["taken_at"], (q, p["text"])
+    assert P("2024年拍的貓", gz)["text"] == "貓"
+    assert P("cats from 2024", gz)["text"] == "cats"
+    # words of their own, and questions without a date, stay
+    assert P("2024年自拍的照片", gz)["text"].startswith("自拍")
+    assert "拍手" in P("2024年拍手的小孩", gz)["text"]
+    assert P("letters from home", gz)["text"] == "letters from home"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-035")
+def test_plan_035_weeks_and_days_near_today(gz):
+    """Today is Sunday 2026-11-01; a week begins on Monday. 「去年今天」 keeps its own meaning (SRCH-PLAN-024)."""
+    for q, lo, hi, text in (
+        ("上週的貓", "2026-10-19", "2026-10-26", "貓"),
+        ("上個禮拜 海邊", "2026-10-19", "2026-10-26", "海邊"),
+        ("這週", "2026-10-26", "2026-11-02", ""),
+        ("昨天", "2026-10-31", "2026-11-01", ""),
+        ("前天的貓", "2026-10-30", "2026-10-31", "貓"),
+        ("今天", "2026-11-01", "2026-11-02", ""),
+    ):
+        p = P(q, gz)
+        assert p["filters"].get("taken_at") == {"from": lo, "to": hi} and p["text"] == text, (q, p)
+    assert P("上週末", gz)["filters"] == {}  # not the whole week
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-035")
+def test_plan_035_relative_dates_for_other_searches():
+    from datetime import date
+
+    from opagent_search.planner import relative_dates
+
+    today = date(2026, 11, 1)
+    assert relative_dates("去年六月在海邊", today) == ("2025-06-01", "2025-07-01", "海邊")
+    assert relative_dates("上個月", today) == ("2026-10-01", "2026-11-01", "")
+    for q in ("海邊", "七月 海邊", "2023 dog", "", "年年有餘"):
+        assert relative_dates(q, today) is None, q

@@ -1,8 +1,11 @@
-import { Link } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Plan, type VideoSnapshot, videoFrame } from "../../lib/api";
+import { Button } from "../../components/Button";
+import { api, type Plan, type VideoSnapshot, videoFrame } from "../../lib/api";
 import { formatBytes, formatDuration } from "../../lib/format";
+import { problemCode } from "../videos/problem";
 
 function Preview({ video, name, report }: {
   video: VideoSnapshot; name: string; report: (ready: boolean) => void;
@@ -34,6 +37,30 @@ export function VideoStale() {
   return <p role="alert">{t("videoDraft.stale")} <Link to="/videos" className="underline">{t("videoDraft.back")}</Link></p>;
 }
 
+/** A copy that was cancelled: what was not copied can be asked for again, as a new draft to look at and approve. */
+export function CopyTheRest({ plan }: { plan: Plan }) {
+  const { t } = useTranslation();
+  const nav = useNavigate();
+  const left = (plan.actions ?? []).filter((a) => a.status === "planned" && a.video).map((a) => a.video!);
+  const again = useMutation({
+    mutationFn: () => api.prepareVideoCopy({
+      items: left.map((v) => ({ video_id: v.video_id, generation: v.generation, at_ms: v.at_ms })), ...plan.video_copy!,
+    }),
+    onSuccess: (r) => nav({ to: "/videos", search: { prepare: r.operation_id } }),
+  });
+  if (!left.length || !plan.video_copy) return null;
+  return <>
+    <Button variant="ghost" disabledReason={again.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => again.mutate()}>
+      {t("videoDraft.rest", { n: left.length })}
+    </Button>
+    {again.isError && <p role="alert">{t(["videoDraft." + problemCode(again.error), "videoDraft.failed"])}</p>}
+  </>;
+}
+
+/** Cancelled halfway: some copied, the rest untouched, nothing went wrong. */
+export const stoppedCopy = (plan: Plan) => plan.origin === "video" && plan.status === "partially_applied" &&
+  !plan.outcome?.failed && Boolean(plan.actions?.some((a) => a.status === "planned"));
+
 // A draft is approvable only when every exact snapshot has loaded and decoded in this browser.
 export function useVideoFrames(plan: Plan | undefined) {
   const { t } = useTranslation();
@@ -42,7 +69,7 @@ export function useVideoFrames(plan: Plan | undefined) {
   const active = video && plan?.status === "draft" && !plan.discarded;
   const actions = active ? plan.actions ?? [] : [];
   const valid = plan?.origin === "video" && plan.summary.kind === "video-copy" &&
-    actions.length >= 1 && actions.length <= 20 && actions.length === plan.summary.total && actions.length === plan.summary.copy &&
+    actions.length >= 1 && actions.length <= 20 && actions.length === plan.summary.total && actions.length === plan.summary.copy + (plan.summary.same ?? 0) &&
     new Set(actions.map((a) => a.video?.video_id)).size === actions.length &&
     actions.every((a) => a.asset_id === null && a.action === "copy" && a.video?.generation && a.video.video_id &&
       a.video.frame_hash && Number.isSafeInteger(a.video.at_ms) && a.video.at_ms >= 0 && a.video.size_bytes > 0);
@@ -57,7 +84,7 @@ export function useVideoFrames(plan: Plan | undefined) {
   return {
     video,
     failed: active && failed,
-    reason: active && !ready ? { code: "VIDEO_PREVIEW_UNAVAILABLE", message: t(failed ? "videoDraft.stale" : "videoDraft.loading") } : null,
+    reason: active && valid && plan.summary.copy === 0 ? { code: "NOTHING_TO_COPY", message: t("videoDraft.nothing") } : active && !ready ? { code: "VIDEO_PREVIEW_UNAVAILABLE", message: t(failed ? "videoDraft.stale" : "videoDraft.loading") } : null,
     view: active && (failed ? <VideoStale /> :
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
         {actions.map((a, i) => <Preview key={ids[i]} video={a.video!}

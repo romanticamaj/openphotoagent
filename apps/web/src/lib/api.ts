@@ -219,7 +219,7 @@ export type VideoQuery = {
   suggest?: boolean;
 };
 export type VideoClip = {
-  worker_id?: string; generation?: string; copy_ready?: boolean;
+  worker_id?: string; generation?: string; copy_ready?: boolean; play_ready?: boolean;
   id: string; source_id: string; root_alias: string; rel_path: string; name: string; size_bytes: number;
   modified_at: string; duration_ms: number | null; frames_ms: number[]; at_ms: number | null;
   created_at?: string | null;
@@ -242,7 +242,9 @@ export type VideoResults = {
 export type VideoEstimate = {
   expected_files: number | null; estimated_seconds: number | null; ffmpeg: boolean; embedding: boolean;
   decoder_issue?: "decoder_missing" | "decoder_unsupported" | null;
+  known_files?: number | null; skipped_files?: number;
 };
+export type VideosSkipped = { total: number; items: Array<{ rel: string; reason: "format" | "cloud" | "name" }> };
 export type VideoSnapshot = { video_id: string; generation: string; at_ms: number; frame_hash: string; size_bytes: number };
 export type VideoDraftRequest = {
   items: Array<Pick<VideoSnapshot, "video_id" | "generation" | "at_ms">>;
@@ -252,6 +254,12 @@ export type VideoDraftRequest = {
 export type VideoDraftStatus = {
   status: "pending" | "running" | "paused" | "done" | "failed" | "cancelled";
   plan_id: string | null; error: string | null; done: number; total: number;
+};
+/** A copy the browser can play (ADR-0089). `url` opens that copy without headers: a <video> sends none. */
+export type VideoPlayback = {
+  status: "none" | "preparing" | "ready" | "failed";
+  url: string | null; error: string | null; operation: Operation | null;
+  estimate_s: number | null; duration_ms: number | null; mode?: "copy" | "convert" | null;
 };
 export async function videoFrame(id: string, at: number, signal: AbortSignal, snapshot?: VideoSnapshot): Promise<Blob> {
   const query = snapshot ? "?" + new URLSearchParams({ generation: snapshot.generation, frame_hash: snapshot.frame_hash }) : "";
@@ -266,7 +274,7 @@ export type Operation = {
   type: string;
   status: string;
   subject: { id?: string; kind?: string; source_id?: string } | null;
-  progress: { done?: number; total?: number } | null;
+  progress: { done?: number; total?: number; fraction?: number } | null;
   waiting_reason: string | null;
   worker_id?: string | null;
   error: { code: string; params?: Record<string, unknown>; fixes?: Array<{ id?: string; type: string; target?: string | null }> } | null;
@@ -428,7 +436,9 @@ export type Plan = {
   approval_blocker?: "TOKEN_REVOKED" | "PLAN_STALE" | "APPROVAL_REQUIRED";
   /** 捨棄計畫 (ORG-018): a draft closed without output */
   discarded?: boolean;
-  summary: { copy: number; folders: number; total: number; move?: number; trash?: number; kind?: string };
+  /** a local video copy: where it goes, to ask for what is left again */
+  video_copy?: Pick<VideoDraftRequest, "target" | "layout">;
+  summary: { copy: number; folders: number; total: number; same?: number; move?: number; trash?: number; kind?: string };
   outcome: { done: number; renamed: number; same_skipped: number; skipped: number; failed: number } | null;
   actions?: PlanAction[];
 };
@@ -651,6 +661,9 @@ export const api = {
     return req<VideoResults>("GET", `/videos?${params}`);
   },
   videoEstimate: (id: string) => req<VideoEstimate>("GET", `/sources/${encodeURIComponent(id)}/videos/estimate`),
+  videosSkipped: (id: string) => req<VideosSkipped>("GET", `/sources/${encodeURIComponent(id)}/videos/skipped`),
+  videoPlayback: (id: string) => req<VideoPlayback>("GET", `/videos/${encodeURIComponent(id)}/playback`),
+  playVideo: (id: string) => req<VideoPlayback>("POST", `/videos/${encodeURIComponent(id)}/playback`),
   prepareVideoCopy: (body: VideoDraftRequest) => req<{ operation_id: string }>("POST", "/videos/copy-drafts", body),
   videoCopyStatus: (id: string) => req<VideoDraftStatus>("GET", `/videos/copy-drafts/${encodeURIComponent(id)}`),
   indexVideos: (id: string) => req<{ operation_id: string; task_id: string }>("POST", `/sources/${encodeURIComponent(id)}/videos/index`),

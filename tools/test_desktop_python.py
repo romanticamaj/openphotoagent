@@ -4,6 +4,7 @@
 machine's uv-managed CPython and the tree had no standard library, so the installed app could not start its
 sidecar on any user's machine (found by the installer-size deliberation, ADR-0022)."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -284,3 +285,14 @@ def test_srch_sem_039_desktop_keeps_the_person_name_guard_in_the_pruned_package(
         env=env,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.unit
+@pytest.mark.security
+@pytest.mark.tc("VID-PLAY-019")
+def test_vid_play_019_the_app_window_may_play_from_the_local_api_only():
+    """The window is not on the API's origin: without its own rule, a video falls back to 'self' and never loads."""
+    conf = json.loads((ROOT / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+    rules = dict(rule.strip().split(" ", 1) for rule in conf["app"]["security"]["csp"].split(";"))
+    assert rules["media-src"].split() == ["'self'", "http://127.0.0.1:*"]
+    assert rules["default-src"] == "'self'"

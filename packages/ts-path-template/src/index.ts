@@ -83,6 +83,38 @@ function fixReserved(s: string): string {
   return RESERVED.has(base.toUpperCase()) ? `${base}_${i < 0 ? "" : s.slice(i)}` : s;
 }
 
+// the undo folder: nothing is ever organized into it
+const TRASH_NAME = ".opagent-trash";
+const ILLEGAL = new Set([..."<>:\"|?*\\/"]);
+const HIDDEN = /^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u115f\u1160\u2800\u3164\uffa0]$/u;
+
+function reservedBase(seg: string): string | null {
+  const base = pyRstrip(seg.split(".")[0], (ch) => ch === " " || ch === ".");
+  return RESERVED.has(base.toUpperCase()) ? base : null;
+}
+
+/** The first character a person cannot see (control, zero-width, bidi); a joiner inside an emoji is not one. */
+export function hiddenChar(s: string): string | null {
+  const a = Array.from(s);
+  for (let i = 0; i < a.length; i++) {
+    if (!HIDDEN.test(a[i])) continue;
+    const joins = a[i] === "\u200d" && i > 0 && i < a.length - 1 && /^\p{So}$/u.test(a[i + 1]) && /^[\p{So}\p{Sk}\p{Mn}]$/u.test(a[i - 1]);
+    if (!joins) return a[i];
+  }
+  return null;
+}
+
+/** A folder or file name every supported disk takes, written as it stands (CORE-TPL-026). */
+export function segmentOk(seg: string): boolean {
+  return !(seg === "" || seg === "." || seg === ".." || /[. ]$/.test(seg) || Array.from(seg).some((ch) => ILLEGAL.has(ch)) ||
+    hiddenChar(seg) !== null || reservedBase(seg) !== null || seg.toLowerCase() === TRASH_NAME);
+}
+
+function putTogether(seg: string): string {
+  const base = reservedBase(seg);
+  return base === null ? seg : `${base}_${seg.slice(seg.split(".")[0].length)}`;
+}
+
 export function sanitizeSegment(value: string, limit = MAX_SEGMENT): string {
   let s = value.normalize("NFC");
   s = Array.from(s).filter((ch) => !REMOVE.has(ch)).map((ch) => (REPLACE.has(ch) ? "_" : ch)).join("");
@@ -125,6 +157,9 @@ export function compileTemplate(template: string): Template {
     pos = start + m[0].length;
   }
   if (pos < template.length) parts.push({ literal: template.slice(pos) });
+  if (parts.some((p) => hiddenChar(p.fmt ?? "") !== null)) throw new TemplateError("TEMPLATE_NAME_INVALID", 1);
+  const said = parts.map((p) => p.literal ?? (p.variable === "taken_at" ? strftime("2001-12-23T10:20:30", p.fmt || "%Y") : "x")).join("");
+  if (!said.split("/").every(segmentOk)) throw new TemplateError("TEMPLATE_NAME_INVALID", 1);
   return { source: template, parts, usesDate: parts.some((x) => x.variable === "taken_at") };
 }
 
@@ -158,18 +193,18 @@ export function render(tpl: Template, v: Values, takenAt: string | null, mtime: 
   for (const p of tpl.parts) {
     if (p.literal !== undefined) out.push(p.literal);
     else if (p.variable === "taken_at") out.push(strftime(when, p.fmt || "%Y-%m-%d"));
-    else if (p.variable === "ext") out.push(v.ext);
+    else if (p.variable === "ext") out.push(Array.from(v.ext).filter((ch) => !REMOVE.has(ch)).map((ch) => (REPLACE.has(ch) ? "_" : ch)).join(""));
     else {
       let raw: string | null | undefined = p.variable === "tag" ? tagValue(v, p.fmt ?? "") : (v as Record<string, any>)[p.variable!];
       if (raw === null || raw === undefined || raw === "") raw = fallback?.[p.variable!] || UNKNOWN[lang] || UNKNOWN.en;
       out.push(sanitizeSegment(String(raw)));
     }
   }
-  const segs = out.join("").split("/");
+  const segs = out.join("").split("/").map(putTogether);
   const last = segs[segs.length - 1];
   if (bytes(last) > MAX_SEGMENT) {
     const ext = v.ext && last.endsWith(v.ext) ? v.ext : "";
     segs[segs.length - 1] = truncateBytes(last.slice(0, last.length - ext.length), MAX_SEGMENT - bytes(ext)) + ext;
   }
-  return { rel: segs.map((s) => truncateBytes(s, MAX_SEGMENT)).join("/"), date_source: tpl.usesDate ? source : null };
+  return { rel: segs.map((s) => pyRstrip(truncateBytes(s, MAX_SEGMENT), (ch) => ch === "." || ch === " ") || "_").join("/"), date_source: tpl.usesDate ? source : null };
 }

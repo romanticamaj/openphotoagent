@@ -5,7 +5,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "修正照片的標籤、分類或說明（等同人工覆核，不動原檔）。id 或 selection_id（≤ 500 張）二擇一。至少要有一項變更（add_tags、remove_tags、category 或 caption）；只有 note 或內容與現況相同會回 NO_CHANGE。category 必須是 list_categories 回傳的 key。updated 是實際變更的張數。",
+  "description": "修正照片的標籤、分類或說明（等同人工覆核，不動原檔）。id 或 selection_id（≤ 500 張）二擇一。至少要有一項變更（add_tags、remove_tags、category 或 caption）；只有 note 或內容與現況相同會回 NO_CHANGE。category 必須是 list_categories 回傳的 key。updated 是實際變更的張數。使用者在 app 內親自確認、修正或略過過的答案預設會保留，不會被改掉：kept_person_answers 是因此沒有更動的張數，請告訴使用者。只有使用者明確要求覆蓋自己的答案時，才把 overwrite_person_answers 設為 true。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -46,6 +46,11 @@
         "maxLength": 500,
         "type": "string"
       },
+      "overwrite_person_answers": {
+        "default": false,
+        "description": "true：連使用者親自給過的答案也取代。預設 false。",
+        "type": "boolean"
+      },
       "remove_tags": {
         "items": {
           "maxLength": 100,
@@ -65,6 +70,10 @@
   "outputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "kept_person_answers": {
+        "description": "因為使用者親自答過而保留原答案的張數",
+        "type": "integer"
+      },
       "review_ids": {
         "items": {
           "type": "string"

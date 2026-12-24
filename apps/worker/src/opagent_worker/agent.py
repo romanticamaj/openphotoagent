@@ -93,13 +93,15 @@ RPC_KINDS = frozenset(
         "video_copy_prepare",
         "video_estimate",
         "video_index",
+        "video_play",
+        "video_play_probe",
         "vlm_ask",
     }
 )
 
 
 # quick and read-only: a person is waiting on these, so they do not queue behind a scan (IMP-004)
-QUICK_KINDS = ("browse", "folder_preview", "folder_thumb", "video_estimate")
+QUICK_KINDS = ("browse", "folder_preview", "folder_thumb", "video_estimate", "video_play_probe")
 
 
 class _ScanReporter(NullReporter):
@@ -190,6 +192,12 @@ class WorkerAgent:
         self.last_scan_skipped_before_cursor = 0
         self._dl_thread: threading.Thread | None = None
         self.boot_id = uuid.uuid4().hex  # one per process (restart detection, OP-006)
+        from .video_play import CACHE_BYTES
+
+        self.play_cache_bytes = CACHE_BYTES  # playable copies of videos (ADR-0089)
+        self.play_stop = threading.Event()  # the process is ending: a running conversion ends with it
+        self.playing: set[str] = set()
+        self._play_threads: list[threading.Thread] = []
         self.apply_throttle_s = 0.0  # test hook (E2E-B-008): pause between file actions
         # remote worker (v0.5): the control plane is elsewhere; egress policy and channel apply (remote.py)
         from .remote import PROTOCOL_VERSION
@@ -426,6 +434,8 @@ class WorkerAgent:
                 "boot_id": self.boot_id,
                 "output_replay": True,
                 "video_copy_v1": not self.remote,
+                "video_play_v1": not self.remote,
+                "video_probe_v1": not self.remote,
                 "app_version": _version(),
                 "models": models,
                 "quick_suggest": not self.remote and self.embedder is not None,
@@ -472,8 +482,8 @@ class WorkerAgent:
         self._accept_download()
         busy = self._dl_thread is not None and self._dl_thread.is_alive()
         body: dict[str, Any] = {"worker_id": self.worker_id, "wait_s": wait_s, "boot_id": self.boot_id}
-        if background_downloads and busy:
-            body["exclude_kinds"] = ["download"]
+        if background_downloads:  # the quick loop hands videos to play to threads of their own (ADR-0089)
+            body["exclude_kinds"] = ["video_play", *(["download"] if busy else [])]
         if self.channel is not None:
             from .remote import UpgradeRequired
 
@@ -563,7 +573,7 @@ class WorkerAgent:
         self.waiting.pop(task["id"], None)
         if task["kind"] == "video_index" and "generation" in task["payload"]:
             result = {**result, "generation": task["payload"]["generation"]}
-        if task["kind"] in ("video_index", "video_estimate", "video_copy_prepare", "quick_suggest") or (
+        if task["kind"] in ("video_index", "video_estimate", "video_copy_prepare", "video_play", "quick_suggest") or (
             "video_copy" in task["payload"]
         ):
             result.pop("detail", None)  # a decoder or filesystem error may contain a local path
@@ -1046,6 +1056,9 @@ class WorkerAgent:
         try:
             self._run_forever(stop)
         finally:
+            self.play_stop.set()
+            for t in self._play_threads:
+                t.join(10)
             self.stop_downloads()
 
     def _run_forever(self, stop: Any) -> None:
@@ -1072,9 +1085,22 @@ class WorkerAgent:
         finally:
             watch.stop()
 
+    def _quick_lease(self) -> dict[str, Any]:
+        from .video_play import MAX_PARALLEL
+
+        self._play_threads = [t for t in self._play_threads if t.is_alive()]
+        kinds = [*QUICK_KINDS, *(["video_play"] if len(self._play_threads) < MAX_PARALLEL else [])]
+        return {"worker_id": self.worker_id, "wait_s": 0.5, "boot_id": self.boot_id, "only_kinds": kinds}
+
+    def _quick_task(self, task: dict[str, Any]) -> None:
+        if task["kind"] != "video_play":
+            return self._run_task(task)
+        thread = threading.Thread(target=self._run_task, args=(task,), name="video-play", daemon=True)
+        self._play_threads.append(thread)
+        return thread.start()
+
     def _quick_loop(self, stop: Any) -> None:
         """Browsing and folder previews answer while the main loop is inside a scan (IMP-004)."""
-        body = {"worker_id": self.worker_id, "wait_s": 0.5, "boot_id": self.boot_id, "only_kinds": list(QUICK_KINDS)}
         next_disk = 0.0
         while not stop.is_set():
             now = self.clock.monotonic()
@@ -1088,9 +1114,9 @@ class WorkerAgent:
                 except Exception:
                     _log.warning("model disk report unavailable")
             try:
-                r = self.client.post("/worker-api/v1/lease", json=body)
+                r = self.client.post("/worker-api/v1/lease", json=self._quick_lease())
                 if r.status_code == 200:
-                    self._run_task(r.json())
+                    self._quick_task(r.json())
                 elif r.status_code != 204:
                     stop.wait(1.0)
             except Exception:  # the API may be restarting
@@ -1127,6 +1153,16 @@ class WorkerAgent:
         from .video_prepare import prepare
 
         return prepare(self, p, task_id)
+
+    def _do_video_play(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .video_play import play
+
+        return play(self, p, task_id)
+
+    def _do_video_play_probe(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
+        from .video_play import probe
+
+        return probe(self, p)
 
     def _do_video_estimate(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
         from .videos import estimate
@@ -1246,11 +1282,24 @@ class WorkerAgent:
         from .video_lease import output
 
         with output(self, p, task_id) as (executor, lease):
-            return self._apply_output(p, task_id, executor, lease)
+            try:
+                return self._apply_output(p, task_id, executor, lease)
+            except (_Abandoned, _InvalidVideoCopy):
+                raise
+            except Exception:
+                _log.exception("applying a plan broke off")
+                from .output_resume import settle
+
+                # the plan was half carried out and nobody could undo it: say what the journal knows (OUT-EXE-027)
+                rep = settle(executor, p["plan_id"], self._actions(p), bool(p.get("move_confirmed")))
+                return {"results": [r.__dict__ for r in rep.results], "status": rep.status, "waiting_reason": None}
+
+    def _actions(self, p: dict[str, Any]) -> list[Action]:
+        eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
+        return [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
 
     def _apply_output(self, p: dict[str, Any], task_id: str, executor: Executor, lease: Any) -> dict[str, Any]:
-        eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
-        actions = [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
+        actions = self._actions(p)
         done = [0]
 
         def control() -> str | None:
@@ -1283,7 +1332,7 @@ class WorkerAgent:
         }
 
     def _do_undo(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:
-        from .undo import reverse
+        from .undo import reverse_all
         from .video_lease import output
 
         if not task_id and "action_ids" not in p and "video_copy" not in p:
@@ -1306,7 +1355,7 @@ class WorkerAgent:
                 raise _Abandoned() from exc
 
         with output(self, p, task_id, undo=True) as (executor, lease):
-            return {"results": reverse(executor, p["plan_id"], p.get("action_ids"), control)}
+            return reverse_all(executor, p["plan_id"], p.get("action_ids"), p.get("unsure_ids"), control)
 
     def _progress_poster(self, task_id: str, on_control: Any) -> Any:
         """Stream download progress to the Operation (≤ 4/s) and hand pause/cancel requests back (06 §2)."""

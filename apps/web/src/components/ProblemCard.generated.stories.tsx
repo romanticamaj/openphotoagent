@@ -6,6 +6,7 @@ const meta: Meta<typeof ProblemCard> = { title: "Errors/ProblemCard", component:
 export default meta;
 type S = StoryObj<typeof ProblemCard>;
 
+export const ApplyInterrupted: S = { args: { problem: {"code": "APPLY_INTERRUPTED", "params": {}, "fixes": [{"id": "plan", "type": "open_settings", "target": "plan"}]} } };
 export const ApprovalExpired: S = { args: { problem: {"code": "APPROVAL_EXPIRED", "params": {}, "fixes": [{"id": "request_again", "type": "retry", "target": "request_again"}]} } };
 export const ApprovalNotPending: S = { args: { problem: {"code": "APPROVAL_NOT_PENDING", "params": {"status": "‹status›"}, "fixes": [{"id": "plan", "type": "open_settings", "target": "plan"}]} } };
 export const AssistantEndpointInsecure: S = { args: { problem: {"code": "ASSISTANT_ENDPOINT_INSECURE", "params": {"url": "‹url›"}, "fixes": [{"id": "assistant", "type": "open_settings", "target": "assistant"}]} } };
@@ -86,6 +87,7 @@ export const PackIncompatible: S = { args: { problem: {"code": "PACK_INCOMPATIBL
 export const PackSignatureInvalid: S = { args: { problem: {"code": "PACK_SIGNATURE_INVALID", "params": {"pack": "‹pack›"}, "fixes": [{"id": "other_mirror", "type": "retry", "target": "other_mirror"}, {"id": "report_issue", "type": "open_docs", "target": "report-issue"}]} } };
 export const PackUnsafeArchive: S = { args: { problem: {"code": "PACK_UNSAFE_ARCHIVE", "params": {"pack": "‹pack›", "reason": "‹reason›"}, "fixes": [{"id": "report_issue", "type": "open_docs", "target": "report-issue"}]} } };
 export const PathInvalid: S = { args: { problem: {"code": "PATH_INVALID", "params": {}, "fixes": [{"id": "mcp/folder_scope", "type": "open_docs", "target": "mcp/folder-scope"}]} } };
+export const PathViolation: S = { args: { problem: {"code": "PATH_VIOLATION", "params": {}, "fixes": [{"id": "new_plan", "type": "retry", "target": "new_plan"}]} } };
 export const PerfCpuOnlySlow: S = { args: { problem: {"code": "PERF_CPU_ONLY_SLOW", "params": {"eta": "‹eta›", "n": "‹n›"}, "fixes": [{"id": "external_endpoint", "type": "open_settings", "target": "external-endpoint"}, {"id": "continue_anyway", "type": "choose_alternative", "target": "continue_anyway"}]} } };
 export const PermissionDeniedRole: S = { args: { problem: {"code": "PERMISSION_DENIED_ROLE", "params": {"permission": "‹permission›"}, "fixes": [{"id": "request_approval", "type": "open_docs", "target": "request-approval"}]} } };
 export const PersonNameTaken: S = { args: { problem: {"code": "PERSON_NAME_TAKEN", "params": {}, "fixes": [{"id": "people", "type": "open_settings", "target": "people"}]} } };

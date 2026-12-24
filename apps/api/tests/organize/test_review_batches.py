@@ -134,3 +134,44 @@ def test_rev_107_which_of_them_still_wait(embedded_pg, sandbox_tree, tmp_path):
     out = client.post("/api/v1/reviews/waiting", json={"review_ids": [*ids[:3], "nope"]}).json()
     assert out == {"waiting": ids[1:3]}
     assert client.post("/api/v1/reviews/waiting", json={"review_ids": []}).json() == {"waiting": []}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-108")
+def test_rev_108_an_analysis_that_moved_nothing_can_be_taken_back(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：只做分析的工作完成後，「復原」也被拒絕，雖然沒有任何檔案動過。"""
+    client, j, eng = _asked(embedded_pg, sandbox_tree, tmp_path)
+    food = [r["id"] for r in client.get(f"/api/v1/reviews?category=food&job_id={j['id']}").json()["items"]]
+
+    def reopen():
+        client.post("/api/v1/reviews/confirm", json={"category": "food", "review_ids": food})
+        r = client.post("/api/v1/reviews/reopen", json={"review_ids": food})
+        return r.status_code, r.json().get("code"), len(r.json().get("reopened") or [])
+
+    def put(job, plan, params="{}"):
+        with eng.begin() as c:
+            c.execute(text("UPDATE output_plan SET status=:p WHERE job_id=:j"), {"p": plan, "j": j["id"]})
+            c.execute(
+                text("UPDATE job SET status=:s, params = params || CAST(:x AS jsonb) WHERE id=:j"),
+                {"s": job, "x": params, "j": j["id"]},
+            )
+
+    refused = (409, "REVIEW_ALREADY_APPLIED", 0)
+    for job, plan in (
+        ("applying", "applying"),
+        ("completed", "applied"),
+        ("completed", "partially_applied"),
+        ("completed", "failed"),
+        ("undoing", "undoing"),
+        ("undone", "undone"),
+    ):
+        put(job, plan)
+        assert reopen() == (refused if plan != "failed" else (200, None, 8)), (job, plan)  # failed: nothing was written
+    put("completed", "draft", '{"outcome": "discarded"}')
+    assert reopen() == (200, None, 8)  # the plan was thrown away
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM output_action"))
+        c.execute(text("UPDATE job SET plan_id=NULL, kind='label', status='completed' WHERE id=:j"), {"j": j["id"]})
+        c.execute(text("DELETE FROM output_plan"))
+    assert reopen() == (200, None, 8)
+    assert client.get(f"/api/v1/reviews?job_id={j['id']}&category=food").json()["count"] == 8

@@ -179,6 +179,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/sources/{source_id}/scan-preview"): J,
     ("POST", "/api/v1/sources/{source_id}/videos/index"): J,
     ("POST", "/api/v1/videos/copy-drafts"): J,
+    ("POST", "/api/v1/videos/{video_id}/playback"): J,
     ("POST", "/api/v1/sources/{source_id}/analyze"): J,
     ("PUT", "/api/v1/sources/{source_id}/watch"): SRC,
     ("POST", "/api/v1/system/backup"): WSM,

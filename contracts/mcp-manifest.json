@@ -2202,6 +2202,11 @@
           "maxLength": 500,
           "type": "string"
         },
+        "overwrite_person_answers": {
+          "default": false,
+          "description": "true：連使用者親自給過的答案也取代。預設 false。",
+          "type": "boolean"
+        },
         "remove_tags": {
           "items": {
             "maxLength": 100,

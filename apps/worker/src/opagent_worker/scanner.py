@@ -25,7 +25,7 @@ from typing import Any
 
 import blake3
 from opagent_core.path_template import DateSource
-from opagent_core.video import FORMATS
+from opagent_core.video import FORMATS, OTHER_VIDEO
 from opagent_fs.safepath import Sandbox
 from PIL import Image
 
@@ -190,9 +190,13 @@ def _walk(
                 stack.append(Path(e.path))
                 continue
             is_video = Path(rel).suffix.lower() in VIDEO_EXT
-            if videos_only and not is_video:
+            other = videos_only and Path(rel).suffix.lower() in OTHER_VIDEO
+            if videos_only and not is_video and not other:
                 continue
             if _matches(rel, excl) or not _matches(rel, include):
+                continue
+            if other:
+                skipped.append(Skipped(rel, "video_format"))
                 continue
             st = e.stat(follow_symlinks=False)
             if _is_placeholder(st, e.path):

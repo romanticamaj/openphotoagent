@@ -1,15 +1,15 @@
 # Reviewed equivalent mutants (docs/09 §5.6). Format: <file>:<line>:<operator>  # <exact reviewed source line>
 # path_template.py
 packages/core/src/opagent_core/path_template.py:79:bool  # join_next = False
-packages/core/src/opagent_core/path_template.py:202:cmp0  # if m.start() > pos:
-packages/core/src/opagent_core/path_template.py:215:cmp0  # if pos < len(template):
-packages/core/src/opagent_core/path_template.py:234:str  # assert when is not None, "either taken_at or mtime is required"
-packages/core/src/opagent_core/path_template.py:245:cmp0  # if len(last.encode("utf-8")) > MAX_SEGMENT_BYTES:
+packages/core/src/opagent_core/path_template.py:269:cmp0  # if m.start() > pos:
+packages/core/src/opagent_core/path_template.py:282:cmp0  # if pos < len(template):
+packages/core/src/opagent_core/path_template.py:308:str  # assert when is not None, "either taken_at or mtime is required"
+packages/core/src/opagent_core/path_template.py:319:cmp0  # if len(last.encode("utf-8")) > MAX_SEGMENT_BYTES:
 # fs-sandbox (reasons: docs/mutation-equivalents.md, fs-sandbox table)
 # executor.py: _commit's default op="copy" is never used; its only caller always passes op
-packages/fs-sandbox/src/opagent_fs/executor.py:255:str  # def _commit(self, tmp: Path, dst: SafePath, a: Action, plan_id: str = "", op: str = "copy") -> SafePath:
+packages/fs-sandbox/src/opagent_fs/executor.py:275:str  # def _commit(self, tmp: Path, dst: SafePath, a: Action, plan_id: str = "", op: str = "copy") -> SafePath:
 # executor.py: a done entry's seq is referenced only by its "undone" entries, so and->or adds only intent seqs / None
-packages/fs-sandbox/src/opagent_fs/executor.py:622:boolop  # undone = {e["ref_seq"] for e in entries if e["phase"] == "undone" and e["ref_seq"] is not None}
+packages/fs-sandbox/src/opagent_fs/executor.py:642:boolop  # undone = {e["ref_seq"] for e in entries if e["phase"] == "undone" and e["ref_seq"] is not None}
 # fsops.py: CHUNK is the I/O buffer size; hashes and copies are byte-identical for any chunk size
 packages/fs-sandbox/src/opagent_fs/fsops.py:22:num  # CHUNK = 1 << 20
 # fsops.py: split point of the first chunk around the test-only crash hook; written bytes are identical

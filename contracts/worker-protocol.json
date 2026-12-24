@@ -1181,6 +1181,22 @@
             ],
             "title": "Persons None"
           },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "corrected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
           "scope": {
             "anyOf": [
               {
@@ -2683,6 +2699,16 @@
             "title": "Video Copy V1",
             "type": "boolean"
           },
+          "video_play_v1": {
+            "default": false,
+            "title": "Video Play V1",
+            "type": "boolean"
+          },
+          "video_probe_v1": {
+            "default": false,
+            "title": "Video Probe V1",
+            "type": "boolean"
+          },
           "worker_id": {
             "title": "Worker Id",
             "type": "string"
@@ -3063,6 +3089,16 @@
             "default": false,
             "title": "Soft Only",
             "type": "boolean"
+          },
+          "sort": {
+            "default": "relevance",
+            "enum": [
+              "relevance",
+              "taken_at_desc",
+              "taken_at_asc"
+            ],
+            "title": "Sort",
+            "type": "string"
           }
         },
         "title": "SearchIn",
@@ -3497,6 +3533,22 @@
               }
             ],
             "title": "Persons None"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "corrected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
           },
           "scope": {
             "anyOf": [
@@ -5476,6 +5528,8 @@
     "video_copy_prepare",
     "video_estimate",
     "video_index",
+    "video_play",
+    "video_play_probe",
     "vlm_ask"
   ],
   "x-welcome": {

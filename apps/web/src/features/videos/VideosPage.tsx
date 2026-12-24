@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { readOnlyDemo } from "../../lib/demo";
 import { useEffect, useRef, useState } from "react";
@@ -10,11 +10,12 @@ import { StudioIcon } from "../../components/StudioIcon";
 import { VisualReferences } from "../../components/VisualReferences";
 import { api, type Operation, type VideoClip } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
+import { useActivity } from "../activity/ActivityHost";
 import { fromApi } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
 import { DecoderHelp } from "./DecoderHelp";
 import { VideoPreview, VideoTile } from "./VideoPreview";
-import { VideoPreparation, VideoResultsGrid } from "./VideoCopy";
+import { VideoChoice, VideoPreparation, VideoResultsGrid } from "./VideoCopy";
 import "./videos.css";
 
 type Filters = { q?: string; source?: string; from?: string; to?: string; visual?: boolean; date_basis?: string; prepare?: string };
@@ -33,6 +34,71 @@ function Issue({ message, retry, label }: { message: string; retry?: () => void;
   </div>;
 }
 
+const CHOSEN = "opa.videos.chosen";
+/** The selection of this tab, after a reload. Checked again by version when the copy is prepared. */
+function remembered(): VideoClip[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(CHOSEN) ?? "[]") as VideoClip[];
+    return Array.isArray(list) && list.length <= 20 && list.every((v) => typeof v?.id === "string" && typeof v.generation === "string" &&
+      typeof v.name === "string" && Array.isArray(v.frames_ms) && typeof v.size_bytes === "number") ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/** One index at work, or resting: how far it is, and the ways to stop it or go on (VID-UI-023). */
+function IndexRun({ op, folder, refresh }: { op: Operation; folder: string; refresh: () => Promise<unknown> }) {
+  const { t, i18n } = useTranslation();
+  const act = useMutation({
+    mutationFn: (what: "pause" | "resume" | "cancel") => what === "pause" ? api.pauseOp(op.id) : what === "resume" ? api.resumeOp(op.id) : api.cancelOp(op.id),
+    onSettled: refresh,
+  });
+  const resting = stalled(op);
+  const { done, total } = op.progress ?? {};
+  const busy = act.isPending ? { code: "BUSY", message: t("film.working") } : null;
+  const n = (value: number) => value.toLocaleString(i18n.language);
+  return <section className="film-progress" data-resting={resting}>
+    <strong>{(folder ? folder + " · " : "") + t(resting ? "film.paused" : "film.busy")}</strong>
+    {total ? <span className="tnum">{t("film.count", { done: n(done ?? 0), total: n(total) })}</span> : null}
+    <OperationProgress op={fromApi(op)} variant="inline" />
+    {readOnlyDemo() || ["cancelling", "pausing"].includes(op.status) ? null : <span className="film-run-actions">
+      <Button variant={resting ? "primary" : "ghost"} disabledReason={busy} onClick={() => act.mutate(resting ? "resume" : "pause")}>
+        <StudioIcon name={resting ? "play" : "pause"} size={14} /> {t(resting ? "film.resume" : "film.pause")}
+      </Button>
+      <Button variant="ghost" onClick={() => act.mutate("cancel")}>{t("film.cancel")}</Button>
+    </span>}
+    <p role="status">{t("film.partial")}</p>
+  </section>;
+}
+
+/** After a cancelled index: said once, with what is missing, and the way to go on (VID-UI-024). */
+function Cancelled({ op, folder, refresh }: { op: Operation; folder: string; refresh: () => Promise<unknown> }) {
+  const { t, i18n } = useTranslation();
+  const missing = (op as { result?: { missing?: number } | null }).result?.missing;
+  const start = useMutation({ mutationFn: () => api.indexVideos(op.subject!.source_id!), onSettled: refresh });
+  return <section className="film-progress" role="status">
+    <p>{(folder ? folder + " · " : "") + (missing ? t("film.cancelled", { n: missing.toLocaleString(i18n.language) }) : t("film.cancelledPlain"))}</p>
+    {readOnlyDemo() ? null : <Button variant="ghost" disabledReason={start.isPending ? { code: "BUSY", message: t("film.working") } : null}
+      onClick={() => start.mutate()}>{t("film.goOn")}</Button>}
+  </section>;
+}
+
+/** Video files the index did not take, by name and with the reason (VID-UI-025). */
+function Skipped({ sources }: { sources: string[] }) {
+  const { t, i18n } = useTranslation();
+  const reports = useQueries({ queries: sources.map((id) => ({
+    queryKey: ["videos-skipped", id], queryFn: () => api.videosSkipped(id), retry: false, staleTime: 30_000,
+  })) }).flatMap((r) => r.data ? [r.data] : []);
+  const total = reports.reduce((n, r) => n + r.total, 0);
+  const items = reports.flatMap((r) => r.items);
+  if (!total) return null;
+  return <details className="film-skipped">
+    <summary>{t("film.skipped", { n: total.toLocaleString(i18n.language) })}</summary>
+    <ul>{items.map((f) => <li key={f.rel}><bdi>{f.rel}</bdi> <small>{t(`film.skipReason.${f.reason}`)}</small></li>)}</ul>
+    {total > items.length ? <p>{t("film.skippedMore", { n: (total - items.length).toLocaleString(i18n.language) })}</p> : null}
+  </details>;
+}
+
 function Estimate({ id, fresh, onStarted }: { id: string; fresh: boolean; onStarted: () => Promise<void> }) {
   const { t, i18n } = useTranslation();
   const estimate = useQuery({
@@ -47,7 +113,7 @@ function Estimate({ id, fresh, onStarted }: { id: string; fresh: boolean; onStar
     <div className="film-estimate">
       <div>
         <strong>{empty ? t("visualReference.emptyEstimate") : d.expected_files !== null && d.estimated_seconds !== null ?
-          t("film.estimate", { n: d.expected_files.toLocaleString(i18n.language), time: formatDuration(1000 * d.estimated_seconds, i18n.language) }) :
+          t(d.known_files ? "film.estimateKnown" : "film.estimate", { known: (d.known_files ?? 0).toLocaleString(i18n.language), n: d.expected_files.toLocaleString(i18n.language), time: formatDuration(1000 * d.estimated_seconds, i18n.language) }) :
           t("film.unknown")}</strong>
         {empty && <p>{t("visualReference.emptyHint")}</p>}
         <p>{t(d.decoder_issue === "decoder_unsupported" ? "frameIssue.decoder_unsupported" : !d.ffmpeg ? "film.noFF" : d.embedding ? "film.yesAI" : "film.noAI")}{" "}
@@ -88,6 +154,21 @@ function LocalVideos(filters: Filters) {
   const invalidBasis = filters.date_basis !== undefined && filters.date_basis !== basis;
   const [manage, setManage] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [folded, setFolded] = useState(true); // the filters, on a narrow screen
+  const [chosen, setChosen] = useState<VideoClip[]>(remembered);
+  useEffect(() => {
+    try {
+      if (chosen.length) sessionStorage.setItem(CHOSEN, JSON.stringify(chosen));
+      else sessionStorage.removeItem(CHOSEN);
+    } catch { /* private mode: it lasts until the reload */ }
+  }, [chosen]);
+  // a video that was being prepared is ready, or not: its tile asks again
+  const plays = (useActivity().data ?? []).filter((o) => o.type === "video.play").map((o) => o.id).sort().join();
+  const before = useRef(plays);
+  useEffect(() => {
+    if (before.current.split(",").some((id) => id && !plays.includes(id))) void client.invalidateQueries({ queryKey: ["videos"] });
+    before.current = plays;
+  }, [plays, client]);
   const [selected, select] = useState<{ clip: VideoClip; trigger: HTMLButtonElement } | null>(null);
   const change = (patch: Filters) => void nav({ to: "/videos", search: { ...filters, ...patch } });
   const clear = () => void nav({ to: "/videos", search: {} });
@@ -118,8 +199,17 @@ function LocalVideos(filters: Filters) {
     const key = op.subject?.source_id ?? "";
     if (!byFolder.has(key)) byFolder.set(key, op);
   }
-  const problems = [...byFolder.values()].filter((op) => stalled(op) || op.status === "failed");
-  const locked = running.length > 0 || problems.some(stalled);
+  const newest = [...byFolder.values()];
+  const problems = newest.filter((op) => op.status === "failed");
+  const atWork = [...running, ...newest.filter(stalled)];
+  const dropped = newest.filter((op) => op.status === "cancelled");
+  const finished = newest.filter((op) => op.status === "succeeded").map((op) => op.subject!.source_id!).filter(Boolean);
+  const locked = atWork.length > 0;
+  const folderOf = (op: Operation) => {
+    const folder = all.find((s) => s.id === op.subject?.source_id);
+    return folder ? sourceName(folder) : "";
+  };
+  const refreshOps = () => Promise.all([ops.refetch(), client.invalidateQueries({ queryKey: ["videos"] })]);
   const error = invalidBasis ? "film.badBasis" : !validDay(from) || !validDay(to) || (to && from && to < from) ? "film.badDate" :
     Array.from(q).length > 200 ? "film.badQ" : missing ? "film.unavailable" : undefined;
   const query = (offset: number, suggest?: boolean) => api.videos({
@@ -134,6 +224,8 @@ function LocalVideos(filters: Filters) {
       return page.items.length && offset < page.total ? offset : undefined;
     },
     enabled: !error, retry: false,
+    // the last answer stays in sight until the next one is there: no skeleton, no empty card in between (VID-UI-027)
+    placeholderData: keepPreviousData,
     refetchInterval: running.length && !q ? 4500 : false,
   });
   const previous = useRef<string | undefined>(undefined);
@@ -143,6 +235,7 @@ function LocalVideos(filters: Filters) {
     if (previous.current !== undefined && stamp !== previous.current) {
       void client.invalidateQueries({ queryKey: ["videos"] });
       void client.invalidateQueries({ queryKey: ["video-estimate"] });
+      void client.invalidateQueries({ queryKey: ["videos-skipped"] });
     }
     previous.current = stamp;
   }, [client, stamp, ops.isSuccess]);
@@ -157,6 +250,7 @@ function LocalVideos(filters: Filters) {
   // setup card, not in a filter bar (EMPTY-007); a filter that is already set stays in sight, to change or remove
   const narrowed = Boolean(q || from || to || !visual || filters.date_basis);
   const showFilters = narrowed || Boolean(info && !fresh);
+  const set = [source, from || to, !visual, filters.date_basis].filter(Boolean).length;
   const firstIndex = fresh && !locked && last?.status !== "succeeded";
   const addFolder = all.length ? <Button variant="ghost" aria-expanded={adding} onClick={() => setAdding(!adding)}>
     <StudioIcon name="import" size={16} /> {t("film.add")}
@@ -173,7 +267,10 @@ function LocalVideos(filters: Filters) {
           <StudioIcon name="refresh" size={16} /> {t("film.manage")}
         </Button> : null}
       </div>
-      {all.length && showFilters ? <div className="film-filters">
+      {all.length && showFilters ? <button type="button" className="film-fold btn btn-lg" aria-expanded={!folded} aria-controls="film-filters" onClick={() => setFolded(!folded)}>
+        <StudioIcon name="settings" size={16} /> {set ? t("film.filtersOn", { n: set }) : t("film.filters")}
+      </button> : null}
+      {all.length && showFilters ? <div className="film-filters" id="film-filters" data-open={!folded}>
         <label>
           <StudioIcon name="folder" size={16} /><span className="sr-only">{t("film.source")}</span>
           <select value={source ?? ""} onChange={(e) => change({ source: e.target.value || undefined })}>
@@ -213,19 +310,10 @@ function LocalVideos(filters: Filters) {
       {error ? <div role="alert" className="film-issue">{t(error)} {reset}</div> : null}
       {sources.isError ? <Issue message={t("film.failedSource")} retry={() => void sources.refetch()} /> : null}
       {ops.isError ? <Issue message={t("film.failedOps")} retry={() => void ops.refetch()} /> : null}
-      {problems.map((op) => {
-        const folder = all.find((s) => s.id === op.subject?.source_id);
-        const message = t(stalled(op) ? "film.paused" : "film.failedIndex");
-        return <Issue key={op.id} message={folder ? sourceName(folder) + " · " + message : message} />;
-      })}
-      {running.map((op) => {
-        const folder = all.find((s) => s.id === op.subject?.source_id);
-        return <section key={op.id} className="film-progress">
-          <strong>{t("film.busy")}{folder ? " · " + sourceName(folder) : ""}</strong>
-          <OperationProgress op={fromApi(op)} variant="inline" />
-          <p role="status">{t("film.partial")}</p>
-        </section>;
-      })}
+      {problems.map((op) => <Issue key={op.id} message={(folderOf(op) ? folderOf(op) + " · " : "") + t("film.failedIndex")}
+        retry={readOnlyDemo() ? undefined : () => void api.indexVideos(op.subject!.source_id!).finally(refreshOps)} />)}
+      {atWork.map((op) => <IndexRun key={op.id} op={op} folder={folderOf(op)} refresh={refreshOps} />)}
+      {dropped.map((op) => <Cancelled key={op.id} op={op} folder={folderOf(op)} refresh={refreshOps} />)}
       {panel && sources.isSuccess && !missing ? <section className="film-setup">
         {firstIndex ? <EmptyState icon="video" title={t("film.ready")} body={t("film.note")}>{addFolder}</EmptyState> :
         <div className="film-setup-row">
@@ -282,11 +370,13 @@ function LocalVideos(filters: Filters) {
             )}</div>}
           </VisualReferences>
         ) : null}
+        <VideoChoice clips={list} chosen={chosen} setChosen={setChosen} />
+        <div className="film-results" aria-busy={movies.isPlaceholderData}>
         {list.length ? <>
           <div className="film-count"><h2 aria-live="polite">{t("film.results", { n: number(info.total) })}</h2>
             {q || source || from || to || !visual || basis !== "modified" ? reset : <span>{t("film.updateHint")}</span>}
           </div>
-          <VideoResultsGrid key={JSON.stringify([q, source, from, to, basis, visual])} clips={list} total={info.total}
+          <VideoResultsGrid clips={list} total={info.total} chosen={chosen} setChosen={setChosen}
             open={(clip, trigger) => select({ clip, trigger })} />
           {movies.hasNextPage && !movies.isFetchNextPageError ? <div className="film-more">
             <Button variant="ghost" disabledReason={movies.isFetchingNextPage ? { code: "BUSY", message: t("film.working") } : null}
@@ -295,8 +385,10 @@ function LocalVideos(filters: Filters) {
         </> : !locked && !movies.isError ? <EmptyState icon="search" title={t("film.noResults")} body={t("film.noMatch")}
           action={basis === "created" ? { label: t("film.includeModified"), onClick: () => change({ date_basis: "best" }) } : { label: t("film.reset"), onClick: clear }}
           secondary={basis === "created" ? { label: t("film.reset"), onClick: clear } : undefined} /> : null}
+        </div>
+        <Skipped sources={finished} />
       </> : null}
-      {selected ? <VideoPreview {...selected} onDismiss={() => select(null)} /> : null}
+      {selected ? <VideoPreview {...selected} onDismiss={() => select(null)} onManage={() => setManage(true)} /> : null}
     </PageShell>
   );
 }

@@ -227,6 +227,10 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "possible_count": {
+        "description": "可能是這些人、但 app 還不確定也沒有人確認的照片數。不包含在結果與張數裡，請分開說明。",
+        "type": "integer"
       }
     },
     "type": "object"

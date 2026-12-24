@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 import math
 import re
@@ -16,23 +15,24 @@ from opagent_db.schema import operation, source, video, video_frame, worker, wor
 from sqlalchemy import func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from . import approvals, preflight, routes_public
+from . import approvals, preflight, routes_public, security
 from .operations import ensure_operation, set_op_status
 from .state import DEFAULT_WS, AppState
 
 ACTIVE = ("queued", "waiting", "running", "pausing", "paused", "cancelling", "interrupted")
 HASH = re.compile("[0-9a-f]{64}")
+LOOPBACK = ("127.0.0.1", "::1", "localhost", "testclient")
 
 
 def local_ui(req: Request, *, tray: bool = False) -> AppState:
     st: AppState = req.app.state.opa
-    if st.multi_user or req.client is None or req.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+    if st.multi_user or req.client is None or req.client.host not in LOOPBACK:
         raise HTTPException(403, detail={"code": "LOCAL_ONLY"})
     auth = req.headers.get("authorization", "")
-    if auth.casefold().startswith("bearer opagent_pat_"):
+    if security.carries_pat(auth):
         raise HTTPException(403, detail={"code": "UI_SESSION_REQUIRED"})
     # Tray bulk controls carry the launch header alone. It never substitutes for UI consent on data routes.
-    if tray and st.launch_token and hmac.compare_digest(auth.encode(), f"Bearer {st.launch_token}".encode()):
+    if tray and security.is_launch_bearer(st, auth):
         return st
     approvals.ui_only(req)
     return st
@@ -92,12 +92,28 @@ def start(st: AppState, sid: str) -> str:
 
 def lease(c: Any, st: AppState, task: Any) -> Any:
     """New lease, new scan generation, so an orphaned Worker cannot publish over its successor."""
+    # Resumed, it walks through the folder again. What was reported before stays the start of the bar (VID-IDX-004).
+    before = c.scalar(select(operation.c.progress).where(operation.c.id == task.id)) or {}
+    reached = {k: before[k] for k in ("done", "total", "fraction") if type(before.get(k)) in (int, float)}
     return c.execute(
         update(worker_task)
         .where(worker_task.c.id == task.id)
-        .values(payload={**task.payload, "generation": uuid7(st.clock)})
+        .values(payload={**task.payload, "generation": uuid7(st.clock), "reached": reached})
         .returning(worker_task)
     ).one()
+
+
+def onward(task: Any, progress: dict[str, Any]) -> dict[str, Any]:
+    """This lease's report, put after what an earlier lease of the same work had reached. Never backwards."""
+    old, now = task.payload.get("reached") or {}, dict(progress)
+    if not old:
+        return now
+    if type(now.get("done")) is int and now.get("total") == old.get("total"):
+        now["done"] = max(now["done"], old.get("done", 0))
+    if type(now.get("fraction")) in (int, float):
+        start = min(1.0, max(0.0, float(old.get("fraction", 0.0))))
+        now["fraction"] = round(start + (1.0 - start) * now["fraction"], 4)
+    return now
 
 
 def recover(c: Any, clock: Any, worker_id: str | None = None, boot: str | None = None) -> None:
@@ -122,7 +138,11 @@ def recover(c: Any, clock: Any, worker_id: str | None = None, boot: str | None =
             if op.status == "running":
                 set_op_status(c, clock, oid, "interrupted")
                 set_op_status(c, clock, oid, "queued")
-            c.execute(update(operation).where(operation.c.id == oid).values(progress={"auto_resumed": True}))
+            c.execute(
+                update(operation)
+                .where(operation.c.id == oid)
+                .values(progress={**(op.progress or {}), "auto_resumed": True})
+            )
         c.execute(update(worker_task).where(worker_task.c.id == oid).values(status=status, lease_expires_at=None))
 
 
@@ -152,6 +172,17 @@ def control(c: Any, st: AppState, oid: str, action: str) -> None:
             c.execute(update(worker_task).where(worker_task.c.id == oid).values(status="cancelled"))
     elif action not in ("resume", "pause", "cancel"):
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
+
+
+def stopped(c: Any, task: Any) -> None:
+    """Cancelled on the way: what is there stays, and the row says how many videos have no index (VID-IDX-005)."""
+    sid = task.payload["source_id"]
+    total = (c.scalar(select(operation.c.progress).where(operation.c.id == task.id)) or {}).get("total")
+    if type(total) is not int:
+        return
+    have = c.scalar(select(func.count()).select_from(video).where(video.c.source_id == sid)) or 0
+    result = {"indexed": have, "total": total, "missing": max(0, total - have)}
+    c.execute(update(operation).where(operation.c.id == task.id).values(result=result))
 
 
 def _vector(value: Any) -> str | None:

@@ -36,6 +36,9 @@ ERRORS = REPAIRABLE | {
     "UNDO_RESULT_INVALID",
     "UNDO_RESTORE_FAILED",
 }
+# what an apply says of an action when it cannot tell that nothing was written: its journal could not be read or
+# matched, or the source had changed. The worker's journal settles it when the plan is undone (OUT-EXE-029).
+UNSURE = frozenset({"APPLY_INTERRUPTED", "PLAN_STALE"})
 IN_PROGRESS = ("pending", "queued", "leased")
 
 
@@ -46,6 +49,10 @@ def _locked_actions(c: Connection, pid: str) -> Sequence[Any]:
         .order_by(output_action.c.seq)
         .with_for_update()
     ).all()
+
+
+def unsure_ids(actions: Sequence[Any]) -> list[str]:
+    return [a.id for a in actions if a.status == "failed" and a.error in UNSURE]
 
 
 def _state_hash(actions: Sequence[Any]) -> str:
@@ -99,6 +106,7 @@ def enqueue(
                 **task_flags(c, st, j, wid),
                 "plan_id": p.id,
                 "action_ids": ids,
+                **({"unsure_ids": unsure} if (unsure := unsure_ids(acts)) else {}),
                 "plan_hash": plan_hash(c, p.id),
                 "state_hash": _state_hash(acts),
                 "approval_id": approval_id,
@@ -256,10 +264,18 @@ def finish(c: Any, t: Any, ok: bool, report: dict[str, Any]) -> tuple[bool, dict
         not _bound(c, p, j, t)
         or t.payload.get("state_hash") != _state_hash(actions)
         or ids != t.payload.get("action_ids")
+        or unsure_ids(actions) != (t.payload.get("unsure_ids") or [])
     ):
         c.execute(update(operation).where(operation.c.id == t.id).values(error={"code": "PLAN_STALE"}))
         return False, {"error": "PLAN_STALE"}
 
+    if unsure := unsure_ids(actions):
+        # those the worker found in its journal are reversed like the others; the rest never happened and stay as they
+        # are. A worker that did not look proves nothing, and "undone" would leave files behind.
+        listed = report.get("results")
+        said = {r.get("action_id") for r in listed if isinstance(r, dict)} if isinstance(listed, list) else set()
+        looked = ok and report.get("unsure_checked") is True
+        ids = [a.id for a in actions if a.id in ids or (a.id in unsure and (not looked or a.id in said))]
     rows = _normalize(ids, ok, report)
     if rows:
         c.execute(

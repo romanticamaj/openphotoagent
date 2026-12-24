@@ -4,7 +4,7 @@
     "openWorldHint": false,
     "readOnlyHint": true
   },
-  "description": "列出相簿與張數。",
+  "description": "列出相簿與張數。權杖限定資料夾時，只列出含有那些資料夾照片的相簿與這個權杖自己建立的相簿，張數也只算那些資料夾。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

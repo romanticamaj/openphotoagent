@@ -193,7 +193,7 @@ def output(
         raise _InvalidVideoCopy()
     if undo:
         ids = p.get("action_ids")
-        if actions or not isinstance(ids, list) or not 1 <= len(ids) <= 20:
+        if actions or not isinstance(ids, list) or not 1 <= len(ids) + len(p.get("unsure_ids") or []) <= 20:
             raise _InvalidVideoCopy()
     else:
         if (

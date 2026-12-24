@@ -742,7 +742,7 @@ sequenceDiagram
 - resource 不存在回 `-32602`（2026-07-28 的新錯誤碼）。
 - `resources/list` 目前沒有 workspace 層級入口，回空清單；`prompts/list` 未宣告 capability，被呼叫時也回空清單而不是錯誤（MCP-TRN-013）。
 - MCP 的 `path_template` 最後一段必須是含 `{stem}` 與 `{ext}` 的檔名，`%` 只能出現在變數內（MCP-TOOL-034）；這是 MCP 層的檢查，preset 與 app 自己組的樣板不受影響。
-- `filters` 中尚未索引的條件（`place`、`camera`、`favorite`、`rating_min`、`review_state`、`media_kind`、`duplicates: only` 等）不會被默默忽略：`search_photos` 與 `count_photos` 都在 `degraded` 列出；以 filters 建立計畫或標註工作時直接回 `FILTER_NOT_SUPPORTED`（MCP-TOOL-031～033）。
+- `filters` 中尚未索引的條件（`place`、`camera`、`favorite`、`rating_min`、`media_kind`、`duplicates: only` 等）不會被默默忽略：`search_photos` 與 `count_photos` 都在 `degraded` 列出；以 filters 建立計畫或標註工作時直接回 `FILTER_NOT_SUPPORTED`（MCP-TOOL-031～033）。
 
 **Prompts**（使用者在 client 以 slash/選單觸發的範本，內容會引導 agent 依序呼叫 tools，並重申安全規則）：
 
@@ -814,7 +814,8 @@ sequenceDiagram
 |------|----------------------|
 | 每 grant/PAT 一般讀取 | 120 次/分鐘，burst 30 |
 | `search_photos` with `rerank` | 10 次/分鐘 |
-| `describe_photo` | 30 次/分鐘；**GPU 秒數預算** 600 s/天/grant |
+| `describe_photo`、`verify_photos`、`compare_photos` | 合計 30 次/分鐘；**GPU 秒數預算** 600 s/天/grant（逾時後才完成的答案也計入） |
+| `resources/read` | 與讀取同一資料的 tool 共用額度（MCP-RATE-007） |
 | `run_labeling_job` | 同時進行 ≤ 2 個 MCP 發起的 job；單 job ≤ 50,000 items（超過需在 UI 建立）；priority 一律 ≤ normal，不得插隊互動 lane |
 | `propose_organize` | 10 次/小時；單計畫 ≤ 10,000 動作 |
 | 回應大小 | 單次 structuredContent ≤ 256 KB、影像 ≤ 200 KB；超出改給 `resource_link` |

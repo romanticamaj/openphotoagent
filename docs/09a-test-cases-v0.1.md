@@ -92,6 +92,8 @@
 | CORE-TPL-023 | casefold 鍵 | `Food` 與 `food` 兩個類別 | 渲染結果附 `casefold_key` 相同，供 OUT 在大小寫不敏感檔系統合併為同一資料夾 | U | #38 |
 | CORE-TPL-024 | 性質：段永遠安全 | Hypothesis／fast-check：任意 Unicode 字串（含 surrogate 邊界、控制字元、保留名、超長）作為所有變數值 | 每段：不含 `/` `\` NUL、≠ `.`／`..`、≤ 255 bytes、為 NFC、不是保留名；渲染不拋例外 | P | #38、DoD 5.3 |
 | CORE-TPL-025 | Python ↔ TS 一致 | `fixtures/golden/path_template/*.json` ≥ 200 筆（含 001–023 所有案例） | Python 與 TS 實作逐筆輸出相同（CI 兩邊都跑同一份 golden） | C | #38、DoD 5.3 |
+| CORE-TPL-026 | 回歸：樣板本身的名稱在寫下時就檢查 | `CON/{stem}{ext}`、`Lpt1.old/`、換行、`:`、`?`、結尾空白或句點、雙向與零寬字元、`{taken_at:..}`、`.opagent-trash/`；`家族👨‍👩‍👧/`、`{date:YYYY}-CON/` | 前者 `TEMPLATE_NAME_INVALID` 或 `TEMPLATE_PATH_ESCAPE`，後者通過；Python 與 TS 讀同一份 `names.json`；匯入 preset、建立工作（含舊版存下的 preset、自訂類別名稱、目的資料夾）都在讀照片之前拒絕 | U/C/I/S | #3 |
+| CORE-TPL-027 | 組合後的名稱一定被沙箱接受 | `COM{stem}{ext}`＋`1`、`CON .x`、截斷後以空白或句點結尾、副檔名含 `:`；property：任意樣板片段 × 任意值 | 輸出通過 `opagent_fs.check_rel(windows=True)` 且不變 | U/P/S | #3 |
 
 ### 1.3 CORE-THR：門檻判定與信心（03 §3.3、§3.3.3；純函式 `decide()`）
 
@@ -224,6 +226,14 @@
 | OUT-EXE-021 | CSV 匯出 | 3 張照片，caption 含逗號、換行、`=SUM(A1)` | RFC 4180 引號；以 `=`、`+`、`-`、`@` 開頭的值前置 `'`（防公式注入）；UTF-8（選項帶 BOM） | U/S | #50 |
 | OUT-EXE-022 | 計畫摘要句 | 28,412 copy 到 13 個資料夾 | zh-TW「將複製 28,412 張到 13 個資料夾，原檔不動。可隨時復原」；en 對應句；move 時措辭不同 | U | DoD 5.3 |
 | OUT-EXE-023 | 冪等重放 | 同一 plan 執行兩次（第二次在完成後） | 第二次全部 `skipped(exists_same)`，不產生新檔 | I | #47 |
+| OUT-EXE-024 | 回歸：被沙箱拒絕的一項只影響它自己 | 8 個動作，其中目的地 `CON/`、`..`、來源逃逸、未知 root、sidecar 與 trash 的壞路徑 | 其餘照常完成；壞的為 `failed`＋代碼；可復原 | I/S | #47 |
+| OUT-EXE-025 | 動作中途中斷不留下未關閉的 journal | 提交時同名檔出現且加後綴後名稱過長；讀取 hash 時 EACCES | 該項 `failed`、暫存檔已移除、`open_intents` 為空、別人的檔案不變、後面的動作繼續 | X | #47 |
+| OUT-EXE-026 | 回歸：含壞路徑的計畫會結束（曾永遠「整理中」） | 舊計畫的一項或全部改為 `CON/…` 後核准 | 部分：`partially_applied`，可復原；全部：計畫 `failed`、工作 `completed`＋`PATH_VIOLATION`、Operation 也有代碼 | I/S | #47 |
+| OUT-EXE-027 | worker 中斷時仍說得出做了什麼 | 第 3 個動作丟出未預期的例外；worker 直接回報 `ok:false` | 已完成的由 journal 讀回並可復原，其餘 `APPLY_INTERRUPTED`；例外訊息（可能含路徑）不保存；沒有任何狀態停在 applying | X/I | #47 |
+| OUT-EXE-028 | 舊版卡住的計畫在 worker 重新啟動時收尾 | 任務 failed、計畫與工作 applying、磁碟上已有 2 個檔案 | 讀回 journal → `partially_applied`，不再複製任何檔案，可復原 | I | #47 |
+| OUT-EXE-029 | 回歸：可能寫過檔案就一定能復原 | 已複製 2 個檔案後 journal 讀不到；或 worker 因 journal 對不上而全部回報 `PLAN_STALE` | 計畫為 `partially_applied`（不是 `failed`），附代碼，復原後檔案清空、搬移的原檔回到原處；worker 沒有查過 journal 時不顯示「已復原」 | X | #47 |
+| OUT-EXE-030 | 回歸：搬移時原檔被別的程式開著，只影響那一項 | 4 個搬移，第 2 個的原檔不能改名；另一例連新副本也不能刪 | 該項 `FS_FILE_LOCKED`，原檔原封不動且沒有第二份，其餘完成、可復原；收不回時為 `APPLY_INTERRUPTED`，其餘仍完成 | X | #47 |
+| OUT-EXE-031 | 一項關不掉不妨礙其他項的當機恢復 | 3 個未關閉的動作，第 1 個仍被佔用 | 其他的照常關閉，錯誤在最後才丟出；檔案釋出後再跑一次全部關閉 | X | #47 |
 
 ### 3.2 OUT-JRN：journal
 
@@ -282,6 +292,8 @@
 | OUT-UNDO-021 | 復原電腦不可用 | 原工作機斷線或版本無法辨認部分重試 | 說明須更新並重連原電腦，可重查狀態，不重送任務 | C | #47 |
 | OUT-UNDO-022 | 內容相同的另一個檔案 | 複製、移動的寫入意圖後、暫存完成後、改名後、完成後出現相同位元組的其他檔案 | 比對寫入時的檔案身分，不當成自己的輸出，不移走來源，不刪除外來檔案 | I | #48 |
 | OUT-UNDO-023 | 移動輸出已編輯 | 移動原檔至垃圾區後中斷或完成，使用者改寫輸出再復原 | 驗證並復回確定的原檔，保留編輯成果，未解衝突重試不重複覆蓋 | I | #48 |
+| OUT-UNDO-024 | 回歸：檔案釋出後重試復原會成功 | 第一次復原時檔案仍被佔用（`UNDO_INTERRUPTED`），關檔後重試；另一例該項早已由恢復程序收回 | 重試時先關閉未完成的 journal，再還原；已收回的算已復原 | X | #48 |
+| OUT-UNDO-025 | 回歸：復原時 journal 忙碌可以重試 | 寫入 journal 時回 database is locked | 全部為 `UNDO_INTERRUPTED`（可重試），錯誤原文不外傳；再試一次全部還原 | X | #48 |
 | OUT-SIDE-001 | 更新使用者的說明檔 | 舊 JSON、XMP 和 CSV | 作業意圖先於第一次搬移，記錄舊內容雜湊、修改時間與備份相對路徑，不存內容 | I | #50 |
 | OUT-SIDE-002 | 搬開說明檔即中斷 | 備份已完成，尚未放入新檔 | 原位空且雜湊相符才原子還原舊檔。原位有人放回檔案時兩份都保留 | I/X | #50 |
 | OUT-SIDE-003 | 說明檔已更新即中斷 | 已發布新檔，尚未記錄完成 | 恢復後的已完成紀錄仍能驗證原備份，復原得到原檔和原時間 | I/X | #50 |
@@ -1259,6 +1271,7 @@
 | ACT-UI-032 | 問 AI 與活動的標題列一致 | 兩個面板與 studio.css | 標題都是 `section-heading`；× 距上、右 18 px；標題下同一條分隔線；「活動」標題下 12 px | C | #— |
 | VIEW-118 | 回歸：放大後的拖曳不靠舞台自己收到事件 | 放大後在舞台範圍內按下，事件落在 `<html>`、對話框或舞台；另按在工具列與舞台範圍外 | 前三者照片跟著移動（`translate(40px, 20px) scale(1.5)`）；按在控制項或範圍外不拖曳。開啟轉場中舞台不被 hit-test 時仍可拖曳 | C | #— |
 | MCP-UI-007 | 回歸：連接頁清單的直接子元素都是 listitem | 載入中與載入後 | 「載入中」是 `li` 裡的 `role=status`，`ul` 沒有非 listitem 的直接子元素（axe list） | C | #— |
+| MCP-UI-008 | 申請卡片與核准頁說清楚誰在請求、請求什麼 | 授權名稱與自稱名稱不同／相同；附註「已由使用者核准」；檔名含看不見的字元；復原的申請 | 標題列是授權名稱與編號；自稱的名稱另列並註明未經確認；附註在檔案清單之後，標明是 AI 助手寫的；檔名不含看不見的字元；復原的卡片、摘要與按鈕都說復原 | C | #— |
 | VIEW-119 | 放大後拖曳不被瀏覽器的圖片拖曳搶走 | 燈箱放大到 1.5×，在舞台上按下、移動 200 px、放開；讀 styles.css | 舞台內每張 `img` 為 `draggable="false"`，`dragstart` 被擋下；按下時舞台 `setPointerCapture`、放開時釋放；照片移動整整 200 px；`.stage[data-zoomed]` 為 `touch-action: none`、`cursor: grab`，拖曳中 `grabbing`，未放大時不設游標 | C | #— |
 | VIEW-120 | 拖曳有邊界 | 800×600 的舞台，1.5× 與 2.25×，拖 ±5000／9000 px；再縮回 1.5× | 位移停在 ±(舞台寬高 ×(倍率−1)÷2)：1.5× 為 ±200／±150，2.25× 為 ±500／±375；縮小後位移收回新的邊界內 | C | #— |
 | VIEW-121 | 滾輪從燈箱出現那一刻就能縮放，以游標為中心 | 圖片尚未載入時在 `<html>` 上送出 wheel（游標在舞台中心右方 200 px）；再於舞台、舞台範圍外與按鈕上送出 | 第一個事件就放大到 1.15× 並被 `preventDefault`（非 passive 的 document 監聽）；游標下的點不動（位移 x −30）；舞台上只算一次；範圍外或控制項上不縮放也不攔截 | C | #— |
@@ -1296,6 +1309,7 @@
 | EMPTY-016 | 空狀態出現時不另寫「沒有位置：N 張」 | `/map/points` 回 0 個點、0 張；回 1 個點、0 張沒有位置 | 兩種情況都沒有 `map-no-location`；只有地圖顯示且有照片沒位置時才寫 | C | #— |
 | ORG-UI-096 | 整理完成後狀態那一列寫「已完成」 | 看板中執行完成；復原中完成 | `plan-status-hold` 的文字為「已完成」／「已復原」，樣式與原本的狀態列相同，aria-hidden（標題已說過） | C | #— |
 | ORG-UI-097 | 回歸：重播已完成的執行時，來源那一疊不寫還剩幾張 | 看板以 `truth` 重播（at=2、truth=5） | `.org-run-pile` 仍有縮圖，文字為空；「已完成 N／N」旁不會出現較小的數字 | C | #— |
+| ORG-UI-098 | 全部失敗的計畫也說明結果（回歸） | 計畫狀態 `failed`，2 項失敗 | 顯示失敗張數，沒有「復原」按鈕（沒有寫入任何檔案） | C | #— |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |
@@ -1333,6 +1347,7 @@
 | VIEW-162 | 橫幅與等待狀態的樣式 | `photo-desk.css` | `.desk-scroll[data-held]` 不可見但佔位；浮動按鈕 `position: absolute`，動態只在 no-preference；高度不到 480 px 時兩個橫幅與按鈕都不顯示 | C | #— |
 | VIEW-163 | 回歸：橫放的手機上單張或精簡樣式的回憶也不顯示 | `photo-desk.css` 的 `max-height: 479px` 區塊 | `.on-this-day[data-single]`、`[data-compact]`、`[data-years]` 都是 `display: none` | C | #— |
 | VIEW-164 | 回歸：收尾很慢的甩動也關閉 | 140 px、205 ms、最後 100 ms 為 0.28 px/ms；另一次 900 ms 拖 140 px | 前者關閉（整個手勢不超過 300 ms 時也看平均速度）；後者不關 | C | #— |
+| VIEW-165 | 回歸：開啟照片的收尾只碰它開始時的頁面（CI 全過卻有一個未捕捉的錯誤） | 開啟後頁面拆掉，再過 700 ms | 不丟錯；記號與按鍵監聽都已移除 | C | #— |
 | SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
 | SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 
@@ -1363,6 +1378,7 @@
 | VIS-004 | 視覺基準只在釘選的 Playwright 映像算繪 | 所有 workflow | 跑 `visual` project 的 job 一律在 `mcr.microsoft.com/playwright:v<@playwright/test 版本>-noble`；nightly 與 `visual-baselines.yml` 都有；PR 的 `e2e-smoke` 只跑 `chromium` project（ADR-0019） | C | #85 |
 | VIS-005 | E2E 畫面不受執行機器影響（回歸） | 以不同的主機剩餘磁碟空間（0.5 GB、5 GB、2000 GB）產生 E2E stack 的 doctor 報告 | 三份報告除了時間欄位外完全相同，`disk.models` 為正常（曾因開發容器剩不到 20 GB，讓 VIS-002 的 doctor 快照多出警告） | U | #85 |
 | VIS-006 | 還在忙的 Worker 不會寫進下一個情境（回歸，E2E-S-002／003 的根因） | 重設時 Worker 還在一批中間 | 之後的寫入全部失敗 | U | #85 |
+| VIS-007 | 測試用的假伺服器不為離開的用戶端印出錯誤（回歸，Windows CI 全過卻以 1 結束的根因） | 用戶端在請求送到一半時重設連線；另一例是假伺服器自己出錯 | 前者 stderr 沒有 traceback；後者照常印出 | U | #85 |
 | I18N-001 | 無缺漏 key | 比對 zh-TW 與 en key 集合 | 完全相同；無空字串 | C | #11、DoD 5.4 |
 | I18N-002 | 無硬編碼字串 | ESLint `i18next/no-literal-string`（JSX 文字） | 0 違規（allowlist 除外） | C | #11 |
 | I18N-003 | 數字與複數 | 1 photo／2 photos；「1,284 張」 | ICU MessageFormat 正確；`tnum` | U | #11 |

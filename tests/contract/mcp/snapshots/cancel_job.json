@@ -5,7 +5,7 @@
     "openWorldHint": false,
     "readOnlyHint": false
   },
-  "description": "取消 MCP 發起的標註工作。",
+  "description": "取消這個權杖自己用 run_labeling_job 發起的標註工作。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

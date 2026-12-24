@@ -763,3 +763,15 @@ CONFIRM_TEXT_MISMATCH:
     type: retry
   severity: blocker
   transient: false
+APPLY_INTERRUPTED:
+  fixes:
+  - target: plan
+    type: open_settings
+  severity: blocker
+  transient: false
+PATH_VIOLATION:
+  fixes:
+  - target: new_plan
+    type: retry
+  severity: blocker
+  transient: false

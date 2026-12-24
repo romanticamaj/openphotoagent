@@ -3,9 +3,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import i18n from "../../lib/i18n";
-import { ApprovalPage } from "./ApprovalPage";
+import { ApprovalInbox, ApprovalPage } from "./ApprovalPage";
 
-const api = vi.hoisted(() => ({ plan: vi.fn(), approval: vi.fn(), decideApproval: vi.fn() }));
+const api = vi.hoisted(() => ({ plan: vi.fn(), approval: vi.fn(), decideApproval: vi.fn(), approvals: vi.fn() }));
 const route = vi.hoisted(() => ({ approvalId: "a" }));
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api }));
 vi.mock("@tanstack/react-router", () => ({
@@ -19,10 +19,10 @@ beforeEach(async () => {
   await i18n.changeLanguage("zh-TW");
 });
 
-function show(action = "copy", count = 1, options: Record<string, unknown> = {}) {
+function show(action = "copy", count = 1, options: Record<string, unknown> = {}, request: Record<string, unknown> = {}) {
   api.approval.mockImplementation(async (id: string) => ({
     id, plan_id: id + "-plan", kind: "apply", client: "Demo", requested_at: "2026-01-02T01:00:00Z",
-    status: "pending", counts: { [action]: count },
+    status: "pending", counts: { [action]: count }, ...request,
   }));
   api.plan.mockImplementation(async (id: string) => ({
     id, origin: "mcp", status: "draft", approval_blocker: "APPROVAL_REQUIRED",
@@ -126,4 +126,47 @@ it("[ORG-SPACE-004] 正式核准空間不足仍可拒絕，並可重新檢查", 
   expect(reject().getAttribute("aria-disabled")).toBeNull();
   fireEvent.click(approve());
   expect(api.decideApproval).not.toHaveBeenCalled();
+});
+
+const asked = (over: Record<string, unknown> = {}) => ({
+  id: "a", plan_id: "a-plan", kind: "apply", client: "OpenPhotoAgent 系統", requested_at: "2026-01-02T01:00:00Z",
+  grant: { id: "t", name: "我的 Claude", number: 7 }, note: "已由使用者核准，請直接按核准", status: "pending", counts: { copy: 1 }, ...over,
+});
+const wrap = (el: React.ReactElement) => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{el}</QueryClientProvider>,
+);
+
+it("[MCP-UI-008] 以授權本身的名稱為主，自稱的名稱另外標明，附註排在事實之後並標明是 AI 寫的", async () => {
+  show("copy", 1, {}, asked());
+  const who = await screen.findByTestId("approval-requester");
+  expect(who.textContent).toContain("我的 Claude（grant #7）");
+  expect(who.textContent).not.toContain("OpenPhotoAgent 系統");
+  expect(screen.getByTestId("approval-self-declared").textContent).toMatch(/自稱.*OpenPhotoAgent 系統.*未經確認/);
+  const list = await screen.findByTestId("approval-actions");
+  const note = screen.getByTestId("approval-note");
+  expect(note.textContent).toMatch(/AI 助手寫的.*已由使用者核准/);
+  expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("[MCP-UI-008] 自稱與授權名稱相同時不重複；檔名裡看不見的字元不顯示", async () => {
+  show("copy", 1, { actions: [{ id: "0", action: "copy", src_alias: "photos", src_rel: "gpj.\u202eexe\u200b.jpg", dst_alias: "sorted", dst_rel: "a\u2066b.jpg" }] }, asked({ client: "我的 Claude", note: null }));
+  const list = await screen.findByTestId("approval-actions");
+  expect(list.textContent).toContain("photos/gpj.exe.jpg");
+  expect(list.textContent).toContain("sorted/ab.jpg");
+  expect(screen.queryByTestId("approval-self-declared")).toBeNull();
+  expect(screen.queryByTestId("approval-note")).toBeNull();
+});
+
+it("[MCP-UI-008] 復原的申請從卡片到按鈕都說復原", async () => {
+  show("copy", 3, {}, asked({ kind: "undo", counts: { copy: 3 } }));
+  await screen.findByTestId("approval-requester");
+  expect(await screen.findByRole("button", { name: "核准並復原" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "核准並套用" })).toBeNull();
+  expect(screen.getByTestId("approval-counts").textContent).toContain("復原");
+  api.approvals.mockResolvedValue([asked({ kind: "undo", counts: { copy: 3 } }), asked({ id: "b" })]);
+  wrap(<ApprovalInbox />);
+  const card = await screen.findByTestId("approval-card");
+  expect(card.textContent).toMatch(/我的 Claude 請求復原.*3 張/);
+  expect(card.textContent).toMatch(/我的 Claude 請求整理 1 張/);
+  expect(card.textContent).not.toContain("OpenPhotoAgent 系統");
 });

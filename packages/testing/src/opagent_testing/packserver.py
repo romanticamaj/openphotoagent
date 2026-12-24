@@ -12,13 +12,15 @@ import os
 import tarfile
 import threading
 from dataclasses import dataclass
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 import zstandard
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from .quiet_http import QuietHTTPServer
 
 KEY_ID = b"\x01\x02\x03\x04\x05\x06\x07\x08"
 
@@ -93,7 +95,7 @@ class PackServer:
         self.key = key
         self.packs: list[dict[str, Any]] = []
         root.mkdir(parents=True, exist_ok=True)
-        self._httpd: ThreadingHTTPServer | None = None
+        self._httpd: QuietHTTPServer | None = None
 
     def add(
         self,
@@ -152,7 +154,7 @@ class PackServer:
             def log_message(self, *a: object) -> None:
                 pass
 
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(self.root)))
+        self._httpd = QuietHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(self.root)))
         threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
         return self
 

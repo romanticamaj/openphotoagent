@@ -1,4 +1,10 @@
 {
+  "APPLY_INTERRUPTED": {
+    "cta": "查看計畫狀態",
+    "message": "套用中斷，部分項目沒有執行；已完成的可以復原，沒有檔案遺失",
+    "severity": "B",
+    "title": "套用中斷"
+  },
   "APPROVAL_EXPIRED": {
     "cta": "請 AI 助手重新請求",
     "message": "核准請求已過期（30 分鐘）",
@@ -478,6 +484,12 @@
     "message": "路徑必須是根目錄內的相對路徑",
     "severity": "B",
     "title": "路徑必須是根目錄內的相對路徑"
+  },
+  "PATH_VIOLATION": {
+    "cta": "重新產生計畫",
+    "message": "目的地名稱不能使用（保留名稱、不合法的字元或超出根目錄），這一項沒有執行",
+    "severity": "B",
+    "title": "目的地名稱不能使用（保留名稱、不合法的字元或超出根目錄）"
   },
   "PERF_CPU_ONLY_SLOW": {
     "cta": "改用外部 endpoint（仍要繼續）",

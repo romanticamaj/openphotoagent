@@ -24,7 +24,7 @@ TEXT_MAX = 2000
 EXIF_MAX = 200
 _LIMITS = {"exif": EXIF_MAX}
 
-_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u061c\u180e]")
 _MD_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
 _URL = re.compile(r"\b(?:h[tx]{2}p)(s?)://", re.IGNORECASE)
@@ -75,6 +75,14 @@ _DETECT = re.compile("|".join(f"(?:{r})" for r in _RULES), re.IGNORECASE | re.MU
 def _strip(s: str) -> str:
     s = _INVISIBLE.sub("", s)
     return "".join(c for c in s if c in "\n\t" or unicodedata.category(c) != "Cc")
+
+
+def plain(text: str | None, limit: int = 500) -> str | None:
+    """One line of what somebody else wrote, for a page a person decides on: a client's own name, its note, a file
+    name. Nothing invisible, no line breaks to push the rest away (MCP-APPR-016)."""
+    if text is None:
+        return None
+    return " ".join(_strip(re.sub(r"\s", " ", str(text))).split())[:limit]
 
 
 def _neutralise(s: str) -> str:

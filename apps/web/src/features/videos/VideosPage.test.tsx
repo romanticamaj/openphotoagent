@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +9,7 @@ import { ActivityCenter } from "../activity/ActivityCenter";
 
 const m = vi.hoisted(() => ({
   nav: vi.fn(), videos: vi.fn(), sources: vi.fn(), operations: vi.fn(), videoEstimate: vi.fn(), indexVideos: vi.fn(),
-  roots: vi.fn(), prepareVideoCopy: vi.fn(), videoCopyStatus: vi.fn(), cancelOp: vi.fn(), resumeOp: vi.fn(),
+  roots: vi.fn(), prepareVideoCopy: vi.fn(), videoCopyStatus: vi.fn(), cancelOp: vi.fn(), resumeOp: vi.fn(), pauseOp: vi.fn(), videosSkipped: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => m.nav,
@@ -20,6 +22,8 @@ vi.mock("../../lib/api", async (orig) => ({
 vi.mock("../../components/FolderPicker", () => ({
   FolderPicker: ({ title }: { title: string }) => <h2>{title}</h2>,
 }));
+// What the API really sends (VID-COPY-017)
+const real = JSON.parse(readFileSync(join(import.meta.dirname, "../../../../../fixtures/golden/video-copy/responses.json"), "utf8"));
 const clip = {
   id: "v1", source_id: "s1", root_alias: "Travel", rel_path: "sea/a.mp4", name: "a.mp4",
   size_bytes: 1024, duration_ms: 3000, modified_at: "2026-12-01T10:20:00Z",
@@ -37,6 +41,7 @@ const release = vi.fn();
 beforeEach(async () => {
   await i18n.changeLanguage("zh-TW");
   vi.resetAllMocks();
+  sessionStorage.clear();
   m.sources.mockResolvedValue([{ id: "s1", root_alias: "Travel", sub_path: "sea" }]);
   m.videos.mockResolvedValue(results);
   m.operations.mockResolvedValue([]);
@@ -62,9 +67,10 @@ describe("video library", () => {
     fireEvent.click(screen.getByRole("button", { name: /準備影片複製草稿/ }));
     expect(open).toHaveBeenCalledWith("op");
     drawer.unmount();
-    m.videoCopyStatus.mockResolvedValue({ status: "paused", done: 3, total: 7 });
+    // bytes, as the API says (回歸: 「125664196 / 218077335 支影片」)
+    m.videoCopyStatus.mockResolvedValue({ ...real.preparing, status: "paused", done: 125_664_196, total: 218_077_335 });
     show({ prepare: "op" });
-    await screen.findByText(/3.*7 支影片/);
+    expect((await screen.findByText(/正在核對影片/)).textContent).toBe("正在核對影片 126 MB / 218 MB");
     fireEvent.click(screen.getByRole("button", { name: "取消準備" }));
     await waitFor(() => expect(m.cancelOp).toHaveBeenCalledWith("op"));
     expect(m.prepareVideoCopy).not.toHaveBeenCalled();
@@ -79,7 +85,7 @@ describe("video library", () => {
     fireEvent.click(screen.getByRole("button", { name: /複製 1 支影片/ }));
     return await screen.findByRole("dialog");
   };
-  it("[VID-DRAFT-UI-001] keeps playback separate, blocks missing previews, other devices and stale filters", async () => {
+  it("[VID-DRAFT-UI-001] keeps playback separate, blocks missing previews and other devices, and keeps the selection for another query", async () => {
     m.videos.mockResolvedValue({ ...results, total: 3, items: [ready,
       { ...ready, id: "v2", name: "b.mp4", worker_id: "second" },
       { ...ready, id: "v3", name: "c.mp4", frames_ms: [], copy_ready: false },
@@ -93,6 +99,17 @@ describe("video library", () => {
     expect(screen.getByRole("checkbox", { name: /選取影片.*c.mp4/ }).getAttribute("aria-disabled")).toBe("true");
     page.rerender(view("b"));
     await screen.findByRole("checkbox", { name: /選取影片.*a.mp4/ });
+    // looking for the next one does not lose the first (ADR-0089): also when it is not among the results
+    expect(screen.getByRole("button", { name: /複製 1 支影片/ })).toBeTruthy();
+    m.videos.mockResolvedValue({ ...results, items: [], total: 0 });
+    page.rerender(view("c"));
+    await screen.findByText("沒有符合的影片");
+    expect(screen.getByRole("button", { name: /複製 1 支影片/ })).toBeTruthy();
+    expect(screen.getByText(/1 支不在目前的結果/)).toBeTruthy();
+    m.videos.mockResolvedValue({ ...results, items: [{ ...ready, generation: "newer" }] });
+    page.rerender(view("d"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/有變動/); // the file was indexed anew
+    fireEvent.click(screen.getByRole("button", { name: "清除影片選取" }));
     expect(screen.queryByRole("button", { name: /複製 1 支影片/ })).toBeNull();
   });
   it("[VID-DRAFT-UI-002] limits an explicit selection to 20 and never exposes copying in the demo", async () => {
@@ -513,6 +530,127 @@ it("[STUDIO-GRID-006] a single scene stands out without changing its match or in
   expect(clip.closest("button")?.textContent).toContain("00:01.5");
   fireEvent.click(clip);
   expect(await screen.findByRole("dialog")).toBeTruthy();
+});
+
+describe("a video that is being prepared", () => {
+  it("[VID-UI-032] its tile says how far it is, and then that it can be watched", async () => {
+    const op = { id: "o", type: "video.play", status: "running", subject: { video_id: "v1" }, progress: { done: 40, total: 100 } };
+    m.operations.mockImplementation(async (q: string) => q.startsWith("status=active") ? [op] : []);
+    show();
+    const tile = await screen.findByRole("button", { name: /a\.mp4/ });
+    await waitFor(() => expect(tile.textContent).toContain("準備播放中 40%"));
+    m.videos.mockResolvedValue({ ...results, items: [{ ...clip, play_ready: true }] });
+    m.operations.mockResolvedValue([]);
+    await waitFor(() => expect(screen.getByRole("button", { name: /a\.mp4/ }).textContent).toContain("可以播放"), { timeout: 4000 });
+    expect(screen.getByRole("button", { name: /a\.mp4/ }).textContent).not.toContain("準備播放中");
+  });
+});
+
+describe("while and after an index runs (VID-IDX)", () => {
+  it("[VID-DRAFT-UI-014] the selection is still there after a reload, and gone once it is cleared", async () => {
+    const ready = { ...clip, worker_id: "local", generation: "g1", copy_ready: true };
+    m.videos.mockResolvedValue({ ...results, items: [ready] });
+    const first = show();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /選取影片.*a.mp4/ }));
+    first.unmount();
+    const second = show();
+    expect(await screen.findByRole("button", { name: /複製 1 支影片/ })).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: /選取影片.*a.mp4/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "清除影片選取" }));
+    second.unmount();
+    sessionStorage.setItem("opa.videos.chosen", "[{\"id\":5}]"); // something else wrote there
+    show();
+    await screen.findByRole("checkbox", { name: /選取影片.*a.mp4/ });
+    expect(screen.queryByRole("button", { name: /複製 1 支影片/ })).toBeNull();
+  });
+  const op = (status: string, more = {}) => ({ id: "op1", type: "video.index", status, subject: { source_id: "s1" },
+    progress: { done: 12, total: 40, fraction: 0.2 }, active_ms: 65_000, paused_ms: 0, ...more });
+  it("[VID-UI-023] a running index says how far it is and can be paused or cancelled here", async () => {
+    m.operations.mockResolvedValue([op("running", { eta: { state: "rough", p50_s: 240 } })]);
+    show();
+    const box = (await screen.findByRole("progressbar")).closest("section")!;
+    expect(box.textContent).toContain("已處理 12 / 40 部");
+    expect(within(box).getByTestId("elapsed").textContent).toMatch(/1 分/);
+    fireEvent.click(within(box).getByRole("button", { name: "暫停" }));
+    await waitFor(() => expect(m.pauseOp).toHaveBeenCalledWith("op1"));
+    fireEvent.click(within(box).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(m.cancelOp).toHaveBeenCalledWith("op1"));
+  });
+  it("[VID-UI-023] a paused index is no error: it keeps its bar and goes on from here", async () => {
+    m.operations.mockResolvedValue([op("paused")]);
+    show();
+    const box = (await screen.findByText(/索引已暫停/)).closest("section")!;
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(box).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("20");
+    fireEvent.click(within(box).getByRole("button", { name: "繼續" }));
+    await waitFor(() => expect(m.resumeOp).toHaveBeenCalledWith("op1"));
+    expect(within(box).getByRole("button", { name: "取消" })).toBeTruthy();
+  });
+  it("[VID-UI-024] cancelling has a word, and afterwards the page says what is missing and goes on from there", async () => {
+    m.operations.mockResolvedValue([op("cancelling")]);
+    const first = show();
+    expect((await screen.findByRole("progressbar")).closest("section")!.textContent).toContain("正在取消");
+    expect(document.body.textContent).not.toContain("cancelling");
+    expect(screen.queryByRole("button", { name: "暫停" })).toBeNull();
+    first.unmount();
+    m.operations.mockResolvedValue([op("cancelled", { result: { indexed: 12, total: 40, missing: 28 } })]);
+    show();
+    expect(await screen.findByText(/索引已取消，還有 28 部沒有索引/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "繼續建立索引" }));
+    await waitFor(() => expect(m.indexVideos).toHaveBeenCalledWith("s1"));
+  });
+  it("[VID-UI-025] files that were left out are counted and named", async () => {
+    m.operations.mockResolvedValue([op("succeeded")]);
+    m.videosSkipped.mockResolvedValue({ total: 60, items: [{ rel: "sea/tape.dv", reason: "format" }, { rel: "sea/c.mp4", reason: "cloud" }] });
+    show();
+    fireEvent.click(await screen.findByText("60 個影片檔沒有收進來"));
+    const list = screen.getByText("sea/tape.dv").closest("ul")!;
+    expect(list.textContent).toMatch(/tape\.dv.*不支援的格式.*c\.mp4.*只在雲端/);
+    expect(screen.getByText("另有 58 個。")).toBeTruthy();
+    expect(m.videosSkipped).toHaveBeenCalledWith("s1");
+  });
+  it("[VID-UI-026] a corrupt file says so, not that the index should be updated", async () => {
+    const bad = { ...clip, match: "all", frames_ms: [], at_ms: null, copy_ready: false, worker_id: "local", generation: "g" };
+    m.videos.mockResolvedValue({ ...results, total: 2, items: [{ ...bad, preview_issue: "decode_failed" }, { ...bad, id: "v2", name: "b.mp4", preview_issue: "decoder_missing" }] });
+    show();
+    const hint = async (name: RegExp) => document.getElementById((await screen.findByRole("checkbox", { name })).getAttribute("aria-describedby")!)!.textContent;
+    expect(await hint(/a\.mp4/)).toMatch(/無法解碼，不能複製/);
+    expect(await hint(/b\.mp4/)).toMatch(/FFmpeg/);
+    expect(document.body.textContent).not.toContain("請先更新影片索引以取得可用的預覽");
+  });
+  it("[VID-UI-027] another query keeps the results in sight until the answer is there, with no empty state between", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (q: string) => <QueryClientProvider client={qc}><VideosPage q={q} /></QueryClientProvider>;
+    const page = render(view("a"));
+    await screen.findByText("a.mp4");
+    let answer!: (r: unknown) => void;
+    m.videos.mockReturnValue(new Promise((r) => { answer = r; }));
+    page.rerender(view("b"));
+    expect(screen.getByText("a.mp4")).toBeTruthy();
+    expect(document.querySelector(".film-skeleton")).toBeNull();
+    expect(screen.queryByText("沒有符合的影片")).toBeNull();
+    expect(document.querySelector(".film-results")!.getAttribute("aria-busy")).toBe("true");
+    answer({ ...results, items: [{ ...clip, id: "v2", name: "b.mp4" }] });
+    await screen.findByText("b.mp4");
+    expect(screen.queryByText("a.mp4")).toBeNull();
+    expect(document.querySelector(".film-results")!.getAttribute("aria-busy")).toBe("false");
+  });
+  it("[VID-UI-028] on a phone the filters are behind one button that counts what is set", async () => {
+    show({ from: "2025-01-01", visual: false });
+    const fold = await screen.findByRole("button", { name: "篩選（2）" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    const panel = document.getElementById(fold.getAttribute("aria-controls")!)!;
+    expect(panel.dataset.open).toBe("false");
+    fireEvent.click(fold);
+    expect(panel.dataset.open).toBe("true");
+    expect(within(panel).getByLabelText("修改日期從")).toBeTruthy();
+  });
+  it("[VID-UI-029] the estimate says how many are indexed already", async () => {
+    m.videoEstimate.mockResolvedValue({ expected_files: 42, known_files: 40, skipped_files: 0, estimated_seconds: 8, ffmpeg: true, embedding: true });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "管理索引" }));
+    expect(await screen.findByText(/42 部影片，40 部已有索引.*8 秒/)).toBeTruthy();
+  });
 });
 
 describe("the folder to index is not a filter (UX audit 153)", () => {

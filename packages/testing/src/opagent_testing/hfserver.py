@@ -19,8 +19,10 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
+
+from .quiet_http import QuietHTTPServer
 
 _CHUNK = 64 * 1024 * 1024
 
@@ -82,7 +84,7 @@ class HfServer:
     releases: dict[str, HfFile] = field(default_factory=dict)  # GitHub release assets by path
     rate_bps: float | None = None
     requests: list[dict[str, Any]] = field(default_factory=list)
-    _httpd: ThreadingHTTPServer | None = None
+    _httpd: QuietHTTPServer | None = None
     _count: dict[str, int] = field(default_factory=dict)
     _active: int = 0
     max_active: int = 0
@@ -256,7 +258,7 @@ class HfServer:
                         if ahead > 0:
                             time.sleep(ahead)
 
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self._httpd = QuietHTTPServer(("127.0.0.1", 0), H)
         self._httpd.daemon_threads = True
         threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
         return self

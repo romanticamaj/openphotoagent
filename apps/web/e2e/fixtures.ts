@@ -9,6 +9,8 @@ export type Scenario = {
   organize?: string | null;
   vlm_p?: number;
   models?: "ready" | "none";
+  /** synthetic clips in photos/clips, made with ffmpeg, and a model that can index them */
+  videos?: boolean;
 };
 export type Stack = { worker_id: string; base: string; photos: string; sorted: string; source_id?: string; job_id?: string };
 

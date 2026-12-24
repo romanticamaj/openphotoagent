@@ -8,7 +8,8 @@ Test-only control endpoints live under ``/__e2e`` and exist only in this harness
 * ``POST /__e2e/reset`` ``{"hw": "rtx5070ti-win11", "photos": "trip", "net": "on", "library": false,
   "organize": null, "models": "ready"}`` — wipes the DB, the photo tree and the worker home, re-registers a
   worker with that hardware profile; ``library`` scans the photos root, ``organize`` runs a by-content job
-  until its plan is ready;
+  until its plan is ready; ``videos`` writes synthetic clips to ``photos/clips`` (needs ffmpeg) with a model that
+  can index them;
   ``models: "none"`` starts without models and attaches each fake model once its download is installed (onboarding).
 * ``GET /__e2e/tree`` — paths of the photo roots (also written to ``<web>/e2e/.run/tree.json``).
 """
@@ -567,6 +568,7 @@ class Stack:
         organize: str | None = None,
         vlm_p: float = 0.9,
         models: str = "ready",
+        videos: bool = False,
     ) -> dict[str, Any]:
         from opagent_inference.fake import FakeBackend
         from opagent_worker.agent import WorkerAgent
@@ -589,10 +591,18 @@ class Stack:
         if scene_library:
             registry = self.registry.with_name("scene-registry")
             shutil.copytree(self.registry, registry, dirs_exist_ok=True)
+        if videos:
+            registry = self.registry.with_name("video-registry")
+            shutil.copytree(self.registry, registry, dirs_exist_ok=True)
         self.app.state.opa.registry_dir = registry
         backend, embedder = (
             ready_models("library" if scene_library else "trip", registry, vlm_p) if models == "ready" else (None, None)
         )
+        if videos:
+            from . import e2e_videos
+
+            e2e_videos.write_clips(self.photos / "clips")
+            embedder = e2e_videos.encoder(registry) if models == "ready" else None
         self.worker = WorkerAgent(
             client,
             roots=roots,

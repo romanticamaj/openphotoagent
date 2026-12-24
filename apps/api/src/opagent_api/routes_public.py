@@ -11,7 +11,7 @@ from opagent_core.state_machine import JobStatus
 from opagent_db.schema import job, job_item, output_action, output_plan, result, source, worker, worker_task
 from opagent_doctor.codes import problem
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from .db import set_job_status
 from .output_space import output_space, plan_worker, space_params
@@ -260,6 +260,8 @@ def start_job(st: AppState, c: Any, body: JobIn, extra: dict[str, Any] | None = 
         organize.preset(body.preset, body.categories, c)
     except KeyError:  # found only when the scan ended, it left a job nothing could finish or cancel (ORG-011)
         raise HTTPException(404, detail={"code": "PRESET_NOT_FOUND", "preset": body.preset}) from None
+    organize.check_rules(c, body.preset, body.categories)
+    organize.check_target(body.target.sub_path)
     from .preflight import enforce
 
     enforce(c, st, "job.start", body.model_dump())  # server-side enforcement (PF-073)
@@ -524,6 +526,13 @@ def create_preview(body: PreviewIn, req: Request) -> dict[str, Any]:
         s = c.execute(select(source).where(source.c.id == body.source_id)).first()
         if s is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
+        from . import organize
+
+        try:
+            organize.check_rules(c, body.preset, body.categories)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "PRESET_NOT_FOUND", "preset": body.preset}) from None
+        organize.check_target(body.target.sub_path if body.target else "")
         jid = uuid7(st.clock)
         params = body.model_dump()
         params["target"] = body.target.model_dump() if body.target else {"root_alias": s.root_alias, "sub_path": ""}
@@ -675,10 +684,12 @@ def rerender_preview(preview_id: str, body: RerenderIn, req: Request) -> dict[st
         if body.path_template:
             from opagent_core.path_template import TemplateError, compile_template
 
+            from .organize import template_refused
+
             try:
                 compile_template(body.path_template)
             except TemplateError as e:
-                raise HTTPException(422, detail={"code": e.code, "pos": e.pos}) from None
+                raise template_refused(e) from None
         return {"id": preview_id, "items": _preview_items(c, j, body.thresholds, body.path_template)}
 
 
@@ -711,6 +722,8 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
 
             video_index.local_ui(req)
             hints["origin"] = "video"
+            if isinstance(params.get("target"), dict) and params.get("layout"):  # to ask for the rest again
+                hints["video_copy"] = {"target": params["target"], "layout": params["layout"]}
         if params.get("origin") in ("mcp", "assistant"):
             from .approvals import direct_blocker
 
@@ -946,7 +959,10 @@ def _undo_locked(st: AppState, c: Any, p: Any, j: Any, *, approval_id: str | Non
     if is_video(j) and not c.scalar(
         select(func.count())
         .select_from(output_action)
-        .where(output_action.c.plan_id == plan_id, output_action.c.status == "done")
+        .where(
+            output_action.c.plan_id == plan_id,
+            or_(output_action.c.status == "done", output_action.c.error == "APPLY_INTERRUPTED"),
+        )
     ):
         # Every clip was already there. The local Worker refuses an empty video undo, so do not enter 「復原中」.
         raise HTTPException(409, detail={"code": "NOTHING_TO_UNDO"})

@@ -42,6 +42,7 @@ from . import (
     routes_worker,
     search,
     video_copy,
+    video_play,
 )
 from .problems import install_problem_handlers
 from .state import AppState
@@ -159,6 +160,7 @@ def create_app(
     st.data_fp = data_fp
     app.add_api_route("/healthz", healthz, methods=["GET"])
 
+    app.add_middleware(security.PatGuard)  # inside the guards: they answer for who is asking at all
     app.add_middleware(security.DesktopGuard, state=st)
     from . import multiuser
 
@@ -200,6 +202,7 @@ def create_app(
     app.include_router(routes_doctor.router, prefix="/api/v1")
     app.include_router(routes_viewer.router, prefix="/api/v1")
     app.include_router(video_copy.router, prefix="/api/v1")
+    app.include_router(video_play.router, prefix="/api/v1")
     app.include_router(routes_videos.router, prefix="/api/v1")
     app.include_router(routes_basemap.router, prefix="/api/v1")
     app.include_router(routes_albums.router, prefix="/api/v1")

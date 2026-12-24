@@ -14,7 +14,7 @@ import { FolderIcon } from "./Destination";
 import { useOutputSpace } from "./OutputSpace";
 import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } from "./PlanOutcome";
 import { UndoReport } from "./UndoReport";
-import { useVideoFrames, VideoStale } from "./VideoPlanFrames";
+import { CopyTheRest, stoppedCopy, useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
 import { ApplyBoard, BoardGhost, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
 import { StudioIcon } from "../../components/StudioIcon";
@@ -156,7 +156,7 @@ function PlanContent({ planId }: { planId: string }) {
       {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
       {statusLine && (
         <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
-          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${status}`, { defaultValue: status })}
+          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${stoppedCopy(p) ? "cancelled" : status}`, { defaultValue: status })}
         </p>
       )}
       {/* the row the status had, kept so the heading does not jump up: while the recap plays (ORG-UI-093) and after it
@@ -217,7 +217,7 @@ function PlanContent({ planId }: { planId: string }) {
           </Button>
         </div>
       )}
-      {(status === "applied" || status === "partially_applied" || status === "cancelled") && (
+      {(status === "applied" || status === "partially_applied" || status === "cancelled" || status === "failed") && (
         <div className={recap?.kind === "apply" ? "space-y-3" : "space-y-4"}>
           {status === "applied" && (
             <h2 ref={resultTitle} tabIndex={-1} data-testid="done-title" data-celebrate={watched.current} className={`section-heading org-done-title${held ? " org-run-head" : ""}`}>
@@ -251,9 +251,11 @@ function PlanContent({ planId }: { planId: string }) {
                 {t("organize.trySearch")}
               </Link>
             )}
-            {status !== "cancelled" && !undoBlocker && (
-              // a video copy keeps its one-step undo (VID-DRAFT-UI-010); an organize run asks first
-              <Button ref={undoButton} variant="ghost" data-primary="false" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => (video ? undo.mutate() : setAskUndo(true))}>
+            {stoppedCopy(p) && <CopyTheRest plan={p} />}
+            {/* only when something was written: everything skipped leaves nothing to undo (VID-DRAFT-UI-012).
+                What the computer could not tell may have been written (OUT-EXE-029). */}
+            {status !== "cancelled" && status !== "failed" && !undoBlocker && !(video && p.outcome?.done === 0 && !p.actions?.some((a) => a.error === "APPLY_INTERRUPTED")) && (
+              <Button ref={undoButton} variant="ghost" data-primary="false" disabledReason={undo.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => setAskUndo(true)}>
                 {t(video ? "videoDraft.undo" : "organize.undo")}
               </Button>
             )}
@@ -289,7 +291,7 @@ function PlanContent({ planId }: { planId: string }) {
         </div>
       )}
       {undoShown.mounted && (
-        <UndoDialog plan={p} closing={undoShown.exiting} onCancel={closeUndo} onConfirm={() => {
+        <UndoDialog plan={p} video={video} closing={undoShown.exiting} onCancel={closeUndo} onConfirm={() => {
           closeUndo();
           undo.mutate();
         }} />
@@ -303,7 +305,10 @@ function PlanContent({ planId }: { planId: string }) {
 function ActionSummary({ plan, counts }: { plan: Plan; counts: Map<string, number> }) {
   const { t } = useTranslation();
   if (plan.origin === "video" || plan.summary.kind === "video-copy") {
-    return t(plan.discarded ? "videoDraft.was" : "videoDraft.summary", { n: plan.summary.copy, folders: plan.summary.folders });
+    const { copy, same = 0, folders } = plan.summary;
+    if (plan.discarded) return t("videoDraft.was", { n: copy });
+    if (!copy && same) return t("videoDraft.allSame", { n: same });
+    return t("videoDraft.summary", { n: copy, folders }) + (same ? " " + t("videoDraft.summarySame", { n: same }) : "");
   }
   const { discarded, summary } = plan;
   if (!counts.size) return t("organize.proposal.empty");

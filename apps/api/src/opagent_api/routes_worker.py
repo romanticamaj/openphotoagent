@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import false, func, insert, or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from . import model_selection, organize, video_index
+from . import model_selection, organize, video_index, video_play
 from . import queue as q
 from .db import set_job_status, to_aware
 from .operations import ensure_operation, observe_job, observe_progress, set_op_status
@@ -36,6 +36,7 @@ TASK_OP_TYPES = {
     "scan": "scan",
     "video_index": "video.index",
     "video_copy_prepare": "video.copy.prepare",
+    "video_play": "video.play",
     "apply": "output.apply",
     "undo": "output.undo",
     "download": "model.download",
@@ -78,6 +79,8 @@ class RegisterIn(BaseModel):
     boot_id: str | None = None  # one per worker process: a new value means the previous process is gone
     output_replay: bool = False  # can reconcile a lost apply/undo with the local journal
     video_copy_v1: bool = Field(default=False, strict=True)
+    video_play_v1: bool = Field(default=False, strict=True)
+    video_probe_v1: bool = Field(default=False, strict=True)
     app_version: str | None = None  # the product version the worker was built as (desktop bundles must match)
     quick_suggest: bool = False
 
@@ -114,6 +117,8 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         "boot_id": body.boot_id,
         "output_replay": body.output_replay,
         "video_copy_v1": body.video_copy_v1,
+        "video_play_v1": body.video_play_v1,
+        "video_probe_v1": body.video_probe_v1,
         "app_version": body.app_version,
         "quick_suggest": body.quick_suggest,
     }
@@ -144,6 +149,9 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         new_process = body.boot_id is None or prev.get("boot_id") != body.boot_id
         _recover_downloads(c, st, body.worker_id, body.boot_id)
         video_index.recover(c, st.clock, body.worker_id, body.boot_id)
+        if body.output_replay:
+            _settle_stuck_applies(c, st, body.worker_id)
+        video_play.recover(c, st.clock, body.worker_id, body.boot_id)
         _recover_jobs(c, st, body.worker_id, body.boot_id, interrupt_running=new_process and bool(prev))
         if changed:  # preflight results depending on these checks must be recomputed (DOC-019)
             c.execute(
@@ -262,7 +270,11 @@ def _recover_jobs(
 
 
 # A local-only task with a capability contract may only run on the exact process chosen by the API.
-LOCAL_CAPABILITY_TASKS = {"quick_suggest": "quick_suggest", "video_copy_prepare": "video_copy_v1"}
+LOCAL_CAPABILITY_TASKS = {
+    "quick_suggest": "quick_suggest",
+    "video_copy_prepare": "video_copy_v1",
+    "video_play": "video_play_v1",
+}
 
 
 def _lease_one(
@@ -305,7 +317,9 @@ def _lease_one(
                 # … and a download cancelled before it began never begins (DL-038)
                 "AND NOT EXISTS (SELECT 1 FROM operation o WHERE o.id = worker_task.id AND (o.status = 'paused' "
                 "OR (o.status = 'cancelled' AND worker_task.kind = 'download'))) "
-                "ORDER BY (kind = 'face_purge') DESC, (lane = 'interactive') DESC, created_at, id "
+                # what the person approved or asked does not wait behind another program's questions (MCP-RATE-010)
+                "ORDER BY (kind = 'face_purge') DESC, (kind IN ('apply','undo')) DESC, "
+                "(lane = 'interactive') DESC, coalesce((payload->'mcp'->>'outside')::boolean, false), created_at, id "
                 "LIMIT 1 FOR UPDATE SKIP LOCKED"
             ),
             {
@@ -608,6 +622,8 @@ def task_progress(task_id: str, body: ProgressIn, req: Request) -> dict[str, Any
         # held until this report is written: a pause pressed after a plain read was overwritten (DL-039)
         op = c.execute(select(operation.c.status).where(operation.c.id == task_id).with_for_update()).first()
         op_status = op.status if op else None
+        if body.progress is not None and t.kind == "video_index":
+            body.progress = video_index.onward(t, body.progress)
         if body.progress is not None and op is not None:
             keep = c.execute(select(operation.c.progress).where(operation.c.id == task_id)).scalar() or {}
             sticky = {k: keep[k] for k in ("auto_resumed",) if k in keep}  # 「已自動繼續」 outlives new progress
@@ -656,6 +672,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             from . import video_copy
 
             body.ok, body.result = video_copy.finish(st, c, t, body.ok, body.result)
+        if t.kind == "video_play":
+            body.ok, body.result = video_play.finish(st, c, t, body.ok, body.result)
         if t.kind == "video_index":
             if body.result.get("generation") != t.payload.get("generation"):
                 return {"status": "ignored"}
@@ -672,6 +690,10 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
                 c.execute(
                     update(operation).where(operation.c.id == t.id).values(error={"code": "VIDEO_INDEX_INCOMPLETE"})
                 )
+            elif body.result.get("status") not in ("paused", "cancelled", "waiting"):
+                video_play.sweep(st, c)
+            if body.result.get("status") == "cancelled":
+                video_index.stopped(c, t)
         # 繼續 pressed before the worker had stopped for 暫停: there was no finished task to queue again then, so it is
         # queued here, and goes on from its .part (DL-035)
         if (
@@ -701,6 +723,10 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             "benchmark": on_benchmark_complete,
             "embed_captions": on_captions_embedded,
         }.get(t.kind)
+        if t.kind == "apply" and body.ok:
+            # the worker reports before each file, never after the last one: 29 of 30 for ever (MCP-TOOL-049)
+            n = {"done": len(body.result.get("results") or []), "total": len(t.payload.get("actions") or [])}
+            c.execute(update(operation).where(operation.c.id == t.id).values(progress={**n, "unit": "files"}))
         if t.kind in TASK_OP_TYPES:
             waiting = body.result.get("status") == "waiting"
             rs = body.result.get("status")
@@ -724,6 +750,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             handler(st, c, t, body.result)
             if t.kind == "download":
                 _face_model_download(st, c, t, body.result, True)
+        elif t.kind == "apply":
+            _on_apply_broke(st, c, t)
         elif t.kind == "download":
             _face_model_download(st, c, t, body.result, False)
         elif t.kind == "embed_captions":
@@ -774,6 +802,8 @@ def _on_estimate(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
 
 
 def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
+    from .undo_progress import UNSURE
+
     pid = t.payload["plan_id"]
     done = 0
     for r in result["results"]:
@@ -793,10 +823,14 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
         select(func.count()).select_from(output_action).where(output_action.c.plan_id == pid)
     ).scalar_one()
     stopped = len(result["results"]) < total  # cancelled/paused between actions (OUT-EXE-017)
+    codes = [r.get("error") for r in result["results"] if r["status"] == "failed"]
+    nothing_done = failed == total and total > 0
     if stopped and not done:
         status = "cancelled"
+    elif nothing_done and not UNSURE.intersection(codes):
+        status = "failed"  # nothing was written, so there is nothing to undo (OUT-EXE-026)
     elif stopped or failed:
-        status = "partially_applied"
+        status = "partially_applied"  # undo stays open where files may have been written (OUT-EXE-029)
     else:
         status = "applied"  # identical copies skipped still count as applied
     c.execute(update(output_plan).where(output_plan.c.id == pid).values(status=status))
@@ -806,7 +840,44 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
         JobStatus.completed,
         finished_at=st.clock.now(),
         counters={"total": total, "done": done, "failed": failed},
+        **({"error": str(codes[0] or "COPY_FAILED")} if nothing_done else {}),
     )
+    if nothing_done:
+        c.execute(
+            update(operation).where(operation.c.id == t.id).values(error={"code": str(codes[0] or "COPY_FAILED")})
+        )
+
+
+def _on_apply_broke(st: AppState, c: Any, t: Any) -> None:
+    """The worker could not even say what it had done (its journal is unreadable, or the task was refused before it
+    began). The plan ends with a code; "applying" with nobody on it could not be left (OUT-EXE-027). Files may have been
+    written, so it can be undone (OUT-EXE-029). What the worker said is not kept: it may name files."""
+    acts = c.execute(select(output_action.c.id).where(output_action.c.plan_id == t.payload["plan_id"])).scalars()
+    rows = [{"action_id": a, "status": "failed", "error": "APPLY_INTERRUPTED"} for a in acts]
+    _on_apply(st, c, t, {"results": rows})
+
+
+def _settle_stuck_applies(c: Any, st: AppState, worker_id: str) -> None:
+    """Plans an earlier version left "applying" after their task had failed. The task is given back as cancelled: the
+    worker reads its journal and reports what was done, and does nothing more (OUT-EXE-028)."""
+    for tid in c.execute(
+        select(worker_task.c.id)
+        .join(job, job.c.id == worker_task.c.job_id)
+        .join(output_plan, output_plan.c.id == worker_task.c.payload["plan_id"].astext)
+        .where(
+            worker_task.c.kind == "apply",
+            worker_task.c.status == "failed",
+            worker_task.c.worker_id == worker_id,
+            job.c.status == "applying",
+            output_plan.c.status == "applying",
+        )
+    ).scalars():
+        # a lease that was held before: only a worker that can replay its journal takes it
+        back = {"status": "pending", "lease_expires_at": st.clock.now()}
+        c.execute(update(worker_task).where(worker_task.c.id == tid).values(**back))
+        ensure_operation(c, st.clock, tid, "output.apply", {"kind": "task", "id": tid})
+        for s in ("queued", "running", "cancelling"):
+            set_op_status(c, st.clock, tid, s)
 
 
 def _on_undo(st: AppState, c: Any, t: Any, ok: bool, result: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
