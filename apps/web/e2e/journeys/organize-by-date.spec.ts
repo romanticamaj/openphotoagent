@@ -41,3 +41,32 @@ test("[E2E-B-001] 依日期端到端：選資料夾 → 依日期 → 預設輸�
   expect(snapshot(t.sorted)).toEqual(sortedBefore);
   expect(snapshot(t.photos)).toEqual(photosBefore);
 });
+
+test("[E2E-B-011] 回歸：復原時畫面上的張數跟著磁碟走，不是停在 0", async ({ page, request }) => {
+  const files = () => Object.values(snapshot(tree().sorted)).filter((v) => v !== "dir").length;
+  await page.goto("/organize");
+  await page.getByText("圖庫以外的資料夾…").click();
+  await page.getByRole("button", { name: "photos" }).click();
+  await page.getByRole("button", { name: "trip", exact: true }).click();
+  await page.getByRole("button", { name: "選擇此資料夾" }).click();
+  await page.getByRole("radio", { name: /依日期/ }).check();
+  await page.getByRole("button", { name: "預覽" }).click();
+  const before = files();
+  await page.getByRole("button", { name: "核准並開始" }).click({ timeout: 30_000 });
+  await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
+  expect((await request.post("/__e2e/slow", { data: { apply_throttle_s: 0.3 } })).ok()).toBeTruthy();
+  await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click();
+  const seen = new Set<number>();
+  await expect.poll(async () => {
+    const text = await page.getByTestId("undo-count").textContent({ timeout: 1000 }).catch(() => null);
+    const n = Number(text?.match(/已復原 (\d+)／20/)?.[1] ?? NaN);
+    if (n > 0 && n < 20) {
+      expect(before + 20 - files()).toBeGreaterThanOrEqual(n); // read after the page: it never claims more than is true
+      seen.add(n);
+    }
+    return seen.size;
+  }, { timeout: 15_000, intervals: [150] }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
+  expect(files()).toBe(before);
+});

@@ -106,7 +106,10 @@
     "elsewhere": "其中 {n} 支不在目前的結果裡",
     "point": "選取的畫面 {at}",
     "applying": "複製影片中",
-    "doneTo": "已複製 {n} 支影片到 {dest}"
+    "doneTo": "已複製 {n} 支影片到 {dest}",
+    "applyCount": "{done}／{total} 支影片",
+    "applyBytes": "已複製 {done}／{total}",
+    "undoCount": "已復原 {done}／{total} 支影片"
   },
   "film": {
     "dateBasis": "日期依據",

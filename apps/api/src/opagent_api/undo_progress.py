@@ -176,6 +176,11 @@ def view(c: Any, p: Any, j: Any, actions: Sequence[Any]) -> dict[str, Any]:
         state = "running"
         if t.status == "pending" and t.payload.get("undo_retry") and not _can_replay(c, t.worker_id):
             state, blocker = "blocked", "PLAN_WORKER_UNAVAILABLE"
+        # the rows are settled when the Worker reports the whole run; until then its own count is what is back
+        # (OUT-UNDO-026). It never says more than there is to restore.
+        told = c.scalar(select(operation.c.progress).where(operation.c.id == t.id)) or {}
+        if type(done := told.get("done")) is int:
+            restored = max(restored, min(done, total))
     else:
         state = "blocked"
         if t is not None and (t.payload.get("approval_id") or direct_blocker(c, p, j, "undo")):

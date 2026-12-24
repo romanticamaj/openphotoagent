@@ -287,3 +287,64 @@ def test_reject_unsupported_video_output_before_any_action(local, case):
     assert not dst.exists() and src.read_bytes() == DATA
     assert not w.executor.journal.entries("plan")
     assert w.client.completed()[0]["ok"] is False and "detail" not in w.client.completed()[0]["result"]
+
+
+@pytest.mark.tc("VID-COPY-021")
+def test_a_large_copy_says_how_many_bytes_are_there(local, monkeypatch):
+    """回歸：4.6 GB 的兩支影片複製時，只寫「0／2 個檔案」直到第一支做完。"""
+    from opagent_worker import video_lease
+
+    w, src, dst = local
+    big = b"x" * (3 << 20)
+    src.write_bytes(big)
+    work = task(src)
+    work["payload"]["actions"][0]["src_hash"] = blake3.blake3(big).hexdigest()
+    monkeypatch.setattr(video_lease, "TELL_S", 0.01)
+    crash = "opagent_fs.fsops.crash_point"
+    waited = []
+
+    def half_way(name):
+        if name == "tmp_partial" and not waited:  # half of the first MB is on the disk
+            w.client.seen.clear()
+            waited.append(w.client.seen.wait(2))
+
+    monkeypatch.setattr(crash, half_way)
+    w._run_task(work)
+    told = [d["progress"] for path, d in w.client.events if path.endswith("/progress") and "progress" in d]
+    assert waited == [True] and dst.read_bytes() == big
+    assert told[0] == {
+        "done": 0,
+        "total": 1,
+        "unit": "files",
+        "bytes_done": 0,
+        "bytes_total": len(big),
+        "fraction": 0.0,
+    }
+    middle = [t for t in told if 0 < t["bytes_done"] < len(big)]
+    assert middle and all(t["done"] == 0 and 0 < t["fraction"] < 1 for t in middle)
+    assert [t["bytes_done"] for t in told] == sorted(t["bytes_done"] for t in told)
+
+
+@pytest.mark.tc("VID-COPY-022")
+def test_a_copy_that_goes_on_after_a_restart_counts_from_where_it_was(local):
+    w, src, dst = local
+    w._run_task(task(src))
+    src.with_name("second.mp4").write_bytes(DATA * 3)
+    from opagent_worker import videos
+
+    st = src.with_name("second.mp4").stat()
+    second = {**action(src), "action_id": "b", "src_rel": "second.mp4", "dst_rel": "second.mp4"}
+    second["src_hash"] = blake3.blake3(DATA * 3).hexdigest()
+    second["payload"] = {
+        **second["payload"],
+        "video_id": "v2",
+        "file_identity": videos.file_identity(st),
+        "size_bytes": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+    }
+    w.client.events.clear()
+    w._run_task(task(src, output_epoch="next", actions=[action(src), second]))
+    assert w.client.completed()[-1]["result"]["status"] == "applied"
+    told = [d["progress"] for path, d in w.client.events if path.endswith("/progress") and "progress" in d]
+    assert {t["done"] for t in told} == {1} and {t["total"] for t in told} == {2}  # one was there before
+    assert told[0]["bytes_done"] == len(DATA) and told[0]["bytes_total"] == 4 * len(DATA)

@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useGlide } from "./useGlide";
 
@@ -43,4 +44,12 @@ it("[MOTION-062] 同樣的結果、減少動態、視窗改了寬度時都不移
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   page.rerender(<Grid ids={["a", "b"]} />);
   expect(animate).not.toHaveBeenCalled();
+});
+
+it("[MOTION-064] 回歸：快速連打時不會有一格全空：新的卡片一開始就看得到；標題不畫外框", () => {
+  const css = readFileSync("src/features/videos/videos.css", "utf8");
+  expect(css).toMatch(/\.film-grid > :not\(\.film-skeleton\) \{ animation: film-in /);
+  const from = css.match(/@keyframes film-in \{ from \{ opacity: ([\d.]+);/);
+  expect(Number(from?.[1])).toBeGreaterThanOrEqual(0.3);
+  expect(css).toMatch(/\.films h1:focus-visible \{ outline: none; \}/);
 });

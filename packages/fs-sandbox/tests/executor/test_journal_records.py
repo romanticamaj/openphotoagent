@@ -420,3 +420,18 @@ def test_out_crash_011_open_intents_follow_phases(tmp_path):
         ("p", "open", {"seq": s3, "op": "move", "args": {"k": 3}, "pre_state": {"pre": 3}}, "a (1).jpg")
     ]
     assert json.loads(json.dumps(j.entries("p")[-1]["post_state"])) == {"dst_rel": "a (1).jpg"}
+
+
+@pytest.mark.unit
+@pytest.mark.tc("OUT-UNDO-026")
+def test_the_journal_counts_what_an_undo_has_brought_back(tmp_path):
+    from opagent_fs.journal import Journal
+
+    j = Journal(tmp_path / "j.db")
+    assert j.restored("p") == 0
+    for i, (plan, note) in enumerate([("p", {}), ("p", {"error": "UNDO_BACKUP_MISSING"}), ("other", {}), ("p", {})]):
+        intent = j.intent(plan, f"a{i}", "copy", {}, {})
+        j.done(intent, {})
+        assert j.restored(plan) == [0, 1, 0, 1][i]  # finished is not brought back
+        j.record(plan, f"a{i}", "copy", "undone", note, ref=intent)
+    assert (j.restored("p"), j.restored("other")) == (2, 1)  # one came back with a warning: the report explains it
