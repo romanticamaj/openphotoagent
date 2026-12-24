@@ -1357,6 +1357,7 @@
 | VIEW-163 | 回歸：橫放的手機上單張或精簡樣式的回憶也不顯示 | `photo-desk.css` 的 `max-height: 479px` 區塊 | `.on-this-day[data-single]`、`[data-compact]`、`[data-years]` 都是 `display: none` | C | #— |
 | VIEW-164 | 回歸：收尾很慢的甩動也關閉 | 140 px、205 ms、最後 100 ms 為 0.28 px/ms；另一次 900 ms 拖 140 px | 前者關閉（整個手勢不超過 300 ms 時也看平均速度）；後者不關 | C | #— |
 | VIEW-165 | 回歸：開啟照片的收尾只碰它開始時的頁面（CI 全過卻有一個未捕捉的錯誤） | 開啟後頁面拆掉，再過 700 ms | 不丟錯；記號與按鍵監聽都已移除 | C | #— |
+| VIEW-166 | 跳到還沒載入的月份，載入後仍停在那個月（回歸，VIEW-006 在 CI 上偶發失敗的根因） | 按 G 跳到 2023 年 3 月，月份在跳轉之後才載入，高度與估計不同；之後使用者自己捲動 | 載入後時間軸仍是 2023 年 3 月，該月在畫面內；捲動後不再拉回 | E | DoD 5.4 |
 | SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
 | SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 
@@ -1388,6 +1389,7 @@
 | VIS-005 | E2E 畫面不受執行機器影響（回歸） | 以不同的主機剩餘磁碟空間（0.5 GB、5 GB、2000 GB）產生 E2E stack 的 doctor 報告 | 三份報告除了時間欄位外完全相同，`disk.models` 為正常（曾因開發容器剩不到 20 GB，讓 VIS-002 的 doctor 快照多出警告） | U | #85 |
 | VIS-006 | 還在忙的 Worker 不會寫進下一個情境（回歸，E2E-S-002／003 的根因） | 重設時 Worker 還在一批中間 | 之後的寫入全部失敗 | U | #85 |
 | VIS-007 | 測試用的假伺服器不為離開的用戶端印出錯誤（回歸，Windows CI 全過卻以 1 結束的根因） | 用戶端在請求送到一半時重設連線；另一例是假伺服器自己出錯 | 前者 stderr 沒有 traceback；後者照常印出 | U | #85 |
+| VIS-008 | E2E 在復原進行中清點檔案不會失敗（回歸，E2E-B-011 在 CI 上偶發 ENOENT 的根因） | 列出上層資料夾後，其中一個月份資料夾被移除；另一例是根目錄不存在 | 前者只算還在的檔案；後者與 `snapshot` 仍然報錯 | U | #85 |
 | I18N-001 | 無缺漏 key | 比對 zh-TW 與 en key 集合 | 完全相同；無空字串 | C | #11、DoD 5.4 |
 | I18N-002 | 無硬編碼字串 | ESLint `i18next/no-literal-string`（JSX 文字） | 0 違規（allowlist 除外） | C | #11 |
 | I18N-003 | 數字與複數 | 1 photo／2 photos；「1,284 張」 | ICU MessageFormat 正確；`tnum` | U | #11 |

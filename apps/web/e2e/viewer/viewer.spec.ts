@@ -79,6 +79,39 @@ test("[VIEW-006] 時間軸鍵盤：PgUp／PgDn／Home／End／G", async ({ page 
   await expect(page.getByRole("slider")).toHaveAttribute("aria-valuetext", "2023 年 3 月，1 張");
 });
 
+test("[VIEW-166] 回歸：跳到還沒載入的月份，等月份載入、高度改變後仍停在那個月；自己捲動後就不再拉回", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let holding = false;
+  await page.route(/\/timeline\/buckets\/[^/?]+/, async (route) => {
+    if (holding) await held;
+    await route.continue();
+  });
+  await page.goto("/");
+  await settled(page);
+  holding = true;
+  const scroller = page.getByTestId("photo-grid");
+  const heights = () => scroller.evaluate((el) => el.scrollHeight);
+  await firstTile(page).focus();
+  await page.keyboard.press("g");
+  const dialog = page.getByRole("dialog", { name: "跳到日期" });
+  await dialog.getByRole("textbox").fill("2023 年 3 月");
+  await dialog.getByRole("textbox").press("Enter");
+  await expect(dialog).toBeHidden();
+  const slider = page.getByRole("slider");
+  await expect(slider).toHaveAttribute("aria-valuetext", "2023 年 3 月，1 張");
+  const guessed = await heights();
+  release();
+  await settled(page);
+  await expect.poll(heights).not.toBe(guessed); // the months took their real heights
+  await expect(slider).toHaveAttribute("aria-valuetext", "2023 年 3 月，1 張");
+  await expect(page.locator('section[data-month="2023-03"]')).toBeInViewport();
+  // a hand on the timeline ends it
+  await scroller.hover();
+  await page.mouse.wheel(0, -300);
+  await expect(slider).not.toHaveAttribute("aria-valuetext", "2023 年 3 月，1 張");
+});
+
 test("[A11Y-002] 網格語意：grid/row/gridcell、roving tabindex、aria-rowcount／rowindex", async ({ page }) => {
   await page.goto("/");
   await settled(page);

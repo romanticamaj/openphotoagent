@@ -1,5 +1,5 @@
 import { expect, test } from "../fixtures";
-import { snapshot, tree } from "../fsutil";
+import { countFiles, snapshot, tree } from "../fsutil";
 
 test("[E2E-B-001] 依日期端到端：選資料夾 → 依日期 → 預設輸出 → 預覽 → 核准 → 完成 → 復原", { tag: ["@critical"] }, async ({ page }) => {
   const t = tree();
@@ -43,7 +43,7 @@ test("[E2E-B-001] 依日期端到端：選資料夾 → 依日期 → 預設輸�
 });
 
 test("[E2E-B-011] 回歸：復原時畫面上的張數跟著磁碟走，不是停在 0", async ({ page, request }) => {
-  const files = () => Object.values(snapshot(tree().sorted)).filter((v) => v !== "dir").length;
+  const files = () => countFiles(tree().sorted); // read while the undo removes files and folders
   await page.goto("/organize");
   await page.getByText("圖庫以外的資料夾…").click();
   await page.getByRole("button", { name: "photos" }).click();

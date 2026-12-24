@@ -244,6 +244,26 @@ export function PhotoGrid({
     }
   }, [model, virt]);
 
+  // A jump lands on guessed heights. Until a hand or a key moves the timeline it follows its month as the real ones
+  // come in (VIEW-166): the timeline stopped short, with the scrubber on another month. Held only once it is there,
+  // since the scroller may not be as tall yet as the model already is.
+  const landed = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const i = jumped == null ? -1 : list.findIndex((b) => b.month === jumped);
+    if (!el || i < 0) {
+      landed.current = null;
+      return;
+    }
+    const top = model.landing(i, viewport);
+    if (landed.current != null && Math.abs(landed.current - top) < 1) return;
+    if (Math.abs(el.scrollTop - top) > 2) {
+      el.scrollTop = top;
+      setScrollTop(el.scrollTop);
+    }
+    landed.current = Math.abs(el.scrollTop - top) <= 2 ? top : null;
+  });
+
   // lay out loaded buckets off the main thread; replace estimates with real heights. A pending layout is never
   // dropped by a re-render (that left months stuck empty); only unmounting discards results.
   const alive = useRef(true);
@@ -334,6 +354,7 @@ export function PhotoGrid({
       if (index >= 0) bucket = b;
     }
     if (index < 0) return;
+    setJumped(null); // the way back to the viewer's photo is not pulled to a month asked for before
     setFocus({ bucket, index });
     let sent: number | null = null;
     let asked = false;
@@ -451,6 +472,7 @@ export function PhotoGrid({
   };
 
   const jumpTo = (bucket: number) => {
+    landed.current = null;
     setJumped(list[bucket]?.month ?? null);
     virt.scrollToIndex(model.lead(bucket), { align: "start" }); // the row it is in, when it shares one
   };
