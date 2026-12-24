@@ -235,13 +235,16 @@ export class TimelineModel {
   indexAt(y: number): number {
     return Math.max(0, upper(this.offsets, y) - 1);
   }
+  /** where a jump to month ``i`` comes to rest: its row at the top, or the end of the timeline */
+  landing(i: number, viewport: number): number {
+    return Math.min(this.anchor(i), Math.max(0, this.total() - viewport));
+  }
   /** Several short months can share the same final scroll position. Keep the slider on the one requested. */
   visibleMonth(top: number, viewport: number, requested: string | null): number {
     if (requested != null) {
       const i = this.buckets.findIndex((b) => b.month === requested);
       if (i >= 0) {
-        const clamped = Math.min(this.anchor(i), Math.max(0, this.total() - viewport));
-        if (Math.abs(top - clamped) <= 2) return i;
+        if (Math.abs(top - this.landing(i, viewport)) <= 2) return i;
       }
     }
     return this.indexAt(top);
