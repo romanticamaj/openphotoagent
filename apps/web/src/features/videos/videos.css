@@ -35,7 +35,7 @@
 .film-progress p { width: 100%; }
 .film-help { padding-left: 12px; border-left: 2px solid var(--accent); }
 .film-grid { display: grid; gap: 26px 15px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 262px), 1fr)); }
-.film-grid[data-count="1"] { grid-template-columns: minmax(0, 660px); }
+.film-grid[data-count="1"] { grid-template-columns: minmax(0, 440px); }
 .film-grid:is([data-count="2"], [data-count="3"]) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 296px), 1fr)); max-width: 1440px; }
 @media (min-width: 960px) {
   .film-grid[data-count="1"] .film-image { max-height: min(42vh, 380px); }

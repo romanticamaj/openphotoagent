@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { StudioIcon } from "../../components/StudioIcon";
 import { videoFrame, type VideoClip } from "../../lib/api";
 
-function clock(ms: number, tenths = false) {
+export function clock(ms: number, tenths = false) {
   const secs = Math.floor(ms / 1000);
   const digits = (n: number) => n.toString().padStart(2, "0");
   const h = secs >= 3600 ? digits(Math.floor(secs / 3600)) + ":" : "";

@@ -103,7 +103,10 @@
     "NOTHING_TO_UNDO": "這次沒有複製任何影片，沒有需要復原的。",
     "broken": "無法解碼，不能複製。請確認原檔是否完整。",
     "noDecoder": "安裝或更新 FFmpeg 後，更新影片索引就能選取。",
-    "elsewhere": "其中 {n} 支不在目前的結果裡"
+    "elsewhere": "其中 {n} 支不在目前的結果裡",
+    "point": "選取的畫面 {at}",
+    "applying": "複製影片中",
+    "doneTo": "已複製 {n} 支影片到 {dest}"
   },
   "film": {
     "dateBasis": "日期依據",
@@ -215,7 +218,8 @@
       "format": "不支援的格式",
       "cloud": "只在雲端，尚未下載到這台電腦",
       "name": "檔名或位置無法安全讀取"
-    }
+    },
+    "partialNone": "索引尚未完成，做好的影片會陸續出現在這裡。"
   },
   "frameIssue": {
     "card_decoder_missing": "缺少 FFmpeg 或 FFprobe",
@@ -386,7 +390,7 @@
     "point": "相似參考",
     "both": "{match} · 相似畫面 · {at}",
     "changed": "搜尋模型已變更。請到「管理索引」更新影片索引。",
-    "limited": "目前只搜尋檔名、資料夾和日期。可改用具體的物件或場景，避免姓名和否定條件。",
+    "limited": "目前只搜尋檔名、資料夾和日期，因為這句話無法自動轉成畫面描述。可以改用具體的物件或場景，或直接用原句比對畫面。",
     "close": "關閉相似參考",
     "previous": "上一張參考圖",
     "next": "下一張參考圖",
@@ -403,7 +407,8 @@
     "copy": "複製安裝指令",
     "copyFailed": "無法使用剪貼簿。請選取上面的指令自行複製。",
     "restart": "完整退出 OpenPhotoAgent（包括系統匣）再重開，然後更新影片索引。",
-    "framePreview": "僅顯示取樣畫面。用左右鍵切換時間點。"
+    "framePreview": "僅顯示取樣畫面。用左右鍵切換時間點。",
+    "more": "再找更多相似畫面"
   },
   "photoDesk": {
     "size": "縮圖大小",
@@ -2342,7 +2347,8 @@
     "waiting": "準備中…",
     "titleUndo": "正在復原整理",
     "undoNote": "正在把檔案還原成整理前的樣子，可以繼續使用 app。",
-    "applyNote": "可以繼續使用 app，檔案正在寫入輸出資料夾。"
+    "applyNote": "可以繼續使用 app，檔案正在寫入輸出資料夾。",
+    "titleVideo": "正在複製影片"
   },
   "explore": {
     "quick": {

@@ -7,6 +7,8 @@ import "./visual-references.css";
 type Suggestions<T> = { status: "available" | "unused" | "unavailable"; items: T[] };
 type Props<T> = {
   video?: boolean;
+  /** the results already hold what looks alike: this asks for looser ones (VID-UI-034) */
+  more?: boolean;
   request: () => Promise<Suggestions<T>>;
   itemId: (item: T) => string;
   exclude: Set<string>;
@@ -14,7 +16,7 @@ type Props<T> = {
 };
 
 /** Only a click sends this query. Key by the complete request to discard late replies after a filter change. */
-export function VisualReferences<T>({ request, video, itemId, exclude, children }: Props<T>) {
+export function VisualReferences<T>({ request, video, more, itemId, exclude, children }: Props<T>) {
   const { t } = useTranslation();
   const id = useId();
   const lookup = useMutation({ mutationFn: request, retry: false, gcTime: 0 });
@@ -30,7 +32,7 @@ export function VisualReferences<T>({ request, video, itemId, exclude, children 
       <button type="button" className="visual-trigger" aria-expanded={!isIdle} aria-controls={id} aria-disabled={isPending || undefined}
         onClick={() => { if (!isPending) { if (isSuccess) lookup.reset(); else lookup.mutate(); } }}>
         <StudioIcon name={isError ? "refresh" : isSuccess ? "x" : "spark"} size={16} />
-        {t(isError ? "visualReference.retry" : isSuccess ? "visualReference.hide" : "visualReference.ask")}
+        {t(isError ? "visualReference.retry" : isSuccess ? "visualReference.hide" : more ? "visualReference.more" : "visualReference.ask")}
       </button>
       <div id={id} hidden={isIdle}>
         {!isIdle && <>

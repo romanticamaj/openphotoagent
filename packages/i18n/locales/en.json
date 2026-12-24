@@ -103,7 +103,10 @@
     "NOTHING_TO_UNDO": "Nothing was copied, so there is nothing to undo.",
     "broken": "This file cannot be decoded, so it cannot be copied. Check the original.",
     "noDecoder": "Install or update FFmpeg and refresh the index to select this video.",
-    "elsewhere": "{n} of them are not in these results"
+    "elsewhere": "{n} of them are not in these results",
+    "point": "Chosen frame {at}",
+    "applying": "Copying videos",
+    "doneTo": "Copied {n} videos to {dest}"
   },
   "film": {
     "dateBasis": "Date field",
@@ -215,7 +218,8 @@
       "format": "unsupported format",
       "cloud": "in the cloud, not downloaded to this computer",
       "name": "name or place cannot be read safely"
-    }
+    },
+    "partialNone": "The index is not finished. Videos appear here as they are ready."
   },
   "frameIssue": {
     "card_decoder_missing": "FFmpeg or FFprobe missing",
@@ -386,7 +390,7 @@
     "point": "Suggestion",
     "both": "{match} · Similar scene · {at}",
     "changed": "Your search model has changed. Update the video index under Manage index.",
-    "limited": "Only names, folders and dates were searched. Try a specific object or scene without names or exclusions.",
+    "limited": "Searching file names, folders and dates only: these words could not be turned into a picture description. Name a concrete object or scene, or compare the pictures with your own words.",
     "close": "Close visual suggestions",
     "previous": "Previous suggested photo",
     "next": "Next suggested photo",
@@ -403,7 +407,8 @@
     "copy": "Copy install command",
     "copyFailed": "Clipboard unavailable. Select and copy the command above.",
     "restart": "Quit OpenPhotoAgent completely, including the system tray, then reopen it and update the video index.",
-    "framePreview": "Sampled frames only. Use the arrow keys to change the time."
+    "framePreview": "Sampled frames only. Use the arrow keys to change the time.",
+    "more": "Find more that look alike"
   },
   "photoDesk": {
     "size": "Thumbnail size",
@@ -2342,7 +2347,8 @@
     "waiting": "Getting ready…",
     "titleUndo": "Undoing the organize run",
     "undoNote": "Putting the files back the way they were. You can keep using the app.",
-    "applyNote": "Keep using the app. Files are being written to the output folder."
+    "applyNote": "Keep using the app. Files are being written to the output folder.",
+    "titleVideo": "Copying videos"
   },
   "explore": {
     "quick": {

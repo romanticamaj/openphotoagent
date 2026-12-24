@@ -137,3 +137,24 @@ test("[ASK-VID-001] 影片問句只到本機索引，保留可調整的日期和
   expect([query.get("q"), query.get("from"), query.get("to")]).toEqual(["貓咪", "2025-01-01", "2025-12-31"]);
   expect(sent).toBe(false);
 });
+
+test("[SRCH-UI-094] 回歸：手機上點搜尋框會展開成整列，離開後回復；鍵盤仍到得了其他按鈕", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/search?q=mountain");
+  const box = page.locator(".search-field input");
+  await expect(box).toBeVisible();
+  const width = async () => (await box.boundingBox())!.width;
+  expect(await width()).toBeGreaterThanOrEqual(90); // 59 px showed two or three words
+  await box.click();
+  await expect.poll(width).toBeGreaterThanOrEqual(240);
+  await expect(box).toBeFocused();
+  await page.getByRole("button", { name: "清除搜尋" }).click(); // the box does not shrink under the press
+  await expect(box).toHaveValue("");
+  await expect(box).toBeFocused();
+  expect(await width()).toBeGreaterThanOrEqual(240);
+  await page.keyboard.press("Shift+Tab"); // what made room is out of sight, not out of reach
+  await expect(page.locator(".scope-toggle button").last()).toBeFocused();
+  await expect.poll(width).toBeLessThan(200);
+  await expect(page.locator(".topbar .nav-toggle")).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});

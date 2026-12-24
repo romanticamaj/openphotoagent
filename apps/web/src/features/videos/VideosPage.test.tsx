@@ -141,7 +141,7 @@ describe("video library", () => {
     fireEvent.click(create);
     expect(m.prepareVideoCopy).not.toHaveBeenCalled();
     fireEvent.change(d.getByRole("textbox"), { target: { value: "旅行" } });
-    expect(d.getByText(/out\/旅行\/YYYY\/MM\/a.mp4/)).toBeTruthy();
+    expect(d.getByText(/out\/旅行\/2026\/12\/a.mp4/)).toBeTruthy();
     fireEvent.click(d.getByRole("radio", { name: /同一個資料夾/ }));
     expect(d.getByText(/out\/旅行\/a.mp4/)).toBeTruthy();
   });
@@ -209,7 +209,7 @@ describe("video library", () => {
     show({ ...params, date_basis: "created" });
     await screen.findByText("a.mp4");
     expect(screen.getByLabelText("建立日期至")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "用原句找相似畫面" }));
+    fireEvent.click(screen.getByRole("button", { name: "再找更多相似畫面" }));
     await waitFor(() => expect(m.videos).toHaveBeenCalledTimes(2));
     for (const [q] of m.videos.mock.calls) {
       expect(q).toMatchObject({ q: params.q, source_id: "s1", from: params.from, to: "2024-03-01", date_basis: "created" });
@@ -480,7 +480,7 @@ describe("visual references", () => {
     m.videos.mockResolvedValueOnce(results).mockResolvedValue({ ...results, suggestion_status: status, suggested: [clip] });
     show({ q: "海邊" });
     await screen.findByText("a.mp4");
-    fireEvent.click(screen.getByRole("button", { name: "用原句找相似畫面" }));
+    fireEvent.click(screen.getByRole("button", { name: "再找更多相似畫面" }));
     expect(await within(screen.getByRole("region", { name: "相似參考" })).findByText(message)).toBeTruthy();
     expect(screen.getAllByText("a.mp4")).toHaveLength(1);
   });
@@ -488,7 +488,7 @@ describe("visual references", () => {
     m.videos.mockResolvedValueOnce(results).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ ...results, suggestion_status: "available", suggested: [] });
     const a = show({ q: "海邊" });
     await screen.findByText("a.mp4");
-    fireEvent.click(screen.getByRole("button", { name: "用原句找相似畫面" }));
+    fireEvent.click(screen.getByRole("button", { name: "再找更多相似畫面" }));
     fireEvent.click(await screen.findByRole("button", { name: "重試比對" }));
     await screen.findByText(/沒有其他/);
     expect(m.videos.mock.calls.map(([query]) => Boolean(query.suggest))).toEqual([false, true, true]);
@@ -685,4 +685,34 @@ describe("the folder to index is not a filter (UX audit 153)", () => {
     expect(screen.queryByRole("combobox", { name: "要建立索引的資料夾" })).toBeNull();
     expect(document.querySelector(".film-filters select")).toBeTruthy();
   });
+});
+
+it("[VID-UI-033] 回歸：索引剛開始、還沒有任何結果時，不說「先顯示已整理好的結果」", async () => {
+  m.videos.mockResolvedValue(empty);
+  m.operations.mockResolvedValue([{ id: "op1", type: "video.index", status: "running", subject: { source_id: "s1" }, progress: { done: 0, total: 4 } }]);
+  show();
+  expect(await screen.findByText(/索引尚未完成，做好的影片會陸續出現/)).toBeTruthy();
+});
+
+it("[VID-UI-034] 已用畫面找到時，按鈕說的是再找更多；只有檔名符合時照舊", async () => {
+  const first = show({ q: "海邊" });
+  expect(await screen.findByRole("button", { name: "再找更多相似畫面" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "用原句找相似畫面" })).toBeNull();
+  first.unmount();
+  m.videos.mockResolvedValue({ ...results, items: [{ ...clip, match: "name" }] });
+  show({ q: "a" });
+  expect(await screen.findByRole("button", { name: "用原句找相似畫面" })).toBeTruthy();
+});
+
+it("[VID-DRAFT-UI-017] 複製對話框寫出計畫會用的年月資料夾：影片自己的日期，不換算成這台電腦的時區", async () => {
+  m.roots.mockResolvedValue([{ alias: "out", mode: "rw", worker_id: "local", online: true }]);
+  m.videos.mockResolvedValue({ ...results, items: [
+    { ...clip, worker_id: "local", generation: "g1", copy_ready: true, created_at: "2023-11-30T23:30:00-08:00" }] });
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /選取影片.*a.mp4/ }));
+  fireEvent.click(screen.getByRole("button", { name: /複製 1 支影片/ }));
+  const list = await screen.findByRole("list", { name: "預計目的地" });
+  await screen.findByRole("option", { name: "out" });
+  fireEvent.change(screen.getAllByRole("combobox").find((el) => within(el).queryByRole("option", { name: "out" }))!, { target: { value: "out" } });
+  await waitFor(() => expect(list.textContent).toContain("out/2023/11/a.mp4"));
 });

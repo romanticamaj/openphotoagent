@@ -14,6 +14,7 @@ import { FolderIcon } from "./Destination";
 import { useOutputSpace } from "./OutputSpace";
 import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } from "./PlanOutcome";
 import { UndoReport } from "./UndoReport";
+import { forgetChosen } from "../videos/chosen";
 import { CopyTheRest, stoppedCopy, useVideoFrames, VideoStale } from "./VideoPlanFrames";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
 import { ApplyBoard, BoardGhost, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
@@ -62,6 +63,7 @@ function PlanContent({ planId }: { planId: string }) {
     mutationFn: (body: { move_confirmed?: boolean; confirm_text?: string }) => api.approve(planId, body),
     onSuccess: () => {
       setConfirming(false);
+      if (video) forgetChosen(); // a draft that is given up keeps them ticked (VID-DRAFT-UI-016)
       return qc.invalidateQueries({ queryKey: ["plan", planId] });
     },
     onError: () => setConfirming(false),
@@ -156,7 +158,7 @@ function PlanContent({ planId }: { planId: string }) {
       {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
       {statusLine && (
         <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
-          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : t(`organize.planStatus.${stoppedCopy(p) ? "cancelled" : status}`, { defaultValue: status })}
+          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : video && status === "applying" ? t("videoDraft.applying") : t(`organize.planStatus.${stoppedCopy(p) ? "cancelled" : status}`, { defaultValue: status })}
         </p>
       )}
       {/* the row the status had, kept so the heading does not jump up: while the recap plays (ORG-UI-093) and after it

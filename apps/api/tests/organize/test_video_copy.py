@@ -467,6 +467,8 @@ def test_approval_and_undo_stay_on_the_same_local_worker_with_the_verified_snaps
     assert res.status_code == 200 and res.json()["status"] == "applying", res.text
     assert "a" * 64 not in res.text
     task = lease(m, "apply")
+    [op] = m.sql("select subject from operation where type='output.apply'").scalars()
+    assert op["media"] == "video"  # the progress card says what is being copied (ACT-UI-034)
     p = task["payload"]
     assert p["video_copy"] is True and p["local_only"] is True and p["plan_id"] == pid and not p["move_confirmed"]
     [act] = p["actions"]

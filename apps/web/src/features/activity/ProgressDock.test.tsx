@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 
@@ -100,6 +100,18 @@ describe("progress on every page (ADR-0029, invariant 9)", () => {
     expect(dock.textContent).toContain("42");
     expect(dock.textContent).toContain("100");
     expect(screen.getAllByRole("progressbar").length).toBe(1);
+  });
+
+  it("[ACT-UI-034] 回歸：複製影片時卡片說的是影片，不是照片", async () => {
+    state.ops = [op("output.apply", 1, 2, { subject: { kind: "task", id: "t", media: "video" } })];
+    ui();
+    expect((await screen.findByTestId("progress-dock")).textContent).toContain("正在複製影片");
+    expect(screen.getByTestId("progress-dock").textContent).not.toContain("照片");
+    cleanup();
+    // photos at the same time: the general title
+    state.ops = [op("output.apply", 1, 2, { id: "a", subject: { media: "video" } }), op("scan", 1, 2, { id: "b" })];
+    ui();
+    await waitFor(() => expect(screen.getByTestId("progress-dock").textContent).toContain("正在處理照片"));
   });
 
   it("[IMP-031] 看得到正在處理哪張、剛分析出什麼、每個資料夾的進度", async () => {

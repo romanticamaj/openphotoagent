@@ -93,6 +93,9 @@ export function VideoResultsGrid({ clips, total, open, chosen, setChosen }: {
   );
 }
 
+/** The month folder as the plan will name it: the clip's own calendar, whatever this computer's time zone. */
+const monthOf = (v: VideoClip) => (v.created_at ?? v.modified_at).slice(0, 7).replace("-", "/");
+
 const ARROW = " \u2192 ";
 
 function DraftDialog({ clips, close, clear }: { clips: VideoClip[]; close: () => void; clear: () => void }) {
@@ -158,7 +161,7 @@ function DraftDialog({ clips, close, clear }: { clips: VideoClip[]; close: () =>
       <ul aria-label={t("videoDraft.dest")}>
         {clips.map((v) => <li key={v.id}>
           <bdi>{v.root_alias}/{v.rel_path}</bdi>
-          {alias && !folder && <><span aria-hidden="true">{ARROW}</span><bdi>{[alias, sub, layout === "by-date" && "YYYY/MM", v.name].filter(Boolean).join("/")}</bdi></>}
+          {alias && !folder && <><span aria-hidden="true">{ARROW}</span><bdi>{[alias, sub, layout === "by-date" && monthOf(v), v.name].filter(Boolean).join("/")}</bdi></>}
         </li>)}
       </ul>
       <p>{t("videoDraft.collision")}</p>

@@ -77,6 +77,15 @@ export function UndoProgress({ plan }: { plan: Plan }) {
   return <Meter done={p.restored} total={p.total} testId="undo-count" label={t("organize.undoProgressLabel")} text={t("organize.undoCount", { done: p.restored, total: p.total })} />;
 }
 
+/** How many videos, and the very folders they are in: the file rows are folded (VID-DRAFT-UI-015). */
+function videoLine(t: T, actions: PlanAction[], n: number) {
+  if (n === 0) return t("videoDraft.none");
+  const dirs = [...new Set(actions.filter((a) => a.status === "done").map((a) => [a.dst_alias, ...a.dst_rel.split("/").slice(0, -1)].join("/")))];
+  if (!dirs.length) return t("videoDraft.done", { n });
+  const dest = dirs.slice(0, 3).join(t("organize.outJoin"));
+  return t("videoDraft.doneTo", { n, dest }) + (dirs.length > 3 ? t("organize.outJoin") + t("organize.moreFolders", { n: dirs.length - 3 }) : "");
+}
+
 /** After applying (also partly, or cancelled midway): what was written, where, and what was left alone. */
 export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boolean; celebrate: boolean }) {
   const { t } = useTranslation();
@@ -98,7 +107,7 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
   return (
     <div data-testid="outcome" data-celebrate={celebrate} className="org-summary">
       {video ? (
-        <p>{t(out?.done === 0 ? "videoDraft.none" : "videoDraft.done", { n: out?.done ?? done.copy })}</p>
+        <p>{videoLine(t, actions, out?.done ?? done.copy)}</p>
       ) : !actions.length && out ? (
         <p>{t("organize.outcomeDone", { n: out.done })}</p>
       ) : (
