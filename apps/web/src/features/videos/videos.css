@@ -126,9 +126,9 @@
 .film-coverage p { color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) { .film-preparing [data-unknown] > div { width: 100% !important; opacity: .5; animation: none; } }
 @media (prefers-reduced-motion: no-preference) {
-  .film-tile, .film-dialog[open] { animation: result-in 180ms var(--ease) both; }
-  .film-tile:nth-child(3n+2) { animation-delay: 30ms; }
-  .film-tile:nth-child(3n+3) { animation-delay: 60ms; }
+  .film-dialog[open] { animation: result-in 180ms var(--ease) both; }
+  /* the cards themselves, with their box to tick: one after the other, the ones that stayed glide instead (MOTION-062) */
+  .film-grid > :not(.film-skeleton) { animation: result-in 220ms var(--ease) backwards; animation-delay: calc(min(var(--enter, 0), 11) * 24ms); }
   .film-image img { transition: scale 250ms var(--ease); }
   .film-tile:hover img { scale: 1.035; }
   .film-progress [role="progressbar"] > div { transition: width 300ms var(--ease); }

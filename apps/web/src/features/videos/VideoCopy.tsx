@@ -8,6 +8,7 @@ import { readOnlyDemo } from "../../lib/demo";
 import { formatBytes } from "../../lib/format";
 import { folderProblem, useDestination } from "../organize/destinationRules";
 import { problemCode } from "./problem";
+import { useGlide } from "./useGlide";
 import { VideoTile } from "./VideoPreview";
 import "./video-copy.css";
 
@@ -68,8 +69,9 @@ export function VideoResultsGrid({ clips, total, open, chosen, setChosen }: {
   const enabled = !readOnlyDemo() && clips.some((v) => v.copy_ready !== undefined);
   const ids = new Set(chosen.map((v) => v.id));
   const stale = changed(chosen, clips);
+  const grid = useGlide(clips.map((c) => c.id));
   return (
-    <div className="film-grid" data-count={total}>
+    <div ref={grid} className="film-grid" data-count={total}>
       {clips.map((clip) => {
         const tile = <VideoTile key={clip.id} clip={clip} open={(trigger) => open(clip, trigger)} />;
         if (!enabled) return tile;
