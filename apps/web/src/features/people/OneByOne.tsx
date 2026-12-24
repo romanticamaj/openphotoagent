@@ -36,6 +36,10 @@ export function OneByOne({ name, reference, list, certain = false, answers, onCl
   const since = certain ? [] : list.filter((f) => f.bbox && f.face_id && !all.includes(f.asset_id)).map((f) => f.asset_id);
   const at = all.length - left.length + 1;
   useEffect(() => box.current?.focus(), []);
+  // the button that gave the last answer is gone: the keys stay in here, or Esc went nowhere (FACE-UI-118)
+  useEffect(() => {
+    if (!now && !box.current?.contains(document.activeElement)) box.current?.focus();
+  }, [now]);
   const who = name ?? t("faces.thisPerson");
   const act = {
     y: () => {

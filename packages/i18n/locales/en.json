@@ -748,7 +748,8 @@
     "emptyLibraryTitle": "No photos in the library yet",
     "emptyLibraryBody": "Import a folder first, then organize it from here.",
     "emptyLibraryAction": "Import photos",
-    "backToPerson": "← Back to {name}"
+    "backToPerson": "← Back to {name}",
+    "sampleSuggested": "Suggested: {name}"
   },
   "eta": {
     "slow": {
@@ -1997,7 +1998,8 @@
       "savedNone": "No new photos were added.",
       "noneNew": "There is nothing new to save. The reasons are below.",
       "theirsAlready": "{n} are already saved to {name}.",
-      "seeNew": "See the {n} just found"
+      "seeNew": "See the {n} just found",
+      "groupPhotos": "{n} photos in this group"
     },
     "model": {
       "title": "Better with children",

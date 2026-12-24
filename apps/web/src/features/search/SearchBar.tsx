@@ -102,7 +102,11 @@ export function SearchBar({ local = true }: { local?: boolean }) {
       }}
       onSubmit={(e) => {
       e.preventDefault();
-      if (!gate && (q.trim() || current || videos)) run(videos, q.trim());
+      if (!gate && (q.trim() || current || videos)) {
+        run(videos, q.trim());
+        // a finger: the on-screen keyboard and the widened box make way for the results (SRCH-UI-095)
+        if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) input.current?.blur();
+      }
     }}>
       {local ? <div className="scope-toggle" role="group" aria-label={t("studio.scope")}>
         {([false, true] as const).map((movie) => (

@@ -148,11 +148,11 @@ def spanning_tree(x: Any) -> tuple[Any, Any]:
 
 def linked(x: Any, floor: float = F.THRESHOLDS["find_low"]) -> Any:
     """A label for each row; two rows share one when a chain of rows at least ``floor`` alike joins them."""
+    if len(x) < 2:  # the usual search, one photo: without the seconds a cold scipy takes to load (FACE-PERF-015)
+        return np.zeros(len(x), dtype=int)
     from scipy.sparse import coo_array
     from scipy.sparse.csgraph import connected_components
 
-    if len(x) < 2:
-        return np.zeros(len(x), dtype=int)
     # joined at ``floor`` or not is the same in the spanning tree as among all pairs, millions for one person
     e, _d = spanning_tree(x)
     e = e[np.einsum("ij,ij->i", x[e[:, 0]], x[e[:, 1]]) >= floor]

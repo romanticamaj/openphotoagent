@@ -193,6 +193,65 @@ def test_rev_004_plan_without_reviewing(embedded_pg, sandbox_tree, tmp_path):
     assert r.status_code in (200, 202), r.text
 
 
+def _unsure(embedded_pg, sandbox_tree, tmp_path, n):
+    _photos(sandbox_tree.photos, "r", n)
+    return _setup(
+        embedded_pg.dsn, sandbox_tree.roots, tmp_path / "w", FakeBackend(scores="low"), FakeBackend(vlm_p=0.4)
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-109")
+def test_rev_109_the_samples_of_a_preview_are_not_questions(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：做完整理後側欄仍寫著 10 張待確認，那是預覽的樣本。"""
+    client, w = _unsure(embedded_pg, sandbox_tree, tmp_path, 14)
+    src = _src(client)
+
+    def waiting():
+        return client.get("/api/v1/reviews", params={"limit": 0}).json()["count"]
+
+    preview = client.post("/api/v1/previews", json={**CONTENT, "source_id": src, "k": 10}).json()
+    _drain(w)
+    shown = client.get(f"/api/v1/previews/{preview['id']}").json()["items"]
+    assert len(shown) == 10 and all(i["decision"] == "needs_review" for i in shown)
+    # what the review page will suggest, though such a photo goes to 「其他」 until someone says so (ORG-UI-099)
+    assert all(i["category_key"] == "other" and i["suggested"] not in (None, "other") for i in shown)
+    assert waiting() == 0  # a sample asks nothing yet
+    job = _job(client, w, src)
+    # the plan asks about all of them, the ten samples too: they were put in 「其他」 without a word
+    assert _reviews(client, job["id"])["count"] == waiting() == 14
+    again = client.post("/api/v1/previews", json={**CONTENT, "source_id": src, "k": 10, "seed": 7}).json()
+    _drain(w)
+    assert client.get(f"/api/v1/previews/{again['id']}").json()["status"] == "ready"
+    assert _reviews(client, job["id"])["count"] == 14  # and a later preview takes none away
+    client.post(f"/api/v1/jobs/{job['id']}/reviews/skip-rest")
+    assert waiting() == 0
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-110")
+def test_rev_110_a_plan_asks_about_photos_that_were_analysed_before(embedded_pg, sandbox_tree, tmp_path):
+    client, w = _unsure(embedded_pg, sandbox_tree, tmp_path, 6)
+    src = _src(client)
+    first = _job(client, w, src)
+    said, skipped, *_rest = _reviews(client, first["id"])["items"]
+    client.post(f"/api/v1/reviews/{said['id']}", json={"action": "correct", "category": "pets"})
+    client.post(f"/api/v1/reviews/{skipped['id']}", json={"action": "skip"})
+    client.post(f"/api/v1/output-plans/{first['plan_id']}/discard", json={})
+    second = _job(client, w, src)
+    assert second["counters"]["cached"] == 6
+    open_ = _reviews(client, second["id"])["items"]
+    asked = {r["asset_id"] for r in open_}
+    # what was answered stands, 「略過」 too; the other four are this plan's questions now, once each
+    assert len(open_) == len(asked) == 4 and not asked & {said["asset_id"], skipped["asset_id"]}
+    assert client.get("/api/v1/reviews", params={"limit": 0}).json()["count"] == 4
+    assert all(r["suggested"]["category"] and r["suggested"]["confidence"] for r in open_)
+    client.post(f"/api/v1/reviews/{open_[0]['id']}", json={"action": "correct", "category": "pets"})
+    now = client.get(f"/api/v1/jobs/{second['id']}").json()
+    where = {a["asset_id"]: a["dst_rel"].split("/")[0] for a in _plan(client, now)["actions"]}
+    assert where[open_[0]["asset_id"]] == where[said["asset_id"]] == "動物"  # the answer reaches the plan
+
+
 @pytest.mark.integration
 @pytest.mark.tc("ORG-010")
 def test_org_010_inline_correction_feeds_back(embedded_pg, sandbox_tree, tmp_path):

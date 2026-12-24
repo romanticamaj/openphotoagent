@@ -158,3 +158,19 @@ test("[SRCH-UI-094] 回歸：手機上點搜尋框會展開成整列，離開後
   await expect(page.locator(".topbar .nav-toggle")).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
+
+test.describe("手指", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("[SRCH-UI-095] 回歸：手機上送出搜尋後收起鍵盤與展開的搜尋框", async ({ page }) => {
+    await page.goto("/");
+    const box = page.locator(".search-field input");
+    await box.tap();
+    await box.fill("mountain");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/q=mountain/);
+    await expect(box).not.toBeFocused();
+    await expect(page.locator(".topbar .nav-toggle")).toBeInViewport();
+    await expect.poll(async () => (await page.locator(".topbar .nav-toggle").boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  });
+});

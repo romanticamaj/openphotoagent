@@ -1311,6 +1311,7 @@
 | ORG-UI-096 | 整理完成後狀態那一列寫「已完成」 | 看板中執行完成；復原中完成 | `plan-status-hold` 的文字為「已完成」／「已復原」，樣式與原本的狀態列相同，aria-hidden（標題已說過） | C | #— |
 | ORG-UI-097 | 回歸：重播已完成的執行時，來源那一疊不寫還剩幾張 | 看板以 `truth` 重播（at=2、truth=5） | `.org-run-pile` 仍有縮圖，文字為空；「已完成 N／N」旁不會出現較小的數字 | C | #— |
 | ORG-UI-098 | 全部失敗的計畫也說明結果（回歸） | 計畫狀態 `failed`，2 項失敗 | 顯示失敗張數，沒有「復原」按鈕（沒有寫入任何檔案） | C | #— |
+| ORG-UI-099 | 回歸：預覽與待確認頁說同一個類別 | 拿不準的樣本，建議寵物 64% | 「建議：寵物 64%」，不寫「其他 64%」 | C | #— |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |
@@ -1323,6 +1324,7 @@
 | VIEW-141 | 平移的餘裕只在照片比舞台小的那一軸 | 800×600 舞台；14:15 與 3:4 的照片放大到 1.5× 後拖到底 | 14:15（840 px 寬）為 ±20、±150，沒有多的 48 px；3:4（675 px 寬）為 ±48、±150 | C | #— |
 | SRCH-UI-093 | 篩選晶片的名稱與張數分得開 | `Facet` 給 2024：10、2023：1234 | 按鈕的名稱為「2024，10 張」「2023，1,234 張」；張數在 `.chip-count.tnum`；`.facet-chip` 有 6 px 的 gap | C | #— |
 | SRCH-UI-094 | 回歸：手機上的搜尋框夠寬 | 390 px 開啟搜尋結果；點搜尋框；按清除；Shift+Tab | 平時 ≥ 90 px；聚焦時 ≥ 240 px，按清除時不縮回；其他按鈕仍可用鍵盤到達，之後版面回復 | E | #— |
+| SRCH-UI-095 | 回歸：手機上送出搜尋後收起鍵盤 | 觸控裝置輸入後送出 | 輸入框失去焦點，工具列回復 | E | #— |
 | SHELL-022 | 下拉選單的箭頭不被頁面樣式蓋掉 | 讀所有樣式表 | 選擇器指到 select 的規則都不用 `background`／`padding` 簡寫；`:dir(rtl)` 時箭頭在左邊 | C | #— |
 | SHELL-023 | 觸控時五個控制項本身 44 px | 讀 studio.css 的 real sizes 區塊、FaceOptInCard、SettingsPage | 選單按鈕、清除搜尋、篩選條件的晶片與 ×、`.touch-row`（「了解並設定」「管理資料夾」）都以 `--control-lg` 為實際大小；區塊不在 layer 裡 | C | #— |
 | SHELL-024 | 歡迎頁的按鈕在同一組高度上 | 讀 first-look.css | 主要動作與範例搜尋列 `--control-lg`、切換範例 `--control-md`、分類 `--control-sm`；沒有 px 的 min-height | C | #— |

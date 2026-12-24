@@ -113,3 +113,11 @@ it("[ORG-UI-073] 樣本的判定是一個不換行的標籤（稽核：「自動
   expect(chip.className).toContain("org-chip");
   expect(readFileSync("src/features/organize/organize.css", "utf8")).toMatch(/\.org-chip\s*\{[^}]*white-space:\s*nowrap/);
 });
+
+it("[ORG-UI-099] 回歸：拿不準的樣本寫出建議的類別，和待確認頁說的一樣，不寫成「其他 64%」", async () => {
+  const unsure = { ...item, category_key: "other", suggested: "pets", confidence: 0.64 };
+  await previewWith({ status: "ready", items: [unsure], estimate: { distribution: { pets: 3 }, time: { p50_s: 2 } } });
+  const card = await screen.findByTestId("sample-card");
+  await waitFor(() => expect(card.textContent).toMatch(/建議：寵物\s*64%/));
+  expect(card.textContent).toContain("待確認");
+});

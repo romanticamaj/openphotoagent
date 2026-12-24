@@ -189,7 +189,7 @@ export function VideoPlayer({ clip, match, keys, manage }: {
       {preparing ? <div className="film-preparing">
         <p role="status">{t(op?.status === "cancelling" || control.isPending ? "videoPlay.stopping" : op?.status === "paused" ? "videoPlay.paused" : "videoPlay.preparing")}</p>
         {done ? <strong className="tnum">{t("common.percent", { n: done })}</strong> : null}
-        {op ? <OperationProgress op={fromApi(op)} variant="inline" unknown={!done} /> : null}
+        {op ? <OperationProgress op={fromApi(op)} variant="inline" unknown={!done} sayElapsed={(elapsed) => t("dock.elapsed", { elapsed })} /> : null}
         {op?.status === "paused" ? <Button onClick={() => control.mutate("resume")}>{t("videoPlay.resume")}</Button> : null}
         {op && op.status !== "cancelling" ? <Button variant="ghost" onClick={() => { wanted.current = false; control.mutate("cancel"); }}>{t("videoPlay.cancel")}</Button> : null}
       </div> : null}

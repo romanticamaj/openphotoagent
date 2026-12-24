@@ -217,9 +217,12 @@ def report(conn: Any, clock: Any, worker_id: str, items: list[dict[str, Any]]) -
                 .returning(result.c.id)
             ).scalar()
             if rid is not None:
-                from .labels import on_result
+                from .labels import on_result, on_sample
 
-                on_result(_St(clock), conn, ji.job_id, ji.asset_id, rid, out)
+                if conn.execute(select(job.c.kind).where(job.c.id == ji.job_id)).scalar() == "preview":
+                    on_sample(conn, ji.asset_id)
+                else:
+                    on_result(_St(clock), conn, ji.job_id, ji.asset_id, rid, out)
             if rid is None:  # duplicate / late report: keep the first result (Q-004, Q-005)
                 rid = conn.execute(
                     select(result.c.id).where(
