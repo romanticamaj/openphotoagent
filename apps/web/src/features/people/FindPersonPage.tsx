@@ -569,7 +569,7 @@ export function FindPersonPage({ face, photo, person }: { face?: string; photo?:
             </PageHeader>
             <div className="person-facts tnum">
               <Link to="/people" search={{ person: undefined }} className="underline">{t("faces.backToPeople")}</Link>
-              {them.data ? <span>{t("faces.find.savedPhotos", { n: n(them.data.asset_count ?? theirs.size) })}</span> : null}
+              {them.data ? <span>{t(name ? "faces.find.savedPhotos" : "faces.find.groupPhotos", { n: n(them.data.asset_count ?? theirs.size) })}</span> : null}
               {span ? <span>{span}</span> : null}
               {partial ? <span data-testid="find-progress" role="status">{t("faces.find.partial", { n: n(partial.analysed), total: n(partial.total) })}</span> : null}
             </div>

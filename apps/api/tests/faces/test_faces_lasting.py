@@ -928,3 +928,19 @@ def test_mgt_022_history_shows_a_few_of_the_faces(f):
     f.sql("delete from face where id = any(:i)", i=ids[1][:1])  # the photo is gone: nothing to undo, not undone
     removed = f.get(f"/people/{p1}/history")["items"][1]
     assert (removed["undone"], removed["undoable"], removed["faces"]) == (False, False, [])
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FACE-PERF-015")
+def test_one_photo_to_find_someone_with_loads_no_graph_library():
+    """回歸：服務啟動後第一次「找一個人」要 1.5～5 秒，之後 0.02 秒：為了一張參考照片先載入 scipy（冷啟動 2.8 秒）。"""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, numpy as np\nfrom opagent_api import face_math as m\n"
+        "assert m.with_most(np.ones((1, 8), dtype='float32')) == [True] and m.linked(np.ones((0, 8))).tolist() == []\n"
+        "assert m.others_alike(np.ones((1, 8))) == [None]\nsys.exit('scipy' in sys.modules)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr or "scipy was loaded"

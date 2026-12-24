@@ -60,7 +60,7 @@ function IndexRun({ op, folder, some, refresh }: { op: Operation; folder: string
   return <section className="film-progress" data-resting={resting}>
     <strong>{(folder ? folder + " · " : "") + t(resting ? "film.paused" : "film.busy")}</strong>
     {total ? <span className="tnum">{t("film.count", { done: n(done ?? 0), total: n(total) })}</span> : null}
-    <OperationProgress op={fromApi(op)} variant="inline" />
+    <OperationProgress op={fromApi(op)} variant="inline" sayElapsed={(elapsed) => t("dock.elapsed", { elapsed })} />
     {readOnlyDemo() || ["cancelling", "pausing"].includes(op.status) ? null : <span className="film-run-actions">
       <Button variant={resting ? "primary" : "ghost"} disabledReason={busy} onClick={() => act.mutate(resting ? "resume" : "pause")}>
         <StudioIcon name={resting ? "play" : "pause"} size={14} /> {t(resting ? "film.resume" : "film.pause")}

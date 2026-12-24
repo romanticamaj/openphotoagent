@@ -620,7 +620,7 @@ function PreviewPanel({
           >
             <img src={mediaUrl(it.asset_id, "t256", it.ch)} alt="" className="aspect-square w-full rounded-[var(--radius-photo)] object-cover" />
             <figcaption className="text-xs">
-              <span>{it.decision === "other" ? names.get("other") ?? "other" : (names.get(it.category_key) ?? it.category_key)}</span>{" "}
+              <span>{it.decision === "needs_review" && it.suggested ? t("organize.sampleSuggested", { name: names.get(it.suggested) ?? it.suggested }) : it.decision === "other" ? names.get("other") ?? "other" : (names.get(it.category_key) ?? it.category_key)}</span>{" "}
               <span className="tnum text-[var(--text-muted)]">{t("common.percent", { n: Math.round((it.confidence ?? 0) * 100) })}</span>{" "}
               <span data-testid="sample-decision" className="org-chip">{t(`organize.decision.${it.decision}`, { defaultValue: it.decision })}</span>
               {categories.some((c) => !c.examples?.includes(it.asset_id)) && (

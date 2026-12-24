@@ -53,3 +53,6 @@
   .review-tile img { transition:opacity .15s ease-out,filter .15s ease-out; }
   .review-tiles { animation:review-in .22s var(--ease-out); }
 }
+/* the page moves the focus to its title; nothing can be pressed there, so no ring across the whole row */
+.review-page h1:focus-visible { outline:none; }
+@media (pointer:coarse) { .review-keys { display:none; } } /* no keyboard to use them with */

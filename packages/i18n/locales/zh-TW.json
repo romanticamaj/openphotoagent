@@ -748,7 +748,8 @@
     "emptyLibraryTitle": "圖庫裡還沒有照片",
     "emptyLibraryBody": "先匯入一個資料夾，之後就能從這裡整理。",
     "emptyLibraryAction": "匯入照片",
-    "backToPerson": "← 回到{name}"
+    "backToPerson": "← 回到{name}",
+    "sampleSuggested": "建議：{name}"
   },
   "eta": {
     "slow": {
@@ -1997,7 +1998,8 @@
       "savedNone": "沒有加入新的照片。",
       "noneNew": "沒有可以新增的照片，原因寫在下面。",
       "theirsAlready": "{n} 張已經存在{name}裡。",
-      "seeNew": "接著看新找到的 {n} 張"
+      "seeNew": "接著看新找到的 {n} 張",
+      "groupPhotos": "這一組有 {n} 張照片"
     },
     "model": {
       "title": "加強孩子辨識",

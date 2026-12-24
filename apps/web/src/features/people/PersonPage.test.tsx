@@ -682,6 +682,22 @@ describe("one at a time, to the end (review round 166)", () => {
     expect(within(box).queryByRole("button", { name: /接著看/ })).toBeNull(); // passed over is seen
   });
 
+  it("[FACE-UI-118] 回歸：用滑鼠答完最後一張後，焦點還在對話框裡，Esc 關得掉", async () => {
+    s.person.mockResolvedValue({ id: "p1", name: "小明", asset_count: 1, cover: null, faces: [{ id: "f-b1" }] });
+    s.review.mockResolvedValue({ id: "9", confirmed: 0, rejected: 1 });
+    s.find.mockResolvedValue({ sure: [hit("b1", 0.9)], maybe: [hit("m1", 0.5)] });
+    ui({ person: "p1" });
+    fireEvent.click(await screen.findByRole("button", { name: "一張一張確認" }));
+    const box = await screen.findByRole("dialog");
+    const no = within(box).getByRole("button", { name: /^不是/ });
+    no.focus(); // as a mouse press does
+    fireEvent.click(no);
+    expect(await within(box).findByText("都看完了。")).toBeTruthy();
+    expect(box.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("[FACE-UI-117] 回歸：這個人的資料還沒載完就說「不是」，仍先問是不是最後一張（原本直接拿掉）；載不到就照存", async () => {
     let come: (p: unknown) => void = () => {};
     s.person.mockReturnValue(new Promise((ok) => (come = ok)));

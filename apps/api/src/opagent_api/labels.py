@@ -91,6 +91,16 @@ def _human_label(c: Any, asset_id: str, job_id: str | None, domain: _Domain) -> 
 
 def on_result(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     """Called for every new model result: review queue for needs_review, search index outbox."""
+    c.execute(insert(index_outbox).values(asset_id=asset_id))
+    _ask(st, c, job_id, asset_id, result_id, out)
+
+
+def on_sample(c: Any, asset_id: str) -> None:
+    """A new result of a preview: it can be searched, and is no question. The plan asks (REV-109)."""
+    c.execute(insert(index_outbox).values(asset_id=asset_id))
+
+
+def _ask(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     domain = _job_domain(c, job_id)
     pending = pending_in_scope(c, asset_id, domain)
     if pending:  # only retire a question replaced in the same vocabulary (IMP-024)
@@ -120,7 +130,36 @@ def on_result(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: 
                 )
             )
             emit(c, "review.created", {"review_id": rid, "job_id": job_id, "asset_id": asset_id})
-    c.execute(insert(index_outbox).values(asset_id=asset_id))
+
+
+def ask_known(st: Any, c: Any, job_id: str) -> None:
+    """A plan that reuses earlier results asks about the uncertain ones as if they were new (REV-110): they went to
+    「其他」 without a word. What a person answered stands, 「略過」 too."""
+    known = {
+        r.asset_id: r
+        for r in c.execute(
+            select(job_item.c.asset_id, result.c.id, result.c.raw)
+            .join(result, result.c.id == job_item.c.result_id)
+            .where(job_item.c.job_id == job_id, job_item.c.status == "cached")
+        )
+    }
+    if not known:
+        return
+    domain = _job_domain(c, job_id)
+    passed = {
+        r.asset_id
+        for ids in _pages(known)
+        for r in c.execute(
+            select(review.c.asset_id, job.c.params)
+            .outerjoin(job, job.c.id == review.c.job_id)
+            .where(_in(review.c.asset_id, ids), review.c.status == "skipped")
+        )
+        if _domain(r.params) == domain
+    }
+    for asset_id, label in labels_for(c, job_id).items():
+        r = known.get(asset_id)
+        if r is not None and label["decision"] == "needs_review" and asset_id not in passed:
+            _ask(st, c, job_id, asset_id, r.id, {**((r.raw or {}).get("output") or {}), "decision": "needs_review"})
 
 
 _TOK: Any = None
@@ -574,6 +613,7 @@ def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, d
                 "decision": o.decision,
                 "confidence": o.confidence,
                 "source": o.source,
+                "suggested": o.category,
             }
     return out
 

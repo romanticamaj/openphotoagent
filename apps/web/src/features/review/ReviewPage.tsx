@@ -218,7 +218,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
         ) : null}
         {failed.size > 0 && <p className="review-error" role="alert">{t("review.saveError")}</p>}
         <p id="review-keys" className="text-xs text-[var(--text-muted)]" role="status">
-          {saving ? t("common.working") : t("review.keys")}
+          {saving ? t("common.working") : <span className="review-keys">{t("review.keys")}</span>}
         </p>
         {cur && (
           <ol className="space-y-1">

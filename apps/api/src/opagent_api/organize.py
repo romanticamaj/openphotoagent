@@ -270,6 +270,10 @@ def after_scan(st: Any, c: Any, j: Any, t: Any) -> None:
         fp,
         lane="interactive" if j.kind == "preview" else "normal",
     )
+    if j.kind == "organize":
+        from .labels import ask_known
+
+        ask_known(st, c, j.id)
     maybe_finish(st, c, j.id)
 
 
