@@ -10,6 +10,7 @@ import subprocess
 from datetime import datetime
 from types import SimpleNamespace
 
+import blake3
 import pytest
 from opagent_core.video import play_key
 from opagent_testing.e2e_videos import clip
@@ -438,3 +439,32 @@ def test_a_decoder_without_the_colour_filters_still_plays_hdr(w, fake):
     assert play(w, p)["mode"] == "convert"
     fake.info["streams"][0]["color_transfer"] = "bt709"
     assert play(w, p)["mode"] == "copy"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("VID-PREP-012")
+@pytest.mark.parametrize("indexed", ["now", "before the colours were mapped"])
+def test_an_hdr_clip_can_be_copied_and_a_changed_picture_still_cannot(w, tools, indexed):
+    """回歸：複製前重算影格雜湊時沒有同樣轉換顏色，每支 HDR 影片都被當成已變更。"""
+    src = w.dir / "phone.mov"
+    hdr_clip(tools[1], src, "arib-std-b67")
+    path, st = w.sb.resolve("photos", f"{SECRET}/phone.mov"), src.stat()
+    frame = videos._extract(w, path, st, tools)["frames"][0]
+    if indexed != "now":
+        with src.open("rb") as f:
+            old = videos._still(f, tools[1], videos._input(path), frame["at_ms"])
+        assert blake3.blake3(old).hexdigest() != frame["hash"]
+        frame = {**frame, "hash": blake3.blake3(old).hexdigest()}
+
+    def prepare(frame_hash):
+        p = payload(w, src)
+        item = {k: p[k] for k in ("video_id", "root_alias", "sub_path", "rel", "size_bytes", "modified_at")}
+        item |= {"file_identity": p["file_identity"], "generation": "g"}
+        item |= {"at_ms": frame["at_ms"], "frame_hash": frame_hash}
+        request = {"video_copy": True, "local_only": True, "boot_id": w.boot_id, "items": [item]}
+        w._run_task({"id": "prep", "kind": "video_copy_prepare", "payload": request})
+        return w.client.result["result"]
+
+    good = prepare(frame["hash"])
+    assert good["status"] == "done" and good["items"][0]["frame_hash"] == frame["hash"]
+    assert prepare("0" * 64) == {"status": "failed", "error": "VIDEO_SOURCE_CHANGED"}
