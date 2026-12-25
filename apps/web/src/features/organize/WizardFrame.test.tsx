@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { formatDuration } from "../../lib/format";
 import i18n from "../../lib/i18n";
 import { OrganizeWizard } from "./OrganizeWizard";
 
@@ -181,7 +182,7 @@ it("[ORG-UI-100] 回歸：計畫建立中寫得出進度：讀取時的數量與
   const work = await screen.findByTestId("job-progress");
   const bar = within(work).getByRole("progressbar");
   expect(bar.hasAttribute("aria-valuenow")).toBe(false); // nothing is known yet: a moving bar, not 0 %
-  expect(work.textContent).toContain("已經過 1 分鐘 5 秒");
+  expect(work.textContent).toContain(`已經過 ${formatDuration(65_000, "zh-TW")}`); // 「1 分」 or 「1 分鐘」: the engine's words
   expect(within(work).queryByTestId("job-count")).toBeNull();
 
   // a large folder is being read: how many so far, though not of how many
