@@ -528,8 +528,7 @@ class Stack:
         from opagent_api import mcp_clients
 
         home = self.base / "client-home"
-        if home.exists():
-            shutil.rmtree(home)
+        _clear(home)
         os.environ["OPAGENT_CLIENT_CONFIG_HOME"] = str(home)
         os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"  # never the developer's keyring
         os.environ["OPAGENT_CLI_PATH"] = str(self.base / "app" / "bin" / "opagent")
@@ -544,8 +543,7 @@ class Stack:
 
     def _photos(self, which: str) -> None:
         for d in (self.photos, self.sorted):
-            if d.exists():
-                shutil.rmtree(d)
+            _clear(d)
             d.mkdir(parents=True)
         (self.photos / "other").mkdir()
         if which in ("trip", "library"):
@@ -579,8 +577,7 @@ class Stack:
         self._photos(photos)
         self._client_configs()
         wh = self.home / "worker"
-        if wh.exists():
-            shutil.rmtree(wh)
+        _clear(wh)
         client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
         roots = [
             {"alias": "photos", "path": str(self.photos), "mode": "ro"},
@@ -821,6 +818,20 @@ def reclaim(base: Path) -> None:
             else:
                 child.unlink(missing_ok=True)
     base.mkdir(parents=True, exist_ok=True)
+
+
+def _clear(path: Path, sleep: Any = time.sleep) -> None:  # noqa: TID251 - test harness only
+    """Remove what the last scenario left. On Windows a file that is still being sent cannot go yet: wait up to about
+    ten seconds, then fail as before (VIS-009)."""
+    for attempt in range(20):
+        try:
+            if path.exists():
+                shutil.rmtree(path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            sleep(0.05 * (attempt + 1))
 
 
 def main() -> None:
