@@ -1,5 +1,5 @@
-// Map (10 §2.5): MapLibre in no-tile mode — country borders from Natural Earth 110m (public domain, via
-// world-atlas) bundled with this page, so the map works offline and never requests external tiles (MAP-001). With the
+// Map (10 §2.5): MapLibre in no-tile mode — country borders from Natural Earth 50m (public domain, via
+// world-atlas; at 110m Japan was four straight lines, MAP-023) bundled with this page, so the map works offline and never requests external tiles (MAP-001). With the
 // offline street map downloaded (ADR-0037) the style switches to it: streets and place names, still all local.
 // Photos with GPS are grid-clustered (cluster.ts); clicking a cluster shows that area's photos (MAP-002).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,11 +9,12 @@ import "./worker";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { feature } from "topojson-client";
-import countries110 from "world-atlas/countries-110m.json";
+import atlas from "world-atlas/countries-50m.json";
 import { api, mediaUrl } from "../../lib/api";
 import { BasemapBanner, basemapOfferDismissed, basemapSource, basemapStyle, dismissBasemapOffer, glyphsUrl, mapMaxZoom, selectionStale } from "./basemap";
 import { endpoint } from "../../lib/platform";
 import { clusterPoints, type Cluster, type GeoPoint } from "./cluster";
+import { countryName, photosByCountry } from "./countries";
 import { boundsOf, unwrapRings, spanMeters } from "./geo";
 import { PageShell, PageTitle } from "../../components/PageShell";
 import { EmptyState } from "../../components/EmptyState";
@@ -36,10 +37,10 @@ async function fetchPoints(): Promise<Points> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const borders = feature(countries110 as any, (countries110 as any).objects.countries) as unknown as GeoJSON.FeatureCollection;
+const borders = feature(atlas as any, (atlas as any).objects.countries) as unknown as GeoJSON.FeatureCollection;
 
 export function MapPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const nav = useNavigate();
   const q = useQuery({ queryKey: ["map-points"], queryFn: fetchPoints });
   // no photo has a place: a world map with nothing on it explains nothing (EMPTY-009). Known only once the points
@@ -66,6 +67,7 @@ export function MapPage() {
     else if (selectionStale(pickedAt.current, zoom)) setPicked(null);
   }, [zoom, picked]);
   const clusters = useMemo(() => clusterPoints(q.data?.points ?? [], zoom), [q.data, zoom]);
+  const countries = useMemo(() => photosByCountry(borders, q.data?.points ?? []), [q.data]);
   const hashOf = useMemo(() => new Map((q.data?.points ?? []).map((p) => [p.id, p.ch ?? null])), [q.data]);
 
   useEffect(() => {
@@ -168,6 +170,26 @@ export function MapPage() {
         <p data-testid="map-no-location" className="text-sm text-[var(--text-muted)]">
           {t("map.noLocation", { n: q.data.without_location.toLocaleString() })}
         </p>
+      ) : null}
+      {/* the outline alone does not say where: named, with a way there (MAP-023) */}
+      {countries.length ? (
+        <ul data-testid="map-countries" aria-label={t("map.countries")} className="flex flex-wrap gap-2">
+          {countries.map((c) => {
+            const name = countryName(c.name, i18n.language);
+            const n = c.count.toLocaleString(i18n.language);
+            return (
+              <li key={c.name}>
+                <button type="button" data-count={c.count} className="facet-chip" aria-label={t("map.goCountry", { name, n })}
+                  onClick={() => {
+                    const [w, s, e, north] = c.bbox;
+                    map.current?.fitBounds([[w, s], [e, north]], { padding: 60, maxZoom: streets ? 14 : 6 });
+                  }}>
+                  {name}<span className="tnum chip-count">{n}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
       {nowhere ? (
         // photos, but none with a place: importing more is not what is missing, and there is no way to add a place

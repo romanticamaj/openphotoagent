@@ -2220,6 +2220,8 @@
     }
   },
   "map": {
+    "countries": "照片所在的國家",
+    "goCountry": "{name}，{n} 張，移到那裡",
     "title": "地圖",
     "label": "地圖",
     "cluster": "{n} 張照片",

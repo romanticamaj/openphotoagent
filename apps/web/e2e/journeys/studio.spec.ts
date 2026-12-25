@@ -77,6 +77,32 @@ test("[STUDIO-GRID-005] 窄視窗單一回憶保有縮圖與隱藏入口", async
   await expect(card).toHaveCount(0);
 });
 
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test(`[VIEW-168] 回歸：晚到的「那年今日」按鈕不蓋住月份的張數（${viewport.width} px）`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.route("**/api/v1/memories/on-this-day*", async (route) => {
+      await expect(page.locator(".desk-scroll img").first()).toBeVisible(); // the photos are here first
+      await route.fulfill({ json: { scope: "month", today: "2026-01-04", groups: [{ year: 2025, years_ago: 1, photos: [{ asset_id: "00000000-0000-0000-0000-000000000001" }], total: 1 }] } });
+    });
+    await page.goto("/");
+    const pill = page.locator(".otd-pill");
+    await expect(pill).toBeVisible();
+    await page.waitForTimeout(300); // it has settled
+    const b = (await pill.boundingBox())!;
+    const under = await page.locator(".desk-scroll").evaluate((box, r) => {
+      const words = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      const hit: string[] = [];
+      for (let n = words.nextNode(); n; n = words.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        for (const q of range.getClientRects()) if (q.width && q.left < r.x + r.width && q.right > r.x && q.top < r.y + r.height && q.bottom > r.y) hit.push(n.textContent ?? "");
+      }
+      return hit;
+    }, b);
+    expect(under).toEqual([]);
+  });
+}
+
 test("[ASK-COPY-005] 窄視窗保留工具列文字、草稿附件與原選取", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await selectPhotos(page);

@@ -2220,6 +2220,8 @@
     }
   },
   "map": {
+    "countries": "Countries your photos are in",
+    "goCountry": "{name}, {n} photos: go there",
     "title": "Map",
     "label": "Map",
     "cluster": "{n} photos",
