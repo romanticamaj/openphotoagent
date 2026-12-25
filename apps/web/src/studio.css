@@ -139,7 +139,7 @@ button:not(:disabled):not([aria-disabled="true"]), summary, select, input[type="
 .search-progress:has(> .sr-only)::before { top: 0; }
 /* room for the rows an answer brings (SRCH-UI-078): the filters (24 px), 「用原句找相似畫面」 (36 px) and the line that
    says how the photos were found (20 px), 16 px apart as the page's rows are; -10 px takes back the bar's padding */
-.search-reserve { display: grid; gap: 16px; margin: -10px 0 16px; }
+.search-reserve { display: grid; align-content: start; gap: 16px; margin: -10px 0 16px; overflow: hidden; }
 .search-reserve-facets { height: 24px; display: flex; gap: 8px; }
 .search-reserve-facets span { width: 72px; border-radius: var(--radius-lg); background: var(--surface-2); }
 .search-reserve-ref { height: 36px; }

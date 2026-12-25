@@ -3,7 +3,7 @@
 import { SKELETON_TILES, SearchSkeleton } from "./SearchLoading";
 import { skipToken, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Edited } from "../../lib/editView";
 import { themeTitle } from "../memories/titles";
@@ -92,7 +92,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
     retry: searchRetry, // a failed page says so in a second, not after three tries (SRCH-UI-047)
   });
   const plannerOut = res.data?.pages[0]?.planner;
-  useEffect(() => {
+  // before the answer is painted: a frame without the plan had no 「用原句找相似畫面」, and the grid moved 52 px (SRCH-UI-096)
+  useLayoutEffect(() => {
     if (planned || !plannerOut) return;
     const auto = chipsFrom(plannerOut);
     setChips([...auto, ...seed]); // the address's filters stand beside what the words asked for (SRCH-UI-087)
@@ -118,6 +119,11 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
   });
 
   const gridRef = useRef<HTMLDivElement>(null);
+  // where the photos begin: the next question's placeholders begin there too (SRCH-UI-096)
+  const lastTop = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (hits.length && !res.isPending) lastTop.current = gridRef.current?.offsetTop || null;
+  });
   // the results are a grid like the timeline (10 §5.5): one tab stop, arrows move, Space selects, Enter opens
   const [active, setActive] = useState(0);
   const [focusAt, setFocusAt] = useState<number | null>(null); // the first new photo after 載入更多 (SRCH-UI-041)
@@ -369,7 +375,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
       ) : null}
       {res.isPending ? (
         // room is kept for the rows the answer brings, so the grid does not drop when it comes (SRCH-UI-078)
-        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} />
+        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} top={lastTop.current} />
       ) : null}
       {res.isSuccess && hits.length > 0 && first?.suggest?.length ? (
         // one or two found: the related words too, 跳房子 had 1 doubtful photo and no next step (round 148, SRCH-UI-066)
