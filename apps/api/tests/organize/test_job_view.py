@@ -38,3 +38,55 @@ def test_job_view_reports_an_offline_source_and_recovers(embedded_pg, sandbox_tr
     view = client.get(f"/api/v1/jobs/{j['id']}").json()
     assert view["status"] == "awaiting_approval" and view["waiting_reason"] is None
     assert view["source_status"] == "online"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ORG-054")
+@pytest.mark.parametrize("preset", ["by-date", "by-content-12"])
+def test_org_054_the_job_says_how_far_its_plan_is(embedded_pg, sandbox_tree, tmp_path, preset):
+    """回歸: 整理 showed a spinner and no number for as long as a plan took, minutes on a large folder (invariant 9)."""
+    from opagent_inference.fake import FakeBackend
+
+    for f in sorted(FX.glob("*.jpg"))[:4]:
+        shutil.copyfile(f, sandbox_tree.photos / f.name)
+    client = TestClient(create_app(dsn=embedded_pg.dsn))
+    w = WorkerAgent(
+        client,
+        roots=sandbox_tree.roots,
+        home=tmp_path / "w",
+        backend=FakeBackend(vlm_p=0.9),
+        embedder=FakeBackend(scores="high"),
+    )
+    w.batch_size = 1  # one photo a report
+    w.register()
+    src = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": ""}).json()["id"]
+    target = {"root_alias": "sorted", "sub_path": ""}
+    j = client.post("/api/v1/jobs", json={"source_id": src, "preset": preset, "target": target}).json()
+
+    def work():
+        return client.get(f"/api/v1/jobs/{j['id']}").json().get("operation")
+
+    begun = work()
+    assert begun is not None and begun["status"] in ("pending", "queued")  # nothing has begun, and it says so
+    seen = []
+    post = client.post
+
+    def watched(url, *a, **kw):
+        out = post(url, *a, **kw)
+        if (kw.get("json") or {}).get("progress") or "result" in str(url):
+            seen.append(work())
+        return out
+
+    client.post = watched
+    while w.run_once() or w.process_items_once():
+        pass
+    client.post = post
+    going = [o for o in seen if o and o["status"] == "running"]
+    assert going, seen
+    assert {"id", "type", "status", "progress", "eta", "active_ms", "server_now_ms", "waiting_reason"} <= set(going[0])
+    assert any(o["type"] == "scan" for o in going)
+    if preset != "by-date":  # the scan is over: the analysis is what is waited for now
+        last = [o for o in going if o["type"] == "job.label"][-1]
+        assert last["progress"]["total"] == 4 and last["progress"]["done"] >= 1
+    assert client.get(f"/api/v1/jobs/{j['id']}").json()["status"] == "awaiting_approval"
+    assert work() is None  # the plan is there: nothing is running for it

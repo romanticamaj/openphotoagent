@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 import { ReviewPage } from "./ReviewPage";
@@ -129,4 +130,16 @@ it("[REV-111] 回歸：每答一張，側欄的張數就跟著重新讀取（原
   fireEvent.keyDown(window, { key: "2" });
   await waitFor(() => expect(screen.getByTestId("badge").textContent).toBe("0"));
   expect(count).toHaveBeenCalledTimes(2);
+});
+
+it("[REV-112] 回歸：手機上的待確認按鈕不寫按鍵名稱（原本是「接受建議（Enter）」）；有鍵盤時按鍵另外標示，不念進按鈕名稱", async () => {
+  await open("j");
+  for (const [name, key] of [["接受建議", "Enter"], ["略過", "S"]]) {
+    const button = screen.getByRole("button", { name }); // the whole name
+    expect(button.querySelector("kbd.review-key[aria-hidden=true]")!.textContent).toBe(key);
+  }
+  expect(screen.getByRole("button", { name: /藝術/ }).querySelector("kbd.review-key")!.textContent).toBe("2");
+  expect(screen.getByRole("button", { name: /其他/ }).querySelector("kbd.review-key")!.textContent).toBe("0");
+  const css = readFileSync("src/features/review/review.css", "utf8");
+  expect(css).toMatch(/@media \(pointer:coarse\) \{ \.review-page :is\(\.review-keys, \.review-key\) \{ display:none; \} \}/);
 });

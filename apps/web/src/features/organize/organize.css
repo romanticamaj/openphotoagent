@@ -56,6 +56,10 @@
 .org-busy::before { content:""; width:1rem; height:1rem; border-radius:50%; border:2px solid var(--border); border-right-color:var(--accent); }
 .org-meter { display:block; width:100%; order:1; height:5px; border-radius:var(--radius-sm); overflow:hidden; background:var(--surface-2); }
 .org-meter > span { display:block; height:100%; background:var(--accent); }
+/* a plan being made: the count, the bar, the time so far and the time left (ORG-UI-100) */
+.org-work { display:grid; gap:.4rem; max-width:32rem; font-size:14px; }
+.org-work [role=progressbar] { overflow:hidden; }
+.org-work [data-unknown] > div { width:30% !important; }
 @container (min-width: 49rem) {
   .org-columns { grid-template-columns:minmax(18rem, .82fr) minmax(0,1.5fr); gap:clamp(1.5rem,3vw,3.5rem); }
   .org-output { border-inline-start:1px solid var(--border); padding-inline-start:clamp(1.5rem,3vw,3.5rem); }
@@ -82,6 +86,7 @@
 @keyframes org-pulse { 50% { opacity:.45; } }
 @keyframes org-rise { from { opacity:0; transform:translateY(6px); } }
 @keyframes org-pop { from { opacity:0; transform:scale(.6); } }
+@keyframes org-seek { to { translate:233% 0; } }
 @keyframes org-spin { to { transform:rotate(1turn); } }
 @keyframes org-reveal { from { opacity:.2; transform:translateY(4px); } }
 @keyframes org-develop { from { opacity:.3; filter:grayscale(1); } }
@@ -89,6 +94,8 @@
   .org-busy::before { animation:org-spin 1s linear infinite; }
   .org-samples img { animation:org-develop .32s ease-out; }
   .org-banner, .org-tree details[open] ul, .org-output, .org-tree details { animation:org-reveal .2s cubic-bezier(.2,0,0,1); }
+  .org-work [data-status=running] [data-unknown] > div { animation:org-seek 1.4s ease-in-out infinite alternate; }
+  .org-work [role=progressbar]:not([data-unknown]) > div { transition:width .2s cubic-bezier(.2,0,0,1); }
   .org-meter > span, .org-plan [role=progressbar] > div { transition:width .2s cubic-bezier(.2,0,0,1); }
   .org-skeleton > div { animation:org-pulse 1.4s ease-in-out infinite; }
   /* completion, once, for a run this page watched finish (ORG-UI-068): the mark pops, the summary rows rise in turn */

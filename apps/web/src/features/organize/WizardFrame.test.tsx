@@ -169,3 +169,30 @@ it("[ORG-UI-095] 步驟列從第一個畫面到建立計畫都是同樣三步、
   s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
   await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
 });
+
+it("[ORG-UI-100] 回歸：計畫建立中寫得出進度：讀取時的數量與時間、分析時的張數與剩餘時間；還不知道總數時不寫 0%", async () => {
+  const op = (extra: object) => ({ id: "o", type: "scan", status: "running", progress: null, eta: null, active_ms: 65_000, server_now_ms: Date.now(), updated_at_ms: Date.now(), waiting_reason: null, ...extra });
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: op({}) });
+  await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
+  const make = screen.getByRole("button", { name: "建立整理計畫" });
+  await waitFor(() => expect(make.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(make);
+  const work = await screen.findByTestId("job-progress");
+  const bar = within(work).getByRole("progressbar");
+  expect(bar.hasAttribute("aria-valuenow")).toBe(false); // nothing is known yet: a moving bar, not 0 %
+  expect(work.textContent).toContain("已經過 1 分鐘 5 秒");
+  expect(within(work).queryByTestId("job-count")).toBeNull();
+
+  // a large folder is being read: how many so far, though not of how many
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: op({ progress: { done: 4200, total: null } }) });
+  await waitFor(() => expect(screen.getByTestId("job-count").textContent).toBe("已讀取 4,200 個檔案"), { timeout: 3000 });
+  expect(within(work).getByRole("progressbar").hasAttribute("aria-valuenow")).toBe(false);
+
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: op({ type: "job.label", progress: { done: 30, total: 120, fraction: 0.25 }, eta: { state: "rough", p50_s: 180 } }) });
+  await waitFor(() => expect(screen.getByTestId("job-count").textContent).toBe("30／120 張"), { timeout: 3000 });
+  expect(within(work).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+  expect(work.querySelector('[data-eta="rough"]')!.textContent).toMatch(/3 分/);
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});

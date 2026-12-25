@@ -408,6 +408,8 @@ export type Job = {
   waiting_reason?: string | null;
   source_status?: string | null;
   reviews_pending?: number;
+  /** what it is waited for right now: its scan, then its analysis (ORG-054) */
+  operation?: Operation | null;
 };
 export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null };
 export type OutputSpaceRow = {

@@ -227,7 +227,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
               <li key={k}>
                 <button type="button" aria-disabled={busy ? true : undefined} aria-describedby="review-keys"
                   className="w-full rounded-[var(--radius-sm)] px-2 py-1 text-left hover:bg-[var(--surface-2)] aria-disabled:opacity-50" onClick={() => submit({ r: cur, action: "correct", category: k })}>
-                  <kbd className="tnum">{i + 1}</kbd> {names.get(k) ?? k}
+                  <kbd aria-hidden="true" className="review-key tnum">{i + 1}</kbd> {names.get(k) ?? k}
                   {i === 0 ? ` · ${t("review.suggestion")} ${Math.round((cur.suggested?.confidence ?? 0) * 100)}%` : ""}
                 </button>
               </li>
@@ -235,16 +235,16 @@ export function ReviewPage({ jobId }: { jobId: string }) {
             <li>
               <button type="button" aria-disabled={busy ? true : undefined} aria-describedby="review-keys"
                   className="w-full rounded-[var(--radius-sm)] px-2 py-1 text-left hover:bg-[var(--surface-2)] aria-disabled:opacity-50" onClick={() => submit({ r: cur, action: "correct", category: "other" })}>
-                <kbd>0</kbd> {t("review.other")}
+                <kbd aria-hidden="true" className="review-key">0</kbd> {t("review.other")}
               </button>
             </li>
           </ol>
         )}
         {cur && (
           <div className="flex flex-wrap gap-2">
-            <Button disabledReason={busy} onClick={() => submit({ r: cur, action: "accept" })}>{t("review.accept")}</Button>
+            <Button disabledReason={busy} onClick={() => submit({ r: cur, action: "accept" })}>{t("review.accept")} <kbd aria-hidden="true" className="review-key">Enter</kbd></Button>
             <Button variant="ghost" disabledReason={busy} onClick={() => submit({ r: cur, action: "skip" })}>
-              {t("review.skip")}
+              {t("review.skip")} <kbd aria-hidden="true" className="review-key">S</kbd>
             </Button>
           </div>
         )}
