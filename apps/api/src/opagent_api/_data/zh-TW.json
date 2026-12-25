@@ -1665,6 +1665,7 @@
     "failed": "有一項工作失敗，點這裡查看原因"
   },
   "duplicates": {
+    "enlarge": "放大看 {file}",
     "open": "開啟位置",
     "reveal": "開啟 {file} 的所在位置",
     "emptyBody": "圖庫裡目前沒有內容相同或幾乎相同的照片。",
@@ -2377,6 +2378,9 @@
     "titleUndo": "正在復原整理",
     "undoNote": "正在把檔案還原成整理前的樣子，可以繼續使用 app。",
     "applyNote": "可以繼續使用 app，檔案正在寫入輸出資料夾。",
+    "titlePaused": "已暫停",
+    "pausedNote": "檔案都停住了。回到計畫按「繼續」，就會接著做。",
+    "backToPlan": "回到計畫",
     "titleVideo": "正在複製影片"
   },
   "explore": {

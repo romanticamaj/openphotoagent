@@ -8,6 +8,8 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type DuplicateGroup } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
+import { memoryGrid, type MemoryPhoto } from "../memories/OnThisDay";
+import { Lightbox } from "../viewer/Lightbox";
 import { platform } from "../../lib/platform";
 import { useLibraryReadOnly } from "../../components/TrashButton";
 import { cardMembers } from "./cardMembers";
@@ -26,6 +28,8 @@ export function DuplicatesPage() {
   const { t, i18n } = useTranslation();
   const nav = useNavigate();
   const desktop = platform();
+  const [looking, setLooking] = useState<{ photos: MemoryPhoto[]; at: number } | null>(null);
+  const num = (n: number) => n.toLocaleString(i18n.language);
   const q = useQuery({ queryKey: ["duplicates"], queryFn: api.duplicates });
   const { readOnly } = useLibraryReadOnly();
   const groups = useMemo(() => q.data?.groups ?? [], [q.data]);
@@ -97,12 +101,17 @@ export function DuplicatesPage() {
                       <>
                         {c.shown.map((m, i) => (
                           <figure key={`${m.asset_id}-${i}`} className="w-28 min-w-0 space-y-1">
-                            <img src={mediaUrl(m.asset_id, "t256", m.ch)} alt="" className="aspect-square w-full rounded-[var(--radius-photo)] object-cover" />
+                            <button type="button" className="block w-full" aria-label={t("duplicates.enlarge", { file: m.rel_path ? fileOf(m.rel_path) : "" })} onClick={() => setLooking({ photos: c.shown.map((x) => ({ id: x.asset_id, ch: x.ch ?? undefined })), at: i })}>
+                              <img src={mediaUrl(m.asset_id, "t256", m.ch)} alt="" className="aspect-square w-full rounded-[var(--radius-photo)] object-cover" />
+                            </button>
                             {/* which file it is, in full: the kept one had no name and the others were cut (SRCH-DUP-012) */}
                             <figcaption className="space-y-0.5 break-all text-xs">
                               {i === 0 && <span className="block font-medium">{t("duplicates.representative")}</span>}
                               {m.rel_path && <span className="block">{fileOf(m.rel_path)}</span>}
                               {m.rel_path && <span className="block text-[var(--text-muted)]">{folderOf(m.root_alias, m.rel_path)}</span>}
+                              {/* the original and a smaller copy looked the same (SRCH-DUP-013) */}
+                              {m.width && m.height ? <span className="tnum block text-[var(--text-muted)]">{num(m.width)} × {num(m.height)}</span> : null}
+                              {m.size_bytes ? <span className="tnum block text-[var(--text-muted)]">{formatBytes(m.size_bytes, i18n.language)}</span> : null}
                               {m.rel_path && m.root_alias && desktop.kind === "desktop" && desktop.revealInFileManager && (
                                 <button type="button" className="touch-row underline" aria-label={t("duplicates.reveal", { file: fileOf(m.rel_path) })} onClick={() => void desktop.revealInFileManager!(m.root_alias!, m.rel_path!)}>
                                   {t("duplicates.open")}
@@ -125,6 +134,7 @@ export function DuplicatesPage() {
           </ul>
         </>
       )}
+      {looking && <Lightbox start={looking.at} grid={memoryGrid(looking.photos)} onClose={() => setLooking(null)} />}
     </PageShell>
   );
 }

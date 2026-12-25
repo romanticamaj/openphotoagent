@@ -238,6 +238,10 @@
 | OUT-EXE-032 | 回歸：暫停的計畫從停下的地方接著做（ADR-0093） | 20 個檔案複製到一半暫停，再繼續，最後復原 | 暫停時計畫仍在執行、已完成的檔案有記錄、沒有人繼續做；繼續後 20 個都在且沒有重複；可以全部復原 | I | #48 |
 | OUT-EXE-033 | 暫停中的計畫可以取消並復原 | 從工作或從活動取消 | 部分完成，張數與磁碟一致；工作結束；復原後全部移除 | I | #48 |
 | OUT-EXE-034 | 暫停與繼續、暫停與做完同時發生 | Worker 還沒回報停止就按「繼續」；在最後一個檔案按「暫停」 | 前者接著做完；後者是已完成，不會一直停在「已暫停」 | I | #48 |
+| OUT-EXE-035 | 回歸（P0）：回報遺失時不會藏住已搬走的檔案 | 搬移 8 張，暫停後 Worker 還沒回報就當掉，按取消（第一次暫停、或繼續後再暫停） | 由 journal 結算：部分完成、張數與磁碟一致，可全部復原 | I | #48 |
+| OUT-EXE-036 | 回歸：暫停後馬上取消不會被忽略 | 檔案還在複製時依序按暫停、取消 | 做完目前的檔案就結束，部分完成；活動是已取消 | I | #48 |
+| OUT-EXE-037 | 回歸：Worker 當掉重啟後，計畫與復原會接著做 | 搬移後、復原後各遺失一次回報，換新的行程；另一例是同一行程再次註冊 | 新行程從 journal 接手並完成；同一行程手上的工作不會被收走 | I | #48 |
+| OUT-EXE-038 | 回歸：繼續時一個收不了尾的檔案只影響自己 | 一個檔案的紀錄開著；另一例是 3 個相同檔案已略過 | 其餘 7 個完成，那一個是 `APPLY_INTERRUPTED`；完成數不倒退 | I | #48 |
 
 ### 3.2 OUT-JRN：journal
 
@@ -835,6 +839,7 @@
 | ACT-027 | 計畫那一列跟著計畫本身的狀態（回歸，UX 稽核 2026-12-21：計畫已捨棄，活動仍寫「整理計畫待核准 · 等你核准」） | 選 2 張 → 複製到 sorted/picked 建立計畫；`GET /operations?status=all`；再 `POST /output-plans/{id}/discard` | 工作列的 subject.plan_status 先是 `draft`，捨棄後是 `discarded` | I | #98 |
 | ACT-028 | 沒有計畫指標的舊工作，那一列仍帶計畫的狀態（回歸，UX 稽核 2026-12-22：已完成的計畫同時列在「需要你」與「最近完成」） | 選 2 張 → 複製到 sorted/picked → 核准並套用；把 `job.plan_id` 設為 NULL，再設為不存在的計畫；`GET /operations?status=all` | NULL：subject 的 plan_id 是該工作的計畫、plan_status 為 `applied`，photos 2、target `sorted/picked`、plan_kind `selection`；計畫不存在：plan_status 為 `discarded`。計畫以一次查詢取得 | I | #98 |
 | ACT-029 | 回歸：回答待確認不會塞滿活動清單 | 4 張待確認，回答 3 張 | 「建立整理計畫」仍只有 1 列；工作列說還有 1 張待確認 | I | #99 |
+| ACT-030 | 回歸：暫停時進度卡說的是實話 | 整理暫停；做了 8 秒、開始於 22 秒前 | 標題「已暫停」、可回到計畫，不說正在寫入或估算；經過時間 8 秒 | C | #99 |
 | API-UI-001 | 沒有內容的成功回應（204）不當成錯誤（回歸，驗證第 140 輪：回憶的「復原」每次都失敗，Unexpected end of JSON input） | fetch 回 204、沒有內容 | memoryFeedbackRemove 正常完成，回傳 undefined | U | #98 |
 | ACT-020 | 不使用 AI 的整理在進度卡寫「整理」（回歸，驗證第 72 輪） | job.label、uses_ai false／true／沒有 | job.organize「整理」＋準備中…；其餘 job.label | C | #— |
 
@@ -1335,6 +1340,7 @@
 | ORG-UI-105 | 整理執行中的暫停與繼續 | 執行中、已暫停、還沒有人接手 | 有「暫停」或「繼續」並說明與取消的差別；已暫停時寫出做到哪裡；沒有人接手或影片複製時沒有暫停 | C | #48 |
 | ORG-UI-106 | 門檻讓樣本不問就進「其他」時直接說 | 調整後 1 張樣本從待確認變成「其他」 | 滑桿下方寫出張數 | C | #46 |
 | ORG-UI-107 | 回歸：做到一半的計畫找得回來 | 還有 15 張沒回答；全部答完等核准；沒有計畫 | 整理頁與待確認頁列出計畫、張數與連結；沒有就不出現 | C | #44 |
+| ORG-UI-108 | 回歸：暫停後沒有未填值的字串 | 自己按的暫停 | 沒有「{who}」，看板不再重複說已暫停 | C | #48 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |
@@ -1379,6 +1385,7 @@
 | VIEW-166 | 跳到還沒載入的月份，載入後仍停在那個月（回歸，VIEW-006 在 CI 上偶發失敗的根因） | 按 G 跳到 2023 年 3 月，月份在跳轉之後才載入，高度與估計不同；之後使用者自己捲動 | 載入後時間軸仍是 2023 年 3 月，該月在畫面內；捲動後不再拉回 | E | DoD 5.4 |
 | VIEW-167 | 回歸：在搜尋結果頁接著打下一個詞，焦點留在搜尋框（手機鍵盤原本會收起） | 按清除；送出後繼續打字；送出後不再打字；各等 1.5 秒 | 前兩種焦點仍在搜尋框；最後一種到結果的標題 | C | #— |
 | VIEW-168 | 回歸：晚到的「那年今日」按鈕不蓋住月份的張數 | 照片先出現，回憶後到；1280 與 390 px | 按鈕底下沒有文字 | E | #— |
+| VIEW-169 | 回歸：觸控裝置看得到「從相簿移除」 | 讀 styles.css | 不需滑鼠移上去；可按範圍 44 px | C | #— |
 | SHELL-025 | 「試試搜尋」與「復原」同高 | 讀 organize.css | `.org-primary-link, .org-quiet-link` 為 `box-sizing: border-box`、`min-height: var(--control-md)`、上下留白 4 px，不再是 .5rem | C | #— |
 | SHELL-026 | 觸控時另外五種控制項本身 44 px | 讀 studio.css 與 photo-desk.css 的 real sizes 區塊 | `.shell select`、`.sidenav a`、「今天先不看」的 min-height 與照片／影片切換的 min-width、縮圖大小按鈕的寬都是 `--control-lg`；精簡的那年今日列最高 48 px | C | #— |
 

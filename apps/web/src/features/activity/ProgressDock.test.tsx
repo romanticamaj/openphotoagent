@@ -56,6 +56,24 @@ describe("progress on every page (ADR-0029, invariant 9)", () => {
     expect(dock.textContent).toContain("估算剩餘時間中");
   });
 
+  it("[ACT-030] 回歸：整理暫停時，進度卡說已暫停並可以回到計畫，不說檔案正在寫入、也不估算剩餘時間", async () => {
+    state.ops = [op("output.apply", 116, 400, { status: "paused", waiting_reason: "PAUSED_BY_USER", subject: { kind: "task", id: "t1", run_of: "p1" } })];
+    ui();
+    const dock = await screen.findByTestId("progress-dock");
+    expect(dock.textContent).toContain("已暫停");
+    expect(dock.textContent).toContain("116 / 400");
+    expect(dock.textContent).not.toMatch(/正在寫入|正在處理|估算/);
+    expect(screen.getByRole("link", { name: "回到計畫" })).toBeTruthy();
+  });
+
+  it("[ACT-030] 經過時間不算暫停的時間：伺服器說做了 8 秒，就不是 22 秒", async () => {
+    state.ops = [op("output.apply", 200, 400, { started_at: new Date(Date.now() - 22_000).toISOString(), active_ms: 8_000 })];
+    ui();
+    const dock = await screen.findByTestId("progress-dock");
+    await waitFor(() => expect(dock.textContent).toContain("已經過"));
+    expect(dock.textContent).toMatch(/已經過 (8|9) 秒/);
+  });
+
   it("[IMP-012] 沒有工作時不佔畫面", async () => {
     ui();
     await act(async () => {

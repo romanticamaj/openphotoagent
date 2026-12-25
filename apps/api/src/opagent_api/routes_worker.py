@@ -385,6 +385,8 @@ def _lease_one(
             ).one()
         if t.kind in TASK_OP_TYPES:  # every long action is an Operation (06 §5, OP-001)
             media = {"media": "video"} if t.payload.get("video_copy") is True else {}
+            if t.kind in ("apply", "undo"):  # the card in the corner leads back to it (ACT-030)
+                media["run_of"] = t.payload["plan_id"]
             ensure_operation(c, st.clock, t.id, TASK_OP_TYPES[t.kind], {"kind": "task", "id": t.id, **media})
             set_op_status(c, st.clock, t.id, "running")
         if t.kind == "video_index":

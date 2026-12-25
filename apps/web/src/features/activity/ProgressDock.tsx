@@ -20,7 +20,7 @@ const DONE_MARK = "✓ ";
 
 type Progress = { done?: number; total?: number };
 const progressOf = (o: Op) => (o.progress ?? {}) as Progress;
-type Stage = { type: string; done: number; total: number; eta: Op["eta"]; started?: string | null };
+type Stage = { type: string; done: number; total: number; eta: Op["eta"]; started?: string | null; /** worked, pauses left out: the server's own clock */ active?: number; paused?: boolean };
 
 /** Several folders can be in the same stage: one bar for the stage, the folders listed underneath. */
 export function stagesOf(ops: Op[]): Stage[] {
@@ -38,6 +38,8 @@ export function stagesOf(ops: Op[]): Stage[] {
         total: sum((p) => p.total),
         eta: list.find((o) => o.status === "running" && o.eta)?.eta ?? null,
         started: (run as { started_at?: string | null } | undefined)?.started_at ?? null,
+        active: run?.active_ms,
+        paused: list.every((o) => o.status === "paused"),
       },
     ];
   });
@@ -54,6 +56,8 @@ export function waitNoteKey(type: string, scanning: boolean): string {
  * analysis runs; an undo puts files back, an apply writes them. */
 export function dockCopy(stages: Stage[], videos = false): { title: string; note: string } {
   const types = stages.map((s) => s.type);
+  // nothing is being written while it is paused, and the card said it was (ACT-030)
+  if (types.length > 0 && stages.every((s) => s.paused)) return { title: "dock.titlePaused", note: "dock.pausedNote" };
   if (types.length > 0 && types.every((x) => x === "output.undo")) return { title: "dock.titleUndo", note: "dock.undoNote" };
   if (types.length > 0 && types.every((x) => x === "output.apply" || x === "output.undo")) return { title: videos ? "dock.titleVideo" : "dock.title", note: "dock.applyNote" };
   return { title: "dock.title", note: "dock.keepUsing" };
@@ -143,6 +147,7 @@ function Dock() {
     );
   }
   const num = (n: number) => n.toLocaleString(i18n.language);
+  const held = ops.map((o) => (o.status === "paused" ? (o.subject as { run_of?: string } | undefined)?.run_of : undefined)).find(Boolean);
   const copy = dockCopy(stages, ops.every((o) => (o.subject as { media?: string } | undefined)?.media === "video"));
   return (
     <aside data-testid="progress-dock" aria-label={t("dock.label")} className="progress-dock">
@@ -153,8 +158,9 @@ function Dock() {
       {stages.map((s) => {
         const eta = s.eta ? etaText(s.eta, i18n.language) : null;
         // how long it has been, and the time left once there is one (ETA-031, invariant 9)
-        const elapsed = s.started ? formatDuration(Math.max(0, now - Date.parse(s.started)), i18n.language) : null;
-        const timing = [elapsed ? t("dock.elapsed", { elapsed }) : null, eta ?? (s.total && s.done < s.total ? t("dock.estimating") : null)].filter(Boolean).join(" · ");
+        const worked = s.active ?? (s.started ? Math.max(0, now - Date.parse(s.started)) : null);
+        const elapsed = worked !== null ? formatDuration(worked, i18n.language) : null;
+        const timing = [elapsed ? t("dock.elapsed", { elapsed }) : null, eta ?? (s.total && s.done < s.total && !s.paused ? t("dock.estimating") : null)].filter(Boolean).join(" · ");
         return (
           <div key={s.type} className="space-y-1">
             <div className="flex justify-between gap-3 text-sm">
@@ -176,6 +182,7 @@ function Dock() {
       })}
       {detail.data ? <Detail status={detail.data} /> : null}
       <p className="text-xs text-[var(--text-muted)]">{t(copy.note)}</p>
+      {held ? <Link to="/plans/$planId" params={{ planId: held }} className="text-sm underline">{t("dock.backToPlan")}</Link> : null}
     </aside>
   );
 }

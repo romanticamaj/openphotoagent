@@ -473,7 +473,7 @@ export type Review = {
 };
 
 export type DuplicateMember = {
-  root_alias?: string; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string };
+  root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string };
 export type DuplicateGroup = {
   group_id: string;
   reason: "hash" | "near";

@@ -54,12 +54,20 @@ def list_duplicates(req: Request) -> dict[str, Any]:
                 .where(asset_location.c.asset_id == a.id, asset_location.c.missing.is_(False))
                 .order_by(asset_location.c.rel_path)
             ).all()
+            shape = {"width": a.width, "height": a.height, "size_bytes": a.size_bytes}
             groups.append(
                 {
                     "group_id": f"hash:{a.content_hash}",
                     "reason": "hash",
                     "members": [
-                        {"asset_id": a.id, "source_id": s, "rel_path": r, "root_alias": root, "ch": a.content_hash}
+                        {
+                            "asset_id": a.id,
+                            "source_id": s,
+                            "rel_path": r,
+                            "root_alias": root,
+                            "ch": a.content_hash,
+                            **shape,
+                        }
                         for s, r, root in locs
                     ],
                     "representative": {"asset_id": a.id},

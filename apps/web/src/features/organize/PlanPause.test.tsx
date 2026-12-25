@@ -49,3 +49,13 @@ it("[ORG-UI-105] 還沒有人接手，或是影片複製時，沒有暫停按鈕
   await screen.findByRole("button", { name: "取消" });
   expect(screen.queryByRole("button", { name: "暫停" })).toBeNull();
 });
+
+it("[ORG-UI-108] 回歸：暫停後不出現沒有填值的「已暫停（{who}，{when}）」，「已暫停」也不說兩次", async () => {
+  api.operations.mockResolvedValue([{ id: "op1", type: "output.apply", status: "paused", waiting_reason: "PAUSED_BY_USER", subject: { kind: "task", id: "op1" }, progress: { done: 1, total: 3 } }]);
+  show({ operation_id: "op1", status: "paused" });
+  await screen.findByRole("button", { name: "繼續" });
+  await waitFor(() => expect(api.operations).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 50));
+  expect(document.body.textContent).not.toMatch(/[{}]/);
+  expect(screen.queryByTestId("board-hold")).toBeNull();
+});

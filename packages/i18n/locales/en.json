@@ -1665,6 +1665,7 @@
     "failed": "A task failed — click to see why"
   },
   "duplicates": {
+    "enlarge": "Enlarge {file}",
     "open": "Show in folder",
     "reveal": "Show {file} in its folder",
     "emptyBody": "No identical or near-identical photos in the library right now.",
@@ -2377,6 +2378,9 @@
     "titleUndo": "Undoing the organize run",
     "undoNote": "Putting the files back the way they were. You can keep using the app.",
     "applyNote": "Keep using the app. Files are being written to the output folder.",
+    "titlePaused": "Paused",
+    "pausedNote": "No files are being written. Go back to the plan and press Resume to go on.",
+    "backToPlan": "Back to the plan",
     "titleVideo": "Copying videos"
   },
   "explore": {
