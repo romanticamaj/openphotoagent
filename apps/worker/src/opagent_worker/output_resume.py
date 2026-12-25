@@ -10,6 +10,7 @@ from typing import Any
 
 from opagent_core.planner import suffixed
 from opagent_fs.executor import TRASH_DIR, Action, ActionResult, ApplyReport, Executor
+from opagent_fs.safepath import PathViolation, RootNotAllowed, RootUnavailable
 
 
 def _destination(plan_id: str, action: Action, path: str) -> bool:
@@ -46,7 +47,7 @@ def _matches(plan_id: str, action: Action, entry: dict[str, Any], confirmed: boo
 
 def _inspect(
     plan_id: str, actions: list[Action], entries: list[dict[str, Any]], confirmed: bool
-) -> tuple[dict[str, ActionResult], bool]:
+) -> tuple[dict[str, ActionResult], set[str]]:
     allowed = {a.action_id: a for a in actions}
     pending: dict[str, dict[str, Any]] = {}
     done: dict[str, ActionResult] = {}
@@ -82,7 +83,7 @@ def _inspect(
             )
         else:
             raise ValueError("unexpected journal phase")
-    return done, bool(pending)
+    return done, set(pending)
 
 
 def settle(executor: Executor, plan_id: str, actions: list[Action], confirmed: bool) -> ApplyReport:
@@ -102,23 +103,24 @@ def resume_apply(
     confirmed: bool,
     control: Callable[[], str | None],
 ) -> ApplyReport:
-    """Do not repeat a rename or move if a process lost the final acknowledgement."""
+    """Do not repeat a rename or move if a process lost the final acknowledgement. A file whose record cannot be
+    closed now (it is in use) stays open for the undo or the next start and costs only itself (OUT-EXE-030, 038)."""
     stop = control()
     try:
         done, pending = _inspect(plan_id, actions, executor.journal.entries(plan_id), confirmed)
-        if pending and not stop:
-            executor.recover(plan_id=plan_id)
-            done, pending = _inspect(plan_id, actions, executor.journal.entries(plan_id), confirmed)
         if pending:
-            raise ValueError("unresolved intent")
+            with contextlib.suppress(OSError, PathViolation, RootNotAllowed, RootUnavailable):
+                executor.recover(plan_id=plan_id)
+            done, pending = _inspect(plan_id, actions, executor.journal.entries(plan_id), confirmed)
     except (KeyError, TypeError, ValueError, OSError):
         return ApplyReport([ActionResult(a.action_id, "failed", error="PLAN_STALE") for a in actions], "failed")
+    done |= {aid: ActionResult(aid, "failed", error="APPLY_INTERRUPTED") for aid in pending}
     remaining = [a for a in actions if a.action_id not in done]
     if stop and remaining:
         ended = "partially_applied" if done else "cancelled"
         return ApplyReport(list(done.values()), "paused" if stop == "pause" else ended)
     report = executor.apply(plan_id, remaining, move_confirmed=confirmed, control=control)
-    if done and report.status in ("failed", "cancelled"):
+    if (done and report.status in ("failed", "cancelled")) or (pending and report.status == "applied"):
         report.status = "partially_applied"
     done.update({r.action_id: r for r in report.results})
     report.results = [done[a.action_id] for a in actions if a.action_id in done]

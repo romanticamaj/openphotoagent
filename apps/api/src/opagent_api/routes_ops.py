@@ -141,8 +141,16 @@ def _plan_run(c: Any, op_id: str) -> Any:
 
     t = worker_task.c
     return c.execute(
-        select(t.job_id, t.payload).where(t.id == op_id, t.kind == "apply", t.status.in_(("pending", "leased")))
+        select(t.job_id, t.payload, t.worker_id).where(
+            t.id == op_id, t.kind == "apply", t.status.in_(("pending", "leased"))
+        )
     ).first()
+
+
+def _replays(c: Any, run: Any) -> bool:
+    """Only a worker that can read its journal back may go on with a plan; one that cannot is not paused either."""
+    caps = c.execute(select(worker.c.capabilities).where(worker.c.id == run.worker_id)).scalar() or {}
+    return caps.get("output_replay") is True
 
 
 def _leased(c: Any, op_id: str) -> bool:
@@ -270,7 +278,7 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
                 c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
             )[0]
         plan_run = _plan_run(c, op_id) if action == "pause" else None
-        if plan_run is not None and plan_run.payload.get("video_copy") is True:
+        if plan_run is not None and (plan_run.payload.get("video_copy") is True or not _replays(c, plan_run)):
             raise HTTPException(409, detail={"code": "PAUSE_UNSUPPORTED"})  # a video is copied under a lease (ADR-0093)
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:

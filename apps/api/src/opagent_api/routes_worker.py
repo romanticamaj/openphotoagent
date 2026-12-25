@@ -151,6 +151,7 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         video_index.recover(c, st.clock, body.worker_id, body.boot_id)
         if body.output_replay:
             _settle_stuck_applies(c, st, body.worker_id)
+            _recover_outputs(c, st, body.worker_id, body.boot_id)
         video_play.recover(c, st.clock, body.worker_id, body.boot_id)
         _recover_jobs(c, st, body.worker_id, body.boot_id, interrupt_running=new_process and bool(prev))
         if changed:  # preflight results depending on these checks must be recomputed (DOC-019)
@@ -182,6 +183,22 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
 
     with st.engine.begin() as c:
         return {"worker_id": body.worker_id, "welcome": welcome(st, c, body.protocol_version)}
+
+
+def _recover_outputs(c: Any, st: AppState, worker_id: str, boot: str | None) -> None:
+    """The previous process of this worker died with a plan (or its undo) in hand. The task goes back, and the new
+    process reads the journal and goes on; the plan had stayed 「整理中」 with nobody on it (OUT-EXE-037). A process
+    that registers again keeps what it has."""
+    if boot is None:
+        return
+    t = worker_task.c
+    c.execute(
+        update(worker_task)
+        .where(t.worker_id == worker_id, t.kind.in_(("apply", "undo")), t.status == "leased")
+        .where(t.lease_boot.is_not(None), t.lease_boot != boot)
+        # a lease that was held before: only a worker that can replay its journal takes it
+        .values(status="pending", lease_expires_at=st.clock.now())
+    )
 
 
 def _recover_downloads(c: Any, st: AppState, worker_id: str, boot: str | None = None) -> None:
@@ -358,6 +375,8 @@ def _lease_one(
             epoch = uuid7(st.clock)
             lease_id = f"{t.id}~{epoch}"
             payload = {**t.payload, "output_epoch": epoch}
+            if payload.pop("held", None) is not None:
+                payload["done_before"] = t.payload["held"]  # the count goes on from here (OUT-EXE-038)
             if t.kind == "video_copy_prepare":
                 # A local restart may resume the same immutable selection on the original Worker only.
                 payload["boot_id"] = boot
@@ -819,8 +838,9 @@ def _hold_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> bool:
     n = {"done": len(result["results"]), "total": len(t.payload.get("actions") or []), "unit": "files"}
     c.execute(update(operation).where(operation.c.id == t.id).values(progress=n))
     set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER", only_from=("pausing",))
-    # a lease that was held before: only a worker that can replay its journal takes it
-    back = {"status": "pending", "lease_expires_at": st.clock.now()}
+    # a lease that was held before: only a worker that can replay its journal takes it. ``held``: the rows written
+    # above are all there is. A paused task without it lost its worker, and only the journal knows (OUT-EXE-035)
+    back = {"status": "pending", "lease_expires_at": st.clock.now(), "payload": {**t.payload, "held": n["done"]}}
     c.execute(update(worker_task).where(worker_task.c.id == t.id).values(**back))
     return True
 
