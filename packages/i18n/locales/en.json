@@ -554,6 +554,15 @@
     "previewThresholdNote": "These apply to this plan only. Your library categories and later plans stay the same. A lower auto-accept value asks you less and gets more wrong. Photos below the review value go to “Other” without asking. The library estimate does not follow these values.",
     "planThresholds": "Confidence thresholds: auto-accept {accept}, review {review} ({from})",
     "planUnanswered": "{n} photos still need your answer. If you approve now, they go to “Other”.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "pausedHere": "Paused. Files that are not done yet have not been touched.",
+    "runChoices": "Pause and you can go on later. Cancel stops here, and files already copied or moved can be undone.",
+    "waitingPlans": "Plans not finished yet",
+    "stillToAnswer": "{n} still to review",
+    "goOnReview": "Go on reviewing",
+    "seePlan": "See the plan",
+    "thresholdWarning": "With these values, {n} of the samples go to “Other” without asking you.",
     "thresholdsFrom": {
       "chosen": "set for this plan",
       "settings": "from your library settings"
@@ -615,6 +624,7 @@
       "items": "{action} · {count} item(s)"
     },
     "planStatus": {
+      "paused": "Paused",
       "superseded": "Replaced by a newer plan",
       "draft": "Waiting for approval",
       "applying": "Organizing",
@@ -1655,6 +1665,8 @@
     "failed": "A task failed — click to see why"
   },
   "duplicates": {
+    "open": "Show in folder",
+    "reveal": "Show {file} in its folder",
     "emptyBody": "No identical or near-identical photos in the library right now.",
     "title": "Duplicate photos",
     "selectAll": "Select all",
@@ -2156,6 +2168,7 @@
     "eta": "about {s} s",
     "elapsed": "{s} s",
     "removeChip": "Remove condition: {label}",
+    "foundAlike": "{n} shown below; {more} more are nearly identical and folded in",
     "rerun": "Run again with these conditions",
     "chipDate": "Date {from}–{to}",
     "chipTag": "Tag {tag}",

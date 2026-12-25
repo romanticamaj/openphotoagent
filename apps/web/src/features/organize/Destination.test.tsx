@@ -269,3 +269,14 @@ it("[ORG-UI-102] 調過門檻再改成依日期，不送門檻", async () => {
   await waitFor(() => expect(s.create).toHaveBeenCalled());
   expect(s.create.mock.calls[0][3]).toEqual({});
 });
+
+it("[ORG-UI-106] 調整門檻後有樣本不會問就進「其他」時，直接說有幾張", async () => {
+  s.rerender.mockResolvedValue({ items: [{ ...item, decision: "other", category_key: "other" }] });
+  await open(/依內容/);
+  await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(preview());
+  await screen.findByTestId("sample-card");
+  expect(screen.queryByTestId("threshold-warning")).toBeNull();
+  change(review(), "0.9");
+  expect((await screen.findByTestId("threshold-warning")).textContent).toContain("1 張樣本不會問你，直接放進「其他」");
+});

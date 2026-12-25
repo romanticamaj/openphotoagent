@@ -554,6 +554,15 @@
     "previewThresholdNote": "套用到這次整理，不會改變圖庫的分類或之後的整理。自動採用調得越低，問你的越少，也越容易放錯。低於待確認門檻的照片不會問你，直接放進「其他」。全庫估算不會跟著門檻改變。",
     "planThresholds": "信心門檻：自動採用 {accept}，待確認 {review}（{from}）",
     "planUnanswered": "還有 {n} 張待確認。現在核准的話，它們會放進「其他」。",
+    "pause": "暫停",
+    "resume": "繼續",
+    "pausedHere": "已暫停，還沒做完的檔案都沒有動。",
+    "runChoices": "暫停後可以接著做。取消會停在這裡，已經複製或移動的檔案可以復原。",
+    "waitingPlans": "還沒完成的計畫",
+    "stillToAnswer": "還有 {n} 張待確認",
+    "goOnReview": "接著確認",
+    "seePlan": "看計畫",
+    "thresholdWarning": "照這樣設定，有 {n} 張樣本不會問你，直接放進「其他」。",
     "thresholdsFrom": {
       "chosen": "這次調整的",
       "settings": "圖庫設定的"
@@ -615,6 +624,7 @@
       "items": "{action} · {count} 項"
     },
     "planStatus": {
+      "paused": "已暫停",
       "superseded": "已被取代",
       "draft": "待核准",
       "applying": "整理中",
@@ -1655,6 +1665,8 @@
     "failed": "有一項工作失敗，點這裡查看原因"
   },
   "duplicates": {
+    "open": "開啟位置",
+    "reveal": "開啟 {file} 的所在位置",
     "emptyBody": "圖庫裡目前沒有內容相同或幾乎相同的照片。",
     "title": "重複照片",
     "selectAll": "全選",
@@ -2156,6 +2168,7 @@
     "eta": "約 {s} s",
     "elapsed": "{s} s",
     "removeChip": "移除條件：{label}",
+    "foundAlike": "下面是 {n} 張，另外 {more} 張和它們幾乎一樣，收在一起",
     "rerun": "以這些條件重新執行",
     "chipDate": "日期 {from}–{to}",
     "chipTag": "標籤 {tag}",

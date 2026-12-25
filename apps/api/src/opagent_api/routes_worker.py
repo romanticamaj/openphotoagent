@@ -667,6 +667,12 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             if (t.result or {}).get("candidate"):
                 return {"status": "ignored"}  # a staged assignment requires a boot-bound receipt
             body.ok, body.result = model_selection.finish(c, t, False, body.result)
+        if t.kind == "apply":
+            stopped = body.ok and body.result.get("status") == "paused"
+            if stopped and _hold_apply(st, c, t, body.result):
+                return {"status": "ok"}
+            if not stopped and _op_now(c, t.id) == "paused":  # 「暫停」 on the last file: nothing was left
+                set_op_status(c, st.clock, t.id, "running")
         if t.kind == "undo":
             body.ok, body.result = _on_undo(st, c, t, body.ok, body.result)
         if t.kind == "video_copy_prepare":
@@ -802,12 +808,40 @@ def _on_estimate(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
     organize.finish_estimate(st, c, t.payload["job_id"], result)
 
 
-def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
-    from .undo_progress import UNSURE
+def _hold_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> bool:
+    """The worker stopped between two files because of 「暫停」 (OUT-EXE-032). The plan is not over: what was done is
+    written down and the task goes back. Nobody takes it while its operation is paused, and the worker that takes it
+    after 「繼續」 reads its own journal first, as after a restart. False when it was ended meanwhile."""
+    if _op_now(c, t.id) in ("cancelling", "cancelled"):
+        result["status"] = "partially_applied" if result["results"] else "cancelled"
+        return False
+    _record_actions(c, t.payload["plan_id"], result["results"])
+    n = {"done": len(result["results"]), "total": len(t.payload.get("actions") or []), "unit": "files"}
+    c.execute(update(operation).where(operation.c.id == t.id).values(progress=n))
+    set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER", only_from=("pausing",))
+    # a lease that was held before: only a worker that can replay its journal takes it
+    back = {"status": "pending", "lease_expires_at": st.clock.now()}
+    c.execute(update(worker_task).where(worker_task.c.id == t.id).values(**back))
+    return True
 
-    pid = t.payload["plan_id"]
+
+def end_held_apply(st: AppState, c: Any, t: Any) -> None:
+    """「停在這裡」 on a paused plan (OUT-EXE-033): the worker has said what it did, so nothing is asked of it."""
+    set_op_status(c, st.clock, t.id, "cancelled")
+    c.execute(update(worker_task).where(worker_task.c.id == t.id).values(status="cancelled"))
+    a = output_action.c
+    acts = c.execute(
+        select(a.id, a.status, a.error, a.dst_rel, a.conflict)
+        .where(a.plan_id == t.payload["plan_id"], a.status != "planned")
+        .order_by(a.seq)
+    ).all()
+    rows = [{"action_id": r.id, **{k: getattr(r, k) for k in ("status", "error", "dst_rel", "conflict")}} for r in acts]
+    _on_apply(st, c, t, {"results": rows})
+
+
+def _record_actions(c: Any, pid: str, results: list[dict[str, Any]]) -> int:
     done = 0
-    for r in result["results"]:
+    for r in results:
         c.execute(
             update(output_action)
             .where(output_action.c.plan_id == pid, output_action.c.id == r["action_id"])
@@ -819,6 +853,14 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
             )
         )
         done += r["status"] == "done"
+    return done
+
+
+def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
+    from .undo_progress import UNSURE
+
+    pid = t.payload["plan_id"]
+    done = _record_actions(c, pid, result["results"])
     failed = sum(r["status"] == "failed" for r in result["results"])
     total = c.execute(
         select(func.count()).select_from(output_action).where(output_action.c.plan_id == pid)

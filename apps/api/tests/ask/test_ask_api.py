@@ -7,7 +7,9 @@ import time
 
 import pytest
 from opagent_assistant.llm import FakeLLM, Reply
+from opagent_db.schema import duplicate_member
 from opagent_testing.mcp_harness import M
+from sqlalchemy import insert
 
 
 def events(resp_text: str) -> list[tuple[str, dict]]:
@@ -904,3 +906,19 @@ def test_quoted_folder_never_authorizes_a_negation_or_an_extra_operation(m, quer
     ev = ask(m, query, FakeLLM(), context={"scope": "selection", "photo_ids": [m.cats[0]]})
     assert not any(e == "card" for e, _ in ev)
     assert not m.calls()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-011")
+def test_ask_ret_011_a_count_says_why_fewer_are_shown(m):
+    """回歸：「共有 36 張」下面寫「找到 33 張」：清單把幾乎一樣的收在一起，計數沒有。"""
+    with m.eng.begin() as c:
+        c.execute(
+            insert(duplicate_member),
+            [{"group_id": "g", "asset_id": a, "is_representative": a == m.cats[0]} for a in m.cats[:3]],
+        )
+    ev = ask(m, "有幾張貓？", FakeLLM([Reply(text="")]))
+    text = "".join(d["text"] for e, d in ev if e == "token")
+    photos = next(d for e, d in ev if e == "photos")
+    assert "5" in text and photos["total"] == 3 and photos.get("alike") == 2
+    assert "alike" not in next(d for e, d in ask(m, "海邊的貓", FakeLLM([_cite_first])) if e == "photos")

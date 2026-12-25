@@ -14,7 +14,7 @@ vi.mock("../../lib/api", async (orig) => ({
   mediaUrl: (id: string) => `/m/${id}`,
   api: {
     duplicates: async () => ({
-      groups: [{ group_id: "g1", reason: "near", members: [{ asset_id: "a", ch: null, rel_path: "x/a.jpg" }, { asset_id: "b", ch: null, rel_path: "x/b.jpg" }], representative: { asset_id: "a" }, reclaimable_bytes: 10 }],
+      groups: [{ group_id: "g1", reason: "near", members: [{ asset_id: "a", ch: null, rel_path: "x/a.jpg", root_alias: "photos" }, { asset_id: "b", ch: null, rel_path: "x/b.jpg", root_alias: "photos" }], representative: { asset_id: "a" }, reclaimable_bytes: 10 }],
     }),
     roots: async () => [{ alias: "photos", mode: "ro" }, { alias: "sorted", mode: "rw" }],
     sources: async () => [{ id: "s1", root_alias: "photos", sub_path: "" }],
@@ -40,5 +40,24 @@ describe("clean-up on a read-only library (audit rounds 63-64)", () => {
     // the page says the same thing everywhere: no promise of the trash, no space to free (audit round 65)
     expect(screen.getByTestId("dup-intro").textContent).toContain("唯讀");
     expect(document.body.textContent).not.toContain("可釋放");
+  });
+});
+
+describe("which file is which (fifth interface review)", () => {
+  it("[SRCH-DUP-012] 回歸：代表張也寫檔名，資料夾另外一行，不截斷；桌面版可以開啟所在位置", async () => {
+    const reveal = vi.fn(async () => undefined);
+    window.__OPA_PLATFORM__ = { kind: "desktop", revealInFileManager: reveal } as never;
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><DuplicatesPage /></QueryClientProvider>);
+      const group = await screen.findByTestId("dup-group");
+      expect(group.textContent).toMatch(/代表張.*a\.jpg/);
+      expect(group.textContent).toContain("b.jpg");
+      expect(group.textContent).toContain("photos/x");
+      expect(group.querySelector(".truncate")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "開啟 b.jpg 的所在位置" }));
+      expect(reveal).toHaveBeenCalledWith("photos", "x/b.jpg");
+    } finally {
+      delete window.__OPA_PLATFORM__;
+    }
   });
 });

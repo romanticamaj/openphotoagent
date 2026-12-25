@@ -115,7 +115,8 @@ def resume_apply(
         return ApplyReport([ActionResult(a.action_id, "failed", error="PLAN_STALE") for a in actions], "failed")
     remaining = [a for a in actions if a.action_id not in done]
     if stop and remaining:
-        return ApplyReport(list(done.values()), "partially_applied" if done else "cancelled")
+        ended = "partially_applied" if done else "cancelled"
+        return ApplyReport(list(done.values()), "paused" if stop == "pause" else ended)
     report = executor.apply(plan_id, remaining, move_confirmed=confirmed, control=control)
     if done and report.status in ("failed", "cancelled"):
         report.status = "partially_applied"

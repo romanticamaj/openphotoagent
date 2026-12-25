@@ -59,7 +59,7 @@ export function ActivityCenter({
   type Row = (typeof recent)[number];
   /** one finished or waiting row: what it was, which plan, how many and where to, and a way back to it */
   const row = ({ op, times }: { op: Row; times: number }) => {
-      const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string };
+      const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string; reviews_pending?: number };
       // what kind of plan (ACT-026): a copy and a 依日期 plan read alike
       const kind = sub.plan_kind ? t(`activity.planKind.${sub.plan_kind}`, { defaultValue: "" }) : "";
       // in the user's words (ACT-UI-023): 「掃描／套用／復原」 alone named the machinery, not what happened
@@ -68,7 +68,7 @@ export function ActivityCenter({
       const name = times > 1 ? t("activity.repeated", { name: typeName, n: times }) : typeName;
       const planState = planStateKey(op);
       // which plan, how many and where to, and a way back to it (ACT-022)
-      const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}`;
+      const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}${sub.reviews_pending ? ` · ${t("organize.stillToAnswer", { n: sub.reviews_pending })}` : ""}`;
       const when = (
         <span className="tnum whitespace-nowrap text-xs text-[var(--text-muted)]">
           {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}

@@ -69,6 +69,13 @@ function PlanContent({ planId }: { planId: string }) {
     onError: () => setConfirming(false),
   });
   const cancel = useMutation({ mutationFn: () => api.cancelJob(p!.job_id) });
+  // 暫停 stops between two files, 繼續 goes on from the next one (ADR-0093); null while no worker has the plan
+  const run = !video && p?.status === "applying" ? p.run : undefined;
+  const paused = run?.status === "paused";
+  const hold = useMutation({
+    mutationFn: () => (paused ? api.resumeOp(run!.operation_id) : api.pauseOp(run!.operation_id)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["plan", planId] }),
+  });
   // 捨棄計畫 (ORG-020): a plan you do not want; nothing on disk changes (ADR-0045)
   const discard = useMutation({
     mutationFn: () => api.discardPlan(planId),
@@ -158,7 +165,7 @@ function PlanContent({ planId }: { planId: string }) {
       {/* 「整理完成」 and 「已復原」 are headings below: the pill would say it twice (audit 152) */}
       {statusLine && (
         <p data-testid="plan-status" className="text-sm text-[var(--text-muted)]">
-          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : video && status === "applying" ? t("videoDraft.applying") : t(`organize.planStatus.${stoppedCopy(p) ? "cancelled" : status}`, { defaultValue: status })}
+          {interrupted ? t("restore.title") : p.discarded ? t("organize.planStatus.discarded") : paused ? t("organize.planStatus.paused") : video && status === "applying" ? t("videoDraft.applying") : t(`organize.planStatus.${stoppedCopy(p) ? "cancelled" : status}`, { defaultValue: status })}
         </p>
       )}
       {/* the row the status had, kept so the heading does not jump up: while the recap plays (ORG-UI-093) and after it
@@ -222,12 +229,21 @@ function PlanContent({ planId }: { planId: string }) {
       )}
       {status === "applying" && (
         <div className="space-y-3">
-          <p className="org-busy org-run-head" role="status">{t(video ? "videoDraft.progress" : "organize.applying")}</p>
+          <p className={paused ? "org-run-head" : "org-busy org-run-head"} role="status">{t(video ? "videoDraft.progress" : paused ? "organize.pausedHere" : "organize.applying")}</p>
           <ApplyProgress plan={p} />
           {!video && <ApplyBoard plan={p} shown={boardAt} />}
-          <Button variant="ghost" disabledReason={cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => cancel.mutate()}>
-            {t("organize.cancel")}
-          </Button>
+          <div className="org-actionbar">
+            {run && (
+              <Button variant={paused ? "primary" : "ghost"} disabledReason={hold.isPending || cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => hold.mutate()}>
+                {t(paused ? "organize.resume" : "organize.pause")}
+              </Button>
+            )}
+            <Button variant="ghost" disabledReason={cancel.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => cancel.mutate()}>
+              {t("organize.cancel")}
+            </Button>
+          </div>
+          {run && <p data-testid="run-choices" className="text-sm text-[var(--text-muted)]">{t("organize.runChoices")}</p>}
+          {hold.error && <Blockers error={hold.error} />}
         </div>
       )}
       {(status === "applied" || status === "partially_applied" || status === "cancelled" || status === "failed") && (

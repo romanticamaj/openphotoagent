@@ -44,7 +44,7 @@ def list_operations(
 def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
     """A job's row carries where the job is and how it ended (ACT-016): a 依日期 preview is an organize job waiting
     for approval, and its row said 「整理 完成」. The page names it from `job_status` and `outcome`."""
-    from opagent_db.schema import job, output_plan
+    from opagent_db.schema import job, output_plan, review
 
     ids = [o["subject"]["id"] for o in ops if (o.get("subject") or {}).get("kind") == "job" and o["subject"].get("id")]
     if not ids:
@@ -63,6 +63,13 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
     by_job: dict[str, list[Any]] = {}
     for p in plans:
         by_job.setdefault(p.job_id, []).append(p)
+    unanswered = dict(
+        c.execute(
+            select(review.c.job_id, func.count())
+            .where(review.c.job_id.in_([r.id for r in rows]), review.c.status == "pending")
+            .group_by(review.c.job_id)
+        ).all()
+    )
     state = {}
     for r in rows:
         p = r.params or {}
@@ -85,6 +92,8 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
             status = plan.status if plan is not None else "discarded"
             discarded = status == "draft" and p.get("outcome") == "discarded"
             extra |= {"plan_kind": kind, "plan_status": "discarded" if discarded else status}
+            if status == "draft" and not discarded and unanswered.get(r.id):
+                extra["reviews_pending"] = unanswered[r.id]  # answered first, approved after (ACT-029)
         state[r.id] = (r.status, {k: v for k, v in extra.items() if v is not None})
     for o in ops:
         sub = o.get("subject") or {}
@@ -124,6 +133,16 @@ def _resume_blockers(c: Any, op: Any) -> list[dict[str, Any]]:
                 }
             ]
     return []
+
+
+def _plan_run(c: Any, op_id: str) -> Any:
+    """The task that applies a plan, while it is not over."""
+    from opagent_db.schema import worker_task
+
+    t = worker_task.c
+    return c.execute(
+        select(t.job_id, t.payload).where(t.id == op_id, t.kind == "apply", t.status.in_(("pending", "leased")))
+    ).first()
 
 
 def _leased(c: Any, op_id: str) -> bool:
@@ -217,6 +236,14 @@ def resume_all(req: Request) -> dict[str, Any]:
 @router.post("/operations/{op_id}/{action}")
 def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
     st = _st(req)
+    if action == "cancel":
+        with st.engine.begin() as c:
+            run = _plan_run(c, op_id)
+        if run is not None:  # its plan and its job end with it (OUT-EXE-033)
+            from .routes_public import cancel_job
+
+            cancel_job(run.job_id, req)
+            return get_operation(op_id, req)
     with st.engine.begin() as c:
         if c.execute(select(operation.c.type).where(operation.c.id == op_id)).scalar() == "video.index":
             from . import video_index
@@ -242,6 +269,9 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             return with_clock(
                 c, st.clock, [op_dict(c.execute(select(operation).where(operation.c.id == op_id)).one())]
             )[0]
+        plan_run = _plan_run(c, op_id) if action == "pause" else None
+        if plan_run is not None and plan_run.payload.get("video_copy") is True:
+            raise HTTPException(409, detail={"code": "PAUSE_UNSUPPORTED"})  # a video is copied under a lease (ADR-0093)
         op = c.execute(select(operation).where(operation.c.id == op_id).with_for_update()).first()
         if op is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})

@@ -230,3 +230,19 @@ def test_trash_012_a_read_only_folder_says_so_instead(embedded_pg):
     r = c.post(f"/api/v1/selections/{sid}/trash")
     assert r.status_code == 409 and r.json()["code"] == "FS_NOT_WRITABLE" and r.json().get("roots") == ["photos"]
     eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-012")
+def test_srch_dup_012_every_member_says_which_folder_it_is_in(embedded_pg):
+    """The page opens the folder of a copy: it needs the root, and a file that is still there."""
+    c, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1_000, "0f0f0f0f0f0f0f0f", ["a/x.jpg", "b/x.jpg"])
+    _asset(eng, src, "y", 5_000, "0f0f0f0f0f0f0f0e", ["a/gone.jpg", "z/y.jpg"])
+    with eng.begin() as cx:
+        cx.execute(text("update asset_location set missing = true where rel_path = 'a/gone.jpg'"))
+        cx.execute(text("insert into duplicate_member(group_id, asset_id) values ('g','x'), ('g','y')"))
+    groups = {g["reason"]: g["members"] for g in c.get("/api/v1/duplicates").json()["groups"]}
+    assert {(m["root_alias"], m["rel_path"]) for m in groups["hash"]} == {("photos", "a/x.jpg"), ("photos", "b/x.jpg")}
+    assert {(m["root_alias"], m["rel_path"]) for m in groups["near"]} == {("photos", "a/x.jpg"), ("photos", "z/y.jpg")}
+    eng.dispose()

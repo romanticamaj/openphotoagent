@@ -556,10 +556,11 @@ def build_plan(st: Any, c: Any, j: Any, rows: list[Any]) -> None:
     sidecars = set((params.get("advanced") or {}).get("sidecars") or [])
     if planned and sidecars:
         _plan_sidecars(st, c, pid, planned, rows, labels, root_alias, target, sidecars)
-    plan_op = f"{pid}:plan"
-    ensure_operation(c, st.clock, plan_op, "output.plan", {"kind": "plan", "id": pid})
-    set_op_status(c, st.clock, plan_op, "running")
-    set_op_status(c, st.clock, plan_op, "succeeded")
+    if j.status != "awaiting_approval":  # a draft rendered again after an answer is not another piece of work (ACT-029)
+        plan_op = f"{pid}:plan"
+        ensure_operation(c, st.clock, plan_op, "output.plan", {"kind": "plan", "id": pid})
+        set_op_status(c, st.clock, plan_op, "running")
+        set_op_status(c, st.clock, plan_op, "succeeded")
     cnt = q.counters(c, j.id)
     counters = {**cnt, "total": cnt["total"] or len(planned), "planned": len(planned)}
     if j.status == "awaiting_approval":  # re-render after review changes: same status, new draft plan

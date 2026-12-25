@@ -890,6 +890,9 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             # the folded look-alikes are not finds: 224 where the search page showed 162 (ASK-RET-001, ADR-0040)
             total = max(0, total - int(out.get("weak") or 0))
             soft_seen[:] = list(out.get("soft") or [])
+            # the count has every copy, the grid one of each: 36 and 33 in one answer, and no word why (ASK-RET-011)
+            more = counts[0] - total if intent == "count" and len(counts) == 1 and total else 0
+            alike = {"alike": more} if more > 0 and not out.get("weak") and not out.get("soft") else {}
             with st.engine.begin() as hc:
                 hashes = dict(
                     hc.execute(select(asset.c.id, asset.c.content_hash).where(asset.c.id.in_(ids or ["-"]))).all()
@@ -901,6 +904,7 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
                     "selection_id": out.get("selection_id"),
                     "total": total,
                     "items": [{"id": i, "ch": hashes.get(i)} for i in ids],  # thumbnails on desktop (ASK-UI-012)
+                    **alike,
                 },
             )
             blocks = "\n".join(
