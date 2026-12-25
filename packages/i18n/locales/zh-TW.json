@@ -109,6 +109,7 @@
     "doneTo": "已複製 {n} 支影片到 {dest}",
     "applyCount": "{done}／{total} 支影片",
     "applyBytes": "已複製 {done}／{total}",
+    "applyCheck": "已寫入 {total}，正在核對檔案…",
     "undoCount": "已復原 {done}／{total} 支影片"
   },
   "film": {
