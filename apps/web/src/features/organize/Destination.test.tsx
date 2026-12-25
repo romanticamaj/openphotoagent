@@ -215,7 +215,7 @@ it("[ORG-036] 回歸：唯讀來源要求移動時，明示實際會改為複製
   expect(screen.getByTestId("organize-strip").textContent).toContain("改為複製");
 });
 
-it("[ORG-039] 回歸：調整樣本門檻是試算，不能聲稱改變已建立的正式計畫", async () => {
+it("[ORG-039] 調整的門檻用在這次的計畫，旁邊的說明也這樣說（ADR-0092，取代原本只供試算的規則）", async () => {
   await open(/依內容/);
   await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
   fireEvent.click(preview());
@@ -224,6 +224,48 @@ it("[ORG-039] 回歸：調整樣本門檻是試算，不能聲稱改變已建立
   await waitFor(() => expect(screen.getByTestId("sample-summary").textContent).toContain("待確認 0"));
   fireEvent.click(screen.getByRole("button", { name: "建立整理計畫" }));
   await waitFor(() => expect(s.nav).toHaveBeenCalledWith({ to: "/plans/$planId", params: { planId: "p" } }));
+  expect(s.create.mock.calls[0][3]).toEqual({ thresholds: { accept: 0.6, review: 0.55 } });
   expect(s.reapply).not.toHaveBeenCalled();
-  expect(slider.getAttribute("aria-describedby")).toBe(screen.getByText(/只影響樣本預覽.*0\.80.*0\.50/).id);
+  expect(slider.getAttribute("aria-describedby")).toBe(screen.getByText(/套用到這次整理.*不會改變圖庫的分類/).id);
+});
+
+const review = () => screen.getByRole("slider", { name: "待確認門檻" }) as HTMLInputElement;
+const accept = () => screen.getByRole("slider", { name: "自動採用門檻" }) as HTMLInputElement;
+
+it("[ORG-UI-102] 滑桿從圖庫目前的門檻開始；沒有動過就不送，由伺服器決定", async () => {
+  s.sample.mockResolvedValue({ status: "ready", items: [item], thresholds: { accept: 0.92, review: 0.5 }, estimate: null });
+  await open(/依內容/);
+  await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(preview());
+  await waitFor(() => expect(accept().value).toBe("0.92"));
+  expect(review().value).toBe("0.55"); // under 0.55 nothing changes: the slider starts there
+  expect(s.rerender).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "建立整理計畫" }));
+  await waitFor(() => expect(s.create).toHaveBeenCalled());
+  expect(s.create.mock.calls[0][3]).toEqual({});
+});
+
+it("[ORG-UI-102] 兩個門檻不會交叉：動一個，另一個跟著讓開", async () => {
+  await open(/依內容/);
+  await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(preview());
+  await screen.findByTestId("sample-card");
+  change(review(), "0.9");
+  expect([accept().value, review().value]).toEqual(["0.9", "0.9"]);
+  change(accept(), "0.7");
+  expect([accept().value, review().value]).toEqual(["0.7", "0.7"]);
+  expect([accept().min, review().min]).toEqual(["0.55", "0.55"]);
+});
+
+it("[ORG-UI-102] 調過門檻再改成依日期，不送門檻", async () => {
+  await open(/依內容/);
+  await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(preview());
+  await screen.findByTestId("sample-card");
+  change(accept(), "0.6");
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(preview());
+  await waitFor(() => expect(s.create).toHaveBeenCalled());
+  expect(s.create.mock.calls[0][3]).toEqual({});
 });

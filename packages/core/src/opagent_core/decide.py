@@ -19,6 +19,7 @@ class Policy:
     min_confidence: float = 0.55
     accept: float = 0.80
     review: float = 0.50
+    opinion: float = 0.50  # an embedding below this is no opinion (ADR-0030); no slider moves it (ADR-0092)
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,7 @@ def _decide(
 
     * rule hit wins (confidence 1.0);
     * VLM present: ``other`` is final, unless the VLM saw a shortened list (ADR-0030); with an embedding stage,
-      agreement -> consensus ``1-(1-pE)(1-pV)``; disagreement with an embedding that has an opinion (``pE >= review``)
+      agreement -> consensus ``1-(1-pE)(1-pV)``; disagreement with an embedding that has an opinion (``pE >= opinion``)
       -> VLM category at ``0.8·pV``, and with one that has none -> the VLM alone; all judged by task thresholds;
       VLM alone is accepted at ``min_confidence`` (it is the final judge of the cascade);
     * embedding only: route accept and ``p >= accept`` -> accepted; else ``needs_review`` down to the floor, then
@@ -151,7 +152,7 @@ def _decide(
             if top_cat == vlm.category:
                 p = 1 - (1 - p_e) * (1 - vlm.p)
                 return _by_thresholds(vlm.category, p, "consensus", policy)
-            if p_e + EPS < policy.review:  # near-uniform scores are no opinion to disagree with (ADR-0030)
+            if p_e + EPS < policy.opinion:  # near-uniform scores are no opinion to disagree with (ADR-0030)
                 return _by_thresholds(vlm.category, vlm.p, "vlm", policy)
             p = vlm.p * 0.8
             if p + EPS >= policy.accept:

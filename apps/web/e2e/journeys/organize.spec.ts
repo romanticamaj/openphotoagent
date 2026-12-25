@@ -40,6 +40,23 @@ test("[E2E-B-002] 依內容 + 只改門檻：預覽 < 200 ms 更新，不重新�
   expect(await backendCalls(page)).toBe(before); // thresholds never re-run inference (invariant 7)
 });
 
+test("[E2E-B-012] 調過的門檻用在建立的計畫：拉到 1.00 後，原本自動採用的照片都改成先問", async ({ page }) => {
+  await pickTrip(page);
+  await page.getByRole("radio", { name: /依內容/ }).check();
+  await page.getByRole("button", { name: "預覽" }).click();
+  await expect(page.getByTestId("sample-card")).toHaveCount(10, { timeout: 60_000 });
+  await expect(page.locator('[data-testid="sample-card"][data-decision="accepted"]').first()).toBeVisible();
+  await page.getByText("進階：調整信心門檻").click();
+  await page.getByRole("slider", { name: "自動採用門檻" }).press("End");
+  await expect(page.locator('[data-testid="sample-card"][data-decision="accepted"]')).toHaveCount(0);
+  const asking = await page.locator('[data-testid="sample-card"][data-decision="needs_review"]').count();
+  expect(asking).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "建立整理計畫" }).click();
+  const banner = page.getByTestId("review-banner");
+  await expect(banner.getByRole("button", { name: /全部放到「其他」|略過/ })).toBeVisible({ timeout: 60_000 });
+  expect(Number((await banner.textContent())!.match(/有 (\d+) 張/)![1])).toBeGreaterThanOrEqual(asking);
+});
+
 test.describe("custom categories", () => {
   test.use({ scenario: { photos: "trip" } });
   test("[E2E-B-003] 自訂類別：新增「貓咪」+ 描述 + 拖 3 張照片 → 全庫預估命中數；預覽中出現", async ({ page }) => {

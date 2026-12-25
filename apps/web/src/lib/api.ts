@@ -421,6 +421,9 @@ export type OutputSpaceRow = {
   insufficient: boolean;
 };
 export type Plan = {
+  /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */
+  thresholds?: Thresholds & { from: "chosen" | "settings" | "default" };
+  reviews_pending?: number;
   output_space?: OutputSpaceRow[];
   undo_progress?: {
     state: "running" | "blocked" | "complete";
@@ -445,7 +448,10 @@ export type Plan = {
   actions?: PlanAction[];
 };
 export type PreviewItem = { asset_id: string; ch?: string | null; rel: string; category_key: string; /** the model's guess, also while the photo would go to 「其他」 */ suggested?: string | null; decision: string; confidence: number; source: string; dst_rel: string };
+export type Thresholds = { accept: number; review: number };
 export type Preview = {
+  /** the library's own: where the sliders start */
+  thresholds?: Thresholds;
   progress?: { done: number; total: number; elapsed_s: number };
   id: string;
   status: "running" | "ready";
@@ -622,7 +628,7 @@ export const api = {
   createPreview: (source_id: string, preset: string, categories?: Category[]) =>
     req<{ id: string }>("POST", "/previews", { source_id, preset, categories, k: 10 }),
   preview: (id: string) => req<Preview>("GET", `/previews/${id}`),
-  rerender: (id: string, thresholds: Record<string, number>) => req<{ items: PreviewItem[] }>("POST", `/previews/${id}/rerender`, { thresholds }),
+  rerender: (id: string, thresholds: Thresholds) => req<{ items: PreviewItem[] }>("POST", `/previews/${id}/rerender`, { thresholds }),
   reviewCount: async () => (await req<{ count: number }>("GET", "/reviews?limit=0")).count,
   reviews: (job: string, status = "pending") => req<{ count: number; items: Review[] }>("GET", `/reviews?job_id=${job}&status=${status}`),
   /** how many wait for each suggested category (REV-094) */

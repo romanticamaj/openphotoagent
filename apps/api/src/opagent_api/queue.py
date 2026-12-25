@@ -233,6 +233,11 @@ def report(conn: Any, clock: Any, worker_id: str, items: list[dict[str, Any]]) -
                         )
                     )
                 ).scalar_one()
+                if ji.status not in ("done", "cached"):
+                    from .labels import on_repeat
+
+                    if conn.execute(select(job.c.kind).where(job.c.id == ji.job_id)).scalar() != "preview":
+                        on_repeat(_St(clock), conn, ji.job_id, ji.asset_id, rid)
             if ji.status not in ("done", "cached"):
                 conn.execute(
                     update(job_item)

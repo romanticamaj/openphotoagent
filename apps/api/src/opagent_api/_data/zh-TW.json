@@ -551,7 +551,13 @@
     "createPlan": "建立整理計畫",
     "samples": "10 張預覽樣本",
     "acceptThreshold": "自動採用門檻",
-    "previewThresholdNote": "調整門檻只影響樣本預覽。正式整理使用預設值，自動採用 0.80、待確認 0.50。",
+    "previewThresholdNote": "套用到這次整理，不會改變圖庫的分類或之後的整理。自動採用調得越低，問你的越少，也越容易放錯。低於待確認門檻的照片不會問你，直接放進「其他」。全庫估算不會跟著門檻改變。",
+    "planThresholds": "信心門檻：自動採用 {accept}，待確認 {review}（{from}）",
+    "planUnanswered": "還有 {n} 張待確認。現在核准的話，它們會放進「其他」。",
+    "thresholdsFrom": {
+      "chosen": "這次調整的",
+      "settings": "圖庫設定的"
+    },
     "reviewThreshold": "待確認門檻",
     "decision": {
       "accepted": "自動採用",

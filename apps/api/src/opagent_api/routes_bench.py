@@ -18,6 +18,7 @@ from sqlalchemy import insert, select, update
 
 from .approvals import ui_only
 from .db import write_setting
+from .labels import thresholds_of, workspace_policy
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -186,4 +187,6 @@ def apply_threshold(bid: str, body: ApplyIn, req: Request) -> dict[str, Any]:
 def get_thresholds(req: Request) -> dict[str, Any]:
     with _st(req).engine.begin() as c:
         cur = c.execute(select(workspace.c.settings).where(workspace.c.id == DEFAULT_WS)).scalar() or {}
-    return {"default": {"accept": 0.80, "review": 0.50}, **(cur.get("thresholds") or {})}
+        used = thresholds_of(workspace_policy(c))
+    stored = cur.get("thresholds") or {}
+    return {**stored, "default": {**used, **(stored.get("default") or {})}}

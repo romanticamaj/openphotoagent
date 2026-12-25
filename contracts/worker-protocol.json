@@ -1728,6 +1728,16 @@
           },
           "target": {
             "$ref": "#/components/schemas/opagent_api__routes_public__Target"
+          },
+          "thresholds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Thresholds"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3305,6 +3315,30 @@
           "mode"
         ],
         "title": "StatusIn",
+        "type": "object"
+      },
+      "Thresholds": {
+        "additionalProperties": false,
+        "description": "What the sliders of 整理 can be set to. Nothing under 0.55 is ever accepted (ADR-0092); a lower ``review`` means\n0.55, the floor of every judged photo.",
+        "properties": {
+          "accept": {
+            "maximum": 1.0,
+            "minimum": 0.55,
+            "title": "Accept",
+            "type": "number"
+          },
+          "review": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Review",
+            "type": "number"
+          }
+        },
+        "required": [
+          "accept",
+          "review"
+        ],
+        "title": "Thresholds",
         "type": "object"
       },
       "ToAlbum": {

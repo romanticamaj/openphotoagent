@@ -92,7 +92,23 @@ def _human_label(c: Any, asset_id: str, job_id: str | None, domain: _Domain) -> 
 def on_result(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     """Called for every new model result: review queue for needs_review, search index outbox."""
     c.execute(insert(index_outbox).values(asset_id=asset_id))
-    _ask(st, c, job_id, asset_id, result_id, out)
+    _ask(st, c, job_id, asset_id, result_id, _judged(out, job_policy(c, job_id)))
+
+
+def on_repeat(st: Any, c: Any, job_id: str, asset_id: str, result_id: str) -> None:
+    """Another job stored this photo's result first and it was kept (Q-005): this job still has to ask (REV-113)."""
+    raw = c.execute(select(result.c.raw).where(result.c.id == result_id)).scalar()
+    out = _judged((raw or {}).get("output") or {}, job_policy(c, job_id))
+    if out.get("decision") == "needs_review":
+        _ask(st, c, job_id, asset_id, result_id, out)
+
+
+def _judged(out: dict[str, Any], policy: Policy) -> dict[str, Any]:
+    """The worker decided with the default thresholds. What is asked follows those of the plan, as its folders do."""
+    if not out.get("stages"):
+        return out
+    o = redecide(out["stages"], policy)
+    return {**out, "decision": o.decision, "category": o.category, "confidence": o.confidence, "reason": o.reason}
 
 
 def on_sample(c: Any, asset_id: str) -> None:
@@ -103,7 +119,10 @@ def on_sample(c: Any, asset_id: str) -> None:
 def _ask(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     domain = _job_domain(c, job_id)
     pending = pending_in_scope(c, asset_id, domain)
-    if pending:  # only retire a question replaced in the same vocabulary (IMP-024)
+    # accepted only because this plan's thresholds are looser: another plan's question is still one (REV-113)
+    usual = _judged(out, workspace_policy(c))
+    settled = out.get("decision") == "needs_review" or usual.get("decision") != "needs_review"
+    if pending and settled:  # only retire a question replaced in the same vocabulary (IMP-024)
         c.execute(
             update(review)
             .where(review.c.id.in_(pending), review.c.status == "pending", review.c.job_id != job_id)
@@ -146,6 +165,7 @@ def ask_known(st: Any, c: Any, job_id: str) -> None:
     if not known:
         return
     domain = _job_domain(c, job_id)
+    policy = job_policy(c, job_id)
     passed = {
         r.asset_id
         for ids in _pages(known)
@@ -159,7 +179,8 @@ def ask_known(st: Any, c: Any, job_id: str) -> None:
     for asset_id, label in labels_for(c, job_id).items():
         r = known.get(asset_id)
         if r is not None and label["decision"] == "needs_review" and asset_id not in passed:
-            _ask(st, c, job_id, asset_id, r.id, {**((r.raw or {}).get("output") or {}), "decision": "needs_review"})
+            out = _judged((r.raw or {}).get("output") or {}, policy)
+            _ask(st, c, job_id, asset_id, r.id, {**out, "decision": "needs_review"})
 
 
 _TOK: Any = None
@@ -584,12 +605,32 @@ def workspace_policy(c: Any) -> Policy:
     cur = c.execute(select(workspace.c.settings).where(workspace.c.id == "default")).scalar() or {}
     th = (cur.get("thresholds") or {}).get("default") or {}
     base = Policy()
-    accept = float(th.get("accept", base.accept))
+    # below the floor "accept" would take photos no other rule lets through (ADR-0092)
+    accept = min(1.0, max(base.min_confidence, float(th.get("accept", base.accept))))
     return Policy(accept=accept, review=min(base.review, accept))
 
 
+def thresholds_of(policy: Policy) -> dict[str, float]:
+    return {"accept": policy.accept, "review": policy.review}
+
+
+def plan_thresholds(c: Any, chosen: dict[str, float] | None) -> dict[str, Any]:
+    """What a new plan keeps: the values it was made with. Settings changed later do not move its photos (ADR-0092)."""
+    if chosen is not None:
+        return {**chosen, "from": "chosen"}
+    policy = workspace_policy(c)
+    return {**thresholds_of(policy), "from": "default" if policy == Policy() else "settings"}
+
+
+def job_policy(c: Any, job_id: str) -> Policy:
+    kept = c.execute(select(job.c.params["thresholds"]).where(job.c.id == job_id)).scalar()
+    if not kept:  # an analysis, a preview, or a plan made before plans kept them
+        return workspace_policy(c)
+    return Policy(accept=float(kept["accept"]), review=float(kept["review"]))
+
+
 def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, dict[str, Any]]:
-    pol = policy or workspace_policy(c)
+    pol = policy or job_policy(c, job_id)
     domain = _job_domain(c, job_id)
     rows = c.execute(
         select(job_item.c.asset_id, result.c.category, result.c.confidence, result.c.raw)

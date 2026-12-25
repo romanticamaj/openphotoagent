@@ -551,7 +551,13 @@
     "createPlan": "Create the plan",
     "samples": "10 preview samples",
     "acceptThreshold": "Auto-accept threshold",
-    "previewThresholdNote": "Adjustments affect the sample preview only. The full job uses 0.80 for auto-accept and 0.50 for review.",
+    "previewThresholdNote": "These apply to this plan only. Your library categories and later plans stay the same. A lower auto-accept value asks you less and gets more wrong. Photos below the review value go to “Other” without asking. The library estimate does not follow these values.",
+    "planThresholds": "Confidence thresholds: auto-accept {accept}, review {review} ({from})",
+    "planUnanswered": "{n} photos still need your answer. If you approve now, they go to “Other”.",
+    "thresholdsFrom": {
+      "chosen": "set for this plan",
+      "settings": "from your library settings"
+    },
     "reviewThreshold": "Review threshold",
     "decision": {
       "accepted": "Auto-accepted",

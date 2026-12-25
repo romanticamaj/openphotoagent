@@ -33,7 +33,7 @@ export function PlanPage({ planId }: { planId: string }) {
 }
 
 function PlanContent({ planId }: { planId: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
@@ -189,6 +189,17 @@ function PlanContent({ planId }: { planId: string }) {
         <>
           {p.origin && !video && <p className="text-sm font-medium">{t(assistant ? "askCopy.source" : "organize.proposal.title")}</p>}
           <p data-testid="plan-summary" className="text-lg"><ActionSummary plan={p} counts={counts} /></p>
+          {p.thresholds && p.thresholds.from !== "default" && (
+            <p data-testid="plan-thresholds" className="tnum text-sm text-[var(--text-muted)]">
+              {t("organize.planThresholds", { accept: p.thresholds.accept.toFixed(2), review: Math.max(0.55, p.thresholds.review).toFixed(2), from: t(`organize.thresholdsFrom.${p.thresholds.from}`) })}
+            </p>
+          )}
+          {!blocked && (p.reviews_pending ?? 0) > 0 && (
+            <div data-testid="plan-unanswered" role="note" className="org-banner">
+              <span>{t("organize.planUnanswered", { n: p.reviews_pending!.toLocaleString(i18n.language) })}</span>
+              <Link to="/review" search={{ job: p.job_id }} className="touch-row underline">{t("organize.startReview")}</Link>
+            </div>
+          )}
           {moves > 0 && !video && <p className="org-conflicts">{t("organize.moveLimits")}</p>}
           {blocked ? video ? <VideoStale /> : <ProposalWarning reason={blocked} assistant={assistant} /> : <p className="text-sm text-[var(--text-muted)]">{t("organize.verifyPlan")}</p>}
           {!blocked && frames.view}
