@@ -1,6 +1,6 @@
 // What the search page shows before its answer (SRCH-UI-078/079). It loads with the shell, so the page is never blank
 // while the search page's own code arrives; it says only what the first language chunk holds (STUDIO-LOAD-003).
-import type { CSSProperties } from "react";
+import { type CSSProperties, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { mediaUrl } from "../../lib/api";
 import { PageShell } from "../../components/PageShell";
@@ -9,20 +9,28 @@ import { PageShell } from "../../components/PageShell";
  * that says how the photos were found. Without it the grid dropped 118 px when the answer came (UX audit 155). */
 export const SKELETON_TILES = 18;
 
-export function SearchSkeleton({ references, ghost }: { references: boolean; /** the photos that were here a moment ago: they dim out in place (MOTION-041); only where motion is allowed */ ghost?: Array<{ id: string; ch?: string | null }> }) {
+export function SearchSkeleton({ references, ghost, top }: { references: boolean; /** the photos that were here a moment ago: they dim out in place (MOTION-041); only where motion is allowed */ ghost?: Array<{ id: string; ch?: string | null }>; /** where the photos began in the last answer, from the top of the page: the placeholders begin there too (SRCH-UI-096) */ top?: number | null }) {
   const { t } = useTranslation();
+  const reserve = useRef<HTMLDivElement>(null);
+  const tiles = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const page = tiles.current?.closest(".studio-results");
+    if (!top || !page || !reserve.current || !tiles.current) return;
+    const off = top - (tiles.current.getBoundingClientRect().top - page.getBoundingClientRect().top);
+    reserve.current.style.height = `${Math.max(0, reserve.current.offsetHeight + off)}px`;
+  }, [top]);
   return (
     <div className="search-progress">
       {/* the placeholder tiles say it to the eye; the words are for a screen reader (SRCH-UI-069) */}
       <p role="status" aria-label={t("search.busyLabel")} className="sr-only">
         {t("search.busy")}
       </p>
-      <div data-testid="search-reserve" aria-hidden="true" className="search-reserve">
+      <div ref={reserve} data-testid="search-reserve" aria-hidden="true" className="search-reserve">
         <div className="search-reserve-facets"><span /><span /><span /></div>
         {references ? <div className="search-reserve-ref" /> : null}
         <div className="search-reserve-reason" />
       </div>
-      <div data-testid="search-skeleton" aria-busy="true" className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5">
+      <div ref={tiles} data-testid="search-skeleton" aria-busy="true" className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5">
         {Array.from({ length: SKELETON_TILES }, (_, i) => (
           // --i: the shimmer passes in reading order, left to right and top to bottom (MOTION-040)
           <div key={i} className="search-skeleton aspect-square" style={{ "--i": i } as CSSProperties}>

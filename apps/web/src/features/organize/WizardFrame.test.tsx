@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { formatDuration } from "../../lib/format";
 import i18n from "../../lib/i18n";
 import { OrganizeWizard } from "./OrganizeWizard";
 
@@ -166,6 +167,50 @@ it("[ORG-UI-095] 步驟列從第一個畫面到建立計畫都是同樣三步、
   fireEvent.click(screen.getByRole("button", { name: "預覽" }));
   await screen.findByTestId("source-status");
   expect(stepTexts()).toEqual(["1選照片", "2整理方式", "3輸出與預覽*"]);
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+it("[ORG-UI-100] 回歸：計畫建立中寫得出進度：讀取時的數量與時間、分析時的張數與剩餘時間；還不知道總數時不寫 0%", async () => {
+  const op = (extra: object) => ({ id: "o", type: "scan", status: "running", progress: null, eta: null, active_ms: 65_000, server_now_ms: Date.now(), updated_at_ms: Date.now(), waiting_reason: null, ...extra });
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: op({}) });
+  await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
+  const make = screen.getByRole("button", { name: "建立整理計畫" });
+  await waitFor(() => expect(make.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(make);
+  const work = await screen.findByTestId("job-progress");
+  const bar = within(work).getByRole("progressbar");
+  expect(bar.hasAttribute("aria-valuenow")).toBe(false); // nothing is known yet: a moving bar, not 0 %
+  expect(work.textContent).toContain(`已經過 ${formatDuration(65_000, "zh-TW")}`); // 「1 分」 or 「1 分鐘」: the engine's words
+  expect(within(work).queryByTestId("job-count")).toBeNull();
+
+  // a large folder is being read: how many so far, though not of how many
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: op({ progress: { done: 4200, total: null } }) });
+  await waitFor(() => expect(screen.getByTestId("job-count").textContent).toBe("已讀取 4,200 個檔案"), { timeout: 3000 });
+  expect(within(work).getByRole("progressbar").hasAttribute("aria-valuenow")).toBe(false);
+
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: op({ type: "job.label", progress: { done: 30, total: 120, fraction: 0.25 }, eta: { state: "rough", p50_s: 180 } }) });
+  await waitFor(() => expect(screen.getByTestId("job-count").textContent).toBe("30／120 張"), { timeout: 3000 });
+  expect(within(work).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+  expect(work.querySelector('[data-eta="rough"]')!.textContent).toMatch(/3 分/);
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+it("[ORG-UI-101] 回歸：建立計畫時不顯示原始代碼「unknown」、也沒有空白的「已經過」；全部分析完就說正在建立計畫", async () => {
+  const now = Date.now();
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: {
+    id: "o", type: "job.label", status: "running", progress: { done: 20, total: 20, fraction: 1 }, eta: { state: "unknown" }, active_ms: 0, server_now_ms: now, updated_at_ms: now, waiting_reason: null } });
+  await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
+  const make = screen.getByRole("button", { name: "建立整理計畫" });
+  await waitFor(() => expect(make.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(make);
+  const work = await screen.findByTestId("job-progress");
+  expect(work.textContent).not.toMatch(/unknown|已經過\s*$/);
+  expect(screen.getByText("正在建立計畫…")).toBeTruthy();
+  expect(screen.queryByText("分析中…")).toBeNull();
   s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
   await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
 });

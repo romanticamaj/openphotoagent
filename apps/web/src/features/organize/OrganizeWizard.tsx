@@ -15,6 +15,8 @@ import { EmptyState } from "../../components/EmptyState";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
 import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
+import { fromApi } from "../activity/model";
+import { OperationProgress } from "../activity/OperationProgress";
 import { PreviewProgress } from "./PreviewProgress";
 import { modelName } from "./modelName";
 import { Destination, SampleTree } from "./Destination";
@@ -766,7 +768,9 @@ export function runningKey(job: Pick<Job, "params">): string {
 }
 
 function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const work = job.status === "awaiting_approval" ? null : job.operation;
+  const { done, total } = work?.progress ?? {};
   const skip = useMutation({
     mutationFn: async () => {
       await api.skipRest(job.id);
@@ -777,11 +781,22 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
   return (
     <section className="space-y-4">
       <p className={job.status === "awaiting_approval" || job.waiting_reason ? "org-paused" : "org-busy"}>
-        {job.status !== "awaiting_approval" && <span>{t(runningKey(job))}</span>}
+        {job.status !== "awaiting_approval" && <span>{t(work?.type === "job.label" && total && done === total ? "organize.planning" : runningKey(job))}</span>}
         <span data-testid="source-status" className="rounded-[var(--radius-sm)] border border-[var(--border)] px-2 text-xs">
           {job.source_status === "offline" ? t("organize.sourceOffline") : t("organize.sourceOnline")}
         </span>
       </p>
+      {/* how far it is, how long it has taken and how long is left (ORG-UI-100, invariant 9) */}
+      {work && (
+        <div data-testid="job-progress" className="org-work">
+          {total || done ? (
+            <span data-testid="job-count" className="tnum">
+              {total ? t("organize.planCount", { done: (done ?? 0).toLocaleString(i18n.language), total: total.toLocaleString(i18n.language) }) : t("organize.planRead", { n: done!.toLocaleString(i18n.language) })}
+            </span>
+          ) : null}
+          <OperationProgress op={fromApi(work)} variant="inline" unknown={!total} sayElapsed={(elapsed) => t("organize.elapsed", { elapsed })} />
+        </div>
+      )}
       {job.waiting_reason && (
         <p data-testid="job-waiting" role="status">
           {job.waiting_reason === "SOURCE_OFFLINE" ? t("organize.waitingSource") : t(`waiting.${job.waiting_reason}.text`, { defaultValue: job.waiting_reason })}

@@ -295,6 +295,32 @@ def start_job(st: AppState, c: Any, body: JobIn, extra: dict[str, Any] | None = 
     return jid
 
 
+WORK_FIELDS = (
+    "id", "type", "status", "progress", "eta", "active_ms", "server_now_ms", "updated_at_ms", "waiting_reason"
+)  # fmt: skip
+
+
+def _job_work(c: Any, clock: Any, job_id: str) -> dict[str, Any] | None:
+    """What this job is waited for right now: its scan while the folder is read, then its analysis. None once nothing
+    runs for it. 整理 had a spinner and no number for as long as a plan took (ORG-054, invariant 9)."""
+    from opagent_db.schema import operation
+
+    from .operations import op_dict, with_clock
+
+    tasks = select(worker_task.c.id).where(worker_task.c.job_id == job_id)
+    rows = c.execute(
+        select(operation).where(
+            or_(operation.c.id == job_id, operation.c.id.in_(tasks)),
+            operation.c.status.not_in(("succeeded", "failed", "cancelled")),
+        )
+    ).all()
+    if not rows:
+        return None
+    row = min(rows, key=lambda r: (r.status in ("pending", "queued"), r.id == job_id, r.id))  # one at work first
+    now = with_clock(c, clock, [op_dict(row)])[0]
+    return {k: now.get(k) for k in WORK_FIELDS}
+
+
 @router.get("/jobs/{job_id}")
 def get_job(job_id: str, req: Request) -> dict[str, Any]:
     from opagent_db.schema import operation, review
@@ -316,7 +342,9 @@ def get_job(job_id: str, req: Request) -> dict[str, Any]:
         pending = c.execute(
             select(func.count()).select_from(review).where(review.c.job_id == job_id, review.c.status == "pending")
         ).scalar_one()
+        work = _job_work(c, _st(req).clock, job_id)
     d = dict(r._mapping)
+    d["operation"] = work
     d["waiting_reason"] = waiting  # e.g. SOURCE_OFFLINE: waiting, not failed (SCAN-020)
     d["source_status"] = src_status
     d["reviews_pending"] = pending

@@ -51,6 +51,42 @@ test("[E2E-S-003] 建索引中：橫幅「已可搜尋 X / Y 張」", async ({ p
   await expect(page.getByTestId("index-banner")).toHaveText(`已可搜尋 ${r.searchable} / ${r.total} 張（以文搜圖）`);
 });
 
+for (const [where, viewport] of [["桌機", { width: 1280, height: 800 }], ["手機", { width: 390, height: 844 }]] as const) {
+  test(`[SRCH-UI-096] 回歸：換一個查詢時，佔位格就在結果會出現的高度，格線不跳（${where}）`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/search?q=photo");
+    await expect(page.getByTestId("search-result").first()).toBeVisible();
+    await page.route("**/api/v1/search", async (r) => {
+      await new Promise((done) => setTimeout(done, 400)); // long enough for the placeholders to show
+      await r.continue();
+    });
+    // where the first row begins, on every frame that is painted
+    await page.evaluate(() => {
+      const seen: Array<[string, number]> = [];
+      (window as unknown as { seen: typeof seen }).seen = seen;
+      const look = () => {
+        const wait = document.querySelector('[data-testid="search-skeleton"]');
+        const grid = document.querySelector('.studio-results [role="grid"]');
+        const at = wait ?? (grid?.querySelector('[role="gridcell"]') ? grid : null);
+        if (at) seen.push([wait ? "waiting" : "photos", Math.round(at.getBoundingClientRect().top)]);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const box = page.getByRole("searchbox", { name: "搜尋照片" });
+    await box.fill("beach");
+    await box.press("Enter");
+    await expect(page.getByTestId("search-skeleton")).toBeVisible();
+    await expect(page.getByTestId("search-skeleton")).toHaveCount(0);
+    await expect(page.getByTestId("search-result").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    const seen = await page.evaluate(() => (window as unknown as { seen: Array<[string, number]> }).seen);
+    expect(new Set(seen.map(([what]) => what))).toEqual(new Set(["waiting", "photos"]));
+    const tops = seen.map(([, top]) => top);
+    expect(Math.max(...tops) - Math.min(...tops), JSON.stringify([...new Set(seen.map(String))])).toBeLessThanOrEqual(2);
+  });
+}
+
 test.describe("big library", () => {
   test.use({ scenario: { photos: "library", library: true, organize: "by-content-12" } });
 

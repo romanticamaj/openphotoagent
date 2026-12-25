@@ -1,6 +1,7 @@
 // Each page says where you are (VIEW-054): the window title follows the page, and arriving at a page puts focus on
 // its heading, so a screen reader says it and Tab starts there; the title said 「OpenPhotoAgent」 everywhere and
 // focus stayed on BODY after 看全部 (audit round 89).
+import { parseSearch } from "./searchUrl";
 import { useEffect, useRef } from "react";
 
 const PAGES: Array<[RegExp, string]> = [
@@ -38,6 +39,7 @@ export function usePageArrival(path: string, t: (k: string) => string): void {
     // saving the results as a person changes the address of the page you are working on, not the page (FACE-UI-042)
     const samePage = pathname === "/people/find" && previousPage.current === pathname;
     const filteringVideos = pathname === "/videos" && previousPage.current === pathname;
+    const nextSearch = pathname === "/search" && previousPage.current === pathname;
     previousPage.current = pathname;
     if (!pathname.startsWith("/people")) {
       // the people wall comes back to the person you came from (FACE-UI-024), only from them: from anywhere else the
@@ -94,6 +96,12 @@ export function usePageArrival(path: string, t: (k: string) => string): void {
         // A calendar change updates the URL while the user is still editing the date, and a search is often followed
         // by the next one (VID-UI-017). The number of results is announced where it stands.
         if (filteringVideos && now === before && now?.closest('#main .film-filters, [role="search"]')) return;
+        // the photos' search box was emptied for the next words, or they are being typed already: on a phone the
+        // keyboard closed under them a second later (VIEW-167)
+        if (nextSearch && now instanceof HTMLInputElement && now.closest('[role="search"]')) {
+          const sent = String(parseSearch(path.split("?")[1] ?? "").q ?? "").trim();
+          if (!sent || now.value.trim() !== sent) return;
+        }
         const placed = now !== before && now !== h && now instanceof HTMLElement && Boolean(document.getElementById("main")?.contains(now));
         if (placed) return;
         if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");

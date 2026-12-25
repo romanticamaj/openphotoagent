@@ -173,3 +173,46 @@ describe("a page with no heading (audit round 104)", () => {
     vi.useRealTimers();
   });
 });
+
+describe("the next search is typed right after the last (phone, 2026-12-25)", () => {
+  it("[VIEW-167] 回歸：在搜尋結果頁按清除、或接著打下一個詞，焦點留在搜尋框，不會過一秒被標題搶走；送出後仍到標題", async () => {
+    vi.useFakeTimers();
+    const main = document.createElement("main");
+    main.id = "main";
+    main.innerHTML = "<h1>「海邊」的搜尋結果</h1>";
+    const form = document.createElement("form");
+    form.setAttribute("role", "search");
+    form.innerHTML = '<input type="search" value="海邊">';
+    document.body.append(form, main);
+    const box = form.querySelector("input")!;
+    const h1 = main.querySelector("h1")!;
+    const h = renderHook(({ path }) => usePageArrival(path, () => "搜尋"), { initialProps: { path: "/search?q=海邊" } });
+    try {
+      await vi.advanceTimersByTimeAsync(2100);
+      box.focus();
+      box.value = ""; // 「清除搜尋」
+      h.rerender({ path: "/search?q=" });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(document.activeElement).toBe(box);
+      box.value = "山";
+      h.rerender({ path: "/search?q=" + encodeURIComponent("山") });
+      await vi.advanceTimersByTimeAsync(300);
+      box.value = "山上"; // typing goes on while the answer comes
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(document.activeElement).toBe(box);
+      h.rerender({ path: "/search?q=" + encodeURIComponent("山上") });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(document.activeElement).toBe(h1); // sent, and nothing more typed: the results are where to be
+      box.focus();
+      box.value = "2024"; // the address keeps digits in quotes
+      h.rerender({ path: "/search?q=%222024%22" });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(document.activeElement).toBe(h1);
+    } finally {
+      h.unmount();
+      form.remove();
+      main.remove();
+      vi.useRealTimers();
+    }
+  });
+});

@@ -7,6 +7,7 @@
 .review-studio li button { padding:.45rem .7rem; border:1px solid transparent; font-size:.9rem; min-height:var(--control-lg); }
 .review-studio li:first-child:not(:last-child) button { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,var(--surface)); }
 .review-studio li kbd { display:inline-grid; place-items:center; font:inherit; min-width:1.6rem; min-height:1.6rem; margin-inline-end:.55rem; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg); }
+.review-studio .btn .review-key { opacity:.7; font:inherit; font-size:11px; }
 @media (max-width: 960px) {
   .review-studio { grid-template-columns:minmax(0,1fr); }
   .review-studio > div:first-child { min-height:25vh; }
@@ -55,4 +56,4 @@
 }
 /* the page moves the focus to its title; nothing can be pressed there, so no ring across the whole row */
 .review-page h1:focus-visible { outline:none; }
-@media (pointer:coarse) { .review-keys { display:none; } } /* no keyboard to use them with */
+@media (pointer:coarse) { .review-page :is(.review-keys, .review-key) { display:none; } } /* no keyboard to use them with (REV-112) */
