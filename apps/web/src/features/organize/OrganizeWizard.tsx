@@ -781,7 +781,7 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
   return (
     <section className="space-y-4">
       <p className={job.status === "awaiting_approval" || job.waiting_reason ? "org-paused" : "org-busy"}>
-        {job.status !== "awaiting_approval" && <span>{t(runningKey(job))}</span>}
+        {job.status !== "awaiting_approval" && <span>{t(work?.type === "job.label" && total && done === total ? "organize.planning" : runningKey(job))}</span>}
         <span data-testid="source-status" className="rounded-[var(--radius-sm)] border border-[var(--border)] px-2 text-xs">
           {job.source_status === "offline" ? t("organize.sourceOffline") : t("organize.sourceOnline")}
         </span>

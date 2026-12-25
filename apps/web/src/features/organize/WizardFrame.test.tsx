@@ -196,3 +196,20 @@ it("[ORG-UI-100] 回歸：計畫建立中寫得出進度：讀取時的數量與
   s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
   await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
 });
+
+it("[ORG-UI-101] 回歸：建立計畫時不顯示原始代碼「unknown」、也沒有空白的「已經過」；全部分析完就說正在建立計畫", async () => {
+  const now = Date.now();
+  s.job.mockResolvedValue({ id: "j", status: "running", params: { preset: "by-content-12" }, operation: {
+    id: "o", type: "job.label", status: "running", progress: { done: 20, total: 20, fraction: 1 }, eta: { state: "unknown" }, active_ms: 0, server_now_ms: now, updated_at_ms: now, waiting_reason: null } });
+  await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /依內容/ }));
+  const make = screen.getByRole("button", { name: "建立整理計畫" });
+  await waitFor(() => expect(make.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(make);
+  const work = await screen.findByTestId("job-progress");
+  expect(work.textContent).not.toMatch(/unknown|已經過\s*$/);
+  expect(screen.getByText("正在建立計畫…")).toBeTruthy();
+  expect(screen.queryByText("分析中…")).toBeNull();
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
+  await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});

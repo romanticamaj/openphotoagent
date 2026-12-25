@@ -32,7 +32,9 @@ export function OperationProgress({ op, variant = "compact", eta: showEta = true
   }, [running]);
   const elapsed = clock.elapsedMs(Date.now());
   const pct = Math.round((op.fraction ?? 0) * 100);
-  const eta = op.eta?.state;
+  // not known, or none: there is nothing to say about the time left, and never the code itself (ORG-UI-101)
+  const eta = op.eta?.state === "unknown" || op.eta?.state === "none" ? undefined : op.eta?.state;
+  const spent = formatDuration(elapsed, i18n.language).trim();
   const etaLabel = running && op.eta ? etaText(op.eta, i18n.language) : null;
   return (
     <div className={`op-progress op-${variant}`} data-status={op.status}>
@@ -50,7 +52,7 @@ export function OperationProgress({ op, variant = "compact", eta: showEta = true
       <div className="flex justify-between text-xs tabular-nums text-[var(--text-muted)]">
         <span>{t(`activity.status.${op.status}`, { defaultValue: op.status })}</span>
         {eta && running && showEta ? <span data-eta={eta}>{etaLabel ?? t(`activity.eta.${eta}`, { defaultValue: eta })}</span> : null}
-        <span data-testid="elapsed">{sayElapsed(formatDuration(elapsed, i18n.language))}</span>
+        <span data-testid="elapsed">{spent ? sayElapsed(spent) : null}</span>
       </div>
       {variant === "full" && Array.isArray(op.phases) ? (
         <ol className="op-stepper" aria-label={t("activity.phases")}>

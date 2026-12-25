@@ -1318,6 +1318,7 @@
 | ORG-UI-098 | 全部失敗的計畫也說明結果（回歸） | 計畫狀態 `failed`，2 項失敗 | 顯示失敗張數，沒有「復原」按鈕（沒有寫入任何檔案） | C | #— |
 | ORG-UI-099 | 回歸：預覽與待確認頁說同一個類別 | 拿不準的樣本，建議寵物 64% | 「建議：寵物 64%」，不寫「其他 64%」 | C | #— |
 | ORG-UI-100 | 回歸：建立計畫中寫得出進度（不變量 9） | 掃描剛開始、已讀 4,200 個檔案但沒有總數、分析 30／120 張 | 有經過時間；沒有總數時是移動的進度條，不寫 0%；「已讀取 4,200 個檔案」；「30／120 張」、25% 與剩餘時間 | C | #99、#28 |
+| ORG-UI-101 | 回歸：建立計畫時不顯示原始代碼，也沒有空白的時間 | 分析 20／20 張、ETA 狀態 `unknown`、剛開始 0 秒 | 沒有「unknown」，沒有後面空白的「已經過」；寫「正在建立計畫…」而不是「分析中…」 | C | #99、#28 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |
