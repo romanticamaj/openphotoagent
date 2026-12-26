@@ -19,6 +19,8 @@ export type Step = {
 export type PlanCard = { kind: "plan"; payload: { plan_id: string; action: string | null; count: number; target: unknown; needs_approval: boolean } };
 export type Turn = {
   question: string;
+  /** the photo it was asked about (「問這張」) */
+  about?: string;
   /** Created by the panel only. SSE text never creates a video request. */
   video?: VideoIntent;
   turnId: string | null;
@@ -26,7 +28,7 @@ export type Turn = {
   intent: string | null;
   path: string | null;
   steps: Step[];
-  filters: { applied: Record<string, unknown>; text: string; explain: string[]; names?: Record<string, string> } | null;
+  filters: { applied: Record<string, unknown>; text: string; explain: string[]; names?: Record<string, string>; /** the text is the last question's: a follow-up (ASK-CONV-001) */ carried?: boolean } | null;
   photos: { total: number; /** near copies the count has and the grid folds */ alike?: number; items: string[]; role: string; hashes?: Record<string, string | null> } | null;
   text: string;
   cards: PlanCard[];
@@ -86,7 +88,7 @@ export function reduce(s: Turn, e: SseEvent): Turn {
         steps: s.steps.map((x) => (x.id === d.step_id ? { ...x, status: d.status === "ok" ? "ok" : "error", elapsed_ms: d.elapsed_ms, summary: d.summary } : x)),
       };
     case "filters":
-      return { ...s, filters: { applied: d.applied_filters ?? {}, text: d.text ?? "", explain: d.planner_explain ?? [], ...(d.tag_names ? { names: d.tag_names } : {}) } };
+      return { ...s, filters: { applied: d.applied_filters ?? {}, text: d.text ?? "", explain: d.planner_explain ?? [], ...(d.tag_names ? { names: d.tag_names } : {}), ...(d.carried ? { carried: true } : {}) } };
     case "photos":
       return {
         ...s,
