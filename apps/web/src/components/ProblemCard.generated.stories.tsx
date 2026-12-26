@@ -60,6 +60,7 @@ export const JobNothingToDo: S = { args: { problem: {"code": "JOB_NOTHING_TO_DO"
 export const JobNotCancellable: S = { args: { problem: {"code": "JOB_NOT_CANCELLABLE", "params": {"status": "‹status›"}, "fixes": [{"id": "activity", "type": "open_settings", "target": "activity"}]} } };
 export const KeptCopyMissing: S = { args: { problem: {"code": "KEPT_COPY_MISSING", "params": {}, "fixes": [{"id": "new_plan", "type": "retry", "target": "new_plan"}]} } };
 export const KeptCopySameFile: S = { args: { problem: {"code": "KEPT_COPY_SAME_FILE", "params": {}, "fixes": [{"id": "new_plan", "type": "retry", "target": "new_plan"}]} } };
+export const KeptForAnother: S = { args: { problem: {"code": "KEPT_FOR_ANOTHER", "params": {}, "fixes": [{"id": "new_plan", "type": "retry", "target": "new_plan"}]} } };
 export const LicenseConsentRequired: S = { args: { problem: {"code": "LICENSE_CONSENT_REQUIRED", "params": {"license": "‹license›", "model": "‹model›"}, "fixes": [{"id": "license_dialog", "type": "open_settings", "target": "license-dialog"}]} } };
 export const McpApplyRequestsDisabled: S = { args: { problem: {"code": "MCP_APPLY_REQUESTS_DISABLED", "params": {}, "fixes": [{"id": "mcp", "type": "open_settings", "target": "mcp"}]} } };
 export const McpDisabled: S = { args: { problem: {"code": "MCP_DISABLED", "params": {}, "fixes": [{"id": "enable_mcp", "type": "open_settings", "target": "enable-mcp"}]} } };

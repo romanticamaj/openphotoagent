@@ -427,13 +427,23 @@ class Executor:
             return ActionResult(a.action_id, "skipped", error="PLAN_STALE")
         if a.payload is not None and "keep" in a.payload and (why := self._not_kept(a.payload["keep"], src)):
             return ActionResult(a.action_id, "failed", error=why)
+        keep = str(a.payload["keep"]["hash"]) if a.payload is not None and "keep" in a.payload else None
+        # it goes for a photo that is only like it, while another went because this one stays. The plans may all have
+        # been approved before the first of them ran, so the journal is asked, now (TRASH-032)
+        if keep not in (None, a.src_hash) and self.journal.kept_for_another(a.src_hash):
+            return ActionResult(a.action_id, "failed", error="KEPT_FOR_ANOTHER")
         trash_rel = posixpath.join(TRASH_DIR, plan_id, src.rel)
         crash_point("before_intent")
         seq = self.journal.intent(
             plan_id,
             a.action_id,
             "trash_move",
-            {"src": [a.src_alias, src.rel], "dst": [a.src_alias, trash_rel], "src_hash": a.src_hash},
+            {
+                "src": [a.src_alias, src.rel],
+                "dst": [a.src_alias, trash_rel],
+                "src_hash": a.src_hash,
+                **({"keep": keep} if keep else {}),
+            },
             {"src": {"exists": True, "hash": a.src_hash}, "dst": {"exists": False, "hash": None}},
         )
         crash_point("after_intent")

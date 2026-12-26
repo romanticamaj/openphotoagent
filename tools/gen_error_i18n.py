@@ -36,6 +36,7 @@ EN = {
     "APPLY_INTERRUPTED": "Applying broke off and some items were not carried out; the rest can be undone, no file is lost",
     "KEPT_COPY_MISSING": "The copy to keep is no longer in its place, so the other one was not moved; these files were not touched",
     "KEPT_COPY_SAME_FILE": "It is a second name of the very file to keep, and moving it would leave none, so it was not moved",
+    "KEPT_FOR_ANOTHER": "An earlier clean-up kept it for another photo that is still in the trash, so it was not moved",
     "SELECTION_CHANGED": "The photos changed after they were chosen; no file was touched. Choose them again and make a new plan",
     "PATH_VIOLATION": "The destination name cannot be used (reserved, illegal characters or outside the root); skipped",
     "CONFIRM_TEXT_MISMATCH": "The confirmation text does not match (expected “{expected}”)",

@@ -940,6 +940,7 @@ Fix 共有欄位：`fix_id`、`type`、`label`、`primary`、`requires_permissio
 | 116 | `KEPT_COPY_MISSING` | B | 要保留的那一張已經不在原位，所以沒有移走另一張；沒有動到這些檔案 | 重新產生計畫 | Make a new plan |
 | 117 | `KEPT_COPY_SAME_FILE` | B | 它和要保留的是同一個檔案的兩個名字，移走就一份都不剩，所以沒有移走 | 重新產生計畫 | Make a new plan |
 | 118 | `SELECTION_CHANGED` | B | 照片在選取之後有變動，沒有動到任何檔案；請重新選取，再建立一次計畫 | 重新產生計畫 | Make a new plan |
+| 119 | `KEPT_FOR_ANOTHER` | B | 它是先前清理時為另一張留下的，那一張還在垃圾桶，所以沒有移走 | 重新產生計畫 | Make a new plan |
 
 > （回寫 W-1，09 §9）#63–#68 由 09 的 PF-063～PF-066 與 OUT-EXE-016 提出；08 §10 的 `PACK_MISSING`、`DRIVER_TOO_OLD` 分別對應本表的 `RUNTIME_PACK_MISSING`、`GPU_DRIVER_TOO_OLD`。
 

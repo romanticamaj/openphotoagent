@@ -8,12 +8,13 @@ from typing import Any
 from fastapi import APIRouter, Request
 from opagent_core.ids import uuid7
 from opagent_db.schema import Vector, asset, asset_embedding, asset_location, duplicate_member, source
-from opagent_search.dedup import group_duplicates, hamming
+from opagent_search.dedup import cosine, group_duplicates, hamming
 from opagent_search.fusion import representative
 from pydantic import BaseModel
 from sqlalchemy import bindparam, cast, delete, func, insert, select
 
 from .operations import ensure_operation, set_op_status
+from .same_file import a_photo, keys
 from .search import active_space
 from .state import DEFAULT_WS, AppState
 
@@ -36,31 +37,29 @@ def _asset_view(r: Any) -> dict[str, Any]:
     }
 
 
-NEAR_BITS = 6  # ADR-0043: what makes two photos near copies
+NEAR_BITS, VETO_COSINE = 6, 0.90  # ADR-0043: what makes two photos near copies
 
 
 def _near(a: str | None, b: str | None) -> bool:
     return a is None or b is None or hamming(a, b) <= NEAR_BITS
 
 
-def _canonical(c: Any) -> Any:
-    """(worker, folder, path) → the same for every way to one file. The library may hold a folder and a folder inside
-    it: a file listed twice is one file, and calling one of them extra would lose it (SRCH-DUP-024)."""
-    from opagent_db.schema import worker
-
-    inside = {
-        (wid, r["alias"]): (r["within"], str(r.get("within_rel") or ""))
-        for wid, roots in c.execute(select(worker.c.id, worker.c.roots))
-        for r in roots or []
-        if r.get("within")
+def _vectors(c: Any, ids: list[str]) -> dict[str, list[float]]:
+    space = active_space(c) if ids else None
+    if space is None:
+        return {}
+    q = select(asset_embedding.c.asset_id, asset_embedding.c.vec).where(
+        asset_embedding.c.space_id == space.id, asset_embedding.c.asset_id.in_(ids)
+    )
+    return {
+        a: [float(x) for x in (v.strip("[]").split(",") if isinstance(v, str) else v)]
+        for a, v in c.execute(q)
+        if v is not None
     }
 
-    def of(wid: str | None, alias: str, rel: str) -> tuple[str | None, str, str]:
-        if (at := inside.get((wid, alias))) is not None:
-            return wid, at[0], "/".join(p for p in (at[1], rel) if p)
-        return wid, alias, rel
 
-    return of
+def _vetoed(a: list[float] | None, b: list[float] | None) -> bool:
+    return bool(a and b and cosine(a, b) < VETO_COSINE)
 
 
 def _held(c: Any) -> set[str]:
@@ -87,7 +86,7 @@ def list_duplicates(req: Request) -> dict[str, Any]:
     st = _st(req)
     groups: list[dict[str, Any]] = []
     with st.engine.begin() as c:
-        file_of = _canonical(c)
+        file_of = keys(c)
         held = _held(c)
         multi = (
             select(asset_location.c.asset_id)
@@ -103,7 +102,9 @@ def list_duplicates(req: Request) -> dict[str, Any]:
                 .order_by(asset_location.c.rel_path, asset_location.c.source_id)
             ).all()
             by_file = {file_of(r.worker_id, r.root_alias, r.rel_path): r for r in reversed(found)}
-            locs = [r for r in found if by_file[file_of(r.worker_id, r.root_alias, r.rel_path)] is r]
+            locs = [
+                r for r in found if a_photo(r.rel_path) and by_file[file_of(r.worker_id, r.root_alias, r.rel_path)] is r
+            ]
             if len(locs) < 2:
                 continue
             shape = {"width": a.width, "height": a.height, "size_bytes": a.size_bytes}
@@ -151,9 +152,10 @@ def list_duplicates(req: Request) -> dict[str, Any]:
             )
             .order_by(source.c.root_alias, asset_location.c.rel_path)
         ):
-            if (file := file_of(r.worker_id, r.root_alias, r.rel_path)) not in listed:
+            if a_photo(r.rel_path) and (file := file_of(r.worker_id, r.root_alias, r.rel_path)) not in listed:
                 listed.add(file)
                 places.setdefault(r.asset_id, []).append({"root_alias": r.root_alias, "rel_path": r.rel_path})
+        vectors = _vectors(c, [r.id for r in rows])
     by_group: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         where = {**(first_loc.get(r.id) or {"rel_path": None}), "locations": places.get(r.id, [])}
@@ -167,7 +169,14 @@ def list_duplicates(req: Request) -> dict[str, Any]:
         # each one a near copy of the photo that stays: with the centre gone, the others only shared it (SRCH-DUP-025)
         members = [m for m in members if m is rep or _near(m["phash"], rep["phash"])]
         for m in members:
-            m["near"] = [o["asset_id"] for o in members if o is not m and _near(m["phash"], o["phash"])]
+            # two that are only both near the representative: the image vector decides as it did for the group
+            m["near"] = [
+                o["asset_id"]
+                for o in members
+                if o is not m
+                and _near(m["phash"], o["phash"])
+                and (rep in (m, o) or not _vetoed(vectors.get(m["asset_id"]), vectors.get(o["asset_id"])))
+            ]
             m["held"] = m["asset_id"] in held
         for m in members:
             del m["phash"]
@@ -374,7 +383,7 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
                     ).all():
                         drops.append((m["asset_id"], sid, rel, ""))
         # a photo can be in an exact and a near group, and in a folder and one inside it: its file moves once
-        file_of = _canonical(c)
+        file_of = keys(c)
         once: dict[Any, tuple[str, str, str, str]] = {}
         for d in drops:
             once.setdefault(file_of(srcs[d[1]].worker_id, srcs[d[1]].root_alias, d[2]), d)
@@ -390,7 +399,7 @@ def _survivors(
     group keeps (TRASH-024). A plan that would leave a photo with neither is not made."""
     from fastapi import HTTPException
 
-    file_of = _canonical(c)
+    file_of = keys(c)
 
     def file(sid: str, rel: str) -> Any:
         return file_of(srcs[sid].worker_id, srcs[sid].root_alias, rel)
@@ -409,7 +418,7 @@ def _survivors(
         .where(asset_location.c.asset_id.in_(ids), asset_location.c.missing.is_(False))
         .order_by(asset_location.c.source_id, asset_location.c.rel_path)
     ):
-        if file(r.source_id, r.rel_path) not in going:
+        if a_photo(r.rel_path) and file(r.source_id, r.rel_path) not in going:
             where = {"alias": srcs[r.source_id].root_alias, "rel": r.rel_path, "hash": r.content_hash}
             stays.setdefault(r.asset_id, where)
     out = {}
@@ -426,7 +435,7 @@ def verify_kept(c: Any, wid: str, acts: Any) -> None:
     The worker looks at the file itself again before each move (TRASH-023). A draft from before says no copy."""
     from fastapi import HTTPException
 
-    file_of = _canonical(c)
+    file_of = keys(c)
     going = {file_of(wid, a.src_alias, a.src_rel) for a in acts}
     kept = {
         tuple(k.get(x) for x in ("alias", "rel", "hash")) for k in ((a.payload or {}).get("keep") or {} for a in acts)

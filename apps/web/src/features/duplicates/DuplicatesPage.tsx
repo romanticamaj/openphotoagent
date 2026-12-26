@@ -114,6 +114,8 @@ export function DuplicatesPage() {
                   ? { code: "FS_NOT_WRITABLE", message: t("trash.allReadOnly") }
                   : picked.size === 0
                     ? { code: "NOTHING_SELECTED", message: t("duplicates.pickFirst") }
+                    : count === 0
+                      ? { code: "NOTHING_TO_MOVE", message: t("duplicates.nothingExtra") }
                     : make.isPending
                       ? { code: "BUSY", message: t("common.working") }
                       : null
@@ -163,11 +165,12 @@ export function DuplicatesPage() {
                                 <span className="block font-medium">{t(kept[g.group_id] ? "duplicates.kept" : "duplicates.representative")}
                                   {picked.has(g.group_id) && goesElsewhere(g, m, going) ? <span className="block text-[var(--warn,var(--accent))]">{t("duplicates.goesElsewhere")}</span> : null}
                                 </span>
-                              ) : m.held ? <span className="block text-[var(--text-muted)]">{t("duplicates.held")}</span> : readOnly ? null : (
+                              ) : readOnly ? null : (
                                 <button type="button" className="touch-row underline" aria-label={t("duplicates.keepFile", { file: m.rel_path ? fileOf(m.rel_path) : "" })} onClick={() => setKept({ ...kept, [g.group_id]: copyId(g, m) })}>
                                   {t("duplicates.keepThis")}
                                 </button>
                               )}
+                              {m.held && copyId(g, m) !== stays ? <span className="block text-[var(--text-muted)]">{t("duplicates.held")}</span> : null}
                               {m.rel_path && <span className="block">{fileOf(m.rel_path)}</span>}
                               {m.rel_path && <span className="block text-[var(--text-muted)]">{folderOf(m.root_alias, m.rel_path)}</span>}
                               {/* the original and a smaller copy looked the same (SRCH-DUP-013) */}

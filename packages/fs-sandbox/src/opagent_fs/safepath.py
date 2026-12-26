@@ -67,7 +67,7 @@ def within(root: RootConfig, roots: list[RootConfig]) -> dict[str, str]:
         if here == there and i > next(n for n, r in enumerate(roots) if r.alias == root.alias):
             continue
         rel = here.relative_to(there).as_posix()
-        found = {"within": other.alias, "within_rel": "" if rel == "." else rel}
+        found = {"within": other.alias, "within_rel": "" if rel == "." else unicodedata.normalize("NFC", rel)}
         if best is None or len(there.parts) < best[0]:
             best = (len(there.parts), found)
     return best[1] if best else {}

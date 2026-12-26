@@ -202,32 +202,43 @@ def mark_trashed(c: Any, action_ids: list[str], worker_id: str, back: bool = Fal
     """A file a plan moved to the trash is not in the library until it is put back (TRASH-026): waiting for the next
     scan to notice, the duplicates page went on offering it as the copy to keep. ``action_ids``: only the files this
     report changed, since another plan may have moved the others in between (TRASH-031)."""
-    a, loc = output_action.c, asset_location.c
-    mine = (a.id.in_(action_ids), a.action == "trash")
-    _mark(c, (*mine, loc.rel_path == a.src_rel, source.c.root_alias == a.src_alias), worker_id, missing=not back)
+    a = output_action.c
+    rows = c.execute(select(a.src_alias, a.src_rel, a.src_hash).where(a.id.in_(action_ids), a.action == "trash"))
+    _mark(c, [tuple(r) for r in rows], worker_id, missing=not back)
 
 
 def mark_kept_missing(c: Any, plan_id: str, action_ids: list[str], worker_id: str) -> None:
     """The worker did not find the copy a clean-up keeps: it is not offered again, or a new plan would name it again
     and fail the same way until the next scan (TRASH-030). A scan that finds it brings it back."""
-    a, loc = output_action.c, asset_location.c
-    kept = a.payload["keep"]
-    named = (loc.rel_path == kept["rel"].astext, source.c.root_alias == kept["alias"].astext)
-    _mark(c, (a.plan_id == plan_id, a.id.in_(action_ids), *named), worker_id, missing=True)
+    a = output_action.c
+    named = c.execute(select(a.payload["keep"]).where(a.plan_id == plan_id, a.id.in_(action_ids))).scalars()
+    _mark(c, [(k["alias"], k["rel"], k["hash"]) for k in named if k], worker_id, missing=True)
 
 
-def _mark(c: Any, where: tuple[Any, ...], worker_id: str, *, missing: bool) -> None:
+def _mark(c: Any, files: list[tuple[str, str, str]], worker_id: str, *, missing: bool) -> None:
+    """Under every name each file has, and only while the name still stands for that photo (TRASH-033)."""
+    from . import labels
+    from .same_file import keys
+
+    file_of = keys(c)
+    wanted = {(file_of(worker_id, alias, rel), digest) for alias, rel, digest in files}
+    if not wanted:
+        return
     loc = asset_location.c
-    changed = c.execute(
-        update(asset_location)
-        .where(source.c.id == loc.source_id, source.c.worker_id == worker_id, loc.missing.is_not(missing), *where)
-        .values(missing=missing)
-        .returning(loc.asset_id)
-    ).scalars()
-    if ids := sorted(set(changed)):
-        from . import labels
-
-        c.execute(insert(index_outbox), [{"asset_id": i} for i in ids])
+    rows = c.execute(
+        select(loc.id, loc.asset_id, loc.rel_path, source.c.root_alias, asset.c.content_hash)
+        .join(source, source.c.id == loc.source_id)
+        .join(asset, asset.c.id == loc.asset_id)
+        .where(
+            source.c.worker_id == worker_id,
+            loc.missing.is_not(missing),
+            asset.c.content_hash.in_({digest for _file, digest in wanted}),
+        )
+    ).all()
+    hit = [r for r in rows if (file_of(worker_id, r.root_alias, r.rel_path), r.content_hash) in wanted]
+    if hit:
+        c.execute(update(asset_location).where(loc.id.in_([r.id for r in hit])).values(missing=missing))
+        c.execute(insert(index_outbox), [{"asset_id": i} for i in sorted({r.asset_id for r in hit})])
         labels.drain_index(c)
 
 

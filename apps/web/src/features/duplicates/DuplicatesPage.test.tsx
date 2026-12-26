@@ -181,3 +181,30 @@ it("[SRCH-DUP-021] 近似的一組可以並排比較，關閉後焦點回到按�
   fireEvent.keyDown(view, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(buttons[0]));
 });
+
+it("[SRCH-DUP-026] 先前特地留下的那張說明原因，仍可以選它來保留；選了之後沒有可移走的，按鈕說出來", async () => {
+  s.mode = "rw";
+  const m = (id: string, near: string[], held = false) => ({ asset_id: id, rel_path: `${id}.jpg`, root_alias: "photos", size_bytes: 1000, near, held, locations: [{ root_alias: "photos", rel_path: `${id}.jpg` }] });
+  s.more = [{ group_id: "n3", reason: "near", representative: { asset_id: "x" }, reclaimable_bytes: 1000, members: [m("x", ["h", "z"]), m("h", ["x"], true), m("z", ["x"])] }];
+  const card = (await open())[1];
+  expect(card.textContent).toContain("先前清理時為另一張留下的");
+  fireEvent.click(await screen.findByRole("button", { name: "改留 z.jpg" }));
+  fireEvent.click(card.querySelector('input[type="checkbox"]')!);
+  expect(screen.getByRole("button", { name: /移到垃圾桶 1 張/ }).getAttribute("aria-disabled")).not.toBe("true"); // x goes, h stays
+  fireEvent.click(screen.getByRole("button", { name: "改留 h.jpg" }));
+  expect(card.querySelector('[data-kept="true"]')!.textContent).toContain("h.jpg");
+});
+
+it("[SRCH-DUP-029] 勾了一組但其中沒有可移走的照片時，說出原因，不送出空的計畫", async () => {
+  s.mode = "rw";
+  const m = (id: string, near: string[], held = false) => ({ asset_id: id, rel_path: `${id}.jpg`, root_alias: "photos", size_bytes: 1000, near, held, locations: [{ root_alias: "photos", rel_path: `${id}.jpg` }] });
+  s.more = [{ group_id: "n4", reason: "near", representative: { asset_id: "h" }, reclaimable_bytes: 1000, members: [m("h", ["z"], true), m("z", ["h"])] }];
+  const card = (await open())[1];
+  fireEvent.click(await screen.findByRole("button", { name: "改留 z.jpg" }));
+  fireEvent.click(card.querySelector('input[type="checkbox"]')!);
+  const b = screen.getByRole("button", { name: /產生清理計畫/ });
+  expect(b.getAttribute("aria-disabled")).toBe("true");
+  expect(document.getElementById(b.getAttribute("aria-describedby")!)!.textContent).toBe("勾選的組裡沒有可以移走的照片");
+  fireEvent.click(b);
+  expect(s.plan).not.toHaveBeenCalled();
+});

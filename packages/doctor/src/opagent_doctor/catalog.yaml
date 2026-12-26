@@ -781,6 +781,12 @@ KEPT_COPY_SAME_FILE:
     type: retry
   severity: blocker
   transient: false
+KEPT_FOR_ANOTHER:
+  fixes:
+  - target: new_plan
+    type: retry
+  severity: blocker
+  transient: false
 SELECTION_CHANGED:
   fixes:
   - target: new_plan

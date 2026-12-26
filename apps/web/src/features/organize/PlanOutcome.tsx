@@ -107,7 +107,8 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
   const left = actions.filter((a) => a.status === "planned").length;
   const held = actions.filter((a) => a.error === "KEPT_COPY_MISSING").length; // not a failure to look into: nothing was lost
   const same = actions.filter((a) => a.error === "KEPT_COPY_SAME_FILE").length;
-  const failed = (out?.failed ?? 0) - held - same;
+  const forAnother = actions.filter((a) => a.error === "KEPT_FOR_ANOTHER").length;
+  const failed = (out?.failed ?? 0) - held - same - forAnother;
   const exceptions = out
     ? [
         out.renamed > 0 && t("organize.outRenamed", { n: out.renamed }),
@@ -115,6 +116,7 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
         out.skipped > 0 && t("organize.outSkipped", { n: out.skipped }),
         held > 0 && t("organize.outKeptMissing", { n: held }),
         same > 0 && t("organize.outSameFile", { n: same }),
+        forAnother > 0 && t("organize.outKeptForAnother", { n: forAnother }),
         failed > 0 && t("organize.outFailed", { n: failed }),
       ].filter(Boolean)
     : [];

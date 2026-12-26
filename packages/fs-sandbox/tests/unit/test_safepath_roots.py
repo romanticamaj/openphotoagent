@@ -134,3 +134,12 @@ def test_fs_031_a_folder_inside_another_says_where(tmp_path):
     }
     twins = [RootConfig("one", str(tmp_path / "lib")), RootConfig("two", str(tmp_path / "lib"))]
     assert [within(r, twins) for r in twins] == [{}, {"within": "one", "within_rel": ""}]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FS-031")
+def test_fs_031_the_place_is_named_as_the_scanner_names_it(tmp_path):
+    d = tmp_path / "lib" / unicodedata.normalize("NFD", "é")  # as a Mac writes it
+    d.mkdir(parents=True)
+    roots = [RootConfig("lib", str(tmp_path / "lib")), RootConfig("e", str(d))]
+    assert within(roots[1], roots) == {"within": "lib", "within_rel": unicodedata.normalize("NFC", "é")}

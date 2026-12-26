@@ -323,6 +323,12 @@
     "severity": "B",
     "title": "It is a second name of the very file to keep, and moving it would leave none, so it was not moved"
   },
+  "KEPT_FOR_ANOTHER": {
+    "cta": "Make a new plan",
+    "message": "An earlier clean-up kept it for another photo that is still in the trash, so it was not moved",
+    "severity": "B",
+    "title": "An earlier clean-up kept it for another photo that is still in the trash, so it was not moved"
+  },
   "LICENSE_CONSENT_REQUIRED": {
     "cta": "Review & accept license",
     "message": "You need to accept {license} before using {model}",

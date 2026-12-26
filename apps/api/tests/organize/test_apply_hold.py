@@ -231,3 +231,78 @@ def test_out_exe_039_a_drive_that_comes_back_finishes_the_plan(embedded_pg, sand
     assert client.post(f"/api/v1/output-plans/{pid}/undo").status_code == 200
     _drain(w)
     assert _files(sandbox_tree) == []
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-EXE-040")
+@pytest.mark.parametrize("back", [True, False])
+def test_out_exe_040_cancel_after_a_drive_went_leaves_nothing_unsaid(embedded_pg, sandbox_tree, tmp_path, back):
+    """回歸：移動到一半（副本已寫好、原檔還沒移走）磁碟不見，再按取消：計畫寫「已取消」，那份副本留著也不能復原。"""
+    client, w, src = _setup(embedded_pg.dsn, sandbox_tree.roots, sandbox_tree.photos, tmp_path / "w", n=6)
+    jid, pid = _plan(client, w, src)
+    client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    away = sandbox_tree.sorted.with_name("unplugged")
+    _run(client, w, 3, lambda: sandbox_tree.sorted.rename(away))
+    if back:
+        away.rename(sandbox_tree.sorted)
+    assert client.post(f"/api/v1/jobs/{jid}/cancel").status_code == 200
+    _drain(w)
+    if not back:
+        away.rename(sandbox_tree.sorted)
+        w = _again(client, sandbox_tree, tmp_path / "w")
+        _drain(w)
+    plan = client.get(f"/api/v1/output-plans/{pid}").json()
+    assert plan["status"] == "partially_applied" and plan["outcome"]["done"] == len(_files(sandbox_tree)) > 0
+    assert client.get(f"/api/v1/operations/{_op(client)}").json()["status"] == "cancelled"
+    assert client.post(f"/api/v1/output-plans/{pid}/undo").status_code == 200
+    _drain(w)
+    assert _files(sandbox_tree) == []
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-EXE-040")
+@pytest.mark.parametrize("then", ["cancel", "resume while away"])
+def test_out_exe_040_a_move_cut_between_its_two_steps(embedded_pg, sandbox_tree, tmp_path, then, monkeypatch):
+    client, w, jid, pid, before = _moves(embedded_pg, sandbox_tree, tmp_path / "w")
+    from opagent_fs.executor import Executor
+    from opagent_fs.safepath import RootUnavailable
+
+    real, cut = Executor._trash, [False]
+
+    def gone(self, plan_id, src):
+        if cut[0]:
+            raise RootUnavailable("sorted")
+        return real(self, plan_id, src)
+
+    monkeypatch.setattr(Executor, "_trash", gone)
+    recover = Executor.recover
+
+    def cannot(self, *a, **kw):
+        if cut[0]:
+            raise RootUnavailable("sorted")
+        return recover(self, *a, **kw)
+
+    monkeypatch.setattr(Executor, "recover", cannot)
+    _run(
+        client, w, 8, lambda: cut.__setitem__(0, True)
+    )  # the last file: its copy is written, its original is not moved
+    plan = client.get(f"/api/v1/output-plans/{pid}").json()
+    assert plan["status"] == "applying" and plan["run"]["reason"] == "FS_ROOT_UNAVAILABLE"
+    if then == "cancel":
+        cut[0] = False
+        client.post(f"/api/v1/jobs/{jid}/cancel")
+        _drain(w)
+    else:
+        client.post(f"/api/v1/operations/{_op(client)}/resume")
+        _drain(w)
+        plan = client.get(f"/api/v1/output-plans/{pid}").json()
+        assert plan["status"] == "applying" and plan["run"]["status"] == "paused"  # still away: still waiting
+        cut[0] = False
+        client.post(f"/api/v1/operations/{_op(client)}/resume")
+        _drain(w)
+        assert client.get(f"/api/v1/output-plans/{pid}").json()["status"] == "applied"
+    assert client.post(f"/api/v1/output-plans/{pid}/undo").status_code == 200
+    _drain(w)
+    assert client.get(f"/api/v1/output-plans/{pid}").json()["status"] == "undone"
+    now = _files(sandbox_tree)
+    assert set(before) <= set(now) and not [f for f in now if f not in before and ".opagent-trash" not in f]

@@ -217,10 +217,13 @@ def test_scan_028_what_the_system_threw_away_is_not_in_the_library(sb, sandbox_t
     pic = FX / "basic" / sorted(os.listdir(FX / "basic"))[0]
     name = "keep" + pic.suffix
     for d in ("$RECYCLE.BIN/S-1-5-21", "$Recycle.Bin", "System Volume Information", ".Trashes/501", ".Trash-1000/files",
-              "usb/.Trash", "2024", "trash talk"):  # fmt: skip
+              "usb/.Trash", "2024", "trash talk",
+              "#recycle", "vol/@Recycle", ".recycle/me", "#snapshot/GMT-1", "@Recently-Snapshot", ".snapshot", ".zfs/snapshot/d",
+              "Recycler", ".trash-old"):  # fmt: skip
         put(sandbox_tree, f"{d}/{name}", pic)
     res = scan(sb, "photos", "", INC, [], tz=TW)
-    assert [e.rel for e in res.entries] == [f"2024/{name}", f"trash talk/{name}"]
+    # folders a person may have named so themselves are theirs
+    assert [e.rel for e in res.entries] == [f"{d}/{name}" for d in (".trash-old", "2024", "Recycler", "trash talk")]
 
 
 @pytest.mark.integration

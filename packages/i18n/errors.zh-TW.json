@@ -323,6 +323,12 @@
     "severity": "B",
     "title": "它和要保留的是同一個檔案的兩個名字"
   },
+  "KEPT_FOR_ANOTHER": {
+    "cta": "重新產生計畫",
+    "message": "它是先前清理時為另一張留下的，那一張還在垃圾桶，所以沒有移走",
+    "severity": "B",
+    "title": "它是先前清理時為另一張留下的"
+  },
   "LICENSE_CONSENT_REQUIRED": {
     "cta": "閱讀並同意授權",
     "message": "使用 {model} 前需要同意 {license}",

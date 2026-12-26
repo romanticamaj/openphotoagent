@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS journal (
   post_state TEXT
 );
 CREATE INDEX IF NOT EXISTS journal_plan ON journal(plan_id, seq);
+CREATE INDEX IF NOT EXISTS journal_keep ON journal(json_extract(args, '$.keep')) WHERE op = 'trash_move';
+CREATE INDEX IF NOT EXISTS journal_ref ON journal(ref_seq);
 CREATE TABLE IF NOT EXISTS journal_scratch (
   intent_seq INTEGER PRIMARY KEY REFERENCES journal(seq),
   filename TEXT NOT NULL,
@@ -132,6 +134,18 @@ class Journal:
                 continue
             out.append((plan_id, json.loads(args)["src"][0], json.loads(post).get("trashed_at")))
         return out
+
+    def kept_for_another(self, digest: str) -> bool:
+        """Whether a photo of other contents is in the trash because this one stays (TRASH-032). One whose record is
+        still open counts: it may be there."""
+        row = self._db.execute(
+            "SELECT 1 FROM journal i WHERE i.op = 'trash_move' AND json_extract(i.args, '$.keep') = ? "
+            "AND i.phase = 'intent' AND json_extract(i.args, '$.src_hash') <> ? "
+            "AND NOT EXISTS (SELECT 1 FROM journal b WHERE b.plan_id = i.plan_id AND b.action_id = i.action_id "
+            "AND b.phase IN ('rolled_back', 'undone') AND b.seq > i.seq) LIMIT 1",
+            (digest, digest),
+        ).fetchone()
+        return row is not None
 
     def open_intents(self) -> list[tuple[str, str, dict[str, Any], str | None]]:
         """(plan_id, action_id, intent, redirected dst_rel) for intents without done/rolled_back."""

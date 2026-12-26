@@ -571,3 +571,126 @@ def _ids(eng, pid):
             .scalars()
             .all()
         )
+
+
+def _again_in(eng, sid, aid, rel, lid):
+    with eng.begin() as c:
+        c.execute(
+            text("insert into asset_location(id,asset_id,source_id,rel_path,size) values (:l,:a,:s,:r,1000)"),
+            {"l": lid, "a": aid, "s": sid, "r": rel},
+        )
+
+
+def _overlapping(client):
+    roots = [{"alias": "photos", "mode": "rw"}, {"alias": "trip", "mode": "rw", "within": "photos", "within_rel": "a"}]
+    body = {"worker_id": "w1", "output_replay": True, "roots": roots}
+    assert client.post("/worker-api/v1/register", json=body).is_success
+    return client.post("/api/v1/sources", json={"root_alias": "trip", "sub_path": ""}).json()["id"]
+
+
+def _there(eng):
+    q = "SELECT s.root_alias || ':' || l.rel_path FROM asset_location l JOIN source s ON s.id=l.source_id WHERE NOT l.missing ORDER BY 1"
+    with eng.begin() as c:
+        return c.execute(text(q)).scalars().all()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-028")
+def test_srch_dup_028_the_letter_case_of_a_path_does_not_make_two_files(embedded_pg):
+    """回歸：Windows 上資料夾 a 改名為 A，只重新掃描了外層，同一個檔案又列成兩份。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    inner = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "a"}).json()["id"]
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["A/x.jpg"])
+    _again_in(eng, inner, "x", "a/x.jpg", "n")
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-028")
+def test_srch_dup_028_what_an_older_scan_found_in_a_system_trash_is_no_copy(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["$RECYCLE.BIN/S-1/$R1.jpg", "2024/a.jpg"])
+    _asset(eng, src, "y", 1000, "ffff0000ffff0000", ["#recycle/y.jpg", "2024/y.jpg", "2025/y.jpg"])
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    assert [m["rel_path"] for m in g["members"]] == ["2024/y.jpg", "2025/y.jpg"]
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-033")
+def test_trash_033_a_file_is_marked_under_every_name_it_has(embedded_pg):
+    """回歸：同一個檔案從兩個資料夾看得到，移走後只標記了一個名字，另一個還當它在。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    trip = _overlapping(client)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a/x.jpg", "b.jpg"])
+    _again_in(eng, trip, "x", "x.jpg", "n")
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    pid = _plan(client, [g], **{g["group_id"]: f"{src}/b.jpg"})
+    _apply(client, pid)
+    assert _there(eng) == ["photos:b.jpg"]
+    assert client.post(f"/api/v1/output-plans/{pid}/undo", headers={"X-OPA-UI": "1"}).status_code == 200
+    t = _task(client, "undo")
+    rows = [{"action_id": a, "status": "undone"} for a in t["payload"]["action_ids"]]
+    client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    assert _there(eng) == ["photos:a/x.jpg", "photos:b.jpg", "trip:x.jpg"]
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-033")
+def test_trash_033_another_photo_in_that_place_is_not_marked(embedded_pg):
+    """回歸：保留的那張被編輯過並重新掃描後，worker 說找不到原來那張，編輯過的這張卻被標成不在。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a.jpg", "b.jpg"])
+    pid = _plan(client, client.get("/api/v1/duplicates").json()["groups"])
+    client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    t = _task(client, "apply")
+    _asset(eng, src, "edited", 1000, "ffff0000ffff0000", [])
+    with eng.begin() as c:
+        c.execute(text("UPDATE asset_location SET asset_id='edited' WHERE rel_path='a.jpg'"))
+    [a] = t["payload"]["actions"]
+    rows = [{"action_id": a["action_id"], "status": "failed", "error": "KEPT_COPY_MISSING"}]
+    client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    assert _there(eng) == ["photos:a.jpg", "photos:b.jpg"]
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-025")
+def test_srch_dup_025_a_choice_that_moves_nothing_says_so(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    _near_three(client, src, eng)
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    _apply(client, _plan(client, [g]))  # keeps x for y and z
+    _asset(eng, src, "w", 9000, "0f0f0f0f0f0f0f0f", ["w.jpg"], w=8000, h=6000)
+    client.post("/api/v1/duplicates/recluster", json={})
+    body = {"group_ids": [m["group_id"] for m in _raw_groups(eng)]}
+    r = client.post("/api/v1/duplicates/cleanup-plan", json=body)
+    assert r.status_code == 404, r.text  # x is held for y and z: the group is not offered
+    eng.dispose()
+
+
+def _raw_groups(eng):
+    with eng.begin() as c:
+        return [dict(r._mapping) for r in c.execute(text("SELECT DISTINCT group_id FROM duplicate_member"))]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-025")
+def test_srch_dup_025_the_image_vector_has_its_say_for_another_choice_too(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    for a, size in (("x", 3000), ("y", 2000), ("z", 1000)):  # the same hash; y and z are different pictures
+        _asset(eng, src, a, size, "0f0f0f0f0f0f0f0f", [f"{a}.jpg"], w=size, h=size)
+    with eng.begin() as c:
+        new = "insert into embedding_space(model_key, fingerprint, dim, modality, status)"
+        sid = c.execute(text(new + " values ('m','f',2,'image','active') returning id")).scalar()
+        for a, v in (("x", "[0.7071,0.7071]"), ("y", "[0.9063,0.4226]"), ("z", "[0.4226,0.9063]")):
+            c.execute(
+                text("insert into asset_embedding(asset_id, space_id, vec) values (:a, :s, CAST(:v AS vector))"),
+                {"a": a, "s": sid, "v": v},
+            )
+    client.post("/api/v1/duplicates/recluster", json={})
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    assert {m["asset_id"]: sorted(m["near"]) for m in g["members"]} == {"x": ["y", "z"], "y": ["x"], "z": ["x"]}
+    eng.dispose()

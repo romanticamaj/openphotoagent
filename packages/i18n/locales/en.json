@@ -526,6 +526,7 @@
     "done": "Done"
   },
   "organize": {
+    "outKeptForAnother": "{n} not moved, because an earlier clean-up kept it for another photo",
     "stopped": {
       "DISK_INSUFFICIENT_OUTPUT": "The output drive is full, so it stopped here. Free some space and press Resume: it goes on from where it stopped.",
       "FS_ROOT_UNAVAILABLE": "A folder this plan uses cannot be found, perhaps because its drive is not connected, so it stopped here. Connect it and press Resume: it goes on from where it stopped."
@@ -1683,6 +1684,7 @@
     "failed": "A task failed — click to see why"
   },
   "duplicates": {
+    "nothingExtra": "Nothing in the ticked groups can go",
     "goesElsewhere": "Moved by another group",
     "held": "An earlier clean-up kept it for another copy: it stays",
     "locked": "No plan was made: {folders} is read-only, so its photos cannot go to the trash. Tick only groups in other folders, or copy the file list and tidy up yourself.",

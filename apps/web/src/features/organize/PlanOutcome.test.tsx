@@ -180,3 +180,10 @@ it("[TRASH-029] 沒有移走的原因分開說：同一個檔案、磁碟沒接�
   expect(box.textContent).toContain("1 個失敗");
   expect(box.textContent).not.toContain("不在原位");
 });
+
+it("[TRASH-032] 因為先前清理時特地留下而沒有移走時，說的是這個原因", async () => {
+  show(cleanup("failed", [{ status: "failed", error: "KEPT_FOR_ANOTHER", keep: "z.jpg" }]));
+  const box = await screen.findByTestId("outcome");
+  expect(box.textContent).toContain("1 個沒有移走，因為它是先前清理時為另一張留下的");
+  expect(box.textContent).not.toContain("1 個失敗");
+});

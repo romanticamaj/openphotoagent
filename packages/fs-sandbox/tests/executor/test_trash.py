@@ -183,7 +183,9 @@ def test_trash_023_an_extra_copy_goes_while_the_kept_one_is_there(env, helpers, 
 
 @pytest.mark.integration
 @pytest.mark.tc("TRASH-023")
-@pytest.mark.parametrize("what", ["gone", "changed", "in the trash", "same file", "recycle bin", "outside", "nonsense"])
+@pytest.mark.parametrize(
+    "what", ["gone", "changed", "in the trash", "same file", "recycle bin", "outside", "nas bin", "nonsense"]
+)
 def test_trash_023_the_last_copy_never_goes(env, helpers, what):
     """回歸：要保留的那張已經不在，清理計畫仍把另一張移到垃圾桶，圖庫裡一份都不剩。"""
     a, extra, kept = _pair(env, helpers)
@@ -261,3 +263,46 @@ def test_trash_029_a_kept_copy_in_use_is_not_said_to_be_gone(env, helpers, monke
     monkeypatch.setattr(env.fs, "read_hash", locked)
     assert [(r.status, r.error) for r in env.ex.apply("p", [a]).results] == [("failed", "FS_FILE_LOCKED")]
     assert extra.exists()
+
+
+def _near_chain(env, helpers):
+    """y goes because x stays, x goes because z stays; y and z are not alike."""
+    files = {}
+    for n in "xyz":
+        a, p = trash_action(env.tree, f"{n}.jpg", n.encode(), helpers)
+        files[n] = (a, p, helpers.b3(p))
+
+    def goes(n, for_):
+        a, _p, _h = files[n]
+        return replace(a, payload={"keep": {"alias": "sorted", "rel": f"{for_}.jpg", "hash": files[for_][2]}})
+
+    return goes("y", "x"), goes("x", "z"), {n: p for n, (_a, p, _h) in files.items()}
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-032")
+@pytest.mark.parametrize("restarted", [False, True])
+def test_trash_032_a_photo_kept_for_one_in_the_trash_stays(env, helpers, restarted):
+    """回歸：兩份計畫都先核准：第一份留 x 移走 y，第二份留 z 移走 x；y 與 z 並不相近，那張照片就不見了。"""
+    y, x, at = _near_chain(env, helpers)
+    assert [r.status for r in env.ex.apply("one", [y]).results] == ["done"]
+    ex = Executor(env.sb, env.fs, env.journal) if restarted else env.ex  # what the journal says, not what is remembered
+    assert [(r.status, r.error) for r in ex.apply("two", [x]).results] == [("failed", "KEPT_FOR_ANOTHER")]
+    assert at["x"].exists() and at["z"].exists()
+    assert [r.status for r in ex.undo("one")] == ["undone"]  # y is back: x is free again
+    assert [r.status for r in ex.apply("three", [x]).results] == ["done"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-032")
+def test_trash_032_exact_copies_may_go_one_after_the_other(env, helpers):
+    for n in "abc":
+        trash_action(env.tree, f"{n}/s.jpg", b"same", helpers)
+
+    def goes(n, for_):
+        a, _p = trash_action(env.tree, f"{n}/s.jpg", b"same", helpers)
+        return replace(a, payload={"keep": {"alias": "sorted", "rel": f"{for_}/s.jpg", "hash": a.src_hash}})
+
+    assert [r.status for r in env.ex.apply("one", [goes("a", "b")]).results] == ["done"]
+    assert [r.status for r in env.ex.apply("two", [goes("b", "c")]).results] == ["done"]
+    assert (env.tree.sorted / "c/s.jpg").exists()

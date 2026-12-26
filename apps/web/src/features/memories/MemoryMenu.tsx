@@ -1,7 +1,7 @@
 // A memory card's 「⋯」 (ADR-0049 addendum 8, MEM-042): 隱藏這個回憶, and 少一點「X」 for a card named by a subject. Kept
 // per person on the server (memory_feedback); 復原 in the toast brings it back.
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../lib/api";
 
@@ -14,7 +14,7 @@ export function useMemoryFeedback(headingId?: string) {
   const [done, setDone] = useState<Done>(null);
   // the card is gone: the keyboard goes to 復原, not the page (round 140, MEM-047)
   const undoRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => { // as it appears: later, it took the focus back from what 復原 had given it to (MEM-053)
     if (done) undoRef.current?.focus();
   }, [done]);
   const refresh = () => {

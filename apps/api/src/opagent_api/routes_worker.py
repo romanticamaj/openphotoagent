@@ -853,7 +853,10 @@ def _hold_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> bool:
     set_op_status(c, st.clock, t.id, "paused", why, only_from=("pausing",))
     # a lease that was held before: only a worker that can replay its journal takes it. ``held``: the rows written
     # above are all there is. A paused task without it lost its worker, and only the journal knows (OUT-EXE-035)
-    back = {"status": "pending", "lease_expires_at": st.clock.now(), "payload": {**t.payload, "held": n["done"]}}
+    # nor are they when a drive went in the middle of a file: cancelled then, the worker is asked (OUT-EXE-040)
+    known = {} if result.get("status") == "waiting" else {"held": n["done"]}
+    payload = {k: v for k, v in t.payload.items() if k != "held"} | known
+    back = {"status": "pending", "lease_expires_at": st.clock.now(), "payload": payload}
     c.execute(update(worker_task).where(worker_task.c.id == t.id).values(**back))
     return True
 
