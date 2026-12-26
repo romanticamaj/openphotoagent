@@ -208,3 +208,31 @@ def test_scan_025_progress_indeterminate_then_determinate(sb, sandbox_tree):
     r2 = Rec()
     scan(sb, "photos", "", INC, [], tz=TW, reporter=r2, previous_total=12)
     assert r2.ev[0] == ("start", 12)  # a previous total gives a rough estimate immediately
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SCAN-028")
+def test_scan_028_what_the_system_threw_away_is_not_in_the_library(sb, sandbox_tree):
+    """回歸：圖庫是整顆磁碟時，資源回收筒裡的檔案也列進圖庫，還成為清理時預設保留的那張。"""
+    pic = FX / "basic" / sorted(os.listdir(FX / "basic"))[0]
+    name = "keep" + pic.suffix
+    for d in ("$RECYCLE.BIN/S-1-5-21", "$Recycle.Bin", "System Volume Information", ".Trashes/501", ".Trash-1000/files",
+              "usb/.Trash", "2024", "trash talk"):  # fmt: skip
+        put(sandbox_tree, f"{d}/{name}", pic)
+    res = scan(sb, "photos", "", INC, [], tz=TW)
+    assert [e.rel for e in res.entries] == [f"2024/{name}", f"trash talk/{name}"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SCAN-029")
+def test_scan_029_a_file_known_from_another_folder_keeps_its_own_path(sandbox_tree, tmp_path):
+    """回歸：兩個互相重疊的資料夾共用快取時，第二個拿到第一個的相對路徑，之後的動作都找不到檔案。"""
+    pic = FX / "basic" / sorted(os.listdir(FX / "basic"))[0]
+    put(sandbox_tree, f"a/x{pic.suffix}", pic)
+    both = Sandbox(
+        [RootConfig("photos", str(sandbox_tree.photos)), RootConfig("inner", str(sandbox_tree.photos / "a"))]
+    )
+    cache = scanner_mod.HashCache(tmp_path / "cache.db")
+    assert [e.rel for e in scan(both, "inner", "", INC, [], tz=TW, cache=cache).entries] == [f"x{pic.suffix}"]
+    again = scan(both, "photos", "", INC, [], tz=TW, cache=cache)
+    assert again.bytes_read == 0 and [e.rel for e in again.entries] == [f"a/x{pic.suffix}"]

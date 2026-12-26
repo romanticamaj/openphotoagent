@@ -55,6 +55,24 @@ class RootConfig:
     mode: Mode = "ro"
 
 
+def within(root: RootConfig, roots: list[RootConfig]) -> dict[str, str]:
+    """Where ``root`` lies inside another allowed folder, by name: one file reached through both is one file
+    (SRCH-DUP-024). The outermost folder; of two names for one folder, the first."""
+    here = Path(root.path).resolve()
+    best: tuple[int, dict[str, str]] | None = None
+    for i, other in enumerate(roots):
+        there = Path(other.path).resolve()
+        if other.alias == root.alias or not here.is_relative_to(there):
+            continue
+        if here == there and i > next(n for n, r in enumerate(roots) if r.alias == root.alias):
+            continue
+        rel = here.relative_to(there).as_posix()
+        found = {"within": other.alias, "within_rel": "" if rel == "." else rel}
+        if best is None or len(there.parts) < best[0]:
+            best = (len(there.parts), found)
+    return best[1] if best else {}
+
+
 @dataclass(frozen=True)
 class SafePath:
     alias: str

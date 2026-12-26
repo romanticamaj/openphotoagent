@@ -1,6 +1,7 @@
 """`trash` output action (09b TRASH-*; 02 output_rule.action, 11 D-2): the file moves to the same root's
 `.opagent-trash/<plan_id>/<rel>` by an atomic rename, journaled, and undo puts it back."""
 
+import errno
 import os
 from dataclasses import replace
 from datetime import timedelta
@@ -182,7 +183,7 @@ def test_trash_023_an_extra_copy_goes_while_the_kept_one_is_there(env, helpers, 
 
 @pytest.mark.integration
 @pytest.mark.tc("TRASH-023")
-@pytest.mark.parametrize("what", ["gone", "changed", "in the trash", "same file", "outside", "nonsense"])
+@pytest.mark.parametrize("what", ["gone", "changed", "in the trash", "same file", "recycle bin", "outside", "nonsense"])
 def test_trash_023_the_last_copy_never_goes(env, helpers, what):
     """回歸：要保留的那張已經不在，清理計畫仍把另一張移到垃圾桶，圖庫裡一份都不剩。"""
     a, extra, kept = _pair(env, helpers)
@@ -196,12 +197,18 @@ def test_trash_023_the_last_copy_never_goes(env, helpers, what):
     elif what == "same file":  # two names, one file on the disk
         kept.unlink()
         os.link(extra, kept)
+    elif what == "recycle bin":  # the system's own trash is not a place where a photo is kept
+        bin_ = env.tree.sorted / "$RECYCLE.BIN/S-1-5/$R1.jpg"
+        bin_.parent.mkdir(parents=True)
+        kept.rename(bin_)
+        a = replace(a, payload={"keep": {**a.payload["keep"], "rel": "$RECYCLE.BIN/S-1-5/$R1.jpg"}})
     elif what == "outside":
         a = replace(a, payload={"keep": {**a.payload["keep"], "rel": "../x.jpg"}})
     else:
         a = replace(a, payload={"keep": "a/x.jpg"})
     rep = env.ex.apply("p", [a])
-    assert [(r.status, r.error) for r in rep.results] == [("failed", "KEPT_COPY_MISSING")]
+    why = "KEPT_COPY_SAME_FILE" if what == "same file" else "KEPT_COPY_MISSING"
+    assert [(r.status, r.error) for r in rep.results] == [("failed", why)]
     assert extra.read_bytes() == b"same" and not (env.tree.sorted / ".opagent-trash/p").exists()
     assert not env.journal.entries("p")
 
@@ -223,3 +230,34 @@ def test_trash_023_two_plans_that_keep_opposite_copies_leave_one(env, helpers):
     assert [r.status for r in env.ex.apply("one", [a]).results] == ["done"]
     assert [(r.status, r.error) for r in env.ex.apply("two", [b]).results] == [("failed", "KEPT_COPY_MISSING")]
     assert kept.exists() and not extra.exists()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-029")
+def test_trash_029_a_kept_copy_that_cannot_be_read_now_stops_that_file_only(env, helpers):
+    """回歸：保留的那張所在的磁碟沒接上，整份計畫就結束，後面不相干的檔案也沒處理。"""
+    a, extra, kept = _pair(env, helpers, "photos")
+    b, other = trash_action(env.tree, "c/z.jpg", b"unrelated", helpers)
+    env.tree.photos.rename(env.tree.photos.with_name("unplugged"))
+    try:
+        rep = env.ex.apply("p", [a, b])
+    finally:
+        env.tree.photos.with_name("unplugged").rename(env.tree.photos)
+    assert [(r.status, r.error) for r in rep.results] == [("failed", "FS_ROOT_UNAVAILABLE"), ("done", None)]
+    assert extra.exists() and not other.exists()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-029")
+def test_trash_029_a_kept_copy_in_use_is_not_said_to_be_gone(env, helpers, monkeypatch):
+    a, extra, kept = _pair(env, helpers)
+    read = env.fs.read_hash
+
+    def locked(p):
+        if p.name == "x.jpg" and p.parent.name == "a":
+            raise PermissionError(errno.EACCES, "in use")
+        return read(p)
+
+    monkeypatch.setattr(env.fs, "read_hash", locked)
+    assert [(r.status, r.error) for r in env.ex.apply("p", [a]).results] == [("failed", "FS_FILE_LOCKED")]
+    assert extra.exists()

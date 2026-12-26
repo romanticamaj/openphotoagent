@@ -17,7 +17,7 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
 from pathlib import Path
@@ -25,6 +25,7 @@ from typing import Any
 
 import blake3
 from opagent_core.path_template import DateSource
+from opagent_core.system_trash import in_system_trash
 from opagent_core.video import FORMATS, OTHER_VIDEO
 from opagent_fs.safepath import Sandbox
 from PIL import Image
@@ -179,7 +180,7 @@ def _walk(
                 skipped.append(Skipped(rel, "symlink"))
                 continue
             if e.is_dir(follow_symlinks=False):
-                if _matches(rel + "/x", excl):
+                if in_system_trash(e.name) or _matches(rel + "/x", excl):
                     continue
                 if any(rel == t or rel.startswith(t.rstrip("/") + "/") for t in exclude_subtrees):
                     continue  # output target inside the source (SCAN-024)
@@ -410,7 +411,7 @@ def scan(
     try:
         for n, (rel, st, k, cached, got) in enumerate(decoded(), start=1):
             if cached is not None:
-                emit(_entry_from_json(cached))
+                emit(replace(_entry_from_json(cached), rel=rel))  # the file may be known from another folder (SCAN-029)
             else:
                 e, reason = got
                 if e is None:

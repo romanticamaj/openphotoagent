@@ -21,7 +21,7 @@ from opagent_core.operation import NullReporter
 from opagent_fs.executor import Action, Executor
 from opagent_fs.fsops import RealFs
 from opagent_fs.journal import Journal
-from opagent_fs.safepath import RootConfig, RootUnavailable, Sandbox
+from opagent_fs.safepath import RootConfig, RootUnavailable, Sandbox, within
 
 from .downloads import GITHUB
 from .scanner import HashCache, scan
@@ -444,7 +444,7 @@ class WorkerAgent:
                 **({"selection_request": selection_request} if selection_request else {}),
                 "hw": self.hw_summary(),
                 **self.doctor_report(),
-                "roots": [{"alias": r.alias, "mode": r.mode} for r in self.roots],
+                "roots": [{"alias": r.alias, "mode": r.mode, **within(r, self.roots)} for r in self.roots],
                 "protocol_version": self.protocol_version,
                 "deployment": "remote" if self.remote else "desktop",
             },

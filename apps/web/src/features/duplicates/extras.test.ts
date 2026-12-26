@@ -33,3 +33,18 @@ it("[SRCH-DUP-023] 回歸：同一個檔案在兩組時，清單不會一處寫�
   const lines = listText([exact, near], {}, "保留", "多的").split("\n").filter(Boolean);
   expect(lines).toEqual(["多的\tphotos/y2.jpg", "保留\tphotos/x.jpg", "多的\tphotos/y1.jpg"]);
 });
+
+it("[SRCH-DUP-025] 只有和保留的那張相近的才算多的；之前清理時特地留下的也不算", () => {
+  const m = (id: string, near: string[], held = false) => ({ asset_id: id, size_bytes: 1, near, held, ...file(`${id}.jpg`), locations: [file(`${id}.jpg`)] });
+  const g: DuplicateGroup = { group_id: "g", reason: "near", representative: { asset_id: "x" }, reclaimable_bytes: 2, members: [m("x", ["y", "z"]), m("y", ["x"]), m("z", ["x"])] };
+  expect(extras([g], {}).map((f) => f.path)).toEqual(["photos/y.jpg", "photos/z.jpg"]);
+  expect(extras([g], { g: "y" }).map((f) => f.path)).toEqual(["photos/x.jpg"]); // z is no copy of y
+  expect(listText([g], { g: "y" }, "保留", "多的")).toBe("保留\tphotos/y.jpg\n保留\tphotos/z.jpg\n多的\tphotos/x.jpg");
+  const held = { ...g, members: [m("x", ["y", "z"]), m("y", ["x"], true), m("z", ["x"])] };
+  expect(extras([held], {}).map((f) => f.path)).toEqual(["photos/z.jpg"]);
+});
+
+it("[SRCH-DUP-023] 回歸：選來保留的那張已經不在清單裡時，回到代表張，不會整組都寫多的", () => {
+  expect(extras([exact], { "hash:y": "s/gone.jpg" }).map((f) => f.path)).toEqual(["photos/y2.jpg"]);
+  expect(extras([near], { n1: "gone" }).map((f) => f.path)).toEqual(["photos/y1.jpg", "photos/y2.jpg"]);
+});

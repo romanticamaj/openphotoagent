@@ -21,6 +21,7 @@ from typing import Any, ClassVar, Literal
 
 import blake3
 from opagent_core.planner import suffixed
+from opagent_core.system_trash import in_system_trash
 
 from .crash import crash_point
 from .fsops import TMP_PREFIX, FsOps
@@ -424,8 +425,8 @@ class Executor:
         src = self.sb.open_write(a.src_alias, a.src_rel)
         if not self.fs.exists(src.real) or self.fs.read_hash(src.real) != a.src_hash:
             return ActionResult(a.action_id, "skipped", error="PLAN_STALE")
-        if a.payload is not None and "keep" in a.payload and not self._keeps(a.payload["keep"], src):
-            return ActionResult(a.action_id, "failed", error="KEPT_COPY_MISSING")
+        if a.payload is not None and "keep" in a.payload and (why := self._not_kept(a.payload["keep"], src)):
+            return ActionResult(a.action_id, "failed", error=why)
         trash_rel = posixpath.join(TRASH_DIR, plan_id, src.rel)
         crash_point("before_intent")
         seq = self.journal.intent(
@@ -453,18 +454,23 @@ class Executor:
         self.journal.done(seq, post)
         return ActionResult(a.action_id, "done", trash_rel)
 
-    def _keeps(self, keep: Any, src: SafePath) -> bool:
+    def _not_kept(self, keep: Any, src: SafePath) -> str | None:
         """An extra copy goes only while the one the plan keeps is there, looked at now: another plan, or a person,
-        may have taken it since (TRASH-023). Two names of one file are not two copies."""
+        may have taken it since (TRASH-023). Why it may not go, or None. One that cannot be looked at (its drive is
+        not connected, another program has it open) stops this file, not the plan (TRASH-029)."""
         try:
             kept = self.sb.resolve(str(keep["alias"]), str(keep["rel"]))
-            if TRASH_DIR in kept.rel.split("/") or not self.fs.exists(kept.real) or kept.real.samefile(src.real):
-                return False
-            return bool(self.fs.read_hash(kept.real) == keep["hash"])
+            if TRASH_DIR in kept.rel.split("/") or in_system_trash(kept.rel) or not self.fs.exists(kept.real):
+                return "KEPT_COPY_MISSING"
+            if kept.real.samefile(src.real):  # two names of one file are not two copies
+                return "KEPT_COPY_SAME_FILE"
+            return None if self.fs.read_hash(kept.real) == keep["hash"] else "KEPT_COPY_MISSING"
         except RootUnavailable:
-            raise  # its drive is not connected: wait for it, as for any other file of the plan
-        except (KeyError, TypeError, OSError, PathViolation, RootNotAllowed):
-            return False
+            return "FS_ROOT_UNAVAILABLE"
+        except (KeyError, TypeError, PathViolation, RootNotAllowed):
+            return "KEPT_COPY_MISSING"
+        except OSError:
+            return "FS_FILE_LOCKED"
 
     def _restore_original(self, src: SafePath, trash: SafePath, digest: str) -> str | None:
         """The original must be verifiably back before any copy can be removed. A crash just

@@ -800,7 +800,7 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
             from opagent_db.schema import operation
 
             run = c.execute(
-                select(operation.c.id, operation.c.status)
+                select(operation.c.id, operation.c.status, operation.c.waiting_reason)
                 .join(worker_task, worker_task.c.id == operation.c.id)
                 .where(
                     worker_task.c.job_id == p.job_id,
@@ -811,6 +811,8 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
             ).first()
             if run is not None:
                 hints["run"] = {"operation_id": run.id, "status": run.status}
+                if run.status == "paused" and run.waiting_reason != "PAUSED_BY_USER":
+                    hints["run"]["reason"] = run.waiting_reason  # a full or unplugged drive (OUT-EXE-039)
         if params.get("origin") == "video":
             from . import video_index
 

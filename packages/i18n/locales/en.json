@@ -526,6 +526,11 @@
     "done": "Done"
   },
   "organize": {
+    "stopped": {
+      "DISK_INSUFFICIENT_OUTPUT": "The output drive is full, so it stopped here. Free some space and press Resume: it goes on from where it stopped.",
+      "FS_ROOT_UNAVAILABLE": "A folder this plan uses cannot be found, perhaps because its drive is not connected, so it stopped here. Connect it and press Resume: it goes on from where it stopped."
+    },
+    "outSameFile": "{n} not moved, because it is the same file as the copy to keep",
     "willKeep": "{n} files stay",
     "outKeptMissing": "{n} not moved, because the copy to keep is no longer in its place",
     "needModel": "The vision model {model} ({size}) has to be downloaded first",
@@ -1678,6 +1683,9 @@
     "failed": "A task failed — click to see why"
   },
   "duplicates": {
+    "goesElsewhere": "Moved by another group",
+    "held": "An earlier clean-up kept it for another copy: it stays",
+    "locked": "No plan was made: {folders} is read-only, so its photos cannot go to the trash. Tick only groups in other folders, or copy the file list and tidy up yourself.",
     "pickFirst": "Tick the groups to clean up first",
     "total": "{n} extra files, {size} in all",
     "all": "All {n}",

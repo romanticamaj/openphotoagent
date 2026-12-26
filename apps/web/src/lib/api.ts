@@ -426,7 +426,7 @@ export type Plan = {
   /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */
   thresholds?: Thresholds & { from: "chosen" | "settings" | "default" };
   /** while it is carried out and a worker has it: what 暫停 and 繼續 act on */
-  run?: { operation_id: string; status: string };
+  run?: { operation_id: string; status: string; /** why it stopped by itself: a full or unplugged drive (OUT-EXE-039) */ reason?: string };
   reviews_pending?: number;
   output_space?: OutputSpaceRow[];
   undo_progress?: {
@@ -477,7 +477,11 @@ export type Review = {
 export type DuplicateMember = {
   root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string;
   /** a near copy: every file it is in, the ones a clean-up would move (SRCH-DUP-016) */
-  locations?: Array<{ root_alias: string; rel_path: string }> };
+  locations?: Array<{ root_alias: string; rel_path: string }>;
+  /** the others of the group it is itself a near copy of: only those are extra when it stays (SRCH-DUP-025) */
+  near?: string[];
+  /** an earlier clean-up kept it for a copy that is in the trash now: it stays (SRCH-DUP-026) */
+  held?: boolean };
 export type DuplicateGroup = {
   group_id: string;
   reason: "hash" | "near";

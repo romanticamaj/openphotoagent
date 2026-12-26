@@ -3,7 +3,7 @@ import unicodedata
 
 import pytest
 from opagent_fs.executor import Action, effective_op
-from opagent_fs.safepath import PathViolation, RootConfig, RootNotAllowed, RootUnavailable, Sandbox
+from opagent_fs.safepath import PathViolation, RootConfig, RootNotAllowed, RootUnavailable, Sandbox, within
 
 
 @pytest.fixture
@@ -111,3 +111,26 @@ def test_fs_023_refuse_overwriting_hardlinked_target(sandbox_tree, sb):
         sb.check_overwrite(sb.open_write("sorted", "dst.jpg"))
     assert e.value.reason == "hardlink"
     assert victim.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("FS-031")
+def test_fs_031_a_folder_inside_another_says_where(tmp_path):
+    (tmp_path / "lib/a/b").mkdir(parents=True)
+    (tmp_path / "library").mkdir()
+    roots = [
+        RootConfig("inner", str(tmp_path / "lib/a/b")),
+        RootConfig("mid", str(tmp_path / "lib/a")),
+        RootConfig("lib", str(tmp_path / "lib")),
+        RootConfig("same", str(tmp_path / "lib/a/../a")),
+        RootConfig("other", str(tmp_path / "library")),  # a longer name, not a folder inside
+    ]
+    assert {r.alias: within(r, roots) for r in roots} == {
+        "inner": {"within": "lib", "within_rel": "a/b"},
+        "mid": {"within": "lib", "within_rel": "a"},
+        "lib": {},
+        "same": {"within": "lib", "within_rel": "a"},
+        "other": {},
+    }
+    twins = [RootConfig("one", str(tmp_path / "lib")), RootConfig("two", str(tmp_path / "lib"))]
+    assert [within(r, twins) for r in twins] == [{}, {"within": "one", "within_rel": ""}]

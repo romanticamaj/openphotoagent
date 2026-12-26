@@ -59,3 +59,15 @@ it("[ORG-UI-108] 回歸：暫停後不出現沒有填值的「已暫停（{who}�
   expect(document.body.textContent).not.toMatch(/[{}]/);
   expect(screen.queryByTestId("board-hold")).toBeNull();
 });
+
+it("[ORG-UI-113] 磁碟滿了或拔掉而停下時，說出原因與接著做的方法，不說成是自己按的暫停", async () => {
+  show({ operation_id: "op1", status: "paused", reason: "DISK_INSUFFICIENT_OUTPUT" });
+  expect((await screen.findByTestId("run-stopped")).textContent).toBe("輸出的磁碟滿了，先停在這裡。清出空間後按「繼續」，會從停下的地方接著做。");
+  expect(screen.getByRole("button", { name: "繼續" })).toBeTruthy();
+  expect(screen.queryByText("已暫停，還沒做完的檔案都沒有動。")).toBeNull();
+});
+
+it("[ORG-UI-113] 磁碟沒接上時說的是磁碟；不認得的原因照樣能繼續", async () => {
+  show({ operation_id: "op1", status: "paused", reason: "FS_ROOT_UNAVAILABLE" });
+  expect((await screen.findByTestId("run-stopped")).textContent).toContain("磁碟可能沒接上");
+});

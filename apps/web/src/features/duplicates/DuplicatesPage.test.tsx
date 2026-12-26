@@ -108,6 +108,37 @@ it("[SRCH-DUP-018] 產生計畫失敗時說出原因並重新整理清單", asyn
   expect((await screen.findByRole("alert")).textContent).toContain("沒有建立計畫，也沒有動到任何檔案");
 });
 
+it("[SRCH-DUP-018] 資料夾唯讀時說的是唯讀，不是「照片可能剛有變動」", async () => {
+  const { ApiError } = await import("../../lib/api");
+  s.mode = "rw";
+  s.plan.mockRejectedValue(new ApiError(409, { code: "FS_NOT_WRITABLE", roots: ["old"] }));
+  await open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "全選" }));
+  fireEvent.click(screen.getByRole("button", { name: /產生清理計畫/ }));
+  const said = (await screen.findByRole("alert")).textContent;
+  expect(said).toContain("old");
+  expect(said).toContain("唯讀");
+  expect(said).not.toContain("剛有變動");
+});
+
+it("[SRCH-DUP-027] 回歸：一張在這組保留、在另一組會被移走時，卡片說出來，不只寫代表張", async () => {
+  s.mode = "rw";
+  const y = (r: string) => ({ asset_id: "y", source_id: "s1", rel_path: r, root_alias: "photos", size_bytes: 1000 });
+  s.more = [
+    { group_id: "hash:y", reason: "hash", representative: { asset_id: "y" }, reclaimable_bytes: 1000, members: [y("1/y.jpg"), y("2/y.jpg")] },
+    { group_id: "n2", reason: "near", representative: { asset_id: "x" }, reclaimable_bytes: 2000, members: [
+      { asset_id: "x", rel_path: "x.jpg", root_alias: "photos", size_bytes: 9000, near: ["y"], locations: [{ root_alias: "photos", rel_path: "x.jpg" }] },
+      { asset_id: "y", rel_path: "1/y.jpg", root_alias: "photos", size_bytes: 1000, near: ["x"], locations: [{ root_alias: "photos", rel_path: "1/y.jpg" }, { root_alias: "photos", rel_path: "2/y.jpg" }] },
+    ] },
+  ];
+  const groups = await open();
+  const exactCard = groups[1];
+  expect(exactCard.textContent).not.toContain("另一組");
+  fireEvent.click(screen.getByRole("checkbox", { name: "全選" }));
+  expect(exactCard.querySelector('[data-kept="true"]')!.textContent).toContain("在另一組會移走");
+  expect(groups[2].textContent).not.toContain("在另一組會移走"); // x stays everywhere
+});
+
 it("[SRCH-DUP-019] 開頭說多出幾個檔案、佔多少；可只看完全相同或近似，全選只選看得到的", async () => {
   s.more = [exact];
   expect(await open()).toHaveLength(2);

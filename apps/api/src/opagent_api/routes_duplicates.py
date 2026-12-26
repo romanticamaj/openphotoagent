@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from opagent_core.ids import uuid7
 from opagent_db.schema import Vector, asset, asset_embedding, asset_location, duplicate_member, source
-from opagent_search.dedup import group_duplicates
+from opagent_search.dedup import group_duplicates, hamming
 from opagent_search.fusion import representative
 from pydantic import BaseModel
 from sqlalchemy import bindparam, cast, delete, func, insert, select
@@ -36,11 +36,59 @@ def _asset_view(r: Any) -> dict[str, Any]:
     }
 
 
+NEAR_BITS = 6  # ADR-0043: what makes two photos near copies
+
+
+def _near(a: str | None, b: str | None) -> bool:
+    return a is None or b is None or hamming(a, b) <= NEAR_BITS
+
+
+def _canonical(c: Any) -> Any:
+    """(worker, folder, path) → the same for every way to one file. The library may hold a folder and a folder inside
+    it: a file listed twice is one file, and calling one of them extra would lose it (SRCH-DUP-024)."""
+    from opagent_db.schema import worker
+
+    inside = {
+        (wid, r["alias"]): (r["within"], str(r.get("within_rel") or ""))
+        for wid, roots in c.execute(select(worker.c.id, worker.c.roots))
+        for r in roots or []
+        if r.get("within")
+    }
+
+    def of(wid: str | None, alias: str, rel: str) -> tuple[str | None, str, str]:
+        if (at := inside.get((wid, alias))) is not None:
+            return wid, at[0], "/".join(p for p in (at[1], rel) if p)
+        return wid, alias, rel
+
+    return of
+
+
+def _held(c: Any) -> set[str]:
+    """Photos an earlier clean-up kept for a near copy that is in the trash now. That copy has nothing else left: the
+    next clean-up may not move them for a third photo, near to them but not to it (SRCH-DUP-026)."""
+    from opagent_db.schema import job, output_action, output_plan
+
+    kept, there = asset.alias(), asset_location.alias()
+    a = output_action.c
+    still = select(there.c.id).where(there.c.asset_id == a.asset_id, there.c.missing.is_(False))
+    q = (
+        select(kept.c.id)
+        .select_from(output_action)
+        .join(output_plan, output_plan.c.id == a.plan_id)
+        .join(job, job.c.id == output_plan.c.job_id)
+        .join(kept, kept.c.content_hash == a.payload["keep"]["hash"].astext)
+        .where(job.c.kind == "cleanup", a.status == "done", kept.c.id != a.asset_id, ~still.exists())
+    )
+    return set(c.execute(q).scalars())
+
+
 @router.get("/duplicates")
 def list_duplicates(req: Request) -> dict[str, Any]:
     st = _st(req)
     groups: list[dict[str, Any]] = []
     with st.engine.begin() as c:
+        file_of = _canonical(c)
+        held = _held(c)
         multi = (
             select(asset_location.c.asset_id)
             .where(asset_location.c.missing.is_(False))
@@ -48,12 +96,16 @@ def list_duplicates(req: Request) -> dict[str, Any]:
             .having(func.count() > 1)
         )
         for a in c.execute(select(asset).where(asset.c.workspace_id == DEFAULT_WS, asset.c.id.in_(multi))).all():
-            locs = c.execute(
-                select(asset_location.c.source_id, asset_location.c.rel_path, source.c.root_alias)
+            found = c.execute(
+                select(asset_location.c.source_id, asset_location.c.rel_path, source.c.root_alias, source.c.worker_id)
                 .join(source, source.c.id == asset_location.c.source_id)
                 .where(asset_location.c.asset_id == a.id, asset_location.c.missing.is_(False))
-                .order_by(asset_location.c.rel_path)
+                .order_by(asset_location.c.rel_path, asset_location.c.source_id)
             ).all()
+            by_file = {file_of(r.worker_id, r.root_alias, r.rel_path): r for r in reversed(found)}
+            locs = [r for r in found if by_file[file_of(r.worker_id, r.root_alias, r.rel_path)] is r]
+            if len(locs) < 2:
+                continue
             shape = {"width": a.width, "height": a.height, "size_bytes": a.size_bytes}
             groups.append(
                 {
@@ -68,7 +120,7 @@ def list_duplicates(req: Request) -> dict[str, Any]:
                             "ch": a.content_hash,
                             **shape,
                         }
-                        for s, r, root in locs
+                        for s, r, root, _w in locs
                     ],
                     "representative": {"asset_id": a.id},
                     "reclaimable_bytes": (len(locs) - 1) * int(a.size_bytes),
@@ -90,31 +142,44 @@ def list_duplicates(req: Request) -> dict[str, Any]:
             )
         }
         places: dict[str, list[dict[str, Any]]] = {}  # every file a clean-up would move (SRCH-DUP-016)
+        listed: set[Any] = set()
         for r in c.execute(
-            select(asset_location.c.asset_id, asset_location.c.rel_path, source.c.root_alias)
+            select(asset_location.c.asset_id, asset_location.c.rel_path, source.c.root_alias, source.c.worker_id)
             .join(source, source.c.id == asset_location.c.source_id)
             .where(
                 asset_location.c.asset_id.in_(select(duplicate_member.c.asset_id)), asset_location.c.missing.is_(False)
             )
             .order_by(source.c.root_alias, asset_location.c.rel_path)
         ):
-            places.setdefault(r.asset_id, []).append({"root_alias": r.root_alias, "rel_path": r.rel_path})
+            if (file := file_of(r.worker_id, r.root_alias, r.rel_path)) not in listed:
+                listed.add(file)
+                places.setdefault(r.asset_id, []).append({"root_alias": r.root_alias, "rel_path": r.rel_path})
     by_group: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         where = {**(first_loc.get(r.id) or {"rel_path": None}), "locations": places.get(r.id, [])}
-        by_group.setdefault(r.group_id, []).append({**_asset_view(r), **where})
-    for gid, found in by_group.items():
-        members = [m for m in found if m["locations"]]  # not what is in the trash, or gone (TRASH-026)
+        by_group.setdefault(r.group_id, []).append({**_asset_view(r), **where, "phash": r.phash})
+    members: list[dict[str, Any]]
+    for gid, in_group in by_group.items():
+        members = [m for m in in_group if m["locations"]]  # not what is in the trash, or gone (TRASH-026)
         if len(members) < 2:
             continue
         rep = representative(members)
+        # each one a near copy of the photo that stays: with the centre gone, the others only shared it (SRCH-DUP-025)
+        members = [m for m in members if m is rep or _near(m["phash"], rep["phash"])]
+        for m in members:
+            m["near"] = [o["asset_id"] for o in members if o is not m and _near(m["phash"], o["phash"])]
+            m["held"] = m["asset_id"] in held
+        for m in members:
+            del m["phash"]
+        if not any(m is not rep and not m["held"] for m in members):
+            continue
         groups.append(
             {
                 "group_id": gid,
                 "reason": "near",
                 "members": members,
                 "representative": {"asset_id": rep["asset_id"]},
-                "reclaimable_bytes": sum(int(m["size_bytes"]) for m in members if m["asset_id"] != rep["asset_id"]),
+                "reclaimable_bytes": sum(int(m["size_bytes"]) for m in members if m is not rep and not m["held"]),
             }
         )
     return {"groups": groups}
@@ -168,7 +233,9 @@ def regroup(st: Any, c: Any) -> int:
     # the vector alone grouped different children in one gym and offered them for cleanup
     rows = c.execute(
         select(asset.c.id, asset.c.phash, asset.c.width * asset.c.height, asset.c.size_bytes).where(
-            asset.c.workspace_id == DEFAULT_WS
+            asset.c.workspace_id == DEFAULT_WS,
+            # what is in the trash, or gone, is no copy and no centre of a group (SRCH-DUP-025)
+            asset.c.id.in_(select(asset_location.c.asset_id).where(asset_location.c.missing.is_(False))),
         )
     ).all()
     space = active_space(c)
@@ -298,7 +365,7 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
                 drops += [(m["asset_id"], m["source_id"], m["rel_path"], "") for m in rest]
             else:
                 for m in g["members"]:
-                    if m["asset_id"] == rep:
+                    if m["asset_id"] == rep or m["held"] or rep not in m["near"]:
                         continue
                     for sid, rel in c.execute(
                         select(asset_location.c.source_id, asset_location.c.rel_path).where(
@@ -306,7 +373,12 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
                         )
                     ).all():
                         drops.append((m["asset_id"], sid, rel, ""))
-        drops = list(dict.fromkeys(drops))  # a photo can be in an exact and a near group: its file moves once
+        # a photo can be in an exact and a near group, and in a folder and one inside it: its file moves once
+        file_of = _canonical(c)
+        once: dict[Any, tuple[str, str, str, str]] = {}
+        for d in drops:
+            once.setdefault(file_of(srcs[d[1]].worker_id, srcs[d[1]].root_alias, d[2]), d)
+        drops = list(once.values())
         keep = _survivors(c, groups, body.keep, srcs, drops)
         return trash_plan(st, c, srcs, modes, drops, "cleanup", {"groups": sorted(wanted)}, keep)
 
@@ -318,7 +390,12 @@ def _survivors(
     group keeps (TRASH-024). A plan that would leave a photo with neither is not made."""
     from fastapi import HTTPException
 
-    going = {(sid, rel) for _a, sid, rel, _h in drops}
+    file_of = _canonical(c)
+
+    def file(sid: str, rel: str) -> Any:
+        return file_of(srcs[sid].worker_id, srcs[sid].root_alias, rel)
+
+    going = {file(sid, rel) for _a, sid, rel, _h in drops}
     instead = {}  # near copy → the photo kept for it
     for g in groups:
         if g["reason"] == "near":
@@ -332,7 +409,7 @@ def _survivors(
         .where(asset_location.c.asset_id.in_(ids), asset_location.c.missing.is_(False))
         .order_by(asset_location.c.source_id, asset_location.c.rel_path)
     ):
-        if (r.source_id, r.rel_path) not in going:
+        if file(r.source_id, r.rel_path) not in going:
             where = {"alias": srcs[r.source_id].root_alias, "rel": r.rel_path, "hash": r.content_hash}
             stays.setdefault(r.asset_id, where)
     out = {}
@@ -349,7 +426,8 @@ def verify_kept(c: Any, wid: str, acts: Any) -> None:
     The worker looks at the file itself again before each move (TRASH-023). A draft from before says no copy."""
     from fastapi import HTTPException
 
-    going = {(a.src_alias, a.src_rel) for a in acts}
+    file_of = _canonical(c)
+    going = {file_of(wid, a.src_alias, a.src_rel) for a in acts}
     kept = {
         tuple(k.get(x) for x in ("alias", "rel", "hash")) for k in ((a.payload or {}).get("keep") or {} for a in acts)
     }
@@ -366,8 +444,11 @@ def verify_kept(c: Any, wid: str, acts: Any) -> None:
             )
         )
     }
-    if any(k not in there or k[:2] in going for k in kept):
+    if any(k not in there or file_of(wid, k[0], k[1]) in going for k in kept):
         raise HTTPException(409, detail={"code": "KEPT_COPY_MISSING"})
+    held = _held(c)
+    if any(a.asset_id in held and a.payload["keep"]["hash"] != a.src_hash for a in acts):
+        raise HTTPException(409, detail={"code": "SELECTION_CHANGED"})
 
 
 def trash_plan(

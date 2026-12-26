@@ -406,3 +406,168 @@ def test_trash_026_a_near_copy_in_the_trash_leaves_its_group(embedded_pg):
     _apply(client, _plan(client, [g]))
     assert client.get("/api/v1/duplicates").json()["groups"] == []
     eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-024")
+def test_srch_dup_024_one_file_in_two_folders_of_the_library_is_one_file(embedded_pg):
+    """回歸：圖庫同時有「整個資料夾」與其中的子資料夾時，同一個檔案列成兩份，清單把唯一的一份寫成「多的」。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    sub = client.post("/api/v1/sources", json={"root_alias": "photos", "sub_path": "a"}).json()["id"]
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a/x.jpg", "b.jpg"])
+    _asset(eng, src, "y", 1000, "ffff0000ffff0000", ["a/y.jpg"])
+    with eng.begin() as c:
+        for i, (a, r) in enumerate((("x", "a/x.jpg"), ("y", "a/y.jpg"))):
+            c.execute(
+                text("insert into asset_location(id,asset_id,source_id,rel_path,size) values (:i,:a,:s,:r,1000)"),
+                {"i": f"n{i}", "a": a, "s": sub, "r": r},
+            )
+    [g] = client.get("/api/v1/duplicates").json()["groups"]  # y is one file: no duplicate
+    assert sorted(m["rel_path"] for m in g["members"]) == ["a/x.jpg", "b.jpg"]
+    pid = _plan(client, [g])
+    assert _actions(eng, pid) == ["b.jpg"]
+    _apply(client, pid)
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-024")
+def test_srch_dup_024_a_folder_added_under_two_names_is_one_file(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    roots = [{"alias": "photos", "mode": "rw"}, {"alias": "trip", "mode": "rw", "within": "photos", "within_rel": "a"}]
+    client.post("/worker-api/v1/register", json={"worker_id": "w1", "roots": roots})
+    other = client.post("/api/v1/sources", json={"root_alias": "trip", "sub_path": ""}).json()["id"]
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a/x.jpg"])
+    with eng.begin() as c:
+        c.execute(
+            text("insert into asset_location(id,asset_id,source_id,rel_path,size) values ('n','x',:s,'x.jpg',1000)"),
+            {"s": other},
+        )
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    eng.dispose()
+
+
+def _near_three(client, src, eng):
+    """y and z are near copies of x, and not of each other (12 bits apart)."""
+    _asset(eng, src, "x", 3000, "0f0f0f0f0f0f0f0f", ["x.jpg"])
+    _asset(eng, src, "y", 2000, "0f0f0f0f0f0f0f30", ["y.jpg"], w=800, h=600)
+    _asset(eng, src, "z", 1000, "300f0f0f0f0f0f0f", ["z.jpg"], w=400, h=300)
+    client.post("/api/v1/duplicates/recluster", json={})
+    return client.get("/api/v1/duplicates").json()["groups"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-025")
+def test_srch_dup_025_only_a_near_copy_of_the_one_that_stays_goes(embedded_pg):
+    """回歸：改留另一張，或組裡的中心已不在時，會移走和保留的那張並不相近的照片。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    [g] = _near_three(client, src, eng)
+    assert {m["asset_id"]: sorted(m["near"]) for m in g["members"]} == {"x": ["y", "z"], "y": ["x"], "z": ["x"]}
+    assert _actions(eng, _plan(client, [g], **{g["group_id"]: "y"})) == ["x.jpg"]  # z is no copy of y
+    with eng.begin() as c:
+        c.execute(text("UPDATE asset_location SET missing=true WHERE rel_path='x.jpg'"))
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    client.post("/api/v1/duplicates/recluster", json={})  # what is gone is no centre either
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-026")
+def test_srch_dup_026_a_photo_kept_for_another_one_stays(embedded_pg):
+    """回歸：第一次清理留 x 移走 y，第二次又因為更大的 z 移走 x，y 與 z 並不相近，那張照片就不見了。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 3000, "0f0f0f0f0f0f0f0f", ["x.jpg"])
+    _asset(eng, src, "y", 2000, "0f0f0f0f0f0f0f30", ["y.jpg"], w=800, h=600)
+    client.post("/api/v1/duplicates/recluster", json={})
+    first = _plan(client, client.get("/api/v1/duplicates").json()["groups"])
+    _apply(client, first)
+    _asset(eng, src, "z", 9000, "300f0f0f0f0f0f0f", ["z.jpg"], w=8000, h=6000)
+    client.post("/api/v1/duplicates/recluster", json={})
+    assert client.get("/api/v1/duplicates").json()["groups"] == []  # nothing here may go
+    r = client.post(f"/api/v1/output-plans/{first}/undo", headers={"X-OPA-UI": "1"})
+    assert r.status_code == 200
+    t = _task(client, "undo")
+    rows = [{"action_id": a, "status": "undone"} for a in t["payload"]["action_ids"]]
+    client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    [g] = client.get("/api/v1/duplicates").json()["groups"]  # y is back: x is nobody's only copy any more
+    assert g["representative"]["asset_id"] == "z"
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-026")
+def test_srch_dup_026_a_draft_made_before_that_cannot_be_approved(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 3000, "0f0f0f0f0f0f0f0f", ["x.jpg"])
+    _asset(eng, src, "y", 2000, "0f0f0f0f0f0f0f30", ["y.jpg"], w=800, h=600)
+    client.post("/api/v1/duplicates/recluster", json={})
+    first = _plan(client, client.get("/api/v1/duplicates").json()["groups"])
+    _asset(eng, src, "z", 9000, "300f0f0f0f0f0f0f", ["z.jpg"], w=8000, h=6000)
+    client.post("/api/v1/duplicates/recluster", json={})
+    second = _plan(client, client.get("/api/v1/duplicates").json()["groups"])  # keeps z, moves x
+    assert _actions(eng, second) == ["x.jpg"]
+    _apply(client, first)
+    r = client.post(f"/api/v1/output-plans/{second}/approve", json={})
+    assert r.status_code == 409 and r.json()["code"] == "SELECTION_CHANGED", r.text
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-030")
+def test_trash_030_a_kept_copy_the_worker_did_not_find_is_no_choice_any_more(embedded_pg):
+    """回歸：要保留的那張在 app 外被刪掉後，重新產生的計畫每次都再選它，每次都失敗。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a.jpg", "b.jpg", "c.jpg"])
+    pid = _plan(client, client.get("/api/v1/duplicates").json()["groups"])
+    client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    t = _task(client, "apply")
+    rows = [
+        {"action_id": a["action_id"], "status": "failed", "error": "KEPT_COPY_MISSING"} for a in t["payload"]["actions"]
+    ]
+    client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    assert [m["rel_path"] for m in g["members"]] == ["b.jpg", "c.jpg"]
+    assert _actions(eng, _plan(client, [g])) == ["c.jpg"]
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-031")
+def test_trash_031_only_what_a_report_changed_is_marked(embedded_pg):
+    """回歸：重試復原時，把別的計畫剛移走的檔案又標成在圖庫裡。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    again = {"worker_id": "w1", "output_replay": True, "roots": [{"alias": "photos", "mode": "rw"}]}
+    assert client.post("/worker-api/v1/register", json=again).is_success
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a.jpg", "b.jpg", "c.jpg"])
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    first = _plan(client, [g])  # b and c go
+    _apply(client, first)
+
+    def undo(retry, outcome):
+        url = f"/api/v1/output-plans/{first}/undo" + ("/retry" if retry else "")
+        r = client.post(url, headers={"X-OPA-UI": "1"})
+        assert r.status_code == 200, r.text
+        t = _task(client, "undo")
+        names = dict(zip(_ids(eng, first), ("b.jpg", "c.jpg"), strict=True))
+        rows = [{"action_id": a, **outcome[names[a]]} for a in t["payload"]["action_ids"]]
+        client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+
+    blocked = {"status": "conflict", "error": "UNDO_SOURCE_OCCUPIED"}
+    undo(False, {"b.jpg": {"status": "undone"}, "c.jpg": blocked})  # b is back, c is not
+    _apply(client, _plan(client, client.get("/api/v1/duplicates").json()["groups"]))  # b goes again
+    undo(True, {"b.jpg": {"status": "undone"}, "c.jpg": {"status": "undone"}})
+    with eng.begin() as c:
+        there = c.execute(text("SELECT rel_path FROM asset_location WHERE NOT missing ORDER BY 1")).scalars().all()
+    assert there == ["a.jpg", "c.jpg"]
+    eng.dispose()
+
+
+def _ids(eng, pid):
+    with eng.begin() as c:
+        return (
+            c.execute(text("SELECT id FROM output_action WHERE plan_id=:p ORDER BY src_rel"), {"p": pid})
+            .scalars()
+            .all()
+        )

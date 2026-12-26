@@ -199,3 +199,35 @@ def test_out_exe_038_the_count_never_goes_back(embedded_pg, sandbox_tree, tmp_pa
     _drain(w)
     w.client.post = real
     assert held == 5 and seen == sorted(seen) and seen[0] >= held and seen[-1] <= 8
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-EXE-039")
+@pytest.mark.parametrize("then", ["resume", "cancel"])
+def test_out_exe_039_a_drive_that_comes_back_finishes_the_plan(embedded_pg, sandbox_tree, tmp_path, then):
+    """回歸：輸出的磁碟中途拔掉（或滿了），計畫就結束了，接回來按「繼續」也沒有人做。"""
+    client, w, src = _setup(embedded_pg.dsn, sandbox_tree.roots, sandbox_tree.photos, tmp_path / "w", n=8)
+    jid, pid = _plan(client, w, src)
+    client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    away = sandbox_tree.sorted.with_name("unplugged")
+    _run(client, w, 4, lambda: sandbox_tree.sorted.rename(away))
+    plan = client.get(f"/api/v1/output-plans/{pid}").json()
+    assert plan["status"] == "applying" and plan["run"]["status"] == "paused"
+    assert plan["run"]["reason"] == "FS_ROOT_UNAVAILABLE"
+    assert not w.run_once()  # nobody tries again and again
+    away.rename(sandbox_tree.sorted)
+    some = len(_files(sandbox_tree))
+    assert 0 < some < 8
+    if then == "resume":
+        assert client.post(f"/api/v1/operations/{_op(client)}/resume").status_code == 200
+        _drain(w)
+        plan = client.get(f"/api/v1/output-plans/{pid}").json()
+        assert plan["status"] == "applied" and plan["outcome"]["done"] == len(_files(sandbox_tree)) == 8
+    else:
+        assert client.post(f"/api/v1/jobs/{jid}/cancel").status_code == 200
+        _drain(w)
+        plan = client.get(f"/api/v1/output-plans/{pid}").json()
+        assert plan["status"] == "partially_applied" and plan["outcome"]["done"] == some
+    assert client.post(f"/api/v1/output-plans/{pid}/undo").status_code == 200
+    _drain(w)
+    assert _files(sandbox_tree) == []

@@ -195,6 +195,7 @@
 | FS-028 | Windows 不允許的名稱是 PathViolation（回歸） | `windows=True`：0–31 號字元、`<>"\|?*`、結尾為點或空白的段 | `PathViolation("windows_invalid_name")`，不會丟 OSError；其他 OS 保留在該 OS 合法的名稱（如 `what?.jpg`） | U | #48 |
 | FS-029 | Windows 上 fsync 用可寫入的 handle（回歸） | `sys.platform = win32` 的 `fsync_file` | 以 `O_RDWR` 開檔（Windows 的 `_commit` 需要寫入權限，唯讀 handle 會 EBADF） | U | #48 |
 | FS-030 | 檔案底下的路徑在每個 OS 都是 not_a_directory（回歸） | `file.jpg/child.jpg`，lstat 回傳 Windows 的「找不到路徑」 | `PathViolation("not_a_directory")`，與 POSIX 的 ENOTDIR 相同 | U | #48 |
+| FS-031 | 資料夾在另一個資料夾裡時說得出位置 | 巢狀、同一處的兩個名字、名稱開頭相同 | 以最外層為準的別名與相對路徑；名稱相近的不算 | U | #37 |
 
 ---
 
@@ -242,6 +243,7 @@
 | OUT-EXE-036 | 回歸：暫停後馬上取消不會被忽略 | 檔案還在複製時依序按暫停、取消 | 做完目前的檔案就結束，部分完成；活動是已取消 | I | #48 |
 | OUT-EXE-037 | 回歸：Worker 當掉重啟後，計畫與復原會接著做 | 搬移後、復原後各遺失一次回報，換新的行程；另一例是同一行程再次註冊 | 新行程從 journal 接手並完成；同一行程手上的工作不會被收走 | I | #48 |
 | OUT-EXE-038 | 回歸：繼續時一個收不了尾的檔案只影響自己 | 一個檔案的紀錄開著；另一例是 3 個相同檔案已略過 | 其餘 7 個完成，那一個是 `APPLY_INTERRUPTED`；完成數不倒退 | I | #48 |
+| OUT-EXE-039 | 回歸：磁碟滿了或拔掉時計畫停下，不是結束 | 8 個檔案複製到一半，輸出資料夾不見；接回來後繼續，或取消 | 計畫仍在執行、狀態是暫停並帶原因，沒有人一直重試；繼續後 8 個都完成；取消後是部分完成；兩種都能全部復原 | I | #48 |
 
 ### 3.2 OUT-JRN：journal
 
@@ -347,6 +349,8 @@
 | SCAN-025 | 掃描進度型態 | 10,000 檔，無上次總數 | enumerate 階段 `indeterminate` 並回報「已找到 N 張 · X 張/秒」；數完後轉 determinate；有上次總數時直接 rough | I | #30 |
 | SCAN-026 | junction 不被跟隨（回歸） | Windows：來源 root 內有指向 root 外的 junction（`mklink /J`，不需要權限） | 不走進去、不中止掃描；列入略過，原因 `symlink` | U | Windows |
 | SCAN-027 | 掃描快取批次提交（回歸） | 超過兩個批次的檔案；每個檔案時以第二條連線檢查快取；掃描中途丟例外；重新掃描 | commit 次數 ≤ 檔案數／批次＋1；任何時刻落後已掃描數不超過一個批次（kill -9 只需重算這些）；掃描結束或丟例外時全部落地；重掃讀 0 bytes（參考機實測：每檔一次 fsync 在 4 TB 硬碟上約 590 ms／檔，批次後約 150 ms；NVMe 上兩者都約 10 ms） | U | #33、Windows |
+| SCAN-028 | 回歸：系統的垃圾桶不算圖庫 | 圖庫是整顆磁碟，內有 `$RECYCLE.BIN`、`System Volume Information`、`.Trashes`、`.Trash-1000`、`.Trash` | 裡面的檔案都不列出，不分大小寫；名稱相近的一般資料夾照常 | I | #59 |
+| SCAN-029 | 回歸：重疊的資料夾共用快取時，路徑仍是自己的 | 先掃描子資料夾，再掃描包含它的資料夾 | 第二次讀 0 位元組，路徑以第二個資料夾為準 | I | #59 |
 
 ## 5. Q — 佇列與 Job 生命週期（02 §4.3；真 PostgreSQL）
 
@@ -1350,6 +1354,7 @@
 | ORG-UI-110 | 回歸：同一資料夾還有一份整理 | 409 `JOB_CONFLICT_RUNNING` | 不露出工作代號，只有「打開那一份」，會到那份計畫 | C | #27 |
 | ORG-UI-111 | 同 109，在真的瀏覽器 | 沒有模型 → 依內容 → 下載 | 下載完成後自己解鎖「預覽」 | E | #27 |
 | ORG-UI-112 | 回歸：暫停中的整理列在整理頁 | 一份暫停、一份執行中 | 列出暫停的那份與做到哪裡，連到計畫；執行中的不列 | C | #48 |
+| ORG-UI-113 | 自己停下的整理說出原因 | 磁碟滿了；磁碟沒接上 | 說出原因與「按繼續會接著做」，不說成自己按的暫停 | C | #48 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

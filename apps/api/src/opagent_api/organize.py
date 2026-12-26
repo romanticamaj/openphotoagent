@@ -198,27 +198,37 @@ def upsert_entries(st: Any, c: Any, src_id: str, entries: list[dict[str, Any]]) 
         )
 
 
-def mark_trashed(c: Any, plan_id: str, worker_id: str) -> None:
+def mark_trashed(c: Any, action_ids: list[str], worker_id: str, back: bool = False) -> None:
     """A file a plan moved to the trash is not in the library until it is put back (TRASH-026): waiting for the next
-    scan to notice, the duplicates page went on offering it as the copy to keep."""
+    scan to notice, the duplicates page went on offering it as the copy to keep. ``action_ids``: only the files this
+    report changed, since another plan may have moved the others in between (TRASH-031)."""
     a, loc = output_action.c, asset_location.c
-    mine = (a.plan_id == plan_id, a.action == "trash", a.status.in_(("done", "undone")))
-    c.execute(
-        update(asset_location)
-        .where(
-            *mine,
-            source.c.id == loc.source_id,
-            source.c.worker_id == worker_id,
-            source.c.root_alias == a.src_alias,
-            loc.rel_path == a.src_rel,
-            loc.asset_id == a.asset_id,
-        )
-        .values(missing=a.status == "done")
-    )
-    from . import labels
+    mine = (a.id.in_(action_ids), a.action == "trash")
+    _mark(c, (*mine, loc.rel_path == a.src_rel, source.c.root_alias == a.src_alias), worker_id, missing=not back)
 
-    c.execute(index_outbox.insert().from_select(["asset_id"], select(a.asset_id).where(*mine).distinct()))
-    labels.drain_index(c)
+
+def mark_kept_missing(c: Any, plan_id: str, action_ids: list[str], worker_id: str) -> None:
+    """The worker did not find the copy a clean-up keeps: it is not offered again, or a new plan would name it again
+    and fail the same way until the next scan (TRASH-030). A scan that finds it brings it back."""
+    a, loc = output_action.c, asset_location.c
+    kept = a.payload["keep"]
+    named = (loc.rel_path == kept["rel"].astext, source.c.root_alias == kept["alias"].astext)
+    _mark(c, (a.plan_id == plan_id, a.id.in_(action_ids), *named), worker_id, missing=True)
+
+
+def _mark(c: Any, where: tuple[Any, ...], worker_id: str, *, missing: bool) -> None:
+    loc = asset_location.c
+    changed = c.execute(
+        update(asset_location)
+        .where(source.c.id == loc.source_id, source.c.worker_id == worker_id, loc.missing.is_not(missing), *where)
+        .values(missing=missing)
+        .returning(loc.asset_id)
+    ).scalars()
+    if ids := sorted(set(changed)):
+        from . import labels
+
+        c.execute(insert(index_outbox), [{"asset_id": i} for i in ids])
+        labels.drain_index(c)
 
 
 def finish_scan(st: Any, c: Any, t: Any) -> None:

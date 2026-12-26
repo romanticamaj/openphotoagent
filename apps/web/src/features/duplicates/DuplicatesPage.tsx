@@ -6,7 +6,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
-import { api, mediaUrl, type DuplicateGroup } from "../../lib/api";
+import { ApiError, api, mediaUrl, type DuplicateGroup } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { memoryGrid, type MemoryPhoto } from "../memories/OnThisDay";
 import { Lightbox } from "../viewer/Lightbox";
@@ -14,7 +14,7 @@ import { platform } from "../../lib/platform";
 import { useLibraryReadOnly } from "../../components/TrashButton";
 import { COMPARE_MAX, type CompareLabel, CompareView } from "../search/CompareView";
 import { cardMembers } from "./cardMembers";
-import { copyId, extras, type Kept, keptId, listText } from "./extras";
+import { copyId, extras, goesElsewhere, type Kept, keptId, listText } from "./extras";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 const CARD_MAX = 4; // thumbnails on a card; the rest are counted
@@ -41,7 +41,8 @@ export function DuplicatesPage() {
   const [kept, setKept] = useState<Kept>({}); // the groups where the person keeps another copy (SRCH-DUP-018)
   const chosen = groups.filter((g) => picked.has(g.group_id));
   const all = groups.length > 0 && chosen.length === groups.length;
-  const count = extras(chosen, kept).length;
+  const going = new Set(extras(chosen, kept).map((f) => f.path));
+  const count = going.size;
   const extra = extras(groups, kept);
   const make = useMutation({
     mutationFn: () => api.cleanupPlan(chosen.map((g) => g.group_id), Object.fromEntries(chosen.flatMap((g) => (kept[g.group_id] ? [[g.group_id, kept[g.group_id]]] : [])))),
@@ -52,6 +53,9 @@ export function DuplicatesPage() {
       void qc.invalidateQueries({ queryKey: ["duplicates"] });
     },
   });
+  // one read-only folder among writable ones: said as it is, not as a change of the photos (SRCH-DUP-018)
+  const why = make.error instanceof ApiError ? (make.error.body as { code?: string; roots?: string[] } | null) : null;
+  const locked = why?.code === "FS_NOT_WRITABLE" ? why.roots : undefined;
   // a read-only library is cleaned up by hand: the list says which file stays and which are extra (SRCH-DUP-020)
   const listed = chosen.length ? chosen : groups;
   const copy = useMutation({
@@ -122,7 +126,7 @@ export function DuplicatesPage() {
             {copy.isSuccess ? <span role="status" className="text-sm text-[var(--text-muted)]">{t("duplicates.copied", { n: num(copy.data) })}</span> : null}
           </div>
           {copy.isError ? <p role="alert">{t("duplicates.copyFailed")}</p> : null}
-          {make.isError ? <p role="alert">{t("duplicates.refused")}</p> : null}
+          {make.isError ? <p role="alert">{locked?.length ? t("duplicates.locked", { folders: locked.join(t("organize.outJoin")) }) : t("duplicates.refused")}</p> : null}
           <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {groups.map((g) => (
               <li key={g.group_id} data-testid="dup-group" className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3">
@@ -156,8 +160,10 @@ export function DuplicatesPage() {
                             {/* which file it is, in full: the kept one had no name and the others were cut (SRCH-DUP-012) */}
                             <figcaption className="space-y-0.5 break-all text-xs">
                               {copyId(g, m) === stays ? (
-                                <span className="block font-medium">{t(kept[g.group_id] ? "duplicates.kept" : "duplicates.representative")}</span>
-                              ) : readOnly ? null : (
+                                <span className="block font-medium">{t(kept[g.group_id] ? "duplicates.kept" : "duplicates.representative")}
+                                  {picked.has(g.group_id) && goesElsewhere(g, m, going) ? <span className="block text-[var(--warn,var(--accent))]">{t("duplicates.goesElsewhere")}</span> : null}
+                                </span>
+                              ) : m.held ? <span className="block text-[var(--text-muted)]">{t("duplicates.held")}</span> : readOnly ? null : (
                                 <button type="button" className="touch-row underline" aria-label={t("duplicates.keepFile", { file: m.rel_path ? fileOf(m.rel_path) : "" })} onClick={() => setKept({ ...kept, [g.group_id]: copyId(g, m) })}>
                                   {t("duplicates.keepThis")}
                                 </button>

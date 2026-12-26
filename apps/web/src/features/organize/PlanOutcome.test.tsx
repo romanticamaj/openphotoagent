@@ -172,3 +172,11 @@ it("[TRASH-027] 因為要保留的那張不在而沒有移走時，說出原因�
   expect(box.textContent).toContain("1 個沒有移走，因為要保留的那一張已經不在原位");
   expect(box.textContent).not.toContain("1 個失敗");
 });
+
+it("[TRASH-029] 沒有移走的原因分開說：同一個檔案、磁碟沒接上，都不說成「不在原位」", async () => {
+  show(cleanup("partially_applied", [{ status: "done", keep: "a/1.jpg" }, { status: "failed", error: "KEPT_COPY_SAME_FILE", keep: "a/2.jpg" }, { status: "failed", error: "FS_ROOT_UNAVAILABLE", keep: "a/3.jpg" }]));
+  const box = await screen.findByTestId("outcome");
+  expect(box.textContent).toContain("1 個沒有移走，因為它和要保留的是同一個檔案");
+  expect(box.textContent).toContain("1 個失敗");
+  expect(box.textContent).not.toContain("不在原位");
+});
