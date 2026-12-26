@@ -12,7 +12,7 @@ import { memoryGrid, type MemoryPhoto } from "../memories/OnThisDay";
 import { Lightbox } from "../viewer/Lightbox";
 import { platform } from "../../lib/platform";
 import { useLibraryReadOnly } from "../../components/TrashButton";
-import { COMPARE_MAX, CompareView } from "../search/CompareView";
+import { COMPARE_MAX, type CompareLabel, CompareView } from "../search/CompareView";
 import { cardMembers } from "./cardMembers";
 import { copyId, extras, type Kept, keptId, listText } from "./extras";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
@@ -60,8 +60,19 @@ export function DuplicatesPage() {
       return listed.length;
     },
   });
-  const [comparing, setComparing] = useState<string[] | null>(null);
+  const [comparing, setComparing] = useState<{ ids: string[]; labels: CompareLabel[] } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const sideBySide = (g: DuplicateGroup) => {
+    const shown = cardMembers(g.members, g.representative.asset_id, COMPARE_MAX).shown;
+    return {
+      ids: shown.map((m) => m.asset_id),
+      labels: shown.map((m) => ({
+        kept: copyId(g, m) === keptId(g, kept) ? t("duplicates.listKeep") : undefined,
+        name: m.rel_path ? fileOf(m.rel_path) : "",
+        detail: [m.width && m.height ? `${num(m.width)} × ${num(m.height)}` : "", m.size_bytes ? formatBytes(m.size_bytes, i18n.language) : ""].filter(Boolean).join(" · "),
+      })),
+    };
+  };
   if (q.isLoading) return <p role="status">{t("common.working")}</p>;
   return (
     <PageShell width="wide" className="space-y-4">
@@ -174,7 +185,7 @@ export function DuplicatesPage() {
                   })()}
                 </div>
                 {g.reason === "near" ? (
-                  <button type="button" className="touch-row text-sm underline" onClick={(e) => { opener.current = e.currentTarget; setComparing(cardMembers(g.members, g.representative.asset_id, COMPARE_MAX).shown.map((m) => m.asset_id)); }}>
+                  <button type="button" className="touch-row text-sm underline" onClick={(e) => { opener.current = e.currentTarget; setComparing(sideBySide(g)); }}>
                     {t("duplicates.compare")}
                   </button>
                 ) : null}
@@ -183,7 +194,7 @@ export function DuplicatesPage() {
           </ul>
         </>
       )}
-      {comparing && <CompareView ids={comparing} onClose={() => { setComparing(null); window.setTimeout(() => opener.current?.focus(), 0); }} />}
+      {comparing && <CompareView ids={comparing.ids} labels={comparing.labels} onClose={() => { setComparing(null); window.setTimeout(() => opener.current?.focus(), 0); }} />}
       {looking && <Lightbox start={looking.at} grid={memoryGrid(looking.photos)} onClose={() => setLooking(null)} />}
     </PageShell>
   );

@@ -526,6 +526,8 @@
     "done": "Done"
   },
   "organize": {
+    "willKeep": "{n} files stay",
+    "outKeptMissing": "{n} not moved, because the copy to keep is no longer in its place",
     "needModel": "The vision model {model} ({size}) has to be downloaded first",
     "needModelPlain": "The vision model {model} has to be downloaded first",
     "downloadModel": "Download ({size})",

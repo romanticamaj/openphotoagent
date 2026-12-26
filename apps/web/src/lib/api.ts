@@ -411,7 +411,9 @@ export type Job = {
   /** what it is waited for right now: its scan, then its analysis (ORG-054) */
   operation?: Operation | null;
 };
-export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null };
+export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null;
+  /** a clean-up: the copy that stays for this one (TRASH-024) */
+  payload?: { keep?: { alias: string; rel: string } } | null };
 export type OutputSpaceRow = {
   root: string;
   required_bytes: number;

@@ -526,6 +526,8 @@
     "done": "完成"
   },
   "organize": {
+    "willKeep": "會保留 {n} 個檔案",
+    "outKeptMissing": "{n} 個沒有移走，因為要保留的那一張已經不在原位",
     "needModel": "需要先下載看圖模型 {model}（{size}）",
     "needModelPlain": "需要先下載看圖模型 {model}",
     "downloadModel": "下載（{size}）",

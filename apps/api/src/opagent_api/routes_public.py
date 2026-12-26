@@ -977,6 +977,10 @@ def _approve_locked(st: AppState, c: Any, p: Any, j: Any, body: ApproveIn) -> No
         from .routes_selection import verify_selection_plan
 
         verify_selection_plan(c, wid, plan_id, acts, person=(j.params or {}).get("preset") == "person")
+    if j.kind == "cleanup":
+        from .routes_duplicates import verify_kept
+
+        verify_kept(c, wid, acts)
     from .video_copy import task_flags
 
     flags = task_flags(c, st, j, wid)

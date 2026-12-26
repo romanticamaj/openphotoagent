@@ -105,12 +105,15 @@ export function DoneSummary({ plan, video, celebrate }: { plan: Plan; video: boo
   const out = plan.outcome;
   const written = done.copy + done.move + done.trash + done.other;
   const left = actions.filter((a) => a.status === "planned").length;
+  const held = actions.filter((a) => a.error === "KEPT_COPY_MISSING").length; // not a failure to look into: nothing was lost
+  const failed = (out?.failed ?? 0) - held;
   const exceptions = out
     ? [
         out.renamed > 0 && t("organize.outRenamed", { n: out.renamed }),
         out.same_skipped > 0 && t("organize.outSame", { n: out.same_skipped }),
         out.skipped > 0 && t("organize.outSkipped", { n: out.skipped }),
-        out.failed > 0 && t("organize.outFailed", { n: out.failed }),
+        held > 0 && t("organize.outKeptMissing", { n: held }),
+        failed > 0 && t("organize.outFailed", { n: failed }),
       ].filter(Boolean)
     : [];
   return (
@@ -210,5 +213,18 @@ export function UndoneSummary({ plan, video }: { plan: Plan; video: boolean }) {
         <Link to={video ? "/videos" : "/organize"} className="underline">{t(video ? "videoDraft.back" : "organize.again")}</Link>
       </p>
     </div>
+  );
+}
+
+/** A clean-up lists what goes; this is what stays (TRASH-027). */
+export function KeptFiles({ plan }: { plan: Plan }) {
+  const { t, i18n } = useTranslation();
+  const kept = [...new Set((plan.actions ?? []).flatMap((a) => (a.payload?.keep ? [`${a.payload.keep.alias}/${a.payload.keep.rel}`] : [])))];
+  if (!kept.length) return null;
+  return (
+    <details data-testid="plan-kept" className="text-sm">
+      <summary className="touch-row">{t("organize.willKeep", { n: kept.length.toLocaleString(i18n.language) })}</summary>
+      <ul className="max-h-64 overflow-y-auto break-all text-[var(--text-muted)]">{kept.map((k) => <li key={k}>{k}</li>)}</ul>
+    </details>
   );
 }

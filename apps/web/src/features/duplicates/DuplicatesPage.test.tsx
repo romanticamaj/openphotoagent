@@ -142,6 +142,11 @@ it("[SRCH-DUP-021] 近似的一組可以並排比較，關閉後焦點回到按�
   fireEvent.click(buttons[0]);
   const view = await screen.findByRole("dialog");
   expect([...view.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(["/m/a", "/m/b"]);
+  // which one is which, and which one stays (eighth interface review)
+  const [a, b] = screen.getAllByTestId("compare-pane").map((p) => p.textContent);
+  expect(a).toMatch(/保留.*a\.jpg.*4,000 × 3,000.*3\.2 MB/);
+  expect(b).toMatch(/b\.jpg.*800 × 600.*90 KB/);
+  expect(b).not.toContain("保留");
   fireEvent.keyDown(view, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(buttons[0]));
 });

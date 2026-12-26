@@ -769,6 +769,12 @@ APPLY_INTERRUPTED:
     type: open_settings
   severity: blocker
   transient: false
+KEPT_COPY_MISSING:
+  fixes:
+  - target: new_plan
+    type: retry
+  severity: blocker
+  transient: false
 PATH_VIOLATION:
   fixes:
   - target: new_plan

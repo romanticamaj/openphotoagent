@@ -838,6 +838,7 @@ def _hold_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> bool:
         result["status"] = "partially_applied" if result["results"] else "cancelled"
         return False
     _record_actions(c, t.payload["plan_id"], result["results"])
+    organize.mark_trashed(c, t.payload["plan_id"], t.worker_id)
     n = {"done": len(result["results"]), "total": len(t.payload.get("actions") or []), "unit": "files"}
     c.execute(update(operation).where(operation.c.id == t.id).values(progress=n))
     set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER", only_from=("pausing",))
@@ -884,6 +885,7 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
 
     pid = t.payload["plan_id"]
     done = _record_actions(c, pid, result["results"])
+    organize.mark_trashed(c, pid, t.worker_id)
     failed = sum(r["status"] == "failed" for r in result["results"])
     total = c.execute(
         select(func.count()).select_from(output_action).where(output_action.c.plan_id == pid)

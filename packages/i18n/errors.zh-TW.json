@@ -311,6 +311,12 @@
     "severity": "B",
     "title": "工作狀態為 {status}"
   },
+  "KEPT_COPY_MISSING": {
+    "cta": "重新產生計畫",
+    "message": "要保留的那一張已經不在原位，所以沒有移走另一張；沒有動到這些檔案",
+    "severity": "B",
+    "title": "要保留的那一張已經不在原位"
+  },
   "LICENSE_CONSENT_REQUIRED": {
     "cta": "閱讀並同意授權",
     "message": "使用 {model} 前需要同意 {license}",

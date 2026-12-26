@@ -311,6 +311,12 @@
     "severity": "B",
     "title": "The job is {status} and cannot be cancelled"
   },
+  "KEPT_COPY_MISSING": {
+    "cta": "Make a new plan",
+    "message": "The copy to keep is no longer in its place, so the other one was not moved; these files were not touched",
+    "severity": "B",
+    "title": "The copy to keep is no longer in its place, so the other one was not moved"
+  },
   "LICENSE_CONSENT_REQUIRED": {
     "cta": "Review & accept license",
     "message": "You need to accept {license} before using {model}",

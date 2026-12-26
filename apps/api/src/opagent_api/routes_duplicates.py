@@ -103,7 +103,10 @@ def list_duplicates(req: Request) -> dict[str, Any]:
     for r in rows:
         where = {**(first_loc.get(r.id) or {"rel_path": None}), "locations": places.get(r.id, [])}
         by_group.setdefault(r.group_id, []).append({**_asset_view(r), **where})
-    for gid, members in by_group.items():
+    for gid, found in by_group.items():
+        members = [m for m in found if m["locations"]]  # not what is in the trash, or gone (TRASH-026)
+        if len(members) < 2:
+            continue
         rep = representative(members)
         groups.append(
             {
@@ -304,7 +307,67 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
                     ).all():
                         drops.append((m["asset_id"], sid, rel, ""))
         drops = list(dict.fromkeys(drops))  # a photo can be in an exact and a near group: its file moves once
-        return trash_plan(st, c, srcs, modes, drops, "cleanup", {"groups": sorted(wanted)})
+        keep = _survivors(c, groups, body.keep, srcs, drops)
+        return trash_plan(st, c, srcs, modes, drops, "cleanup", {"groups": sorted(wanted)}, keep)
+
+
+def _survivors(
+    c: Any, groups: list[dict[str, Any]], chosen: dict[str, str], srcs: dict[str, Any], drops: list[Any]
+) -> dict[tuple[str, str], dict[str, str]]:
+    """For every file that goes, one that stays after the whole plan: of the same photo, else of the photo its near
+    group keeps (TRASH-024). A plan that would leave a photo with neither is not made."""
+    from fastapi import HTTPException
+
+    going = {(sid, rel) for _a, sid, rel, _h in drops}
+    instead = {}  # near copy → the photo kept for it
+    for g in groups:
+        if g["reason"] == "near":
+            rep = chosen.get(g["group_id"]) or g["representative"]["asset_id"]
+            instead.update({m["asset_id"]: rep for m in g["members"] if m["asset_id"] != rep})
+    ids = {a for a, *_ in drops} | set(instead.values())
+    stays: dict[str, dict[str, str]] = {}
+    for r in c.execute(
+        select(asset_location.c.asset_id, asset_location.c.source_id, asset_location.c.rel_path, asset.c.content_hash)
+        .join(asset, asset.c.id == asset_location.c.asset_id)
+        .where(asset_location.c.asset_id.in_(ids), asset_location.c.missing.is_(False))
+        .order_by(asset_location.c.source_id, asset_location.c.rel_path)
+    ):
+        if (r.source_id, r.rel_path) not in going:
+            where = {"alias": srcs[r.source_id].root_alias, "rel": r.rel_path, "hash": r.content_hash}
+            stays.setdefault(r.asset_id, where)
+    out = {}
+    for a, sid, rel, _h in drops:
+        kept = stays.get(a) or stays.get(instead.get(a, ""))
+        if kept is None:
+            raise HTTPException(409, detail={"code": "KEPT_COPY_MISSING"})
+        out[(sid, rel)] = kept
+    return out
+
+
+def verify_kept(c: Any, wid: str, acts: Any) -> None:
+    """Before a clean-up is approved, every copy it promises to keep is still in the library and stays (TRASH-025).
+    The worker looks at the file itself again before each move (TRASH-023). A draft from before says no copy."""
+    from fastapi import HTTPException
+
+    going = {(a.src_alias, a.src_rel) for a in acts}
+    kept = {
+        tuple(k.get(x) for x in ("alias", "rel", "hash")) for k in ((a.payload or {}).get("keep") or {} for a in acts)
+    }
+    there = {
+        tuple(r)
+        for r in c.execute(
+            select(source.c.root_alias, asset_location.c.rel_path, asset.c.content_hash)
+            .join(source, source.c.id == asset_location.c.source_id)
+            .join(asset, asset.c.id == asset_location.c.asset_id)
+            .where(
+                source.c.worker_id == wid,
+                asset_location.c.missing.is_(False),
+                asset_location.c.rel_path.in_([k[1] for k in kept]),
+            )
+        )
+    }
+    if any(k not in there or k[:2] in going for k in kept):
+        raise HTTPException(409, detail={"code": "KEPT_COPY_MISSING"})
 
 
 def trash_plan(
@@ -315,6 +378,7 @@ def trash_plan(
     drops: list[tuple[str, str, str, str]],
     kind: str,
     params: dict[str, Any],
+    keep: dict[tuple[str, str], dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """A draft plan moving each (asset, source, rel) into its own root's `.opagent-trash/` (TRASH-005, TRASH-011):
     nothing changes until a person approves; undo puts the files back (invariant 3). A read-only root refuses the
@@ -371,6 +435,7 @@ def trash_plan(
                     "dst_alias": srcs[sid].root_alias,
                     "dst_rel": rel,
                     "src_hash": hashes[aid],
+                    **({"payload": {"keep": keep[(sid, rel)]}} if keep else {}),
                 }
                 for i, (aid, sid, rel, _h) in enumerate(drops)
             ],

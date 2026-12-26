@@ -22,6 +22,7 @@ from opagent_core.state_machine import JobStatus
 from opagent_db.schema import (
     asset,
     asset_location,
+    index_outbox,
     job,
     job_item,
     output_action,
@@ -195,6 +196,29 @@ def upsert_entries(st: Any, c: Any, src_id: str, entries: list[dict[str, Any]]) 
                 set_={"asset_id": aid, "mtime": mtime, "size": e["size"], "missing": False, "last_seen_at": now},
             )
         )
+
+
+def mark_trashed(c: Any, plan_id: str, worker_id: str) -> None:
+    """A file a plan moved to the trash is not in the library until it is put back (TRASH-026): waiting for the next
+    scan to notice, the duplicates page went on offering it as the copy to keep."""
+    a, loc = output_action.c, asset_location.c
+    mine = (a.plan_id == plan_id, a.action == "trash", a.status.in_(("done", "undone")))
+    c.execute(
+        update(asset_location)
+        .where(
+            *mine,
+            source.c.id == loc.source_id,
+            source.c.worker_id == worker_id,
+            source.c.root_alias == a.src_alias,
+            loc.rel_path == a.src_rel,
+            loc.asset_id == a.asset_id,
+        )
+        .values(missing=a.status == "done")
+    )
+    from . import labels
+
+    c.execute(index_outbox.insert().from_select(["asset_id"], select(a.asset_id).where(*mine).distinct()))
+    labels.drain_index(c)
 
 
 def finish_scan(st: Any, c: Any, t: Any) -> None:

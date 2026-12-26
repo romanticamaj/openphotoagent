@@ -1296,7 +1296,16 @@ class WorkerAgent:
 
     def _actions(self, p: dict[str, Any]) -> list[Action]:
         eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
-        return [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
+        if eg is None:
+            return [Action(**a) for a in p["actions"]]
+
+        def real(a: dict[str, Any]) -> dict[str, Any]:
+            out = {**a, "src_rel": eg.resolve(a["src_rel"])}
+            if keep := (a.get("payload") or {}).get("keep"):
+                out["payload"] = {**a["payload"], "keep": {**keep, "rel": eg.resolve(keep["rel"])}}
+            return out
+
+        return [Action(**real(a)) for a in p["actions"]]
 
     def _apply_output(self, p: dict[str, Any], task_id: str, executor: Executor, lease: Any) -> dict[str, Any]:
         actions = self._actions(p)

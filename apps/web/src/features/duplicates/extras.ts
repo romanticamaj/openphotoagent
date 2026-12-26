@@ -29,9 +29,13 @@ export function extras(groups: DuplicateGroup[], kept: Kept): { path: string; by
 
 /** The list to work through elsewhere, a blank line between groups: a read-only library is cleaned up by hand. */
 export function listText(groups: DuplicateGroup[], kept: Kept, keep: string, extra: string): string {
+  // a file can be the one that stays in its exact group and extra in a near one: it goes, and is said once (SRCH-DUP-023)
+  const going = new Set(extras(groups, kept).map((f) => f.path));
+  const said = new Set<string>();
   return groups.map((g) => {
     const stays = keptId(g, kept);
-    const lines = (which: boolean, word: string) => g.members.filter((m) => (copyId(g, m) === stays) === which).flatMap((m) => filesOf(g, m)).map((p) => `${word}\t${p}`);
+    const files = g.members.flatMap((m) => filesOf(g, m).map((path) => ({ path, own: copyId(g, m) === stays })));
+    const lines = (which: boolean, word: string) => files.filter((f) => f.own === which && !(which && going.has(f.path)) && !said.has(f.path)).map((f) => (said.add(f.path), `${word}\t${f.path}`));
     return [...lines(true, keep), ...lines(false, extra)].join("\n");
-  }).join("\n\n");
+  }).filter(Boolean).join("\n\n");
 }

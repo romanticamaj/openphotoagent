@@ -313,3 +313,96 @@ def test_srch_dup_016_a_near_copy_says_every_place_it_is_in(embedded_pg):
         {"root_alias": "photos", "rel_path": "y2.jpg"}
     ]
     eng.dispose()
+
+
+def _task(client, kind):
+    r = client.post("/worker-api/v1/lease", json={"worker_id": "w1", "only_kinds": [kind]})
+    return r.json() if r.status_code == 200 and r.content else None
+
+
+def _plan(client, groups, **keep):
+    body = {"group_ids": [g["group_id"] for g in groups], "keep": keep}
+    return client.post("/api/v1/duplicates/cleanup-plan", json=body).json()["plan_id"]
+
+
+def _apply(client, pid):
+    """Approve, and do as the worker does: everything the plan names goes."""
+    r = client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    assert r.status_code == 200, r.text
+    t = _task(client, "apply")
+    rows = [{"action_id": a["action_id"], "status": "done", "dst_rel": a["src_rel"]} for a in t["payload"]["actions"]]
+    done = client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    assert done.status_code == 200, done.text
+    return t
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-024")
+def test_trash_024_every_action_names_the_copy_that_stays(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    groups = _two_groups(client, src, eng)
+    exact = next(g for g in groups if g["reason"] == "hash" and g["members"][0]["asset_id"] == "x")["group_id"]
+    pid = _plan(client, groups, **{exact: f"{src}/x2.jpg"})  # x1 goes, so it is not what y's copies are kept for
+    acts = {a["src_rel"]: a["payload"]["keep"] for a in _apply(client, pid)["payload"]["actions"]}
+    assert acts == {n: {"alias": "photos", "rel": "x2.jpg", "hash": "h-x"} for n in ("x1.jpg", "y1.jpg", "y2.jpg")}
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-025")
+def test_trash_025_two_plans_that_keep_opposite_copies_cannot_both_run(embedded_pg):
+    """回歸：兩份方向相反的草稿都能核准，照片在圖庫裡一份都不剩。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a.jpg", "b.jpg"])
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    keep_a, keep_b = _plan(client, [g]), _plan(client, [g], **{g["group_id"]: f"{src}/b.jpg"})
+    _apply(client, keep_b)
+    r = client.post(f"/api/v1/output-plans/{keep_a}/approve", json={})
+    assert r.status_code == 409 and r.json()["code"] == "KEPT_COPY_MISSING", r.text
+    assert _task(client, "apply") is None
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-025")
+def test_trash_025_a_draft_from_before_names_no_copy_and_is_made_again(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a.jpg", "b.jpg"])
+    pid = _plan(client, client.get("/api/v1/duplicates").json()["groups"])
+    with eng.begin() as c:
+        c.execute(text("UPDATE output_action SET payload=NULL"))
+    r = client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+    assert r.status_code == 409 and r.json()["code"] == "KEPT_COPY_MISSING", r.text
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-026")
+def test_trash_026_what_went_to_the_trash_is_no_duplicate_until_it_is_back(embedded_pg):
+    """回歸：清理完，同一組還列在頁面上，也還能選已在垃圾桶的那張來保留。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["a.jpg", "b.jpg"])
+    listed = client.get("/api/v1/duplicates").json()["groups"]
+    pid = _plan(client, listed)
+    _apply(client, pid)
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    r = client.post(f"/api/v1/output-plans/{pid}/undo", headers={"X-OPA-UI": "1"})
+    assert r.status_code == 200, r.text
+    t = _task(client, "undo")
+    rows = [{"action_id": a, "status": "undone"} for a in t["payload"]["action_ids"]]
+    client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    assert client.get("/api/v1/duplicates").json()["groups"] == listed
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("TRASH-026")
+def test_trash_026_a_near_copy_in_the_trash_leaves_its_group(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 2000, "0f0f0f0f0f0f0f0f", ["x.jpg"])
+    _asset(eng, src, "y", 1000, "0f0f0f0f0f0f0f0e", ["y.jpg"], w=800, h=600)
+    client.post("/api/v1/duplicates/recluster", json={})
+    [g] = client.get("/api/v1/duplicates").json()["groups"]
+    _apply(client, _plan(client, [g]))
+    assert client.get("/api/v1/duplicates").json()["groups"] == []
+    eng.dispose()

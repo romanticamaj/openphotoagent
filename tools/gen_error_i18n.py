@@ -34,6 +34,7 @@ EN = {
     "IMMICH_AUTH_FAILED": "Immich refused the API key",
     "QUERY_EXPIRED": "The dropped photo was removed from memory after 10 minutes, for privacy",
     "APPLY_INTERRUPTED": "Applying broke off and some items were not carried out; the rest can be undone, no file is lost",
+    "KEPT_COPY_MISSING": "The copy to keep is no longer in its place, so the other one was not moved; these files were not touched",
     "PATH_VIOLATION": "The destination name cannot be used (reserved, illegal characters or outside the root); skipped",
     "CONFIRM_TEXT_MISMATCH": "The confirmation text does not match (expected “{expected}”)",
     "NOT_FOUND": "This item was not found (it may not exist, or it is outside this token's folders)",

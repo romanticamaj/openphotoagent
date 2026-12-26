@@ -289,6 +289,9 @@ def finish(c: Any, t: Any, ok: bool, report: dict[str, Any]) -> tuple[bool, dict
             .values(status=bindparam("outcome"), error=bindparam("reason")),
             [{"aid": r["action_id"], "outcome": r["status"], "reason": r["error"]} for r in rows],
         )
+    from .organize import mark_trashed
+
+    mark_trashed(c, p.id, t.worker_id)
     errors = [r["error"] for r in rows if r["error"]]
     complete = ok and not errors and (bool(ids) or report.get("results") == [])
     result = {

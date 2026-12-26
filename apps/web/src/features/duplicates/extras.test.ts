@@ -25,7 +25,11 @@ it("[SRCH-DUP-017] 改留另一張時，多出來的跟著變；清單寫出留�
   expect(copyId(exact, exact.members[1])).toBe("s/y2.jpg");
   expect(copyId(near, near.members[1])).toBe("y");
   expect(extras([near], { n1: "y" }).map((f) => f.path)).toEqual(["photos/x.jpg"]);
-  expect(listText([exact, near], { "hash:y": "s/y2.jpg" }, "保留", "多的")).toBe(
-    ["保留\tphotos/y2.jpg", "多的\tphotos/y1.jpg", "", "保留\tphotos/x.jpg", "多的\tphotos/y1.jpg", "多的\tphotos/y2.jpg"].join("\n"),
+  expect(listText([near], { n1: "y" }, "保留", "多的")).toBe(["保留\tphotos/y1.jpg", "保留\tphotos/y2.jpg", "多的\tphotos/x.jpg"].join("\n"),
   );
+});
+
+it("[SRCH-DUP-023] 回歸：同一個檔案在兩組時，清單不會一處寫保留、另一處寫多的，也不重複列", () => {
+  const lines = listText([exact, near], {}, "保留", "多的").split("\n").filter(Boolean);
+  expect(lines).toEqual(["多的\tphotos/y2.jpg", "保留\tphotos/x.jpg", "多的\tphotos/y1.jpg"]);
 });

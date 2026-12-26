@@ -153,3 +153,22 @@ it("[ORG-UI-068] 從套用中變成完成：標記為剛完成", async () => {
   show(plan("applied", [{}]));
   expect((await screen.findByTestId("outcome", {}, { timeout: 3000 })).dataset.celebrate).toBe("true");
 });
+
+const cleanup = (status: string, rows: Array<{ status?: string; error?: string; keep: string }>) => {
+  const p = plan(status, rows.map((r) => ({ action: "trash", status: r.status })), { summary: { copy: 0, folders: 0, total: rows.length, trash: rows.length, kind: "cleanup" } });
+  return { ...p, actions: p.actions.map((a, i) => ({ ...a, error: rows[i].error ?? null, payload: { keep: { alias: "photos", rel: rows[i].keep, hash: "h" } } })) };
+};
+
+it("[TRASH-027] 清理計畫核准前列出會保留的檔案，每個一次", async () => {
+  show(cleanup("draft", [{ status: "planned", keep: "a/1.jpg" }, { status: "planned", keep: "a/1.jpg" }, { status: "planned", keep: "a/2.jpg" }]));
+  const box = await screen.findByTestId("plan-kept");
+  expect(box.querySelector("summary")?.textContent).toBe("會保留 2 個檔案");
+  expect(within(box).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["photos/a/1.jpg", "photos/a/2.jpg"]);
+});
+
+it("[TRASH-027] 因為要保留的那張不在而沒有移走時，說出原因，不只是「1 個失敗」", async () => {
+  show(cleanup("partially_applied", [{ status: "done", keep: "a/1.jpg" }, { status: "failed", error: "KEPT_COPY_MISSING", keep: "a/2.jpg" }]));
+  const box = await screen.findByTestId("outcome");
+  expect(box.textContent).toContain("1 個沒有移走，因為要保留的那一張已經不在原位");
+  expect(box.textContent).not.toContain("1 個失敗");
+});
