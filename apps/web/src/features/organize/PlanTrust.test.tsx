@@ -163,3 +163,26 @@ it("[ORG-UI-086] 計畫載入中與載入失敗都留在同一個頁框裡，有
   expect(within(alert).getByRole("button", { name: "重新檢查" })).toBeTruthy();
   await waitFor(() => expect(api.plan).toHaveBeenCalled());
 });
+
+it("[ORG-UI-103] 計畫頁寫出用了哪些門檻、從哪裡來；用預設值就不寫", async () => {
+  show(plan("draft", months, { thresholds: { accept: 0.6, review: 0.55, from: "chosen" }, reviews_pending: 0 }));
+  expect((await screen.findByTestId("plan-thresholds")).textContent).toBe("信心門檻：自動採用 0.60，待確認 0.55（這次調整的）");
+  expect(screen.queryByTestId("plan-unanswered")).toBeNull();
+});
+
+it("[ORG-UI-103] 套用基準測試的門檻也寫出來；預設值不寫", async () => {
+  const first = show(plan("draft", months, { thresholds: { accept: 0.95, review: 0.5, from: "settings" } }));
+  expect((await screen.findByTestId("plan-thresholds")).textContent).toContain("（圖庫設定的）");
+  first.unmount();
+  show(plan("draft", months, { thresholds: { accept: 0.8, review: 0.5, from: "default" } }));
+  await screen.findByTestId("plan-summary");
+  expect(screen.queryByTestId("plan-thresholds")).toBeNull();
+});
+
+it("[ORG-UI-104] 還有沒回答的照片時，核准前說清楚它們會去哪裡，並可以去確認", async () => {
+  show(plan("draft", months, { thresholds: { accept: 1, review: 0.55, from: "chosen" }, reviews_pending: 1200 }));
+  const note = await screen.findByTestId("plan-unanswered");
+  expect(note.textContent).toContain("還有 1,200 張待確認");
+  expect(note.textContent).toContain("「其他」");
+  expect(within(note).getByRole("link", { name: "開始確認" }).getAttribute("href")).toBe("/review");
+});

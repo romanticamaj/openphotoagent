@@ -13,7 +13,7 @@ import { FolderPicker } from "../../components/FolderPicker";
 import { LibraryFolders } from "../../components/LibraryFolders";
 import { EmptyState } from "../../components/EmptyState";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
-import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem } from "../../lib/api";
+import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem, type Thresholds } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
 import { fromApi } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
@@ -56,7 +56,8 @@ export function OrganizeWizard() {
     setMethod(null);
     setCats([]);
   }
-  const [thresholds, setThresholds] = useState({ accept: 0.8, review: 0.5 });
+  // null until a slider is moved: the server then uses the library's own (ORG-UI-102, ADR-0092)
+  const [thresholds, setThresholds] = useState<Thresholds | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   // a sample preview has come back for this method and these categories: creating the plan is the next step
   const [previewed, setPreviewed] = useState(false);
@@ -137,6 +138,7 @@ export function OrganizeWizard() {
       const extra: Record<string, unknown> = {};
       if (allowMove) Object.assign(extra, { action: "move", advanced: { allow_move: true } });
       if (method === "custom") extra.categories = cats;
+      if (method !== "by-date" && thresholds) extra.thresholds = thresholds;
       const j = await api.createJob(folder.source, method, target, extra);
       const ready = await waitForJob(j.id, (x) => x.status === "awaiting_approval", setRunning);
       if ((ready.reviews_pending ?? 0) > 0) {
@@ -301,7 +303,7 @@ export function OrganizeWizard() {
   function changeSource() {
     setFolder(null); clearExamples(); invalidatePreview(); setExamplesChanged(false);
     setAllowMove(false); setPreflight(null); setSubfolder(""); setRunning(null);
-    setThresholds({ accept: 0.8, review: 0.5 });
+    setThresholds(null);
   }
 
   return (
@@ -428,7 +430,7 @@ export function OrganizeWizard() {
             loading={preview.data.status === "running" && preview.data.items.length === 0} placeholders={preview.data.progress?.total}
             previewId={previewId} items={preview.data.items} estimate={preview.data.estimate}
             categories={method === "custom" ? cats : []} addExample={updateExamples}
-            names={names} thresholds={thresholds} setThresholds={setThresholds} lang={i18n.language} />
+            names={names} chosen={thresholds} library={preview.data.thresholds} setThresholds={setThresholds} lang={i18n.language} />
         </div>
       )}
       </div>
@@ -560,7 +562,8 @@ function PreviewPanel({
   items,
   estimate,
   names,
-  thresholds,
+  chosen,
+  library = DEFAULT_THRESHOLDS,
   setThresholds,
   lang,
 }: {
@@ -575,16 +578,23 @@ function PreviewPanel({
   items: PreviewItem[];
   estimate: { total: number; distribution: Record<string, number>; time: { p50_s: number } } | null;
   names: Map<string, string>;
-  thresholds: { accept: number; review: number };
-  setThresholds: (t: { accept: number; review: number }) => void;
+  /** what the sliders were moved to; null while they stand where the library's own are */
+  chosen: Thresholds | null;
+  library?: Thresholds;
+  setThresholds: (t: Thresholds) => void;
   lang: string;
 }) {
   const { t } = useTranslation();
   // thresholds never re-run inference (invariant 7): the server re-derives decisions from the stored stages
-  const changed = thresholds.accept !== 0.8 || thresholds.review !== 0.5;
+  const changed = chosen !== null;
+  const { accept, review } = chosen ?? library;
+  const shownAt = { accept: Math.max(THRESHOLD_FLOOR, accept), review: Math.max(THRESHOLD_FLOOR, review) };
+  // the one that moves takes the other along: asked about above the value it is accepted at, nothing would be asked
+  const move = (k: keyof Thresholds, v: number) =>
+    setThresholds(k === "accept" ? { accept: v, review: Math.min(shownAt.review, v) } : { accept: Math.max(shownAt.accept, v), review: v });
   const projected = useQuery({
-    queryKey: ["preview-decisions", previewId, thresholds, items.map((item) => item.asset_id)],
-    queryFn: () => api.rerender(previewId, thresholds),
+    queryKey: ["preview-decisions", previewId, chosen, items.map((item) => item.asset_id)],
+    queryFn: () => api.rerender(previewId, chosen!),
     enabled: changed && items.length > 0,
     retry: false,
   });
@@ -636,7 +646,7 @@ function PreviewPanel({
         ))}
       </div>
       {target && shown.length > 0 && <SampleTree items={shown} source={source} target={target} />}
-      {/* the 0.80 / 0.50 defaults suit most libraries: the sliders wait folded, one key away (ORG-UI-072) */}
+      {/* the defaults suit most libraries: the sliders wait folded, one key away (ORG-UI-072) */}
       <details data-testid="thresholds" className="org-thresholds">
         <summary>{t("organize.thresholdsAdvanced")}</summary>
         <p id="preview-threshold-note" className="text-sm text-[var(--text-muted)]">{t("organize.previewThresholdNote")}</p>
@@ -645,8 +655,8 @@ function PreviewPanel({
             <ThresholdRow
               key={k}
               label={t(k === "accept" ? "organize.acceptThreshold" : "organize.reviewThreshold")}
-              value={thresholds[k]}
-              onChange={(v) => setThresholds({ ...thresholds, [k]: v })}
+              value={shownAt[k]}
+              onChange={(v) => move(k, v)}
             />
           ))}
         </div>
@@ -675,11 +685,15 @@ function PreviewPanel({
   );
 }
 
+/** Under this every photo is 「其他」, whatever the sliders say (the server's own floor). */
+const THRESHOLD_FLOOR = 0.55;
+const DEFAULT_THRESHOLDS: Thresholds = { accept: 0.8, review: 0.5 };
+
 function ThresholdRow({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   return (
     <>
       <span>{label}</span>
-      <input type="range" className="min-w-0 w-full" min={0} max={1} step={0.01} value={value} aria-label={label} aria-describedby="preview-threshold-note" onChange={(e) => onChange(Number(e.target.value))} />
+      <input type="range" className="min-w-0 w-full" min={THRESHOLD_FLOOR} max={1} step={0.01} value={value} aria-label={label} aria-describedby="preview-threshold-note" onChange={(e) => onChange(Number(e.target.value))} />
       <span className="tnum">{value.toFixed(2)}</span>
     </>
   );

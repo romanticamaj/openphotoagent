@@ -1,5 +1,6 @@
 import json
 import math
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -175,3 +176,29 @@ def test_core_thr_023_a_suggestion_is_never_taken_by_itself():
     assert redecide({"emb": {"food": 0.5, "pets": 0.3, "other": 0.2}, "suggest_only": True}, Policy()).category is None
     lost = redecide({"emb": {"food": 0.2, "other": 0.8}, "suggest_only": True}, Policy())
     assert (lost.decision, lost.category) == ("other", None)
+
+
+@pytest.mark.tc("CORE-THR-024")
+def test_core_thr_024_asking_about_more_never_accepts_more():
+    """回歸：把「待確認」從 0.50 拉到 0.70，意見不同的照片（0.6 對 0.95）從待確認變成自動採用。"""
+    stage, said = Stage({"pets": 0.6, "food": 0.2}), VlmResult("food", 0.95)
+    for review in (0.5, 0.55, 0.7, 0.8):
+        out = decide(emb=stage, vlm=said, policy=Policy(accept=0.8, review=review))
+        assert (out.decision, out.reason) == ("needs_review", "conflict"), review
+
+
+@pytest.mark.tc("CORE-THR-024")
+def test_core_thr_024_raising_either_threshold_adds_no_accepted_photo():
+    grid = [x / 20 for x in range(21)]
+    levels = [0.55, 0.65, 0.75, 0.85, 0.95, 1.0]
+    for e in grid:
+        for v in grid:
+            for cat in ("pets", "food"):
+                emb, vlm = Stage({"pets": e, "food": (1 - e) / 2}), VlmResult(cat, v)
+
+                def taken(a, r, emb=emb, vlm=vlm):
+                    return decide(emb=emb, vlm=vlm, policy=Policy(accept=a, review=r)).decision == "accepted"
+
+                for a, b in pairwise(levels):
+                    assert taken(a, 0.55) or not taken(b, 0.55)
+                    assert taken(0.75, min(a, 0.75)) or not taken(0.75, min(b, 0.75))

@@ -99,7 +99,7 @@ it("[ORG-UI-072] 門檻滑桿收在預設收合的「進階」裡，仍可操作
   expect(box.open).toBe(false);
   expect(box.querySelector("summary")?.textContent).toContain("進階");
   expect(box.querySelectorAll("input[type=range]")).toHaveLength(2);
-  expect(box.textContent).toContain("只影響樣本預覽");
+  expect(box.textContent).toContain("套用到這次整理");
   box.open = true;
   fireEvent.change(within(box).getByRole("slider", { name: "自動採用門檻" }), { target: { value: "0.6" } });
   await waitFor(() => expect(screen.getByTestId("sample-summary").textContent).toContain("待確認 0"));

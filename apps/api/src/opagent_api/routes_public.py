@@ -10,7 +10,7 @@ from opagent_core.ids import uuid7
 from opagent_core.state_machine import JobStatus
 from opagent_db.schema import job, job_item, output_action, output_plan, result, source, worker, worker_task
 from opagent_doctor.codes import problem
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, insert, or_, select, update
 
 from .db import set_job_status
@@ -38,6 +38,15 @@ class Target(BaseModel):
     sub_path: str = ""
 
 
+class Thresholds(BaseModel):
+    """What the sliders of 整理 can be set to. Nothing under 0.55 is ever accepted (ADR-0092); a lower ``review`` means
+    0.55, the floor of every judged photo."""
+
+    model_config = ConfigDict(extra="forbid")
+    accept: float = Field(ge=0.55, le=1, allow_inf_nan=False)
+    review: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
 class JobIn(BaseModel):
     kind: str = "organize"
     source_id: str
@@ -50,6 +59,7 @@ class JobIn(BaseModel):
     categories: list[dict[str, Any]] | None = None  # preset "custom": [{key, name, description, examples}]
     queue_after: bool = False
     inference: dict[str, Any] | None = None  # {endpoint}: an external OpenAI-compatible server instead of the worker's
+    thresholds: Thresholds | None = None  # this plan only; None = the library's
 
 
 class PreflightIn(BaseModel):
@@ -240,6 +250,7 @@ def preflight(body: PreflightIn, req: Request) -> dict[str, Any]:
 @router.post("/jobs", status_code=201)
 def create_job(body: JobIn, req: Request) -> dict[str, Any]:
     st = _st(req)
+    _in_order(body.thresholds)
     if body.action == "move" and not body.advanced.get("allow_move"):
         raise HTTPException(
             422, detail={"code": "MOVE_REQUIRES_ADVANCED", "fixes": [{"id": "open_advanced", "type": "open_settings"}]}
@@ -247,6 +258,12 @@ def create_job(body: JobIn, req: Request) -> dict[str, Any]:
     with st.engine.begin() as c:
         jid = start_job(st, c, body)
     return get_job(jid, req)
+
+
+def _in_order(t: Thresholds | None) -> None:
+    """Asking from a higher value than accepting leaves nothing to ask about: those photos went to 「其他」."""
+    if t is not None and t.review > t.accept:
+        raise HTTPException(422, detail={"code": "VALIDATION", "message": "thresholds: review is above accept"})
 
 
 def start_job(st: AppState, c: Any, body: JobIn, extra: dict[str, Any] | None = None) -> str:
@@ -266,6 +283,11 @@ def start_job(st: AppState, c: Any, body: JobIn, extra: dict[str, Any] | None = 
 
     enforce(c, st, "job.start", body.model_dump())  # server-side enforcement (PF-073)
     jid = uuid7(st.clock)
+    kept = {}
+    if body.kind == "organize" and organize.task_config_for(body.preset, body.categories, c) is not None:
+        from .labels import plan_thresholds
+
+        kept = {"thresholds": plan_thresholds(c, body.thresholds.model_dump() if body.thresholds else None)}
     c.execute(
         insert(job).values(
             id=jid,
@@ -273,7 +295,7 @@ def start_job(st: AppState, c: Any, body: JobIn, extra: dict[str, Any] | None = 
             kind=body.kind,
             status=JobStatus.queued.value,
             mode=body.mode,
-            params={**body.model_dump(), **(extra or {}), "worker_id": s.worker_id},
+            params={**body.model_dump(exclude={"thresholds"}), **(extra or {}), "worker_id": s.worker_id, **kept},
         )
     )
     from .operations import ensure_operation
@@ -599,7 +621,11 @@ def _preview_items(c: Any, j: Any, thresholds: dict[str, float] | None, template
 
     from . import organize
 
-    pol = Policy(**{k: v for k, v in (thresholds or {}).items() if k in ("accept", "review")})
+    pol = None
+    if thresholds:  # only shown, never stored: brought into the range a plan would take
+        accept = min(1.0, max(Policy().min_confidence, thresholds.get("accept", Policy().accept)))
+        pol = Policy(accept=accept, review=min(accept, thresholds.get("review", Policy().review)))
+    # None: what a plan made now would use (ORG-057)
     labels = organize.labels_for(c, j.id, pol)
     rows = [r for r in organize._source_assets(c, j.params["source_id"]) if r.asset_id in labels]
     planned = plan(
@@ -638,12 +664,16 @@ def get_preview(preview_id: str, req: Request) -> dict[str, Any]:
             )
         ).scalar_one()
         elapsed = (_st(req).clock.now() - j.created_at).total_seconds() if j.created_at else 0.0
+        from .labels import thresholds_of, workspace_policy
+
+        used = thresholds_of(workspace_policy(c))
     return {
         "id": preview_id,
         "status": "ready" if ready else "running",
         # how far the samples are, for the wizard while it waits (ORG-013, invariant 9)
         "progress": {"done": int(n_done), "total": int(n_total), "elapsed_s": round(max(0.0, elapsed), 1)},
         "items": items,
+        "thresholds": used,  # where the sliders start
         "estimate": j.params.get("estimate"),  # library-wide forecast (ORG-007); null until the worker reports
     }
 
@@ -745,6 +775,15 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
         hints: dict[str, Any] = {}
         if status == "draft" and params.get("outcome") != "discarded":
             hints["output_space"] = output_space(c, plan_id, plan_worker(c, j))
+            if params.get("thresholds") and params.get("task_config"):
+                from opagent_db.schema import review
+
+                hints["thresholds"] = params["thresholds"]
+                hints["reviews_pending"] = c.execute(  # these are in 「其他」 until someone answers
+                    select(func.count())
+                    .select_from(review)
+                    .where(review.c.job_id == j.id, review.c.status == "pending")
+                ).scalar_one()
         if params.get("origin") == "video":
             from . import video_index
 

@@ -124,6 +124,7 @@
 | CORE-THR-021 | 候選被截斷時 other 不是定論（ADR-0030） | 截斷、V=other | `needs_review`、reason=`shortlist`；重算結果相同 | U | — |
 | CORE-THR-022 | 沒有 VLM 時，只有路由判定可採用的才自動採用（回歸，ADR-0001 的表、ADR-0083） | 無範例、無 VLM：E=food 0.85（低於 τ 0.90）；0.91；3 張範例時的 0.85；0.40 | `needs_review`（low_confidence、category=food）；`accepted`；`accepted`；`other` | U | #45 |
 | CORE-THR-023 | 只供建議的分數不自動採用（ADR-0087） | `suggest_only`、food 0.99；門檻調低到 0.5／0.6；other 最高 | 一律 `needs_review`；other 最高或低於下限為 `other`；沒有這個旗標時行為不變 | U | — |
+| CORE-THR-024 | 回歸：調高門檻不會多自動採用任何照片（ADR-0092） | E=pets 0.6、V=food 0.95，待確認 0.50～0.80；另外掃過 E、V、類別的格點 | 前者一律 `needs_review`、reason=`conflict`；調高任一門檻都不會讓原本不自動採用的照片變成自動採用 | U | #46 |
 
 ### 1.4 CORE-SM：狀態機（02 §4.2 Job、06 §5.3 Operation、02 §3.2 output_plan）
 
@@ -1078,6 +1079,7 @@
 | E2E-B-009 | 外接硬碟離線 | Job 中把 fixture root 改名 | 來源顯示「離線」、Operation 等待原因 `SOURCE_OFFLINE`（不是失敗）；改回後自動繼續 | E/X | #53、DoD 5.3 |
 | E2E-B-010 | 全鍵盤完成旅程 B | 不使用滑鼠完成 E2E-B-001 | 每一步可用 Tab／Enter／方向鍵完成 | A | #90 |
 | E2E-B-011 | 回歸：復原時畫面的張數跟著磁碟走 | 依日期整理 20 張後復原，每個檔案間隔 0.3 秒 | 途中至少看到 3 個 0 與 20 之間的數字，且不多於磁碟上已移除的；結束後全部還原 | E | #48 |
+| E2E-B-012 | 調過的門檻用在建立的計畫（ADR-0092） | 預覽後把「自動採用」拉到 1.00，再建立計畫 | 待確認的張數不少於預覽中待確認的樣本數 | E | #46 |
 
 ### 12.3 搜尋、Lightbox、選取
 
@@ -1320,6 +1322,9 @@
 | ORG-UI-099 | 回歸：預覽與待確認頁說同一個類別 | 拿不準的樣本，建議寵物 64% | 「建議：寵物 64%」，不寫「其他 64%」 | C | #— |
 | ORG-UI-100 | 回歸：建立計畫中寫得出進度（不變量 9） | 掃描剛開始、已讀 4,200 個檔案但沒有總數、分析 30／120 張 | 有經過時間；沒有總數時是移動的進度條，不寫 0%；「已讀取 4,200 個檔案」；「30／120 張」、25% 與剩餘時間 | C | #99、#28 |
 | ORG-UI-101 | 回歸：建立計畫時不顯示原始代碼，也沒有空白的時間 | 分析 20／20 張、ETA 狀態 `unknown`、剛開始 0 秒 | 沒有「unknown」，沒有後面空白的「已經過」；寫「正在建立計畫…」而不是「分析中…」 | C | #99、#28 |
+| ORG-UI-102 | 門檻滑桿用在這次的計畫（ADR-0092） | 圖庫門檻 0.92；沒有動過、動過、互相越過、改成依日期 | 滑桿從 0.92 開始；沒有動過或依日期時不送門檻；兩個門檻不會交叉，最低 0.55 | C | #46 |
+| ORG-UI-103 | 計畫頁寫出用了哪些門檻 | 這次調整的、圖庫設定的、預設的 | 前兩者寫出兩個值與來源；預設的不寫 | C | #46 |
+| ORG-UI-104 | 核准前說清楚沒回答的照片會去哪裡 | 草稿還有 1,200 張待確認 | 寫出張數與「其他」，並有「開始確認」的連結 | C | #44 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |
