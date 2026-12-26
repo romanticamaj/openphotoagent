@@ -26,6 +26,8 @@ export function useGlide(ids: string[]): RefObject<HTMLDivElement | null> {
       if (!from) return cards[i]?.style.setProperty("--enter", String(fresh++));
       const [dx, dy] = [from[0] - now[i][0], from[1] - now[i][1]];
       if ((!dx && !dy) || width !== before.width || !allowsMotion()) return;
+      // to another row and another column: it would cross the cards between, so it fades in where it is (MOTION-065)
+      if (dx && dy) return void cards[i].animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: MOTION.base, easing: EASE_OUT });
       // over the others and not see-through: two captions on top of each other cannot be read
       const over = { zIndex: 1, backgroundColor: "var(--bg)" };
       cards[i].animate([{ ...over, transform: `translate(${dx}px, ${dy}px)` }, { ...over, transform: "none" }], { duration: MOTION.slow, easing: EASE_OUT });

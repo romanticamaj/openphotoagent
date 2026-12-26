@@ -109,6 +109,7 @@
     "doneTo": "Copied {n} videos to {dest}",
     "applyCount": "{done} of {total} videos",
     "applyBytes": "Copied {done} of {total}",
+    "applyCheck": "{total} written, checking the files…",
     "undoCount": "{done} of {total} videos restored"
   },
   "film": {

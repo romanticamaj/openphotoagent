@@ -173,3 +173,11 @@ it("[VID-DRAFT-UI-018] 回歸：複製大影片時寫出位元組與「支影片
   await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已複製 1.2 GB／4.8 GB · 0／2 支影片"));
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
 });
+
+it("[VID-DRAFT-UI-019] 回歸：位元組都寫完、支數還沒到時，說正在核對，不是停著不動（4.6 GB 的複製停了兩秒多）", async () => {
+  const two = [0, 1].map((i) => ({ ...action, id: `a${i}`, status: "planned" }));
+  f.operations.mockResolvedValue([{ id: "op", type: "output.apply", status: "running", subject: { media: "video" },
+    progress: { done: 1, total: 2, unit: "files", bytes_done: 4_800_000_000, bytes_total: 4_800_000_000, fraction: 1 } }]);
+  show({ status: "applying", actions: two });
+  await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已寫入 4.8 GB，正在核對檔案… · 1／2 支影片"));
+});

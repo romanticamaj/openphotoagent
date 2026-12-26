@@ -70,7 +70,9 @@ export function ApplyProgress({ plan }: { plan: Plan }) {
   const { bytes_done: there, bytes_total: all, fraction } = (op?.progress ?? {}) as { bytes_done?: number; bytes_total?: number; fraction?: number };
   if (plan.origin === "video") {
     const count = t("videoDraft.applyCount", { done, total });
-    const size = all ? t("videoDraft.applyBytes", { done: formatBytes(there ?? 0, i18n.language), total: formatBytes(all, i18n.language) }) + " · " : "";
+    // every byte is there, but a copy counts only once it has been read back and compared (VID-DRAFT-UI-019)
+    const checking = all && (there ?? 0) >= all && done < total;
+    const size = checking ? t("videoDraft.applyCheck", { total: formatBytes(all, i18n.language) }) + " · " : all ? t("videoDraft.applyBytes", { done: formatBytes(there ?? 0, i18n.language), total: formatBytes(all, i18n.language) }) + " · " : "";
     return <Meter done={done} total={total} fraction={all ? fraction : undefined} testId="apply-count" label={t("videoDraft.progress")} text={size + count} />;
   }
   return <Meter done={done} total={total} testId="apply-count" label={t("organize.applyProgressLabel")} text={t("organize.applyCount", { done, total })} />;

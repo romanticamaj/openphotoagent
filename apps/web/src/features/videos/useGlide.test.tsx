@@ -53,3 +53,19 @@ it("[MOTION-064] 回歸：快速連打時不會有一格全空：新的卡片一
   expect(Number(from?.[1])).toBeGreaterThanOrEqual(0.3);
   expect(css).toMatch(/\.films h1:focus-visible \{ outline: none; \}/);
 });
+
+it("[MOTION-065] 回歸：要斜著穿過別的卡片的影片改為淡入，不滑動（快速改查詢時兩張卡片與檔名疊在一起）", () => {
+  const page = render(<Grid ids={["a", "b", "c", "d"]} />);
+  animate.mockClear();
+  page.rerender(<Grid ids={["b", "c", "d"]} />); // b and d one to the left in their row; c up into another row and column
+  const frames = Object.fromEntries(animate.mock.calls.map(([f], n) => [(animate.mock.contexts[n] as HTMLElement).dataset.id, f]));
+  expect(frames.b[0].transform).toBe("translate(100px, 0px)");
+  expect(frames.d[0].transform).toBe("translate(100px, 0px)");
+  expect(frames.c.every((f: Keyframe) => !("transform" in f))).toBe(true);
+  expect(Number(frames.c[0].opacity)).toBeGreaterThanOrEqual(0.3); // seen from its first frame, as a new one is (MOTION-064)
+});
+
+it("[VID-UI-035] 手機上還沒選影片時，不佔一列說明最多能選幾支（選滿時會說）", () => {
+  const css = readFileSync("src/features/videos/video-copy.css", "utf8");
+  expect(css).toMatch(/@media \(max-width: 640px\) \{ \.video-choice\[data-active="false"\] \{ display: none; \} \}/);
+});

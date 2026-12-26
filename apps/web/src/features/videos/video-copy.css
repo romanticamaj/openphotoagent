@@ -14,6 +14,8 @@
   padding-block: 8px;
 }
 .video-choice button.underline { margin-left: auto; }
+/* the boxes on the cards say enough, and the limit is said when it is reached: the videos begin higher (VID-UI-035) */
+@media (max-width: 640px) { .video-choice[data-active="false"] { display: none; } }
 .video-pick { position: relative; min-width: 0; }
 .video-pick .film-tile { width: 100%; }
 .video-pick[data-selected="true"] .film-tile { outline: 2px solid var(--accent); outline-offset: 3px; }
