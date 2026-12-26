@@ -246,3 +246,70 @@ def test_srch_dup_012_every_member_says_which_folder_it_is_in(embedded_pg):
     assert {(m["root_alias"], m["rel_path"]) for m in groups["hash"]} == {("photos", "a/x.jpg"), ("photos", "b/x.jpg")}
     assert {(m["root_alias"], m["rel_path"]) for m in groups["near"]} == {("photos", "a/x.jpg"), ("photos", "z/y.jpg")}
     eng.dispose()
+
+
+def _actions(eng, pid):
+    with eng.begin() as c:
+        return (
+            c.execute(text("SELECT src_rel FROM output_action WHERE plan_id=:p ORDER BY src_rel"), {"p": pid})
+            .scalars()
+            .all()
+        )
+
+
+def _two_groups(client, src, eng):
+    """x is in two places, and y is a smaller copy that is in two places as well."""
+    assert client.post(
+        "/worker-api/v1/register", json={"worker_id": "w1", "roots": [{"alias": "photos", "mode": "rw"}]}
+    ).is_success
+    _asset(eng, src, "x", 2000, "0f0f0f0f0f0f0f0f", ["x1.jpg", "x2.jpg"])
+    _asset(eng, src, "y", 1000, "0f0f0f0f0f0f0f0e", ["y1.jpg", "y2.jpg"], w=800, h=600)
+    client.post("/api/v1/duplicates/recluster", json={})
+    groups = client.get("/api/v1/duplicates").json()["groups"]
+    assert sorted(g["reason"] for g in groups) == ["hash", "hash", "near"]
+    return groups
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-014")
+def test_srch_dup_014_a_file_in_two_groups_is_moved_once(embedded_pg):
+    """回歸：同一張照片在「完全相同」與「近似」兩組，全選後同一個檔案排了兩次。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    groups = _two_groups(client, src, eng)
+    r = client.post("/api/v1/duplicates/cleanup-plan", json={"group_ids": [g["group_id"] for g in groups]}).json()
+    assert _actions(eng, r["plan_id"]) == ["x2.jpg", "y1.jpg", "y2.jpg"] and r["trash"] == 3
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-015")
+def test_srch_dup_015_the_person_chooses_which_one_stays(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    groups = _two_groups(client, src, eng)
+    near = next(g for g in groups if g["reason"] == "near")["group_id"]
+    exact = next(g for g in groups if g["reason"] == "hash" and g["members"][0]["asset_id"] == "x")["group_id"]
+    url = "/api/v1/duplicates/cleanup-plan"
+    r = client.post(url, json={"group_ids": [near], "keep": {near: "y"}}).json()
+    assert _actions(eng, r["plan_id"]) == ["x1.jpg", "x2.jpg"]
+    r = client.post(url, json={"group_ids": [exact], "keep": {exact: f"{src}/x2.jpg"}}).json()
+    assert _actions(eng, r["plan_id"]) == ["x1.jpg"]
+    for keep in ({near: "nobody"}, {exact: f"{src}/gone.jpg"}, {"other": "x"}):  # never a group with nothing kept
+        r = client.post(url, json={"group_ids": [near, exact], "keep": keep})
+        assert r.status_code == 409 and r.json()["code"] == "SELECTION_CHANGED", r.text
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-016")
+def test_srch_dup_016_a_near_copy_says_every_place_it_is_in(embedded_pg):
+    client, src, eng = _env(embedded_pg.dsn)
+    near = next(g for g in _two_groups(client, src, eng) if g["reason"] == "near")
+    where = {m["asset_id"]: m["locations"] for m in near["members"]}
+    assert where["y"] == [{"root_alias": "photos", "rel_path": f"y{i}.jpg"} for i in (1, 2)]
+    with eng.begin() as c:
+        c.execute(text("UPDATE asset_location SET missing=true WHERE rel_path='y1.jpg'"))
+    near = next(g for g in client.get("/api/v1/duplicates").json()["groups"] if g["reason"] == "near")
+    assert {m["asset_id"]: m["locations"] for m in near["members"]}["y"] == [
+        {"root_alias": "photos", "rel_path": "y2.jpg"}
+    ]
+    eng.dispose()

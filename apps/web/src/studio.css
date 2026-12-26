@@ -430,3 +430,5 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 .search-field .search-person:hover { color: var(--text); background: var(--surface-2); }
 @media (max-width: 1100px) { .desk-find > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 .desk-find { display: inline-flex; align-items: center; gap: 6px; }
+/* the copy that stays is framed, so the choice is seen on the photos too (SRCH-DUP-018); the words say it as well */
+.dup-copy[data-kept="true"] img { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }

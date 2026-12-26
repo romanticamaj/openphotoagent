@@ -1676,6 +1676,22 @@
     "failed": "A task failed — click to see why"
   },
   "duplicates": {
+    "pickFirst": "Tick the groups to clean up first",
+    "total": "{n} extra files, {size} in all",
+    "all": "All {n}",
+    "exactN": "Exact {n}",
+    "nearN": "Near {n}",
+    "show": "Which to show",
+    "keepThis": "Keep this one",
+    "keepFile": "Keep {file} instead",
+    "kept": "This one stays",
+    "compare": "Compare side by side",
+    "copyList": "Copy the file list",
+    "copied": "Copied the list of {n} groups",
+    "copyFailed": "The list was not copied. Try again.",
+    "listKeep": "keep",
+    "listExtra": "extra",
+    "refused": "No plan was made and no file was touched. The photos may have changed; the list is up to date again, so choose once more.",
     "enlarge": "Enlarge {file}",
     "open": "Show in folder",
     "reveal": "Show {file} in its folder",
@@ -1689,7 +1705,7 @@
     "near": "Similar",
     "makePlan": "Create clean-up plan (move {count} to trash)",
     "empty": "No duplicates found",
-    "explain": "Each group keeps its best copy (highest resolution, largest file, earliest date); the others move to the folder's trash and can be restored at any time.",
+    "explain": "In each group the best copy is set to stay (highest resolution, largest file, earliest date), and you can keep another; the rest move to the folder's trash and can be restored at any time.",
     "explainReadOnly": "Photos that are the same or nearly the same. Every folder of the library is read-only, so you can look, but copies cannot go to the trash."
   },
   "mcp": {

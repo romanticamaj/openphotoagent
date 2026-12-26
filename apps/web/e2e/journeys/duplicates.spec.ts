@@ -43,3 +43,38 @@ test("[TRASH-014] 選一張照片 → 移到垃圾桶 → 計畫頁核准 → �
   const restored = snapshot(lib.dups);
   for (const [k, v] of Object.entries(before)) expect(restored[k]).toEqual(v); // every file back, bytes and mtime
 });
+
+test("[SRCH-DUP-022] 改留另一張 → 核准後留下的就是選的那個檔案 → 復原", async ({ page, request }) => {
+  const lib = await (await request.post("/__e2e/dup-library")).json();
+  const before = snapshot(lib.dups);
+  await page.goto("/duplicates");
+  await expect(page.getByTestId("dup-total")).toHaveText(/^多出 20 個檔案，共 [\d.]+ [KM]B$/);
+  const group = page.getByTestId("dup-group").first();
+  const other = group.locator('figure[data-kept="false"]');
+  const [file, folder] = await other.locator("figcaption > span").allTextContents(); // its name, then its folder
+  await other.getByRole("button", { name: /^改留 / }).click();
+  await expect(group.locator('figure[data-kept="true"]')).toContainText(folder);
+  if (process.env.OPAGENT_E2E_SHOTS) {
+    await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/dups.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/dups-phone.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+  await group.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "產生清理計畫（移到垃圾桶 1 張）" }).click();
+  await page.getByRole("button", { name: "核准並開始" }).click();
+  await expect(page.getByTestId("done-title")).toHaveText("整理完成", { timeout: 30_000 });
+  const after = snapshot(lib.dups);
+  const gone = Object.keys(before).filter((k) => before[k] !== "dir" && !(k in after));
+  expect(gone).toHaveLength(1);
+  const sub = folder.split("/").pop()!; // photos of one group have the same name in two folders
+  expect(gone[0].endsWith(`/${file}`)).toBe(true);
+  expect(gone[0].startsWith(`${sub}/`)).toBe(false);
+  expect(after[`${sub}/${file}`]).toEqual(before[`${sub}/${file}`]);
+  await page.getByRole("button", { name: "復原" }).click();
+  await page.getByRole("button", { name: "確定復原" }).click();
+  await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
+  const restored = snapshot(lib.dups);
+  for (const [k, v] of Object.entries(before)) expect(restored[k]).toEqual(v);
+});

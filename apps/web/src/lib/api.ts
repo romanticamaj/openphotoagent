@@ -473,7 +473,9 @@ export type Review = {
 };
 
 export type DuplicateMember = {
-  root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string };
+  root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string;
+  /** a near copy: every file it is in, the ones a clean-up would move (SRCH-DUP-016) */
+  locations?: Array<{ root_alias: string; rel_path: string }> };
 export type DuplicateGroup = {
   group_id: string;
   reason: "hash" | "near";
@@ -653,7 +655,8 @@ export const api = {
   /** a photo's near-duplicate group, its kept photo first (SRCH-DUP-011) */
   assetDuplicates: (id: string) =>
     req<{ photos: Array<{ asset_id: string; ch: string | null; rot?: number; taken_at?: string | null }> }>("GET", `/assets/${encodeURIComponent(id)}/duplicates`),
-  cleanupPlan: (group_ids: string[]) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids }),
+  /** `keep`: the copy that stays, for the groups where it is not the representative (SRCH-DUP-015) */
+  cleanupPlan: (group_ids: string[], keep: Record<string, string> = {}) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids, keep }),
   recommendation: (worker_id: string) => req<Recommendation>("GET", `/onboarding/recommendation?worker_id=${encodeURIComponent(worker_id)}`),
   installCombo: (worker_id: string, variants: string[]) =>
     req<{

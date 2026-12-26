@@ -89,9 +89,20 @@ def list_duplicates(req: Request) -> dict[str, Any]:
                 .order_by(asset_location.c.asset_id, asset_location.c.missing, asset_location.c.rel_path)
             )
         }
+        places: dict[str, list[dict[str, Any]]] = {}  # every file a clean-up would move (SRCH-DUP-016)
+        for r in c.execute(
+            select(asset_location.c.asset_id, asset_location.c.rel_path, source.c.root_alias)
+            .join(source, source.c.id == asset_location.c.source_id)
+            .where(
+                asset_location.c.asset_id.in_(select(duplicate_member.c.asset_id)), asset_location.c.missing.is_(False)
+            )
+            .order_by(source.c.root_alias, asset_location.c.rel_path)
+        ):
+            places.setdefault(r.asset_id, []).append({"root_alias": r.root_alias, "rel_path": r.rel_path})
     by_group: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        by_group.setdefault(r.group_id, []).append({**_asset_view(r), **(first_loc.get(r.id) or {"rel_path": None})})
+        where = {**(first_loc.get(r.id) or {"rel_path": None}), "locations": places.get(r.id, [])}
+        by_group.setdefault(r.group_id, []).append({**_asset_view(r), **where})
     for gid, members in by_group.items():
         rep = representative(members)
         groups.append(
@@ -244,6 +255,9 @@ def similar(
 
 class CleanupIn(BaseModel):
     group_ids: list[str]
+    #: group → the copy to keep instead of the representative: a near group's asset id, an exact group's
+    #: "source_id/rel_path" (SRCH-DUP-015)
+    keep: dict[str, str] = {}
 
 
 @router.post("/duplicates/cleanup-plan")
@@ -258,6 +272,14 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
     groups = [g for g in list_duplicates(req)["groups"] if g["group_id"] in wanted]
     if not groups:
         raise HTTPException(404, detail={"code": "NOT_FOUND"})
+
+    def copy_id(g: dict[str, Any], m: dict[str, Any]) -> str:
+        return f"{m['source_id']}/{m['rel_path']}" if g["reason"] == "hash" else str(m["asset_id"])
+
+    # the list may have changed since the choice was made: a group without the chosen copy would keep none
+    there = {g["group_id"]: {copy_id(g, m) for m in g["members"]} for g in groups}
+    if any(kept not in there.get(gid, ()) for gid, kept in body.keep.items()):
+        raise HTTPException(409, detail={"code": "SELECTION_CHANGED"})
     with st.engine.begin() as c:
         srcs = {r.id: r for r in c.execute(select(source)).all()}
         modes = {}
@@ -266,9 +288,11 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
                 modes[(wid, r["alias"])] = r.get("mode", "ro")
         drops: list[tuple[str, str, str, str]] = []  # (asset_id, source_id, rel_path, hash)
         for g in groups:
-            rep = g["representative"]["asset_id"]
+            rep = body.keep.get(g["group_id"]) or g["representative"]["asset_id"]
             if g["reason"] == "hash":
-                drops += [(m["asset_id"], m["source_id"], m["rel_path"], "") for m in g["members"][1:]]
+                kept = body.keep.get(g["group_id"]) or copy_id(g, g["members"][0])
+                rest = [m for m in g["members"] if copy_id(g, m) != kept]
+                drops += [(m["asset_id"], m["source_id"], m["rel_path"], "") for m in rest]
             else:
                 for m in g["members"]:
                     if m["asset_id"] == rep:
@@ -279,6 +303,7 @@ def cleanup_plan(body: CleanupIn, req: Request) -> dict[str, Any]:
                         )
                     ).all():
                         drops.append((m["asset_id"], sid, rel, ""))
+        drops = list(dict.fromkeys(drops))  # a photo can be in an exact and a near group: its file moves once
         return trash_plan(st, c, srcs, modes, drops, "cleanup", {"groups": sorted(wanted)})
 
 
