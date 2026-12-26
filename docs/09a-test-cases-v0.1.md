@@ -1349,6 +1349,7 @@
 | ORG-UI-109 | 回歸：缺看圖模型時說得清楚並能下載 | 依內容、模型未下載；下載被拒 | 說出模型名稱與大小，有「下載（大小）」，「可用」旁寫「尚未下載」；被拒時說沒有開始並帶到模型頁；不出現 classify 或 {size} | C | #27、#48 |
 | ORG-UI-110 | 回歸：同一資料夾還有一份整理 | 409 `JOB_CONFLICT_RUNNING` | 不露出工作代號，只有「打開那一份」，會到那份計畫 | C | #27 |
 | ORG-UI-111 | 同 109，在真的瀏覽器 | 沒有模型 → 依內容 → 下載 | 下載完成後自己解鎖「預覽」 | E | #27 |
+| ORG-UI-112 | 回歸：暫停中的整理列在整理頁 | 一份暫停、一份執行中 | 列出暫停的那份與做到哪裡，連到計畫；執行中的不列 | C | #48 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

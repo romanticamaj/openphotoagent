@@ -565,6 +565,7 @@
     "resume": "繼續",
     "pausedHere": "已暫停，還沒做完的檔案都沒有動。",
     "runChoices": "暫停後可以接著做。取消會停在這裡，已經複製或移動的檔案可以復原。",
+    "heldAt": "已暫停：做到 {done}／{total}",
     "waitingPlans": "還沒完成的計畫",
     "stillToAnswer": "還有 {n} 張待確認",
     "goOnReview": "接著確認",

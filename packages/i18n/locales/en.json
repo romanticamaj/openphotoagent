@@ -565,6 +565,7 @@
     "resume": "Resume",
     "pausedHere": "Paused. Files that are not done yet have not been touched.",
     "runChoices": "Pause and you can go on later. Cancel stops here, and files already copied or moved can be undone.",
+    "heldAt": "Paused at {done} of {total}",
     "waitingPlans": "Plans not finished yet",
     "stillToAnswer": "{n} still to review",
     "goOnReview": "Go on reviewing",

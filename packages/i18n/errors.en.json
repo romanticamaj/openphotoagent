@@ -295,7 +295,7 @@
   },
   "JOB_CONFLICT_RUNNING": {
     "cta": "View job (queue after it)",
-    "message": "Another plan for this folder is not finished; finish or stop it, then organize again",
+    "message": "Another plan for this folder is not finished",
     "severity": "B",
     "title": "Another plan for this folder is not finished"
   },
