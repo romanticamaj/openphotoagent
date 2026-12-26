@@ -872,7 +872,7 @@ Fix 共有欄位：`fix_id`、`type`、`label`、`primary`、`requires_permissio
 | 49 | `NET_PORT_IN_USE` | B | 連接埠 {port} 已被 {process} 使用 | 自動改用其他連接埠 | Switch to a free port |
 | 50 | `TIME_SKEW` | W／B | 系統時間與伺服器相差 {s} 秒 | 複製時間同步指令 | Copy time-sync command |
 | 51 | `JOB_NOTHING_TO_DO` | W | 所有照片都已處理過（快取命中 100%） | 只重套門檻／規則（強制重跑） | Re-apply thresholds (force rerun) |
-| 52 | `JOB_CONFLICT_RUNNING` | B | 同一個來源已有任務「{job}」在執行 | 查看該任務（排在它後面） | View job (queue after it) |
+| 52 | `JOB_CONFLICT_RUNNING` | B | 這個資料夾還有一份整理沒有結束；先完成或停止它，再整理一次 | 查看該任務（排在它後面） | View job (queue after it) |
 | 53 | `SEARCH_INDEX_INCOMPLETE` | W | {n} 張照片尚未建立搜尋向量，結果可能不完整 | 建立索引（{eta}） | Build index ({eta}) |
 | 54 | `SEARCH_MODEL_MISMATCH` | W | 搜尋索引是用 {old} 建立的，與目前預設 {new} 不同 | 重建索引（{eta}） | Reindex ({eta}) |
 | 55 | `PLAN_STALE` | B | 計畫建立後有 {n} 個檔案被變更 | 重新探測衝突 | Re-check conflicts |

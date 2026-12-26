@@ -112,7 +112,7 @@ EN = {
     "NET_PORT_IN_USE": "Port {port} is used by {process}",
     "TIME_SKEW": "The system clock differs from the server by {s} seconds",
     "JOB_NOTHING_TO_DO": "Every photo has already been processed (100% cache hits)",
-    "JOB_CONFLICT_RUNNING": "A job “{job}” is already running on the same source",
+    "JOB_CONFLICT_RUNNING": "Another plan for this folder is not finished; finish or stop it, then organize again",
     "SEARCH_INDEX_INCOMPLETE": "{n} photos have no search vectors yet; results may be incomplete",
     "SEARCH_MODEL_MISMATCH": "The search index was built with {old}, which differs from the current default {new}",
     "PLAN_STALE": "{n} files changed after the plan was created",

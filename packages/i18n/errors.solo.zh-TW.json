@@ -7,10 +7,6 @@
     "message": "「{path}」不在本機引擎允許的資料夾內",
     "title": "「{path}」不在本機引擎允許的資料夾內"
   },
-  "JOB_CONFLICT_RUNNING": {
-    "message": "這個資料夾還有一份整理沒有結束；先完成或停止它，再整理一次",
-    "title": "這個資料夾還有一份整理沒有結束；先完成或停止它，再整理一次"
-  },
   "MCP_APPLY_REQUESTS_DISABLED": {
     "message": "這個圖庫沒有開放 AI 助手請求套用整理",
     "title": "這個圖庫沒有開放 AI 助手請求套用整理"
