@@ -36,7 +36,7 @@ from sqlalchemy import ARRAY, Text, any_, cast, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from . import queue as q
-from .db import offset_minutes, set_job_status, to_aware
+from .db import among, offset_minutes, set_job_status, to_aware
 from .operations import ensure_operation, set_op_status
 from .state import DEFAULT_WS
 
@@ -203,7 +203,7 @@ def mark_trashed(c: Any, action_ids: list[str], worker_id: str, back: bool = Fal
     scan to notice, the duplicates page went on offering it as the copy to keep. ``action_ids``: only the files this
     report changed, since another plan may have moved the others in between (TRASH-031)."""
     a = output_action.c
-    rows = c.execute(select(a.src_alias, a.src_rel, a.src_hash).where(a.id.in_(action_ids), a.action == "trash"))
+    rows = c.execute(select(a.src_alias, a.src_rel, a.src_hash).where(among(a.id, action_ids), a.action == "trash"))
     _mark(c, [tuple(r) for r in rows], worker_id, missing=not back)
 
 
@@ -211,7 +211,7 @@ def mark_kept_missing(c: Any, plan_id: str, action_ids: list[str], worker_id: st
     """The worker did not find the copy a clean-up keeps: it is not offered again, or a new plan would name it again
     and fail the same way until the next scan (TRASH-030). A scan that finds it brings it back."""
     a = output_action.c
-    named = c.execute(select(a.payload["keep"]).where(a.plan_id == plan_id, a.id.in_(action_ids))).scalars()
+    named = c.execute(select(a.payload["keep"]).where(a.plan_id == plan_id, among(a.id, action_ids))).scalars()
     _mark(c, [(k["alias"], k["rel"], k["hash"]) for k in named if k], worker_id, missing=True)
 
 
@@ -232,12 +232,12 @@ def _mark(c: Any, files: list[tuple[str, str, str]], worker_id: str, *, missing:
         .where(
             source.c.worker_id == worker_id,
             loc.missing.is_not(missing),
-            asset.c.content_hash.in_({digest for _file, digest in wanted}),
+            among(asset.c.content_hash, {digest for _file, digest in wanted}),
         )
     ).all()
     hit = [r for r in rows if (file_of(worker_id, r.root_alias, r.rel_path), r.content_hash) in wanted]
     if hit:
-        c.execute(update(asset_location).where(loc.id.in_([r.id for r in hit])).values(missing=missing))
+        c.execute(update(asset_location).where(among(loc.id, [r.id for r in hit])).values(missing=missing))
         c.execute(insert(index_outbox), [{"asset_id": i} for i in sorted({r.asset_id for r in hit})])
         labels.drain_index(c)
 

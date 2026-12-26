@@ -770,8 +770,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             elif rs == "paused":  # resume re-queues the task and the download continues from its .part
                 set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER")  # confirms a pausing op
             elif rs == "cancelled" or (
-                rs == "partially_applied" and _op_now(c, t.id) == "cancelling"
-            ):  # the worker stopped as asked; what it finished stays (OUT-EXE-017)
+                rs in ("partially_applied", "applied") and _op_now(c, t.id) == "cancelling"
+            ):  # the worker stopped as asked; what it finished stays (OUT-EXE-017), also when that was all of it
                 set_op_status(c, st.clock, t.id, "cancelled")
             else:
                 set_op_status(

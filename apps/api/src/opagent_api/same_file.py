@@ -27,7 +27,7 @@ def keys(c: Any) -> Callable[[str | None, str, str], Key]:
     def of(wid: str | None, alias: str, rel: str) -> Key:
         if (at := inside.get((wid, alias))) is not None:
             alias, rel = at[0], "/".join(p for p in (at[1], rel) if p)
-        return wid, alias, unicodedata.normalize("NFC", rel).casefold()
+        return wid, alias, unicodedata.normalize("NFC", rel).lower()
 
     return of
 

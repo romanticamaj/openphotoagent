@@ -292,6 +292,7 @@ def test_out_exe_040_a_move_cut_between_its_two_steps(embedded_pg, sandbox_tree,
         cut[0] = False
         client.post(f"/api/v1/jobs/{jid}/cancel")
         _drain(w)
+        assert client.get(f"/api/v1/operations/{_op(client)}").json()["status"] == "cancelled"  # nothing left hanging
     else:
         client.post(f"/api/v1/operations/{_op(client)}/resume")
         _drain(w)

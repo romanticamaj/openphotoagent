@@ -694,3 +694,67 @@ def test_srch_dup_025_the_image_vector_has_its_say_for_another_choice_too(embedd
     [g] = client.get("/api/v1/duplicates").json()["groups"]
     assert {m["asset_id"]: sorted(m["near"]) for m in g["members"]} == {"x": ["y", "z"], "y": ["x"], "z": ["x"]}
     eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-EXE-041")
+@pytest.mark.parametrize("kind", ["cleanup", "organize"])
+def test_out_exe_041_a_plan_of_any_size_can_report(embedded_pg, kind):
+    """回歸：超過 65,535 個檔案的計畫，worker 做完卻回報不了，永遠停在「整理中」。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    n = 66_000
+    _asset(eng, src, "x", 1000, "0f0f0f0f0f0f0f0f", ["keep.jpg"])
+    op = "trash" if kind == "cleanup" else "copy"
+    with eng.begin() as c:
+        c.execute(
+            text("insert into job(id,workspace_id,kind,status,params) values ('j','default',:k,'applying','{}')"),
+            {"k": kind},
+        )
+        c.execute(text("insert into output_plan(id,job_id,status,summary) values ('p','j','applying','{}')"))
+        c.execute(
+            text(
+                "insert into output_action(id,plan_id,seq,asset_id,action,src_alias,src_rel,dst_alias,dst_rel,src_hash,payload)"
+                " select 'a'||i,'p',i,'x',:op,'photos',i||'.jpg','photos',i||'.jpg','h-x',"
+                ' CAST(\'{"keep":{"alias":"photos","rel":"keep.jpg","hash":"h-x"}}\' AS jsonb) from generate_series(1,:n) i'
+            ),
+            {"op": op, "n": n},
+        )
+        c.execute(
+            text(
+                "insert into asset_location(id,asset_id,source_id,rel_path,size)"
+                " select 'l'||i,'x',:s,i||'.jpg',1 from generate_series(1,:n) i"
+            ),
+            {"s": src, "n": n},
+        )
+        c.execute(
+            text(
+                "insert into worker_task(id,kind,job_id,worker_id,status,payload)"
+                " values ('t','apply','j','w1','pending','{\"plan_id\":\"p\",\"actions\":[]}')"
+            )
+        )
+    t = _task(client, "apply")
+    rows = [{"action_id": f"a{i}", "status": "done", "dst_rel": f"{i}.jpg"} for i in range(1, n + 1)]
+    r = client.post(f"/worker-api/v1/tasks/{t['id']}/complete", json={"ok": True, "result": {"results": rows}})
+    assert r.status_code == 200, r.text[:300]
+    with eng.begin() as c:
+        assert c.execute(text("SELECT status FROM output_plan")).scalar() == "applied"
+        there = c.execute(text("SELECT count(*) FROM asset_location WHERE NOT missing")).scalar()
+    assert there == (1 if kind == "cleanup" else n + 1)
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-DUP-026")
+def test_srch_dup_026_the_page_and_the_worker_agree_on_what_stays(embedded_pg):
+    """回歸：移走的那張後來又加回圖庫時，頁面列為可以清理，worker 每次都拒絕。"""
+    client, src, eng = _env(embedded_pg.dsn)
+    _asset(eng, src, "x", 3000, "0f0f0f0f0f0f0f0f", ["x.jpg"])
+    _asset(eng, src, "y", 2000, "0f0f0f0f0f0f0f30", ["y.jpg"], w=800, h=600)
+    client.post("/api/v1/duplicates/recluster", json={})
+    _apply(client, _plan(client, client.get("/api/v1/duplicates").json()["groups"]))
+    _again_in(eng, src, "y", "again/y.jpg", "n")
+    _asset(eng, src, "z", 9000, "300f0f0f0f0f0f0f", ["z.jpg"], w=8000, h=6000)
+    client.post("/api/v1/duplicates/recluster", json={})
+    held = [m for g in client.get("/api/v1/duplicates").json()["groups"] for m in g["members"] if m["asset_id"] == "x"]
+    assert all(m["held"] for m in held)
+    eng.dispose()

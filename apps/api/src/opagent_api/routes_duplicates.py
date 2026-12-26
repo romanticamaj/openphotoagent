@@ -13,6 +13,7 @@ from opagent_search.fusion import representative
 from pydantic import BaseModel
 from sqlalchemy import bindparam, cast, delete, func, insert, select
 
+from .db import among
 from .operations import ensure_operation, set_op_status
 from .same_file import a_photo, keys
 from .search import active_space
@@ -49,7 +50,7 @@ def _vectors(c: Any, ids: list[str]) -> dict[str, list[float]]:
     if space is None:
         return {}
     q = select(asset_embedding.c.asset_id, asset_embedding.c.vec).where(
-        asset_embedding.c.space_id == space.id, asset_embedding.c.asset_id.in_(ids)
+        asset_embedding.c.space_id == space.id, among(asset_embedding.c.asset_id, ids)
     )
     return {
         a: [float(x) for x in (v.strip("[]").split(",") if isinstance(v, str) else v)]
@@ -63,20 +64,20 @@ def _vetoed(a: list[float] | None, b: list[float] | None) -> bool:
 
 
 def _held(c: Any) -> set[str]:
-    """Photos an earlier clean-up kept for a near copy that is in the trash now. That copy has nothing else left: the
-    next clean-up may not move them for a third photo, near to them but not to it (SRCH-DUP-026)."""
+    """Photos an earlier clean-up kept for a near copy that is in the trash now. The next one may not move them for a
+    third photo, near to them but not to it (SRCH-DUP-026). Until that clean-up is undone, as the worker's journal has
+    it: a copy of the other one added since is not known there, and an offer it refuses every time helps nobody."""
     from opagent_db.schema import job, output_action, output_plan
 
-    kept, there = asset.alias(), asset_location.alias()
+    kept = asset.alias()
     a = output_action.c
-    still = select(there.c.id).where(there.c.asset_id == a.asset_id, there.c.missing.is_(False))
     q = (
         select(kept.c.id)
         .select_from(output_action)
         .join(output_plan, output_plan.c.id == a.plan_id)
         .join(job, job.c.id == output_plan.c.job_id)
         .join(kept, kept.c.content_hash == a.payload["keep"]["hash"].astext)
-        .where(job.c.kind == "cleanup", a.status == "done", kept.c.id != a.asset_id, ~still.exists())
+        .where(job.c.kind == "cleanup", a.status.in_(("done", "conflict")), kept.c.id != a.asset_id)
     )
     return set(c.execute(q).scalars())
 
@@ -415,7 +416,7 @@ def _survivors(
     for r in c.execute(
         select(asset_location.c.asset_id, asset_location.c.source_id, asset_location.c.rel_path, asset.c.content_hash)
         .join(asset, asset.c.id == asset_location.c.asset_id)
-        .where(asset_location.c.asset_id.in_(ids), asset_location.c.missing.is_(False))
+        .where(among(asset_location.c.asset_id, ids), asset_location.c.missing.is_(False))
         .order_by(asset_location.c.source_id, asset_location.c.rel_path)
     ):
         if a_photo(r.rel_path) and file(r.source_id, r.rel_path) not in going:
@@ -449,7 +450,7 @@ def verify_kept(c: Any, wid: str, acts: Any) -> None:
             .where(
                 source.c.worker_id == wid,
                 asset_location.c.missing.is_(False),
-                asset_location.c.rel_path.in_([k[1] for k in kept]),
+                among(asset_location.c.rel_path, [k[1] for k in kept]),
             )
         )
     }
