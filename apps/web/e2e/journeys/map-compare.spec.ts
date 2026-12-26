@@ -51,6 +51,22 @@ test.describe("map", () => {
   });
 });
 
+test.describe("map, where the photos are", () => {
+  test.use({ scenario: { photos: "trip", library: true } });
+
+  test("[MAP-023] 沒有街道圖時列出照片在哪些國家，按下就移到那裡", async ({ page, request }) => {
+    await request.post("/__e2e/gps-library");
+    await page.goto("/map");
+    const list = page.getByTestId("map-countries");
+    const names = list.getByRole("button");
+    await expect(names.first()).toBeVisible();
+    const counts = await names.evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-count"))));
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(20);
+    await names.first().click();
+    await expect(page.getByRole("region", { name: "地圖" }).first().getByRole("button", { name: /張照片/ }).first()).toBeVisible();
+  });
+});
+
 test.describe("compare", () => {
   test.use({ scenario: { photos: "library", library: true, organize: "by-content-12" } });
 

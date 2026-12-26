@@ -266,10 +266,11 @@ function LocalVideos(filters: Filters) {
         {!readOnlyDemo() && all.length && !fresh ? <Button variant="ghost" aria-expanded={manage} onClick={() => setManage(!manage)}>
           <StudioIcon name="refresh" size={16} /> {t("film.manage")}
         </Button> : null}
+        {/* on a phone, beside 「管理索引」: a row each pushed the first video down (VID-UI-036) */}
+        {all.length && showFilters ? <button type="button" className="film-fold btn btn-lg" aria-expanded={!folded} aria-controls="film-filters" onClick={() => setFolded(!folded)}>
+          <StudioIcon name="settings" size={16} /> {set ? t("film.filtersOn", { n: set }) : t("film.filters")}
+        </button> : null}
       </div>
-      {all.length && showFilters ? <button type="button" className="film-fold btn btn-lg" aria-expanded={!folded} aria-controls="film-filters" onClick={() => setFolded(!folded)}>
-        <StudioIcon name="settings" size={16} /> {set ? t("film.filtersOn", { n: set }) : t("film.filters")}
-      </button> : null}
       {all.length && showFilters ? <div className="film-filters" id="film-filters" data-open={!folded}>
         <label>
           <StudioIcon name="folder" size={16} /><span className="sr-only">{t("film.source")}</span>

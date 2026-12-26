@@ -151,6 +151,7 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         video_index.recover(c, st.clock, body.worker_id, body.boot_id)
         if body.output_replay:
             _settle_stuck_applies(c, st, body.worker_id)
+            _recover_outputs(c, st, body.worker_id, body.boot_id)
         video_play.recover(c, st.clock, body.worker_id, body.boot_id)
         _recover_jobs(c, st, body.worker_id, body.boot_id, interrupt_running=new_process and bool(prev))
         if changed:  # preflight results depending on these checks must be recomputed (DOC-019)
@@ -182,6 +183,22 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
 
     with st.engine.begin() as c:
         return {"worker_id": body.worker_id, "welcome": welcome(st, c, body.protocol_version)}
+
+
+def _recover_outputs(c: Any, st: AppState, worker_id: str, boot: str | None) -> None:
+    """The previous process of this worker died with a plan (or its undo) in hand. The task goes back, and the new
+    process reads the journal and goes on; the plan had stayed 「整理中」 with nobody on it (OUT-EXE-037). A process
+    that registers again keeps what it has."""
+    if boot is None:
+        return
+    t = worker_task.c
+    c.execute(
+        update(worker_task)
+        .where(t.worker_id == worker_id, t.kind.in_(("apply", "undo")), t.status == "leased")
+        .where(t.lease_boot.is_not(None), t.lease_boot != boot)
+        # a lease that was held before: only a worker that can replay its journal takes it
+        .values(status="pending", lease_expires_at=st.clock.now())
+    )
 
 
 def _recover_downloads(c: Any, st: AppState, worker_id: str, boot: str | None = None) -> None:
@@ -358,6 +375,8 @@ def _lease_one(
             epoch = uuid7(st.clock)
             lease_id = f"{t.id}~{epoch}"
             payload = {**t.payload, "output_epoch": epoch}
+            if payload.pop("held", None) is not None:
+                payload["done_before"] = t.payload["held"]  # the count goes on from here (OUT-EXE-038)
             if t.kind == "video_copy_prepare":
                 # A local restart may resume the same immutable selection on the original Worker only.
                 payload["boot_id"] = boot
@@ -366,6 +385,8 @@ def _lease_one(
             ).one()
         if t.kind in TASK_OP_TYPES:  # every long action is an Operation (06 §5, OP-001)
             media = {"media": "video"} if t.payload.get("video_copy") is True else {}
+            if t.kind in ("apply", "undo") and "plan_id" in t.payload:  # the corner card leads back to it (ACT-030)
+                media["run_of"] = t.payload["plan_id"]
             ensure_operation(c, st.clock, t.id, TASK_OP_TYPES[t.kind], {"kind": "task", "id": t.id, **media})
             set_op_status(c, st.clock, t.id, "running")
         if t.kind == "video_index":
@@ -667,6 +688,12 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             if (t.result or {}).get("candidate"):
                 return {"status": "ignored"}  # a staged assignment requires a boot-bound receipt
             body.ok, body.result = model_selection.finish(c, t, False, body.result)
+        if t.kind == "apply":
+            stopped = body.ok and body.result.get("status") == "paused"
+            if stopped and _hold_apply(st, c, t, body.result):
+                return {"status": "ok"}
+            if not stopped and _op_now(c, t.id) == "paused":  # 「暫停」 on the last file: nothing was left
+                set_op_status(c, st.clock, t.id, "running")
         if t.kind == "undo":
             body.ok, body.result = _on_undo(st, c, t, body.ok, body.result)
         if t.kind == "video_copy_prepare":
@@ -802,12 +829,41 @@ def _on_estimate(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
     organize.finish_estimate(st, c, t.payload["job_id"], result)
 
 
-def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
-    from .undo_progress import UNSURE
+def _hold_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> bool:
+    """The worker stopped between two files because of 「暫停」 (OUT-EXE-032). The plan is not over: what was done is
+    written down and the task goes back. Nobody takes it while its operation is paused, and the worker that takes it
+    after 「繼續」 reads its own journal first, as after a restart. False when it was ended meanwhile."""
+    if _op_now(c, t.id) in ("cancelling", "cancelled"):
+        result["status"] = "partially_applied" if result["results"] else "cancelled"
+        return False
+    _record_actions(c, t.payload["plan_id"], result["results"])
+    n = {"done": len(result["results"]), "total": len(t.payload.get("actions") or []), "unit": "files"}
+    c.execute(update(operation).where(operation.c.id == t.id).values(progress=n))
+    set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER", only_from=("pausing",))
+    # a lease that was held before: only a worker that can replay its journal takes it. ``held``: the rows written
+    # above are all there is. A paused task without it lost its worker, and only the journal knows (OUT-EXE-035)
+    back = {"status": "pending", "lease_expires_at": st.clock.now(), "payload": {**t.payload, "held": n["done"]}}
+    c.execute(update(worker_task).where(worker_task.c.id == t.id).values(**back))
+    return True
 
-    pid = t.payload["plan_id"]
+
+def end_held_apply(st: AppState, c: Any, t: Any) -> None:
+    """「停在這裡」 on a paused plan (OUT-EXE-033): the worker has said what it did, so nothing is asked of it."""
+    set_op_status(c, st.clock, t.id, "cancelled")
+    c.execute(update(worker_task).where(worker_task.c.id == t.id).values(status="cancelled"))
+    a = output_action.c
+    acts = c.execute(
+        select(a.id, a.status, a.error, a.dst_rel, a.conflict)
+        .where(a.plan_id == t.payload["plan_id"], a.status != "planned")
+        .order_by(a.seq)
+    ).all()
+    rows = [{"action_id": r.id, **{k: getattr(r, k) for k in ("status", "error", "dst_rel", "conflict")}} for r in acts]
+    _on_apply(st, c, t, {"results": rows})
+
+
+def _record_actions(c: Any, pid: str, results: list[dict[str, Any]]) -> int:
     done = 0
-    for r in result["results"]:
+    for r in results:
         c.execute(
             update(output_action)
             .where(output_action.c.plan_id == pid, output_action.c.id == r["action_id"])
@@ -819,6 +875,14 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
             )
         )
         done += r["status"] == "done"
+    return done
+
+
+def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
+    from .undo_progress import UNSURE
+
+    pid = t.payload["plan_id"]
+    done = _record_actions(c, pid, result["results"])
     failed = sum(r["status"] == "failed" for r in result["results"])
     total = c.execute(
         select(func.count()).select_from(output_action).where(output_action.c.plan_id == pid)

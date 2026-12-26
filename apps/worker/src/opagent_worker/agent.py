@@ -1310,7 +1310,9 @@ class WorkerAgent:
 
         def now() -> dict[str, Any]:
             n = min(max(at[0], 0), len(todo))
-            progress: dict[str, Any] = {"done": len(actions) - len(todo) + n, "total": len(actions), "unit": "files"}
+            # skipped files are not in the journal: they are looked at again, and the count waits for that (OUT-EXE-038)
+            there = max(len(actions) - len(todo) + n, int(p.get("done_before") or 0))
+            progress: dict[str, Any] = {"done": there, "total": len(actions), "unit": "files"}
             if whole := sum(sizes.values()):  # one video takes minutes: the count stands still (VID-COPY-021)
                 there = whole - sum(sizes[a] for a in todo[n:])
                 there += min(lease.copied(), sizes[todo[n]]) if n < len(todo) else 0

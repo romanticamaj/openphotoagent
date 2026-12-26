@@ -137,11 +137,11 @@
 }
 
 /* Nothing arrives above the photos once they are on screen (VIEW-159..162): the timeline keeps its box, unseen, until
-   the face hint above it is decided; 那年今日, read later, is a button over the first month's heading, in no one's way */
+   the face hint above it is decided; 那年今日, read later, is a button over the first month's heading, left of its count (「12,345 張」 fits, VIEW-168) */
 .desk-scroll[data-held] { visibility: hidden; }
 .photo-desk .otd-float { position: relative; flex: none; height: 0; z-index: 3; }
 .photo-desk .otd-pill {
-  position: absolute; top: 4px; right: calc(var(--desk-padding) + 64px); min-height: var(--control-md); padding: 6px 14px;
+  position: absolute; top: 4px; right: calc(var(--desk-padding) + 116px); min-height: var(--control-md); padding: 6px 14px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
   font-size: 13px; font-weight: 550; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18);
 }

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from opagent_core.ids import uuid7
-from opagent_db.schema import Vector, asset, asset_embedding, asset_location, duplicate_member
+from opagent_db.schema import Vector, asset, asset_embedding, asset_location, duplicate_member, source
 from opagent_search.dedup import group_duplicates
 from opagent_search.fusion import representative
 from pydantic import BaseModel
@@ -49,16 +49,26 @@ def list_duplicates(req: Request) -> dict[str, Any]:
         )
         for a in c.execute(select(asset).where(asset.c.workspace_id == DEFAULT_WS, asset.c.id.in_(multi))).all():
             locs = c.execute(
-                select(asset_location.c.source_id, asset_location.c.rel_path)
+                select(asset_location.c.source_id, asset_location.c.rel_path, source.c.root_alias)
+                .join(source, source.c.id == asset_location.c.source_id)
                 .where(asset_location.c.asset_id == a.id, asset_location.c.missing.is_(False))
                 .order_by(asset_location.c.rel_path)
             ).all()
+            shape = {"width": a.width, "height": a.height, "size_bytes": a.size_bytes}
             groups.append(
                 {
                     "group_id": f"hash:{a.content_hash}",
                     "reason": "hash",
                     "members": [
-                        {"asset_id": a.id, "source_id": s, "rel_path": r, "ch": a.content_hash} for s, r in locs
+                        {
+                            "asset_id": a.id,
+                            "source_id": s,
+                            "rel_path": r,
+                            "root_alias": root,
+                            "ch": a.content_hash,
+                            **shape,
+                        }
+                        for s, r, root in locs
                     ],
                     "representative": {"asset_id": a.id},
                     "reclaimable_bytes": (len(locs) - 1) * int(a.size_bytes),
@@ -69,16 +79,19 @@ def list_duplicates(req: Request) -> dict[str, Any]:
             .join(asset, asset.c.id == duplicate_member.c.asset_id)
             .order_by(duplicate_member.c.group_id, asset.c.id)
         ).all()
-        first_loc = dict(
-            c.execute(
-                select(asset_location.c.asset_id, func.min(asset_location.c.rel_path)).group_by(
-                    asset_location.c.asset_id
-                )
-            ).all()
-        )
+        first_loc = {  # a file that is still there comes before one that is gone
+            r.asset_id: {"rel_path": r.rel_path, "root_alias": r.root_alias}
+            for r in c.execute(
+                select(asset_location.c.asset_id, asset_location.c.rel_path, source.c.root_alias)
+                .distinct(asset_location.c.asset_id)
+                .join(source, source.c.id == asset_location.c.source_id)
+                .where(asset_location.c.asset_id.in_(select(duplicate_member.c.asset_id)))
+                .order_by(asset_location.c.asset_id, asset_location.c.missing, asset_location.c.rel_path)
+            )
+        }
     by_group: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        by_group.setdefault(r.group_id, []).append({**_asset_view(r), "rel_path": first_loc.get(r.id)})
+        by_group.setdefault(r.group_id, []).append({**_asset_view(r), **(first_loc.get(r.id) or {"rel_path": None})})
     for gid, members in by_group.items():
         rep = representative(members)
         groups.append(

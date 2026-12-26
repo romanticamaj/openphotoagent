@@ -176,6 +176,8 @@
 @media (max-width: 620px) {
   .film-fold { display: inline-flex; align-items: center; gap: 8px; justify-self: start; padding-inline: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
   .film-filters[data-open="false"] { display: none; }
+  .film-head { justify-content: flex-start; }
+  .film-head > header { flex: 1 1 100%; }
 }
 @media (pointer: coarse) {
   .film-filters :is(select, .film-date input), .film-visual, .film-skipped summary, .film-dialog header button, .film-run-actions button, .film-progress button, .film-head button, .film-muted,

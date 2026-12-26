@@ -8,6 +8,7 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type Review } from "../../lib/api";
 import { waitForJob } from "../organize/OrganizeWizard";
+import { WaitingPlans } from "../organize/WaitingPlans";
 import { ReviewBatch } from "./ReviewBatch";
 import { waitingOf } from "./pages";
 import "./review.css";
@@ -181,6 +182,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
       <PageShell width="narrow" className="space-y-4">
         <PageTitle>{t("review.title")}</PageTitle>
         {nothing}
+        {!jobId && <WaitingPlans />}
       </PageShell>
     );
   }

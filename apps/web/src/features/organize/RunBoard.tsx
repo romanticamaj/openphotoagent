@@ -95,7 +95,8 @@ export function ApplyBoard({ plan, shown }: { plan: Plan; /** what the board las
   if (!board.cards.length) return null;
   const held = Boolean(op && op.status !== "running");
   const why = op?.waiting_reason;
-  const reason = held && op
+  // paused by the person: the page says so above, with 「繼續」 under it (ORG-UI-108)
+  const reason = held && op && !(op.status === "paused" && why === "PAUSED_BY_USER")
     ? [t(`activity.status.${op.status}`, { defaultValue: op.status }), why && (why === "SOURCE_OFFLINE" ? t("organize.waitingSource") : t(`waiting.${why}.text`, { defaultValue: why }))].filter(Boolean).join(t("organize.outJoin"))
     : null;
   return <RunBoard board={board} at={done} held={held} reason={reason} />;

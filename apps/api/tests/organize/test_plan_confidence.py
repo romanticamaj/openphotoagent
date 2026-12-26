@@ -177,3 +177,19 @@ def test_rev_113_a_result_another_job_stored_first_is_asked_about_too(embedded_p
     with client.app.state.opa.engine.begin() as c:
         assert c.execute(text("select count(*) from result")).scalar_one() == 3  # the first results were kept
     assert _reviews(client, j["id"])["count"] == 3
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ACT-029")
+def test_act_029_answering_does_not_fill_the_activity_list(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：每答一張待確認就多一列「建立整理計畫 · 完成」；等待中的計畫也不說還有幾張沒回答。"""
+    client, w = _unsure(embedded_pg, sandbox_tree, tmp_path, 4)
+    job = _job(client, w, _src(client))
+    for r in _reviews(client, job["id"])["items"][:3]:
+        client.post(f"/api/v1/reviews/{r['id']}", json={"action": "accept"})
+    ops = client.get("/api/v1/operations", params={"status": "all"}).json()
+    assert sum(o["type"] == "output.plan" for o in ops) == 1
+    row = next(o for o in ops if o["id"] == job["id"])
+    now = client.get(f"/api/v1/jobs/{job['id']}").json()
+    assert row["subject"]["plan_id"] == now["plan_id"] != job["plan_id"]
+    assert row["subject"]["reviews_pending"] == 1

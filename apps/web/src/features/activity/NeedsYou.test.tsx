@@ -43,6 +43,11 @@ describe("plans that wait for the person", () => {
     expect(group.compareDocumentPosition(screen.getByRole("list", { name: "最近完成" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("[ACT-UI-035] 回歸：等你核准的計畫還有照片沒回答時，寫出還有幾張", () => {
+    render(<ActivityCenter open ops={[]} recent={[plan("j1", "draft", { reviews_pending: 15 })]} onClose={() => {}} onOpenPlan={() => {}} />);
+    expect(within(screen.getByRole("region", { name: "需要你" })).getByRole("button").textContent).toContain("還有 15 張待確認");
+  });
+
   it("[ACT-UI-027] 沒有等你核准的計畫時沒有「需要你」；同一份計畫只列一次", () => {
     const { rerender } = render(<ActivityCenter open ops={[]} recent={[scan, plan("j2", "applied")]} onClose={() => {}} onOpenPlan={() => {}} />);
     expect(screen.queryByRole("region", { name: "需要你" })).toBeNull();

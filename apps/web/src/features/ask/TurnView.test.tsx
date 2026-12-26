@@ -39,6 +39,13 @@ describe("an answer shows its photos", () => {
   });
 });
 
+describe("a count and the photos under it", () => {
+  it("[ASK-UI-076] 回歸：「共有 36 張」下面只寫「找到 33 張」；說明另外 3 張幾乎一樣，收在一起", () => {
+    render(<TurnView turn={turn({ text: "共有 36 張。", photos: { total: 33, alike: 3, items: ["a"], role: "candidates" } })} onRerun={() => {}} />);
+    expect(screen.getByTestId("ask-photos-total").textContent).toBe("下面是 33 張，另外 3 張和它們幾乎一樣，收在一起");
+  });
+});
+
 describe("ask chips", () => {
   it("[ASK-UI-010] 標籤 chip 顯示名稱，不是 scene.beach", () => {
     render(<TurnView turn={turn({ filters: { applied: { tags_any: ["scene.beach"] }, text: "海邊", explain: [], names: { "scene.beach": "海灘" } } })} onRerun={() => {}} />);

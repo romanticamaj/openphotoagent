@@ -8,11 +8,17 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { api, mediaUrl, type DuplicateGroup } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
+import { memoryGrid, type MemoryPhoto } from "../memories/OnThisDay";
+import { Lightbox } from "../viewer/Lightbox";
+import { platform } from "../../lib/platform";
 import { useLibraryReadOnly } from "../../components/TrashButton";
 import { cardMembers } from "./cardMembers";
 import { PageHeader, PageLede, PageShell, PageTitle } from "../../components/PageShell";
 
 const CARD_MAX = 4; // thumbnails on a card; the rest are counted
+
+const fileOf = (rel: string) => rel.split("/").pop()!;
+const folderOf = (root: string | undefined, rel: string) => [root, ...rel.split("/").slice(0, -1)].filter(Boolean).join("/");
 
 function dropCount(g: DuplicateGroup): number {
   return g.members.length - 1;
@@ -21,6 +27,9 @@ function dropCount(g: DuplicateGroup): number {
 export function DuplicatesPage() {
   const { t, i18n } = useTranslation();
   const nav = useNavigate();
+  const desktop = platform();
+  const [looking, setLooking] = useState<{ photos: MemoryPhoto[]; at: number } | null>(null);
+  const num = (n: number) => n.toLocaleString(i18n.language);
   const q = useQuery({ queryKey: ["duplicates"], queryFn: api.duplicates });
   const { readOnly } = useLibraryReadOnly();
   const groups = useMemo(() => q.data?.groups ?? [], [q.data]);
@@ -91,15 +100,28 @@ export function DuplicatesPage() {
                     return (
                       <>
                         {c.shown.map((m, i) => (
-                          <figure key={`${m.asset_id}-${i}`} className="w-20 min-w-0 space-y-1">
-                            <img src={mediaUrl(m.asset_id, "t256", m.ch)} alt="" className="aspect-square w-full rounded-[var(--radius-photo)] object-cover" />
-                            <figcaption className={i === 0 ? "truncate text-xs font-medium" : "truncate text-xs text-[var(--text-muted)]"} title={m.rel_path ?? ""}>
-                              {i === 0 ? t("duplicates.representative") : m.rel_path}
+                          <figure key={`${m.asset_id}-${i}`} className="w-28 min-w-0 space-y-1">
+                            <button type="button" className="block w-full" aria-label={t("duplicates.enlarge", { file: m.rel_path ? fileOf(m.rel_path) : "" })} onClick={() => setLooking({ photos: c.shown.map((x) => ({ id: x.asset_id, ch: x.ch ?? undefined })), at: i })}>
+                              <img src={mediaUrl(m.asset_id, "t256", m.ch)} alt="" className="aspect-square w-full rounded-[var(--radius-photo)] object-cover" />
+                            </button>
+                            {/* which file it is, in full: the kept one had no name and the others were cut (SRCH-DUP-012) */}
+                            <figcaption className="space-y-0.5 break-all text-xs">
+                              {i === 0 && <span className="block font-medium">{t("duplicates.representative")}</span>}
+                              {m.rel_path && <span className="block">{fileOf(m.rel_path)}</span>}
+                              {m.rel_path && <span className="block text-[var(--text-muted)]">{folderOf(m.root_alias, m.rel_path)}</span>}
+                              {/* the original and a smaller copy looked the same (SRCH-DUP-013) */}
+                              {m.width && m.height ? <span className="tnum block text-[var(--text-muted)]">{num(m.width)} × {num(m.height)}</span> : null}
+                              {m.size_bytes ? <span className="tnum block text-[var(--text-muted)]">{formatBytes(m.size_bytes, i18n.language)}</span> : null}
+                              {m.rel_path && m.root_alias && desktop.kind === "desktop" && desktop.revealInFileManager && (
+                                <button type="button" className="touch-row underline" aria-label={t("duplicates.reveal", { file: fileOf(m.rel_path) })} onClick={() => void desktop.revealInFileManager!(m.root_alias!, m.rel_path!)}>
+                                  {t("duplicates.open")}
+                                </button>
+                              )}
                             </figcaption>
                           </figure>
                         ))}
                         {c.more ? (
-                          <div className="grid aspect-square w-20 place-items-center rounded-[var(--radius-photo)] bg-[var(--surface-2)] text-sm text-[var(--text-muted)] tnum">
+                          <div className="grid aspect-square w-28 place-items-center rounded-[var(--radius-photo)] bg-[var(--surface-2)] text-sm text-[var(--text-muted)] tnum">
                             +{c.more.toLocaleString(i18n.language)}
                           </div>
                         ) : null}
@@ -112,6 +134,7 @@ export function DuplicatesPage() {
           </ul>
         </>
       )}
+      {looking && <Lightbox start={looking.at} grid={memoryGrid(looking.photos)} onClose={() => setLooking(null)} />}
     </PageShell>
   );
 }

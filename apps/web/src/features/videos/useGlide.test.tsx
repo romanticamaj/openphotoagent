@@ -69,3 +69,13 @@ it("[VID-UI-035] 手機上還沒選影片時，不佔一列說明最多能選幾
   const css = readFileSync("src/features/videos/video-copy.css", "utf8");
   expect(css).toMatch(/@media \(max-width: 640px\) \{ \.video-choice\[data-active="false"\] \{ display: none; \} \}/);
 });
+
+it("[VID-UI-036] 手機上「管理索引」與「篩選」在同一列，不各佔一列", () => {
+  const page = readFileSync("src/features/videos/VideosPage.tsx", "utf8").replace(/\s+/g, " ");
+  const head = page.slice(page.indexOf('<div className="film-head">'));
+  const inHead = head.slice(0, head.indexOf('id="film-filters"'));
+  expect(inHead.indexOf('t("film.manage")')).toBeGreaterThan(0);
+  expect(inHead.indexOf("film-fold")).toBeLessThan(inHead.lastIndexOf("</div>"));
+  const css = readFileSync("src/features/videos/videos.css", "utf8");
+  expect(css).toMatch(/\.film-head > header \{ flex: 1 1 100%; \}/);
+});

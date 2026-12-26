@@ -323,6 +323,31 @@ test("[E2E-B-008] 套用中取消：計畫 partially_applied；「復原」可�
   expect(snapshot(t.sorted)).toEqual(before);
 });
 
+test("[E2E-B-013] 整理執行中暫停：檔案不再增加；繼續後全部完成，沒有重複", async ({ page, request }) => {
+  const t = tree();
+  const files = () => Object.entries(snapshot(t.sorted)).filter(([, v]) => v !== "dir").map(([k]) => k);
+  await request.post("/__e2e/slow", { data: { apply_throttle_s: 0.3 } });
+  await pickTrip(page);
+  await page.getByRole("radio", { name: /依日期/ }).check();
+  await page.getByRole("button", { name: "預覽" }).click();
+  await page.getByRole("button", { name: "核准並開始" }).click();
+  await expect.poll(() => files().length, { timeout: 10_000 }).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "暫停" }).click();
+  await expect(page.getByTestId("plan-status")).toHaveText("已暫停", { timeout: 10_000 });
+  await expect(async () => {
+    const n = files().length;
+    await page.waitForTimeout(1000); // three files' worth of time
+    expect(files().length).toBe(n);
+  }).toPass({ timeout: 10_000 });
+  const some = files();
+  expect(some.length).toBeLessThan(20);
+  await page.getByRole("button", { name: "繼續" }).click();
+  await expect(page.getByTestId("done-title")).toBeVisible({ timeout: 30_000 });
+  const every = files();
+  expect(every).toHaveLength(20);
+  expect(every).toEqual(expect.arrayContaining(some));
+});
+
 /** Pulling a drive out does not wait for whoever is reading it. Renaming its folder does on Windows: EPERM while a file
  * inside is open, and choosing a folder reads its photos for the preview at that very moment. */
 async function unplug(from: string, to: string) {

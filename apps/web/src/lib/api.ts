@@ -423,6 +423,8 @@ export type OutputSpaceRow = {
 export type Plan = {
   /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */
   thresholds?: Thresholds & { from: "chosen" | "settings" | "default" };
+  /** while it is carried out and a worker has it: what 暫停 and 繼續 act on */
+  run?: { operation_id: string; status: string };
   reviews_pending?: number;
   output_space?: OutputSpaceRow[];
   undo_progress?: {
@@ -470,7 +472,8 @@ export type Review = {
   final: { category: string } | null;
 };
 
-export type DuplicateMember = { asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string };
+export type DuplicateMember = {
+  root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string };
 export type DuplicateGroup = {
   group_id: string;
   reason: "hash" | "near";

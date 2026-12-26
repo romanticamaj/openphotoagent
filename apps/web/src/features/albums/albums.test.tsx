@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -356,4 +357,9 @@ describe("keys in the Lightbox (audit round 34)", () => {
     await screen.findByText("墾丁");
     expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
   });
+});
+
+it("[VIEW-169] 回歸：觸控裝置上看得到「從相簿移除」，按得到的範圍有 44 px（原本滑鼠移上去才出現，22 px）", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+  expect(css).toMatch(/@media \(pointer: coarse\) \{ \.album-remove \{ opacity: 1; width: 30px; height: 30px; \} \.album-remove::after \{[^}]*inset: -7px;/);
 });

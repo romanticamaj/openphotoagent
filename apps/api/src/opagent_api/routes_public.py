@@ -475,7 +475,10 @@ def cancel_job(job_id: str, req: Request, body: CancelIn | None = None) -> dict[
         _ensure_job_op(c, st, job_id)
         cur = c.execute(select(job.c.status).where(job.c.id == job_id)).scalar_one()
         if cur == "applying":  # stop between file actions; what is done stays done and can be undone (OUT-EXE-017)
+            from opagent_db.schema import operation
+
             from .operations import ensure_operation, set_op_status
+            from .routes_worker import end_held_apply
 
             for t in c.execute(
                 select(worker_task)
@@ -486,6 +489,14 @@ def cancel_job(job_id: str, req: Request, body: CancelIn | None = None) -> dict[
                 )
                 .with_for_update()
             ):
+                paused = (
+                    c.scalar(select(operation.c.status).where(operation.c.id == t.id).with_for_update()) == "paused"
+                )
+                if paused and t.status == "pending" and "held" in t.payload:
+                    end_held_apply(st, c, t)
+                    continue
+                if paused:  # its worker has not said what it did: it is asked, not guessed (OUT-EXE-035, 036)
+                    set_op_status(c, st.clock, t.id, "running")
                 if t.status == "leased" or t.lease_expires_at is not None:
                     # A previous lease may have written files. Only its Worker can reconcile the journal.
                     set_op_status(c, st.clock, t.id, "cancelling")
@@ -784,6 +795,21 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
                     .select_from(review)
                     .where(review.c.job_id == j.id, review.c.status == "pending")
                 ).scalar_one()
+        if status == "applying":  # what 「暫停」 and 「繼續」 act on, once a worker has it (OUT-EXE-032)
+            from opagent_db.schema import operation
+
+            run = c.execute(
+                select(operation.c.id, operation.c.status)
+                .join(worker_task, worker_task.c.id == operation.c.id)
+                .where(
+                    worker_task.c.job_id == p.job_id,
+                    worker_task.c.kind == "apply",
+                    worker_task.c.payload["plan_id"].astext == plan_id,
+                    worker_task.c.status.in_(("pending", "leased")),
+                )
+            ).first()
+            if run is not None:
+                hints["run"] = {"operation_id": run.id, "status": run.status}
         if params.get("origin") == "video":
             from . import video_index
 

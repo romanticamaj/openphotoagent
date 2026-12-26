@@ -232,3 +232,9 @@
   @keyframes org-fly-in { from { opacity:0; transform:translate(var(--fx, 0px), var(--fy, 0px)) scale(1.1); } 18% { opacity:1; } 82% { opacity:1; } to { opacity:0; transform:translate(0, 0) scale(.82); } }
   @keyframes org-land { from { opacity:0; transform:scale(.8); } }
 } /* run board end */
+
+/* plans left half-way, on 整理 and at the end of 待確認 (ORG-UI-107) */
+.org-waiting { border-inline-start:3px solid var(--accent); border-radius:var(--radius-md); background:var(--surface); padding:1rem 1.25rem; }
+.org-waiting h2 { font-size:.95rem; font-weight:600; margin-block-end:.35rem; }
+.org-waiting li { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem 1rem; }
+.org-waiting li > span { flex:1 1 14rem; display:flex; flex-wrap:wrap; gap:0 .75rem; }

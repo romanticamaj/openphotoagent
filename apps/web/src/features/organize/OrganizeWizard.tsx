@@ -13,6 +13,7 @@ import { FolderPicker } from "../../components/FolderPicker";
 import { LibraryFolders } from "../../components/LibraryFolders";
 import { EmptyState } from "../../components/EmptyState";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
+import { WaitingPlans } from "./WaitingPlans";
 import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem, type Thresholds } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
 import { fromApi } from "../activity/model";
@@ -192,6 +193,7 @@ export function OrganizeWizard() {
           <PageLede>{t("organize.intro")}</PageLede>
         </PageHeader>
         {frame(1)}
+        <WaitingPlans />
         {draft && (
           <div className="org-example-scope">
             <div>
@@ -599,6 +601,8 @@ function PreviewPanel({
     retry: false,
   });
   const shown = changed && projected.data ? projected.data.items : items;
+  const before = new Map(items.map((it) => [it.asset_id, it.decision]));
+  const unasked = changed ? shown.filter((it) => it.decision === "other" && before.get(it.asset_id) !== "other").length : 0;
   const time = estimate && estimate.time.p50_s > 0 ? formatDuration(estimate.time.p50_s * 1000, lang).trim() : "";
   if (loading) {
     return (
@@ -660,6 +664,8 @@ function PreviewPanel({
             />
           ))}
         </div>
+        {/* said at the slider: 20 photos went to 「其他」 without a question and only the samples' chips showed it (ORG-UI-106) */}
+        {unasked > 0 && <p data-testid="threshold-warning" role="status" className="org-conflicts">{t("organize.thresholdWarning", { n: unasked })}</p>}
       </details>
       {/* while the estimate is on its way the line above the samples says so, once (ORG-UI-069) */}
       {estimate && (

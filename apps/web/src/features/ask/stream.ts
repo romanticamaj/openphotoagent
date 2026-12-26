@@ -27,7 +27,7 @@ export type Turn = {
   path: string | null;
   steps: Step[];
   filters: { applied: Record<string, unknown>; text: string; explain: string[]; names?: Record<string, string> } | null;
-  photos: { total: number; items: string[]; role: string; hashes?: Record<string, string | null> } | null;
+  photos: { total: number; /** near copies the count has and the grid folds */ alike?: number; items: string[]; role: string; hashes?: Record<string, string | null> } | null;
   text: string;
   cards: PlanCard[];
   notices: Array<{ code: string; text: string; level: string }>;
@@ -92,6 +92,7 @@ export function reduce(s: Turn, e: SseEvent): Turn {
         ...s,
         photos: {
           total: d.total ?? 0,
+          alike: d.alike,
           items: (d.items ?? []).map((i: D) => i.id),
           role: d.role,
           ...((d.items ?? []).some((i: D) => i.ch) ? { hashes: Object.fromEntries((d.items ?? []).map((i: D) => [i.id, i.ch ?? null])) } : {}),
