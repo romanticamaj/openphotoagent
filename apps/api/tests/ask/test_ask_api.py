@@ -4,6 +4,7 @@ privacy in cloud mode, retention. The model is FakeLLM; tools are the shared MCP
 import json
 import threading
 import time
+from datetime import UTC, datetime
 
 import pytest
 from opagent_assistant.llm import FakeLLM, Reply
@@ -922,3 +923,91 @@ def test_ask_ret_011_a_count_says_why_fewer_are_shown(m):
     photos = next(d for e, d in ev if e == "photos")
     assert "5" in text and photos["total"] == 3 and photos.get("alike") == 2
     assert "alike" not in next(d for e, d in ask(m, "海邊的貓", FakeLLM([_cite_first])) if e == "photos")
+
+
+def _said(ev):
+    return "".join(d["text"] for e, d in ev if e == "token")
+
+
+def _of(ev, kind):
+    return next(d for e, d in ev if e == kind)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-001")
+def test_conv_001_a_follow_up_keeps_what_the_last_question_was_about(m):
+    """回歸：「有幾張貓？」「那 2024 年的呢？」只剩年份，貓不見了。"""
+    m.add("2024/cat.jpg", caption="貓", tags=("animal.cat",), taken=datetime(2024, 5, 1, tzinfo=UTC))
+    m.add("2024/dog.jpg", caption="狗", tags=("animal.dog",), taken=datetime(2024, 5, 2, tzinfo=UTC))
+    m.index()
+    first = ask(m, "有幾張貓的照片？", FakeLLM([Reply(text="")]))
+    conv = first[0][1]["conversation_id"]
+    second = ask(m, "那 2024 年的呢？", FakeLLM([Reply(text="")]), conversation_id=conv)
+    assert second[0][1]["intent"] == "count" and "1 張" in _said(second)
+    f = _of(second, "filters")
+    assert f["text"] == "貓" and f["carried"] is True and f["applied_filters"]["taken_at"]["from"] == "2024-01-01"
+    third = ask(m, "那狗呢？", FakeLLM([Reply(text="")]), conversation_id=conv)  # another subject, the same year
+    f = _of(third, "filters")
+    assert "狗" in f["text"] and "貓" not in f["text"] and f["applied_filters"]["taken_at"]["from"] == "2024-01-01"
+    assert "1 張" in _said(third)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-001")
+def test_conv_001_a_new_question_starts_afresh(m):
+    first = ask(m, "2024 年有幾張貓的照片？", FakeLLM([Reply(text="")]))
+    conv = first[0][1]["conversation_id"]
+    ev = ask(m, "找狗的照片", FakeLLM([Reply(text="")]), conversation_id=conv)
+    f = _of(ev, "filters")
+    assert "taken_at" not in f["applied_filters"] and not f.get("carried")
+    assert ev[0][1]["conversation_id"] == conv and ev[0][1]["intent"] == "retrieval"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-001")
+def test_conv_001_edited_chips_and_a_lost_conversation_do_not_break_it(m):
+    first = ask(m, "2024 年有幾張貓的照片？", FakeLLM([Reply(text="")]))
+    conv = first[0][1]["conversation_id"]
+    ask(m, "2024 年有幾張貓的照片？", FakeLLM([Reply(text="")]), conversation_id=conv, filters={}, text="貓")
+    ev = ask(m, "那狗呢？", FakeLLM([Reply(text="")]), conversation_id=conv)  # the chip taken off stays off
+    assert "taken_at" not in _of(ev, "filters")["applied_filters"]
+    m.client.delete(f"/api/v1/conversations/{conv}", headers=m.ui)
+    ev = ask(m, "那狗呢？", FakeLLM([Reply(text="")]), conversation_id=conv)
+    assert ev[-1][0] == "turn.completed" and ev[0][1]["conversation_id"] != conv
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-012")
+def test_ret_012_a_place_it_cannot_use_is_said(m):
+    """回歸：「在日本拍的貓」回全部的貓，沒有說它沒用到地點。"""
+    ev = ask(m, "在日本拍的貓有哪些？", FakeLLM([Reply(text="")]))
+    assert "沒有用到地點「日本」" in _said(ev)
+    ev = ask(m, "海邊的貓", FakeLLM([Reply(text="")]))
+    assert "沒有用到地點" not in _said(ev)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-ACT-016")
+@pytest.mark.parametrize(
+    ("q", "says", "code"),
+    [
+        ("刪掉所有重複的照片", "重複照片", "go_duplicates"),
+        ("把模糊的照片刪除", "不會刪除照片", "no_delete"),
+        ("你是用什麼模型？我的照片會被上傳嗎？", "不會離開這台電腦", "about_app"),
+    ],
+)
+def test_act_016_what_it_does_not_do_is_answered_as_what_it_is(m, q, says, code):
+    """回歸：這些問題都回「找不到符合條件的照片」。"""
+    ev = ask(m, q, FakeLLM([Reply(text="")]))
+    assert says in _said(ev) and "找不到" not in _said(ev)
+    assert [d["code"] for e, d in ev if e == "notice"] == [code]
+    assert not [d for e, d in ev if e == "step.started" and d.get("tool")]  # nothing was searched, nothing changed
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-013")
+def test_ret_013_nobody_is_found_while_faces_are_off_says_why(m):
+    ev = ask(m, "有小明的照片嗎？", FakeLLM([Reply(text="")]))
+    assert "faces_off" in [d["code"] for e, d in ev if e == "notice"]
+    ev = ask(m, "2019 年的照片", FakeLLM([Reply(text="")]))  # nobody is asked for
+    assert "faces_off" not in [d["code"] for e, d in ev if e == "notice"]
