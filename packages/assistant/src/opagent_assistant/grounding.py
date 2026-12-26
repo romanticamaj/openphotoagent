@@ -54,6 +54,18 @@ def _fmt(n: int) -> str:
     return f"{n:,}"
 
 
+def relaxed(relax: list[tuple[str, int]]) -> str:
+    """What the question would find with one condition less; "" when nothing."""
+
+    def hint(f: str, n: int) -> str:
+        if f.startswith("text:"):
+            return f"不限「{f[5:]}」有 {_fmt(n)} 張"
+        return f"不限{FIELD_LABEL.get(f, f)}有 {_fmt(n)} 張"
+
+    hints = "；".join(hint(f, n) for f, n in relax if n > 0)
+    return f"放寬條件的話：{hints}。" if hints else ""
+
+
 def ground(
     text: str,
     *,
@@ -67,14 +79,7 @@ def ground(
     """``allowed_numbers``: numbers the user wrote (years, "前 3 張") are theirs, not claims to check."""
     out = Grounded(text)
     if total == 0:  # nothing found: a refusal with the counts of broader searches (10 §8.6)
-
-        def hint(f: str, n: int) -> str:
-            if f.startswith("text:"):
-                return f"不限「{f[5:]}」有 {_fmt(n)} 張"
-            return f"不限{FIELD_LABEL.get(f, f)}有 {_fmt(n)} 張"
-
-        hints = "；".join(hint(f, n) for f, n in (relax or []) if n > 0)
-        out.text = "找不到符合條件的照片。" + (f"放寬條件的話：{hints}。" if hints else "")
+        out.text = "找不到符合條件的照片。" + relaxed(relax or [])
         out.refused = True
         return out
 

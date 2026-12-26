@@ -39,13 +39,19 @@ function slowAccepted(): boolean {
   }
 }
 
+/** What was asked about single photos, until the page goes: the viewer builds its panel again for every photo, and
+ * going back to one had lost its questions (ASK-UI-082). */
+let photoTurns: Turn[] = [];
+const PHOTO_TURNS = 60;
+
 /** `kept`: the panel's conversation, which outlives the panel (ASK-UI-077); 「問這張」 has its own while the viewer is open. */
 export function useAsk(kept = false) {
-  const [start] = useState(() => (kept ? loadThread() : { id: null, turns: [] }));
+  const [start] = useState(() => (kept ? loadThread() : { id: null, turns: photoTurns }));
   const [turns, setTurns] = useState<Turn[]>(start.turns);
   const conversation = useRef<string | null>(start.id);
   useEffect(() => {
     if (kept && turns.length) saveThread({ id: conversation.current, turns });
+    if (!kept) photoTurns = turns.filter((x) => x.status !== "streaming").slice(-PHOTO_TURNS);
   }, [kept, turns]);
   const abort = useRef<AbortController | null>(null);
   const busy = turns.at(-1)?.status === "streaming";
@@ -204,7 +210,11 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
   const { t } = useTranslation();
   const [edited, setEdited] = useState<Record<string, unknown> | null>(null);
   const [noText, setNoText] = useState(false);
-  const carried = turn.filters?.carried && turn.filters.text && !noText ? turn.filters.text : null;
+  // one word, one chip: a subject that is a tag as well shows as the tag, and goes with it (ASK-UI-080)
+  const applied = turn.filters?.applied ?? {};
+  const tagged = ((applied.tags_any as string[] | undefined) ?? []).map((k) => turn.filters?.names?.[k]);
+  const asTag = Boolean(turn.filters?.carried && tagged.length === 1 && tagged[0] === turn.filters.text);
+  const carried = turn.filters?.carried && turn.filters.text && !noText && !asTag ? turn.filters.text : null;
   // the number is said once: an answer that is only 「找到 3 張。」 gives way to the line above the photos, and one that
   // names the number in its own words needs no such line (ASK-UI-079)
   const n = turn.photos?.role === "candidates" ? turn.photos.total : 0;
@@ -236,7 +246,7 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
               key={k}
               type="button"
               aria-label={t("ask.removeChip", { label: chipLabel(t, k, v, turn.filters?.names) })}
-              onClick={() => setEdited(Object.fromEntries(Object.entries(filters).filter(([x]) => x !== k)))}
+              onClick={() => { if (asTag && k === "tags_any") setNoText(true); setEdited(Object.fromEntries(Object.entries(filters).filter(([x]) => x !== k))); }}
               className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs"
             >
               {chipLabel(t, k, v, turn.filters?.names)} ×

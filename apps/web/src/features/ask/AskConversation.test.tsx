@@ -138,3 +138,29 @@ it("[ASK-UI-082] 回歸：「問這張」保留問答，看得到自己問了什
   const log = screen.getByRole("log");
   expect([...log.querySelectorAll("[data-who]")].map((p) => p.textContent)).toEqual(["裡面有什麼？", "一隻貓。", "天氣呢？", "晴天。"]);
 });
+
+it("[ASK-UI-082] 回歸：換到別張再回來，每張照片各自保留自己的問答", async () => {
+  fake.stream.mockImplementation(answer("一隻貓。"));
+  const first = wrap(<AskPhoto assetId="q1" />);
+  await send("裡面有什麼？", "問這張照片");
+  first.unmount(); // the viewer builds its panel again for the next photo
+  const second = wrap(<AskPhoto assetId="q2" />);
+  expect(screen.queryByRole("log")).toBeNull();
+  await send("天氣呢？", "問這張照片");
+  expect([...screen.getByRole("log").querySelectorAll('[data-who="you"]')].map((p) => p.textContent)).toEqual(["天氣呢？"]);
+  second.unmount();
+  wrap(<AskPhoto assetId="q1" />);
+  expect([...screen.getByRole("log").querySelectorAll('[data-who="you"]')].map((p) => p.textContent)).toEqual(["裡面有什麼？"]);
+});
+
+it("[ASK-UI-080] 回歸：同一個詞不出現兩個標籤；移除時文字與標籤一起拿掉", async () => {
+  fake.stream.mockImplementation(answer("共有 1 張。", [{ event: "filters", data: { applied_filters: { tags_any: ["animal.cat"], taken_at: { from: "2024-01-01", to: "2025-01-01" } }, text: "貓", carried: true, tag_names: { "animal.cat": "貓" } } }]));
+  mount();
+  await send("那 2024 年的呢？");
+  const chips = await screen.findAllByRole("button", { name: /^移除條件：/ });
+  expect(chips.map((b) => b.getAttribute("aria-label"))).toEqual(["移除條件：標籤 貓", "移除條件：日期 2024-01-01–2024-12-31"]);
+  fireEvent.click(chips[0]!);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "以這些條件重新執行" })); });
+  expect(fake.stream.mock.calls[1]![0]).toMatchObject({ text: "", filters: { taken_at: { from: "2024-01-01", to: "2025-01-01" } } });
+  expect((fake.stream.mock.calls[1]![0] as { filters: object }).filters).not.toHaveProperty("tags_any");
+});

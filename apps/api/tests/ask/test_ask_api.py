@@ -1011,3 +1011,77 @@ def test_ret_013_nobody_is_found_while_faces_are_off_says_why(m):
     assert "faces_off" in [d["code"] for e, d in ev if e == "notice"]
     ev = ask(m, "2019 年的照片", FakeLLM([Reply(text="")]))  # nobody is asked for
     assert "faces_off" not in [d["code"] for e, d in ev if e == "notice"]
+
+
+def _talk(m, *questions):
+    """The filters event of each question in one conversation, and what was said."""
+    conv, out = None, []
+    for q in questions:
+        ev = ask(m, q, FakeLLM([Reply(text="")]), **({"conversation_id": conv} if conv else {}))
+        conv = ev[0][1]["conversation_id"]
+        out.append((_of(ev, "filters"), _said(ev), ev))
+    return out
+
+
+@pytest.fixture
+def two_years(m):
+    m.add("2024/cat.jpg", caption="貓", tags=("animal.cat",), taken=datetime(2024, 5, 1, tzinfo=UTC))
+    m.add("2024/dog.jpg", caption="狗", tags=("animal.dog",), taken=datetime(2024, 5, 2, tzinfo=UTC))
+    m.index()
+    return m
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-002")
+@pytest.mark.parametrize("q", ["有幾張？", "總共幾張？", "How many?"])
+def test_conv_002_a_bare_how_many_is_about_the_same_photos(two_years, q):
+    """回歸：在「貓、2024」之後問「有幾張？」，回的是全圖庫的張數，也沒說重新開始了。"""
+    *_, (f, said, _ev) = _talk(two_years, "2024 年的貓", q)
+    assert f["carried"] and f["text"] == "貓" and "taken_at" in f["applied_filters"] and "1 張" in said
+    (_a, (f, _said_, _ev)) = _talk(two_years, "2024 年的貓", "總共有幾張照片？")  # names its own subject: all of them
+    assert not f.get("carried") and not f["applied_filters"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-002")
+@pytest.mark.parametrize("q", ["那個資料夾在哪裡？", "那你呢？", "那天真好玩"])
+def test_conv_002_that_one_is_no_follow_up(two_years, q):
+    """回歸：「那個資料夾」去掉「那」，拿「個資料夾在哪裡」去搜尋。"""
+    *_, (f, _said_, _ev) = _talk(two_years, "2024 年的貓", q)
+    assert not f.get("carried") and "taken_at" not in f["applied_filters"]
+    assert not f["text"].startswith(("個", "天"))
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-002")
+def test_conv_002_among_those_narrows(two_years):
+    m = two_years
+    m.add("2024/both.jpg", caption="貓 海邊", tags=("animal.cat",), taken=datetime(2024, 6, 1, tzinfo=UTC))
+    m.index()
+    *_, (f, said, _ev) = _talk(m, "2024 年有幾張貓的照片？", "那些裡面有海邊的嗎？")
+    assert f["carried"] and "貓" in f["text"] and "海邊" in f["text"] and "裡面" not in f["text"] and "1 張" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-002")
+@pytest.mark.parametrize("q", ["不要限定年份", "不限日期", "所有年份呢？"])
+def test_conv_002_a_condition_can_be_taken_back_in_words(two_years, q):
+    *_, (f, said, _ev) = _talk(two_years, "2024 年有幾張貓的照片？", q)
+    assert f["carried"] and f["text"] == "貓" and not f["applied_filters"].get("taken_at") and "6 張" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-014")
+def test_ret_014_a_count_of_nothing_says_what_there_is_without_a_condition(two_years):
+    [(_f, said, _ev)] = _talk(two_years, "2019 年有幾張貓的照片？")
+    assert said.startswith("共有 0 張") and "6 張" in said and "日期" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-012", "ASK-RET-013")
+def test_ret_012_013_say_one_thing_and_only_of_names(two_years):
+    """回歸：「找不到」又「沒有用到地點」兩句相抵；「長頸鹿」被當成人名。"""
+    [(_f, said, _ev)] = _talk(two_years, "台灣以外的照片")
+    assert "沒有用到地點「台灣」" in said and "找不到" not in said
+    [(_f, said, ev)] = _talk(two_years, "有沒有長頸鹿的照片？")
+    assert "人名" not in said and "faces_off" not in [d["code"] for e, d in ev if e == "notice"]
