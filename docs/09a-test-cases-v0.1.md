@@ -733,6 +733,7 @@
 | PF-083 | 永遠有退路 | 對 PF-004、005、012、013、017 的狀態各自選 `choose_alternative` | 套用後 preflight `ready=true`，且 FakeBackend 下 Job 可跑完 | I | #28、DoD 5.2 |
 | PF-084 | 不需模型的工作不受 GPU 檢查阻擋（回歸） | `hw:nvidia-drv535`：依日期 vs 依內容 | 依日期 0 blocker；依內容仍顯示 GPU_DRIVER_TOO_OLD 與修復 | I | #27、#28 |
 | PF-085 | problem+json 細節欄位與保留欄位同名（回歸） | `HTTPException` 的 detail 帶 `status`、`type` 或 `title`（例如 `PLAN_NOT_APPLIED` 帶計畫狀態） | 回應仍是 RFC 9457 的 4xx，`code` 正確，原本的值放在 `params`（UI 的訊息插值來源）；不會變成 500 | C | #27 |
+| PF-086 | 回歸：缺模型的預檢指名模型與大小 | 依內容、沒有安裝模型 | `MODEL_NOT_INSTALLED` 的 `model` 為這次會用的 variant、`size` 為位元組，下載修復帶同一個 variant | I | #27 |
 
 ---
 
@@ -840,6 +841,8 @@
 | ACT-028 | 沒有計畫指標的舊工作，那一列仍帶計畫的狀態（回歸，UX 稽核 2026-12-22：已完成的計畫同時列在「需要你」與「最近完成」） | 選 2 張 → 複製到 sorted/picked → 核准並套用；把 `job.plan_id` 設為 NULL，再設為不存在的計畫；`GET /operations?status=all` | NULL：subject 的 plan_id 是該工作的計畫、plan_status 為 `applied`，photos 2、target `sorted/picked`、plan_kind `selection`；計畫不存在：plan_status 為 `discarded`。計畫以一次查詢取得 | I | #98 |
 | ACT-029 | 回歸：回答待確認不會塞滿活動清單 | 4 張待確認，回答 3 張 | 「建立整理計畫」仍只有 1 列；工作列說還有 1 張待確認 | I | #99 |
 | ACT-030 | 回歸：暫停時進度卡說的是實話 | 整理暫停；做了 8 秒、開始於 22 秒前 | 標題「已暫停」、可回到計畫，不說正在寫入或估算；經過時間 8 秒 | C | #99 |
+| ACT-031 | 回歸：手機上看得到分析完成與下一步 | 側欄收著（≤ 720 px），分析結束 | 完成卡不在側欄裡，讀屏會念，有「整理到資料夾」與「關閉」；進行中照舊在側欄 | C | #99 |
+| ACT-032 | 同上，在真的瀏覽器 | 390 px，加入資料夾 | 卡片在畫面內；點「整理到資料夾」到整理頁，卡片消失 | E | #99 |
 | API-UI-001 | 沒有內容的成功回應（204）不當成錯誤（回歸，驗證第 140 輪：回憶的「復原」每次都失敗，Unexpected end of JSON input） | fetch 回 204、沒有內容 | memoryFeedbackRemove 正常完成，回傳 undefined | U | #98 |
 | ACT-020 | 不使用 AI 的整理在進度卡寫「整理」（回歸，驗證第 72 輪） | job.label、uses_ai false／true／沒有 | job.organize「整理」＋準備中…；其餘 job.label | C | #— |
 
@@ -1308,6 +1311,8 @@
 | MOTION-063 | 同上，在真的瀏覽器 | 1 部 → 3 部；減少動態 | 原有的滑動、新的延遲 0 與 24 ms，沒有橫向捲動；減少動態時沒有滑動 | E | #— |
 | MOTION-064 | 回歸：快速連打時不會整格空白 | 讀 videos.css | 新卡片由不透明度 ≥ 0.3 開始；標題不畫外框 | C | #— |
 | MOTION-065 | 回歸：影片卡片不斜著穿過別的卡片 | 換查詢後，卡片換到同一列的別格、或換到另一列的別欄 | 前者照樣滑動；後者在新位置淡入（起始不透明度 ≥ 0.3），不移動 | C | #— |
+| MOTION-066 | 搜尋結果上方的列數改變時，照片滑到新位置 | 佔位格與結果的高度差 60 px；先回答、篩選還沒上頁；之後又多一列；高度相同；減少動態；剛進頁的第一次結果 | 篩選到齊後由佔位格的位置移動一次，≤ 280 ms；之後的變動、高度相同、減少動態、第一次結果都不移動 | C | #— |
+| MOTION-067 | 同上，在真的瀏覽器 | 這次的結果比上次多一列「試試」；減少動態 | 照片由佔位格的高度（誤差 ≤ 2 px）滑到新位置，只滑一次；減少動態時沒有滑動 | E | #— |
 | SRCH-UI-091 | 年份在網址裡是 `year=2024` | `stringifySearch`／`parseSearch`（lib/searchUrl）與 `searchParams` | 四位數字的年份不加 JSON 引號；讀回仍是字串並通過驗證；舊的 `%222024%22` 照樣能讀；不是年份的值照路由器原本的寫法並被驗證丟掉；其他參數不變；router 使用這兩個函式 | U | #— |
 | ORG-UI-095 | 步驟列在每個畫面、每種方式都是同樣三步 | 第一個畫面、選資料夾後、依日期／依內容來回切換、依日期按「預覽」 | 一直是「1 選照片、2 整理方式、3 輸出與預覽」；選方式時第 2 步為目前步驟；依日期建立計畫時第 3 步為目前步驟 | C | #— |
 | I18N-012 | 日期只有幾種具名的寫法 | `formatDate`／`formatMonth`／`isoDay`（lib/dates），zh-TW 與 en，UTC | month「2024 年 12 月」、day「2024年12月19日」、weekday「12月19日週四」、dateTime 為 day 加 time（到分鐘）、time「上午04:30」；不是日期回空字串；`isoDay` 回 `2024-12-19` | U | #— |
@@ -1341,6 +1346,9 @@
 | ORG-UI-106 | 門檻讓樣本不問就進「其他」時直接說 | 調整後 1 張樣本從待確認變成「其他」 | 滑桿下方寫出張數 | C | #46 |
 | ORG-UI-107 | 回歸：做到一半的計畫找得回來 | 還有 15 張沒回答；全部答完等核准；沒有計畫 | 整理頁與待確認頁列出計畫、張數與連結；沒有就不出現 | C | #44 |
 | ORG-UI-108 | 回歸：暫停後沒有未填值的字串 | 自己按的暫停 | 沒有「{who}」，看板不再重複說已暫停 | C | #48 |
+| ORG-UI-109 | 回歸：缺看圖模型時說得清楚並能下載 | 依內容、模型未下載；下載被拒 | 說出模型名稱與大小，有「下載（大小）」，「可用」旁寫「尚未下載」；被拒時說沒有開始並帶到模型頁；不出現 classify 或 {size} | C | #27、#48 |
+| ORG-UI-110 | 回歸：同一資料夾還有一份整理 | 409 `JOB_CONFLICT_RUNNING` | 不露出工作代號，只有「打開那一份」，會到那份計畫 | C | #27 |
+| ORG-UI-111 | 同 109，在真的瀏覽器 | 沒有模型 → 依內容 → 下載 | 下載完成後自己解鎖「預覽」 | E | #27 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

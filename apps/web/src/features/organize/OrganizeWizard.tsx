@@ -15,11 +15,11 @@ import { EmptyState } from "../../components/EmptyState";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
 import { WaitingPlans } from "./WaitingPlans";
 import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem, type Thresholds } from "../../lib/api";
-import { formatDuration } from "../../lib/format";
+import { formatBytes, formatDuration } from "../../lib/format";
 import { fromApi } from "../activity/model";
 import { OperationProgress } from "../activity/OperationProgress";
 import { PreviewProgress } from "./PreviewProgress";
-import { modelName } from "./modelName";
+import { modelName, shortModelName } from "./modelName";
 import { Destination, SampleTree } from "./Destination";
 import { folderProblem, useDestination } from "./destinationRules";
 import { exampleDraftKey } from "./exampleDraft";
@@ -458,7 +458,7 @@ function Readiness({
   setAutoStart: (v: boolean) => void;
   onReady: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const pf = useQuery({
     queryKey: ["preflight", "job.start", params],
     queryFn: () => api.preflightFull("job.start", params),
@@ -468,6 +468,18 @@ function Readiness({
   useServerEvents(["model.installed", "doctor.changed"], () => void pf.refetch());
   const wasBlocked = useRef(false);
   const blocker = pf.data?.blockers[0];
+  // the model this would use is not here yet: which, how large, and the button that gets it (ORG-UI-109)
+  const wanted = blocker?.code === "MODEL_NOT_INSTALLED" ? String(blocker.params?.model ?? "") : "";
+  const needed = wanted.includes("@") ? wanted : null;
+  const bytes = Number(blocker?.params?.size);
+  const size = needed && bytes > 0 ? formatBytes(bytes, i18n.language) : "";
+  const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots, enabled: Boolean(needed) });
+  const worker = roots.data?.[0]?.worker_id ?? roots.data?.find((r) => r.worker_id)?.worker_id;
+  const download = useMutation({
+    mutationFn: () => api.installCombo(worker!, [needed!]),
+    onSettled: () => void pf.refetch(),
+  });
+  const refused = download.isError || Boolean(download.data?.blocked?.length);
   useEffect(() => {
     if (pf.isError || (pf.data && !pf.data.ready && !blocker)) {
       onGate({ code: "PREFLIGHT_INCOMPLETE", message: t("organize.checkFailed") });
@@ -476,7 +488,7 @@ function Readiness({
     if (!pf.data) return;
     if (blocker) {
       wasBlocked.current = true;
-      onGate({ code: blocker.code, message: t(`errors.${blocker.code}.message`, { ...blocker.params, defaultValue: blocker.code }) });
+      onGate({ code: blocker.code, message: needed ? t(size ? "organize.needModel" : "organize.needModelPlain", { model: shortModelName(t, needed), size }) : t(`errors.${blocker.code}.message`, { ...blocker.params, defaultValue: blocker.code }) });
     } else {
       onGate(null);
       if (wasBlocked.current) {
@@ -488,17 +500,33 @@ function Readiness({
   if (pf.isError || (pf.data && !pf.data.ready && !blocker)) {
     return <Button variant="ghost" onClick={() => void pf.refetch()}>{t("organize.checkAgain")}</Button>;
   }
-  return <ReadinessChecklist models={pf.data?.models ?? []} blocked={Boolean(blocker)} autoStart={autoStart} setAutoStart={setAutoStart} />;
+  return (
+    <ReadinessChecklist models={pf.data?.models ?? []} missing={needed} blocked={Boolean(blocker)} autoStart={autoStart} setAutoStart={setAutoStart}>
+      {needed && worker ? (
+        <Button disabledReason={download.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => download.mutate()}>
+          {t(size ? "organize.downloadModel" : "organize.downloadModelPlain", { size })}
+        </Button>
+      ) : null}
+      {needed && (refused || (roots.isSuccess && !worker)) ? (
+        <p role="alert" className="text-sm">{refused ? t("organize.downloadRefused") : null} <Link to="/models" className="underline">{t("organize.toModels")}</Link></p>
+      ) : null}
+    </ReadinessChecklist>
+  );
 }
 
 /** Presentational ReadinessChecklist (06 §6.3): the models with their CompatBadge and the auto-start option. */
 export function ReadinessChecklist({
   models,
+  missing,
+  children,
   blocked,
   autoStart,
   setAutoStart,
 }: {
   models: Array<{ key: string; compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }> } }>;
+  /** the one that has to be downloaded first: 「可用」 says it would run here, not that it is here */
+  missing?: string | null;
+  children?: React.ReactNode;
   blocked: boolean;
   autoStart: boolean;
   setAutoStart: (v: boolean) => void;
@@ -514,9 +542,11 @@ export function ReadinessChecklist({
               {t("readiness.model")}: {modelName(t, m.key)}
             </span>
             <CompatBadge compat={m.compat} />
+            {m.key === missing ? <span className="text-[var(--text-muted)]">{t("organize.notDownloaded")}</span> : null}
           </li>
         ))}
       </ul>
+      {children}
       {blocked && (
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={autoStart} onChange={(e) => setAutoStart(e.target.checked)} />
@@ -844,11 +874,18 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
 export function Blockers({ error }: { error: unknown }) {
   const body = error instanceof ApiError ? (error.body as { detail?: { code?: string; blockers?: Problem[] } } | null) : null;
   const detail = body?.detail ?? (body as { code?: string; blockers?: Problem[] } | null);
-  const list: Problem[] = detail?.blockers ?? (detail?.code ? [{ code: detail.code, params: {}, fixes: [] }] : [{ code: "INTERNAL", params: {}, fixes: [] }]);
+  const nav = useNavigate();
+  const found: Problem[] = detail?.blockers ?? (detail?.code ? [{ code: detail.code, params: {}, fixes: [] }] : [{ code: "INTERNAL", params: {}, fixes: [] }]);
+  // the other plan of this folder can be opened from here; 「排在後面」 has nothing behind it on this page (ORG-UI-110)
+  const list = found.map((p) => (p.code === "JOB_CONFLICT_RUNNING" ? { ...p, fixes: p.fixes?.filter((f) => f.id === "view_job") } : p));
+  const openJob = async (id: unknown) => {
+    const plan = (await api.job(String(id)).catch(() => null))?.plan_id;
+    void (plan ? nav({ to: "/plans/$planId", params: { planId: plan } }) : nav({ to: "/review", search: { job: String(id) } }));
+  };
   return (
     <div className="space-y-2" role="alert">
       {list.map((p, i) => (
-        <ProblemCard key={`${p.code}-${i}`} problem={p} tone="danger" />
+        <ProblemCard key={`${p.code}-${i}`} problem={p} tone="danger" onFix={(f) => { if (f.id === "view_job") void openJob(p.params?.job); }} />
       ))}
     </div>
   );

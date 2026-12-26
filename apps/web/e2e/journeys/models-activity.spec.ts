@@ -47,6 +47,22 @@ test.describe("models", () => {
     await expect(v.getByTestId("installed")).toHaveText("未下載");
   });
 
+  test("[ORG-UI-111] 整理頁可以直接下載缺少的看圖模型，下載完自己解鎖", async ({ page }) => {
+    await page.goto("/organize");
+    await page.getByText("圖庫以外的資料夾…").click();
+    await page.getByRole("button", { name: "photos" }).click();
+    await page.getByRole("button", { name: "trip", exact: true }).click();
+    await page.getByRole("button", { name: "選擇此資料夾" }).click();
+    await page.getByRole("radio", { name: /依內容/ }).check();
+    const box = page.getByTestId("readiness");
+    await expect(box).toContainText("尚未下載");
+    await expect(page.getByRole("button", { name: "預覽" })).toHaveAccessibleDescription(/需要先下載看圖模型 .+（[\d.]+ [MG]B）/);
+    if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/need-model.png` });
+    await box.getByRole("button", { name: /^下載（/ }).click();
+    await expect(page.getByTestId("readiness-live")).toHaveText("已就緒，可以開始", { timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "預覽" })).toBeEnabled();
+  });
+
   test("[PF-077] 自動解鎖：MODEL_DOWNLOADING → model.installed 後重算、按鈕解鎖、aria-live 播報；勾「就緒後自動開始」自動送出", async ({ page, request }) => {
     const roots = await (await request.get("/api/v1/roots")).json();
     await request.post("/api/v1/onboarding/install", { data: { worker_id: roots[0].worker_id, variants: ["siglip2-so400m-384@onnx-fp16", VLM] } });

@@ -7,6 +7,10 @@
     "message": "“{path}” is not inside a folder the local engine is allowed to use",
     "title": "“{path}” is not inside a folder the local engine is allowed to use"
   },
+  "JOB_CONFLICT_RUNNING": {
+    "message": "Another plan for this folder is not finished; finish or stop it, then organize again",
+    "title": "Another plan for this folder is not finished; finish or stop it, then organize again"
+  },
   "MCP_APPLY_REQUESTS_DISABLED": {
     "message": "This library does not let AI assistants request applying a plan",
     "title": "This library does not let AI assistants request applying a plan"

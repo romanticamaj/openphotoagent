@@ -526,6 +526,13 @@
     "done": "Done"
   },
   "organize": {
+    "needModel": "The vision model {model} ({size}) has to be downloaded first",
+    "needModelPlain": "The vision model {model} has to be downloaded first",
+    "downloadModel": "Download ({size})",
+    "downloadModelPlain": "Download",
+    "downloadRefused": "The download did not start.",
+    "toModels": "Sort it out on the models page",
+    "notDownloaded": "Not downloaded yet",
     "pickFolder": "Choose a folder to organize",
     "useThisFolder": "Use this folder",
     "method": "How to organize",
@@ -954,6 +961,9 @@
     "repeated": "{name} · {n} times"
   },
   "fix": {
+    "JOB_CONFLICT_RUNNING": {
+      "open_docs": "Open that one"
+    },
     "hf_token": "Add Hugging Face token",
     "retry": "Retry",
     "reindex": "Rebuild index",
