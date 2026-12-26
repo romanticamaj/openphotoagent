@@ -526,6 +526,13 @@
     "done": "完成"
   },
   "organize": {
+    "needModel": "需要先下載看圖模型 {model}（{size}）",
+    "needModelPlain": "需要先下載看圖模型 {model}",
+    "downloadModel": "下載（{size}）",
+    "downloadModelPlain": "下載",
+    "downloadRefused": "沒有開始下載。",
+    "toModels": "到模型頁處理",
+    "notDownloaded": "尚未下載",
     "pickFolder": "選擇要整理的資料夾",
     "useThisFolder": "選擇此資料夾",
     "method": "整理方式",
@@ -558,6 +565,7 @@
     "resume": "繼續",
     "pausedHere": "已暫停，還沒做完的檔案都沒有動。",
     "runChoices": "暫停後可以接著做。取消會停在這裡，已經複製或移動的檔案可以復原。",
+    "heldAt": "已暫停：做到 {done}／{total}",
     "waitingPlans": "還沒完成的計畫",
     "stillToAnswer": "還有 {n} 張待確認",
     "goOnReview": "接著確認",
@@ -954,6 +962,9 @@
     "repeated": "{name} · {n} 次"
   },
   "fix": {
+    "JOB_CONFLICT_RUNNING": {
+      "open_docs": "打開那一份"
+    },
     "hf_token": "新增 Hugging Face token",
     "retry": "重試",
     "reindex": "重建索引",

@@ -14,9 +14,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F5A524?style=flat-square)](LICENSE)
 [![Status: pre-release](https://img.shields.io/badge/status-%E9%A0%90%E7%99%BC%E4%BD%88-8A7F74?style=flat-square)](#-路線圖)
 [![Desktop: Win · macOS · Linux](https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%89%88-Win%20%C2%B7%20macOS%20%C2%B7%20Linux-3B5B6E?style=flat-square)](#-快速開始)
-[![100% local](https://img.shields.io/badge/%E9%9A%B1%E7%A7%81-100%25%20%E6%9C%AC%E6%A9%9F-3B5B6E?style=flat-square)](#-隱私優先的設計)
+[![預設全在本機](https://img.shields.io/badge/%E9%9A%B1%E7%A7%81-%E9%A0%90%E8%A8%AD%E5%85%A8%E5%9C%A8%E6%9C%AC%E6%A9%9F-3B5B6E?style=flat-square)](#-隱私優先的設計)
 [![MCP server](https://img.shields.io/badge/MCP-server-5A4E7A?style=flat-square)](#-給-ai-agent-用mcp)
-[![Runs on 8 GB GPUs, Apple Silicon or CPU](https://img.shields.io/badge/%E5%8F%AF%E8%B7%91-8%20GB%20GPU%20%C2%B7%20Apple%20Silicon%20%C2%B7%20CPU-2F4A35?style=flat-square)](#-模型)
+[![已在 Windows 11 與 16 GB GPU 實測](https://img.shields.io/badge/%E5%B7%B2%E5%AF%A6%E6%B8%AC-Windows%2011%20%C2%B7%2016%20GB%20GPU-2F4A35?style=flat-square)](#-模型)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-C98A4B?style=flat-square)](CONTRIBUTING.md)
 
 [English](README.md) · **繁體中文**

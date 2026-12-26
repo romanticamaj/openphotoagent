@@ -38,6 +38,24 @@ test("[IMP-014] 匯入：先看資料夾內容，加入後自動分析，完成�
   await expect(page.getByTestId("ai-tags").getByRole("listitem").first()).toBeVisible();
 });
 
+test("[ACT-032] 手機：加入資料夾後，在照片頁看得到分析完成，並能從那裡開始整理", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/import");
+  await page.getByRole("button", { name: "photos" }).click();
+  await page.getByRole("button", { name: "trip", exact: true }).click();
+  await page.getByRole("button", { name: "加入圖庫並開始分析" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const card = page.getByTestId("progress-dock").filter({ hasText: "分析完成" });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  const box = (await card.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  if (shots) await page.screenshot({ path: `${shots}/phone-done.png` });
+  await card.getByRole("link", { name: "整理到資料夾" }).click();
+  await expect(page).toHaveURL(/\/organize$/);
+  await expect(card).toHaveCount(0); // it has said what it had to say
+});
+
 test("[IMP-014] 圖庫是空的時候，照片頁直接帶去匯入", async ({ page }) => {
   await page.request.post("/api/v1/sources", { data: { root_alias: "sorted", sub_path: "" } });
   await page.goto("/");

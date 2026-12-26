@@ -1,6 +1,6 @@
 // What the search page shows before its answer (SRCH-UI-078/079). It loads with the shell, so the page is never blank
 // while the search page's own code arrives; it says only what the first language chunk holds (STUDIO-LOAD-003).
-import { type CSSProperties, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, type RefObject, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { mediaUrl } from "../../lib/api";
 import { PageShell } from "../../components/PageShell";
@@ -9,10 +9,11 @@ import { PageShell } from "../../components/PageShell";
  * that says how the photos were found. Without it the grid dropped 118 px when the answer came (UX audit 155). */
 export const SKELETON_TILES = 18;
 
-export function SearchSkeleton({ references, ghost, top }: { references: boolean; /** the photos that were here a moment ago: they dim out in place (MOTION-041); only where motion is allowed */ ghost?: Array<{ id: string; ch?: string | null }>; /** where the photos began in the last answer, from the top of the page: the placeholders begin there too (SRCH-UI-096) */ top?: number | null }) {
+export function SearchSkeleton({ references, ghost, top, tilesRef }: { references: boolean; /** the photos that were here a moment ago: they dim out in place (MOTION-041); only where motion is allowed */ ghost?: Array<{ id: string; ch?: string | null }>; /** where the photos began in the last answer, from the top of the page: the placeholders begin there too (SRCH-UI-096) */ top?: number | null; /** the placeholder tiles: the photos slide from where these stood (MOTION-066) */ tilesRef?: RefObject<HTMLDivElement | null> }) {
   const { t } = useTranslation();
   const reserve = useRef<HTMLDivElement>(null);
   const tiles = useRef<HTMLDivElement>(null);
+  useImperativeHandle(tilesRef, () => tiles.current!, []);
   useLayoutEffect(() => {
     const page = tiles.current?.closest(".studio-results");
     if (!top || !page || !reserve.current || !tiles.current) return;

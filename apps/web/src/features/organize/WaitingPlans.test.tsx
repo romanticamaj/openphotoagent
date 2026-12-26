@@ -49,3 +49,12 @@ it("[ORG-UI-107] 從待確認頁全部答完後，看得到等你核准的計畫
   await screen.findByTestId("empty-state");
   expect(screen.queryByTestId("waiting-plans")).toBeNull();
 });
+
+it("[ORG-UI-112] 回歸：暫停中的整理也列在整理頁，說做到哪裡，能回到那份計畫；執行中的不列", async () => {
+  const run = (id: string, status: string) => ({ id, type: "output.apply", status, progress: { done: 1163, total: 4000 }, subject: { kind: "task", id, run_of: `p-${id}` } });
+  s.rows = [run("t1", "paused"), run("t2", "running")];
+  ui(<OrganizeWizard />);
+  const box = await screen.findByTestId("waiting-plans");
+  expect(box.textContent).toContain("已暫停：做到 1,163／4,000");
+  expect(within(box).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/plans/p-t1"]);
+});

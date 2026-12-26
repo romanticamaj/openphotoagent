@@ -2,6 +2,7 @@
 // not tell whether anything was happening when progress lived only behind the Activity button: the most common
 // complaint about the photo apps we studied, too. It answers four questions: how far along, which folders, which
 // photo right now, and what the AI just found.
+import { createPortal } from "react-dom";
 import { readOnlyDemo } from "../../lib/demo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -119,19 +120,22 @@ function Dock() {
   }, [busy, qc]);
 
   if (finished !== null) {
-    return (
+    // on a phone the sidebar is a closed drawer: nobody heard that it was done, nor what comes next (ACT-031)
+    const phone = typeof matchMedia === "function" && matchMedia("(max-width: 720px)").matches;
+    const card = (
       <aside data-testid="progress-dock" aria-label={t("dock.label")} className="progress-dock">
         <p className="font-semibold">
           <span aria-hidden="true" style={{ color: "var(--success)" }}>{DONE_MARK}</span>
           {finished ? t("dock.doneCount", { n: finished.toLocaleString(i18n.language) }) : t("dock.nothingNew")}
         </p>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <Link to="/" className="underline">{t("dock.seePhotos")}</Link>
-          {finished ? <Link to="/organize" className="underline">{t("dock.organize")}</Link> : null}
-          <button type="button" className="ml-auto underline" onClick={() => setFinished(null)}>{t("dock.close")}</button>
+          <Link to="/" className="touch-row underline">{t("dock.seePhotos")}</Link>
+          {finished ? <Link to="/organize" className="touch-row underline">{t("dock.organize")}</Link> : null}
+          <button type="button" className="touch-row ml-auto underline" onClick={() => setFinished(null)}>{t("dock.close")}</button>
         </div>
       </aside>
     );
+    return phone ? createPortal(<div role="status" className="dock-phone" onClick={(e) => { if ((e.target as Element).closest("a")) setFinished(null); }}>{card}</div>, document.body) : card;
   }
   if (!busy) return null;
   const pctOf = (s: Stage) => (s.total ? Math.round((100 * s.done) / s.total) : 0);

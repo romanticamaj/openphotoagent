@@ -351,6 +351,12 @@ class Pre:
                 self.revalidate.append("model.installed")
                 if pct is not None:  # unlocks by itself when the download finishes (PF-077)
                     self.add("MODEL_DOWNLOADING", {"model": key, "pct": pct}, "model")
+                elif key:  # the model the job would use, how large it is, and the way to get it (PF-086)
+                    prep = (cp or {}).get("prep") or []
+                    size = next(
+                        (x["params"].get("size_bytes") for x in prep if x["code"] == "MODEL_NOT_INSTALLED"), None
+                    )
+                    self.add("MODEL_NOT_INSTALLED", {"model": key, "size": size}, "model", variant={"variant": key})
                 else:
                     self.add("MODEL_NOT_INSTALLED", {"model": "classify"}, "model")
 
