@@ -643,3 +643,26 @@ def test_col_033_a_selection_can_go_into_folders_by_month(lib):
         pass
     assert len([p for p in (tree.sorted / "trips").rglob("*") if p.is_file()]) == 6
     assert client.post(url, json={"target": target, "layout": "../x"}).status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.tc("COL-034")
+def test_col_034_a_selection_can_go_into_folders_by_content(lib):
+    """What is settled goes to its category's folder; what nobody has settled to 「其他」, and the plan says how many."""
+    client, w, tree = lib
+    ids = [a["asset_id"] for a in client.post("/api/v1/search", json={}).json()["items"]]
+    pets = client.post("/api/v1/selections", json={"asset_ids": ids[:2]}).json()["id"]
+    assert client.post(f"/api/v1/selections/{pets}/labels", json={"category": "pets"}).status_code == 200
+    sel = client.post("/api/v1/selections", json={"query": {}}).json()["id"]
+    body = {"target": {"root_alias": "sorted", "sub_path": ""}, "layout": "content"}
+    r = client.post(f"/api/v1/selections/{sel}/organize", json=body)
+    assert r.status_code == 201, r.text
+    plan = client.get(f"/api/v1/output-plans/{r.json()['plan_id']}").json()
+    top = {a["asset_id"]: a["dst_rel"].split("/")[0] for a in plan["actions"]}
+    assert {top[i] for i in ids[:2]} == {"動物"} and {top[i] for i in ids[2:]} == {"其他"}
+    assert plan["summary"]["unsure"] == 4 and plan["status"] == "draft"
+    assert not any(p.is_file() for p in tree.sorted.rglob("*"))  # nothing is written before the approval
+    client.post(f"/api/v1/output-plans/{plan['id']}/approve", json={})
+    while w.run_once():
+        pass
+    assert len([p for p in (tree.sorted / "動物").rglob("*") if p.is_file()]) == 2

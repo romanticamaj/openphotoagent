@@ -1368,6 +1368,7 @@
 | ORG-UI-117 | 同 ORG-058、ORG-UI-114、115，在真的瀏覽器 | `sorted` 下有名為 2023 的檔案 → 核准 → 移開 → 重試 → 核准 | 列出原因；重試前不寫入；第二份計畫完成 | E | #3 |
 | ORG-UI-118 | 回歸：已重試的計畫帶到那一份 | 重試計畫已完成 | 有連結，沒有「重試」 | C | #3 |
 | ORG-UI-119 | 沒有拍攝日期的照片在核准前說明 | 3 張中 2 張依檔案時間 | 「2 張沒有拍攝日期」 | C | #3 |
+| ORG-UI-120 | 依內容分的計畫說明未確定分類的張數 | 1 張未確定 | 核准前寫出張數與去處 | C | #3 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

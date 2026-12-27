@@ -214,7 +214,7 @@
           },
           "layout": {
             "default": "one",
-            "pattern": "^(one|date)$",
+            "pattern": "^(one|date|content)$",
             "title": "Layout",
             "type": "string"
           },

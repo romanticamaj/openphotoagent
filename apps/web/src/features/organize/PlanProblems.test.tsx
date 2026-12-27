@@ -75,6 +75,12 @@ it("[ORG-UI-119] 回歸：沒有拍攝日期的照片依檔案時間分類，核
   expect((await screen.findByTestId("plan-undated")).textContent).toContain("2 張沒有拍攝日期");
 });
 
+it("[ORG-UI-120] 依內容分的計畫，核准前說有幾張還沒確定分類，會放到「其他」", async () => {
+  const p = plan("draft", [["planned"], ["planned"]]);
+  show({ ...p, summary: { ...p.summary, unsure: 1 } });
+  expect((await screen.findByTestId("plan-unsure")).textContent).toContain("1 張還沒有確定的分類");
+});
+
 it("[ORG-UI-116] 回歸：另一個分頁核准後，這一頁會跟上；晚按的「捨棄計畫」說得出原因，不露出 {status}", async () => {
   show(plan("draft", [["planned"]]));
   const discard = await screen.findByRole("button", { name: "捨棄計畫" });

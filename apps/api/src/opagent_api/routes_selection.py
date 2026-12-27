@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import ARRAY, Text, any_, cast, insert, select
 
 from . import labels
-from .organize import check_target
+from .organize import check_target, preset
 from .state import DEFAULT_WS, AppState
 
 router = APIRouter()
@@ -110,7 +110,7 @@ class Target(BaseModel):
 class BatchOrganize(BaseModel):
     target: Target
     action: str = Field(default="copy", pattern="^(copy|move)$")
-    layout: str = Field(default="one", pattern="^(one|date)$")  # all in the folder, or in folders by month (COL-033)
+    layout: str = Field(default="one", pattern="^(one|date|content)$")  # COL-033, COL-034
 
 
 def check_output_roots(c: Any, wid: str, sources: set[str], targets: set[str]) -> None:
@@ -189,6 +189,11 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
             raise HTTPException(409, detail={"code": "PLAN_WORKER_UNAVAILABLE"})
         check_output_roots(c, wid, {r.root_alias for r in picked}, {body.target.root_alias})
         check_target(body.target.sub_path)
+        kinds: dict[str, tuple[str | None, bool]] = {}
+        names: dict[str, str] = {}
+        if body.layout == "content":  # what the library says of each, nothing is analysed for it
+            kinds = labels.library_labels(c, [r.asset_id for r in picked])
+            names = {k["key"]: k["zh-TW"] for k in preset("by-content-12", None, c).categories}
         items = [
             PlanItem(
                 asset_id=r.asset_id,
@@ -197,11 +202,17 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
                 taken_at=r.taken_at,
                 taken_at_source=r.date_source,
                 mtime=r.mtime,
+                category=names.get(kinds[r.asset_id][0] or "other", "其他") if kinds else None,
+                category_key=(kinds[r.asset_id][0] or "other") if kinds else None,
             )
             for r in picked
         ]
-        template = None if body.layout == "date" else "{stem}{ext}"
-        planned = assign_collisions(plan(items, "by-date", body.target.sub_path.strip("/"), template=template))
+        by = "by-content-12" if body.layout == "content" else "by-date"
+        template = "{stem}{ext}" if body.layout == "one" else None
+        planned = assign_collisions(plan(items, by, body.target.sub_path.strip("/"), template=template))
+        summary: dict[str, Any] = dict(summarize(planned))
+        if unsure := sum(key is None or not settled for key, settled in kinds.values()):
+            summary["unsure"] = unsure  # in 「其他」 because nobody has settled what they are
         jid, pid = uuid7(st.clock), uuid7(st.clock)
         src_alias = {r.asset_id: r.root_alias for r in picked}
         c.execute(
@@ -221,7 +232,7 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
                 },
             )
         )
-        c.execute(insert(output_plan).values(id=pid, job_id=jid, status="draft", summary=summarize(planned)))
+        c.execute(insert(output_plan).values(id=pid, job_id=jid, status="draft", summary=summary))
         c.execute(
             insert(output_action),
             [

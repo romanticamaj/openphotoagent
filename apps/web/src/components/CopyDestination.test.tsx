@@ -89,3 +89,16 @@ it("[COL-UI-003] 回歸：名稱太長時說太長，不說有特殊字元", asy
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "長".repeat(200) } });
   expect(screen.getByRole("dialog").textContent).toContain("名稱太長");
 });
+
+it("[COL-UI-004] 也可以依內容分資料夾，先說還沒確定分類的放到「其他」", async () => {
+  s.create.mockReset();
+  s.create.mockResolvedValue({ plan_id: "p10" });
+  render(<QueryClientProvider client={new QueryClient()}><CopyToFolderButton select={async () => ({ id: "chosen" })} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "複製到資料夾…" }));
+  await screen.findByRole("option", { name: "archive" });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "archive" } });
+  fireEvent.click(screen.getByRole("radio", { name: "依內容分資料夾" }));
+  expect(screen.getByRole("dialog").textContent).toContain("還沒確定分類的照片放到「其他」");
+  fireEvent.click(screen.getByRole("button", { name: "建立計畫" }));
+  await waitFor(() => expect(s.create).toHaveBeenCalledWith("chosen", { root_alias: "archive", sub_path: "" }, "content"));
+});
