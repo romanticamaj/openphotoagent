@@ -1,5 +1,8 @@
 {
  "Linux-x86_64-4cpu": {
   "files_per_s": 138.8
+ },
+ "github-ubuntu-24.04": {
+  "files_per_s": 98.0
  }
 }

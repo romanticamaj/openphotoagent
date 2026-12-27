@@ -22,7 +22,9 @@ jobs:
           sudo apt-get install -y postgresql-17 postgresql-17-pgvector
           echo "OPAGENT_PG_BIN=/usr/lib/postgresql/17/bin" >> $GITHUB_ENV
       - run: uv sync
-      - run: OPAGENT_TC_RESULTS=.tc/py-nightly.json uv run pytest -q -m "nightly and not gpu" -o addopts="-p no:cacheprovider --import-mode=importlib --allow-hosts=127.0.0.1,localhost,::1"
+      # PERF-004 compares a machine with its own record; "Linux-x86_64-4cpu" is the cloud container of 2026-11
+      - env: { OPAGENT_PERF_MACHINE: github-ubuntu-24.04 }
+        run: OPAGENT_TC_RESULTS=.tc/py-nightly.json uv run pytest -q -m "nightly and not gpu" -o addopts="-p no:cacheprovider --import-mode=importlib --allow-hosts=127.0.0.1,localhost,::1"
       - run: uv run python tools/mutate_diff.py --all
       - uses: actions/upload-artifact@v4
         if: always()

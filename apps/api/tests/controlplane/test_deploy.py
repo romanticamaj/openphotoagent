@@ -230,13 +230,16 @@ def test_deploy_001_compose(tmp_path):
         "OPAGENT_WORKER_BACKEND": "fake",
     }
     cp = ["-p", "opa-cp", "-f", "deploy/compose/controlplane.yml"]
-    wk = ["-p", "opa-wk", "-f", "deploy/compose/worker.yml"]
+    # Linux has no host.docker.internal by itself, and neither ``compose run`` nor ``up`` takes --add-host
+    hosts = tmp_path / "hosts.yml"
+    hosts.write_text('services:\n  worker:\n    extra_hosts: ["host.docker.internal:host-gateway"]\n', encoding="utf-8")
+    wk = ["-p", "opa-wk", "-f", "deploy/compose/worker.yml", "-f", str(hosts)]
     try:
         _compose(*cp, "up", "-d", "--build", "--wait", env=env)
         cp_port = _compose(*cp, "port", "controlplane", "47800", env=env).stdout.strip().rsplit(":", 1)[1]
         base = f"http://127.0.0.1:{cp_port}"
         server = f"http://host.docker.internal:{cp_port}"
-        wrun = [*wk, "run", "--rm", "--add-host", "host.docker.internal:host-gateway", "worker"]
+        wrun = [*wk, "run", "--rm", "worker"]
 
         def enroll_and_start(code):
             out = _compose(*wrun, "worker", "enroll", "--server", server, "--code", code, "--home", "/data", env=env)
@@ -248,7 +251,10 @@ def test_deploy_001_compose(tmp_path):
 
         flow(Ui(base), enroll_and_start, photos, sorted_dir)
         ports = _compose(*wk, "ps", "--format", "json", env=env).stdout
-        assert all(not (json.loads(line).get("Publishers") or []) for line in ports.splitlines() if line.strip())
+        rows = [json.loads(line) for line in ports.splitlines() if line.strip()]
+        assert [r["Service"] for r in rows] == ["worker"]
+        # the image's EXPOSE is listed too, with PublishedPort 0: known to Docker, reachable from nowhere outside
+        assert [p for r in rows for p in r.get("Publishers") or [] if p["PublishedPort"]] == []
     finally:
         _compose(*wk, "down", "-v", env=env, check=False)
         _compose(*cp, "down", "-v", env=env, check=False)

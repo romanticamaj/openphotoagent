@@ -1,5 +1,7 @@
 """Download child process (ADR-0007): progress over a pipe, and no orphan when the worker dies (DESK-006)."""
 
+import os
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -122,3 +124,68 @@ def test_desk_006_stopping_the_worker_drops_its_download_child_without_reporting
         assert list((tmp_path / "models").rglob("*.part"))
     finally:
         srv.stop()
+
+
+def _yields_to_us(pid: int) -> bool:
+    """Whether the OS runs this process before ``pid`` when both want the CPU."""
+    if sys.platform != "win32":
+        return os.getpriority(os.PRIO_PROCESS, pid) > os.getpriority(os.PRIO_PROCESS, 0)
+    import ctypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.GetPriorityClass.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    try:
+        return k.GetPriorityClass(h) in (0x4000, 0x40)  # below normal, idle
+    finally:
+        k.CloseHandle(h)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-041")
+def test_dl_041_a_download_gives_way_to_the_analysis(tmp_path):
+    """Regression (nightly DL-019): with four cores a download took 17 % of the speed of a running job."""
+    item = HfFile("big.bin", 4 * 1024 * 1024, seed=3)
+    srv = HfServer(REPO, [item], rate_bps=400_000).start()
+    files = [{"repo": REPO, "revision": "main", "path": item.path, "size": item.size, "sha256": item.sha256}]
+    child = ChildDownload(tmp_path, [srv.url], "op1", files, reserve_floor=0)
+    try:
+        deadline = time.monotonic() + 30  # noqa: TID251 - wait for our test child to start reading
+        while not srv.gets() and time.monotonic() < deadline:  # noqa: TID251
+            time.sleep(0.03)  # noqa: TID251
+        assert srv.gets() and child.proc.is_alive()
+        assert _yields_to_us(child.proc.pid)
+    finally:
+        child.close()
+        srv.stop()
+
+
+@pytest.mark.unit
+@pytest.mark.tc("DL-042")
+def test_dl_042_progress_is_reported_twice_a_second_and_the_end_at_once(tmp_path):
+    """Regression (nightly DL-019): each report is a request and a transaction, taken from the running analysis."""
+    from opagent_testing.clock import FakeClock
+    from opagent_worker.agent import WorkerAgent
+
+    posted = []
+
+    class Client:
+        def post(self, path, json=None):
+            posted.append(json["progress"]["done"])
+            return SimpleNamespace(status_code=200, json=lambda: {})
+
+    clock = FakeClock()
+    w = WorkerAgent(Client(), roots=[], home=tmp_path / "w", clock=clock)
+    try:
+        report = w._progress_poster("t", lambda _c: None)
+        clock.advance(1)
+        for i in range(40):  # ten seconds of events, one each 250 ms, as the child sends them
+            report({"done_bytes": i, "total_bytes": 100})
+            clock.advance(0.25)
+        assert len(posted) == 20
+        report({"done_bytes": 99, "total_bytes": 100})
+        report({"done_bytes": 100, "total_bytes": 100})
+        assert posted[-1] == 100
+    finally:
+        w.close()
