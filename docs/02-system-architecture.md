@@ -455,6 +455,7 @@ class ItemOutput:
 | POST | `/output-plans/{id}/approve` | 核准並執行 | output:apply |
 | GET | `/output-plans/{id}` | 計畫、動作明細與選填的復原進度 | ws:read |
 | POST | `/output-plans/{id}/undo` | 讓既有工作進入復原狀態，派給原 Worker | output:apply |
+| POST | `/output-plans/{id}/retry` | 把沒有整理成功的檔案做成一份新的待核准計畫（ORG-058），不直接執行。只接受 UI 工作階段 | output:apply |
 | POST | `/output-plans/{id}/undo/retry` | 使用者確認後，僅重試可處理的受阻項目。只接受 UI 工作階段 | output:apply |
 | GET | `/events?workspace=` | **SSE**：job.progress, job.status, review.created, worker.status, plan.ready | 登入 |
 | GET | `/audit-log` | 稽核 | org_admin |

@@ -620,3 +620,26 @@ def test_replayed_copy_cannot_recover_an_unapproved_action(lib):
     assert result["status"] == "failed"
     assert all(r["status"] == "failed" and r["error"] == "PLAN_STALE" for r in result["results"])
     assert not (tree.sorted / "picked").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("COL-033")
+def test_col_033_a_selection_can_go_into_folders_by_month(lib):
+    """A search result could only be copied into one folder, however many years it covered."""
+    client, w, tree = lib
+    sel = client.post("/api/v1/selections", json={"query": {}}).json()
+    url, target = f"/api/v1/selections/{sel['id']}/organize", {"root_alias": "sorted", "sub_path": "trips"}
+    r = client.post(url, json={"target": target, "layout": "date"})
+    assert r.status_code == 201, r.text
+    plan = client.get(f"/api/v1/output-plans/{r.json()['plan_id']}").json()
+    assert plan["status"] == "draft" and len(plan["actions"]) == 6 and not (tree.sorted / "trips").exists()
+    dates = {a["asset_id"]: a["taken_at"] for a in client.post("/api/v1/search", json={}).json()["items"]}
+    for a in plan["actions"]:
+        month = dates[a["asset_id"]][:7]
+        assert a["dst_rel"].startswith(f"trips/{month[:4]}/{month}/")
+    assert plan["summary"]["folders"] == len({d[:7] for d in dates.values()})
+    assert client.post(f"/api/v1/output-plans/{plan['id']}/approve", json={}).status_code == 200
+    while w.run_once():
+        pass
+    assert len([p for p in (tree.sorted / "trips").rglob("*") if p.is_file()]) == 6
+    assert client.post(url, json={"target": target, "layout": "../x"}).status_code == 422

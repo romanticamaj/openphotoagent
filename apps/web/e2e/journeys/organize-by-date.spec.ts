@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "../fixtures";
 import { countFiles, snapshot, tree } from "../fsutil";
 
@@ -69,4 +71,31 @@ test("[E2E-B-011] 回歸：復原時畫面上的張數跟著磁碟走，不是�
   }, { timeout: 15_000, intervals: [150] }).toBeGreaterThanOrEqual(3);
   await expect(page.getByTestId("undone-title")).toHaveText("已復原", { timeout: 30_000 });
   expect(files()).toBe(before);
+});
+
+test("[ORG-UI-117] 同名的檔案擋住資料夾：說出哪些檔案、為什麼；移開後重試是一份要再核准的計畫", async ({ page }) => {
+  const t = tree();
+  const block = join(t.sorted, "2023");
+  writeFileSync(block, "in the way");
+  await page.goto("/organize");
+  await page.getByText("圖庫以外的資料夾…").click();
+  await page.getByRole("button", { name: "photos" }).click();
+  await page.getByRole("button", { name: "trip", exact: true }).click();
+  await page.getByRole("button", { name: "選擇此資料夾" }).click();
+  await page.getByRole("radio", { name: /依日期/ }).check();
+  await page.getByRole("button", { name: "預覽" }).click();
+  await page.getByRole("button", { name: "核准並開始" }).click();
+  const problems = page.getByRole("region", { name: "沒有整理的檔案" });
+  await expect(problems).toContainText("目的地不能使用", { timeout: 60_000 });
+  await expect(problems).toContainText(/photos\/trip\/.+/);
+  if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/plan-problems.png`, fullPage: true });
+  rmSync(block);
+  const before = countFiles(t.sorted);
+  await problems.getByRole("button", { name: /^重試這 \d+ 個檔案$/ }).click();
+  await expect(page.getByRole("button", { name: "核准並開始" })).toBeVisible();
+  expect(countFiles(t.sorted)).toBe(before); // nothing is written before the approval
+  await page.getByRole("button", { name: "核准並開始" }).click();
+  await expect(page.getByTestId("done-title")).toBeVisible({ timeout: 60_000 });
+  expect(countFiles(t.sorted)).toBeGreaterThan(before);
+  await expect(page.getByRole("region", { name: "沒有整理的檔案" })).toHaveCount(0);
 });

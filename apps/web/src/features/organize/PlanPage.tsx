@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
-import { api, type Plan, type PlanAction } from "../../lib/api";
+import { api, ApiError, type Plan, type PlanAction } from "../../lib/api";
 import { actionDestination, proposalError, ProposalWarning, unsupportedProposal } from "../mcp/ProposalWarning";
 import { allowsMotion, MOTION, usePresence } from "../../lib/motion";
 import { platform } from "../../lib/platform";
@@ -16,6 +16,7 @@ import { ApplyProgress, DoneSummary, KeptFiles, UndoDialog, UndoneSummary, UndoP
 import { UndoReport } from "./UndoReport";
 import { forgetChosen } from "../videos/chosen";
 import { CopyTheRest, stoppedCopy, useVideoFrames, VideoStale } from "./VideoPlanFrames";
+import { PlanProblems } from "./PlanProblems";
 import { PlanThumbs, sampleIds } from "./PlanThumbs";
 import { ApplyBoard, BoardGhost, recapEnd, RunRecap, UndoBoard } from "./RunBoard";
 import { StudioIcon } from "../../components/StudioIcon";
@@ -25,6 +26,7 @@ import { PageShell, PageTitle } from "../../components/PageShell";
 
 const MOVE_TEXT_ABOVE = 10_000;
 const GROUP_ABOVE = 6;
+const DRAFT_POLL_MS = 2000;
 const FINAL = new Set(["applied", "partially_applied", "cancelled", "failed", "undone", "superseded"]);
 
 export function PlanPage({ planId }: { planId: string }) {
@@ -53,6 +55,8 @@ function PlanContent({ planId }: { planId: string }) {
     queryFn: () => api.plan(planId),
     refetchInterval: (q) => {
       const plan = q.state.data;
+      // decided in another tab, or by whoever approves from the phone: this page follows (ORG-UI-116)
+      if (plan?.status === "draft" && !plan.discarded) return DRAFT_POLL_MS;
       return plan && (plan.status === "draft" || plan.undo_progress?.state === "blocked" || FINAL.has(plan.status)) ? false : 300;
     },
   });
@@ -66,7 +70,10 @@ function PlanContent({ planId }: { planId: string }) {
       if (video) forgetChosen(); // a draft that is given up keeps them ticked (VID-DRAFT-UI-016)
       return qc.invalidateQueries({ queryKey: ["plan", planId] });
     },
-    onError: () => setConfirming(false),
+    onError: (e) => {
+      setConfirming(false);
+      if (decidedElsewhere(e)) void plan.refetch();
+    },
   });
   const cancel = useMutation({ mutationFn: () => api.cancelJob(p!.job_id) });
   // 暫停 stops between two files, 繼續 goes on from the next one (ADR-0093); null while no worker has the plan
@@ -80,6 +87,9 @@ function PlanContent({ planId }: { planId: string }) {
   const discard = useMutation({
     mutationFn: () => api.discardPlan(planId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["plan", planId] }),
+    onError: (e) => {
+      if (decidedElsewhere(e)) void plan.refetch();
+    },
   });
   // the button pressed goes away: focus to the way back (audit round 58: it fell to the page)
   const backRef = useRef<HTMLAnchorElement>(null);
@@ -148,6 +158,7 @@ function PlanContent({ planId }: { planId: string }) {
   const counts = new Map<string, number>();
   for (const a of p.actions ?? []) counts.set(a.action, (counts.get(a.action) ?? 0) + 1);
   const moves = counts.get("move") ?? 0;
+  const undated = (p.actions ?? []).filter((a) => a.date_source === "mtime").length;
   const isTrash = counts.has("trash") || Boolean(p.summary.trash);
   const assistant = p.origin === "assistant";
   const blocked = proposalError(approve.error) ?? p.approval_blocker ?? unsupportedProposal(p);
@@ -207,6 +218,7 @@ function PlanContent({ planId }: { planId: string }) {
               <Link to="/review" search={{ job: p.job_id }} className="touch-row underline">{t("organize.startReview")}</Link>
             </div>
           )}
+          {undated > 0 && !video && <p data-testid="plan-undated" className="org-conflicts">{t("organize.undated", { n: undated.toLocaleString(i18n.language) })}</p>}
           {moves > 0 && !video && <p className="org-conflicts">{t("organize.moveLimits")}</p>}
           {blocked ? video ? <VideoStale /> : <ProposalWarning reason={blocked} assistant={assistant} /> : <p className="text-sm text-[var(--text-muted)]">{t("organize.verifyPlan")}</p>}
           {!blocked && frames.view}
@@ -269,6 +281,7 @@ function PlanContent({ planId }: { planId: string }) {
           {ghost === "apply" && <div data-exiting="" aria-hidden="true" inert><BoardGhost plan={p} kind="apply" /></div>}
           <div className="space-y-4">
           {p.outcome && <DoneSummary plan={p} video={video} celebrate={watched.current} />}
+          {!video && <PlanProblems plan={p} />}
           {/* the summary names the folders; every file is one disclosure away, not a second list (ORG-UI-085) */}
           <details data-testid="plan-files" className="org-files">
             <summary>{t("organize.fileDetails")}</summary>
@@ -335,6 +348,11 @@ function PlanContent({ planId }: { planId: string }) {
       {confirming && !blocked && status === "draft" && !p.discarded && <MoveDialog n={moves} readOnly={p.read_only_moves} pending={approve.isPending} onCancel={() => setConfirming(false)} onConfirm={(text) => approve.mutate({ move_confirmed: true, confirm_text: text })} />}
     </PageShell>
   );
+}
+
+/** The plan is no longer the draft this page shows. */
+function decidedElsewhere(e: unknown): boolean {
+  return e instanceof ApiError && ["PLAN_NOT_DRAFT", "PLAN_DISCARDED"].includes(String((e.body as { code?: string } | null)?.code));
 }
 
 function ActionSummary({ plan, counts }: { plan: Plan; counts: Map<string, number> }) {

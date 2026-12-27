@@ -384,7 +384,7 @@ export type VariantView = {
   size_estimated: boolean;
   vram_gb: { weights?: number; mmproj?: number; runtime_overhead?: number };
   ram_gb: number | null;
-  compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }>; prep?: { code: string }[] };
+  compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }>; vram?: { need_gb?: number | null } | null; prep?: { code: string }[] };
   installation: { id: string; status: string } | null;
   verification?: "unknown" | "checking" | "verified" | "corrupt";
   assignment?: { tasks: string[]; mode: ModelMode; device: string | null } | null;
@@ -422,6 +422,8 @@ export type Job = {
   operation?: Operation | null;
 };
 export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null;
+  /** where the date in its path came from; `mtime`: the photo has none of its own */
+  date_source?: string | null;
   /** a clean-up: the copy that stays for this one (TRASH-024) */
   payload?: { keep?: { alias: string; rel: string } } | null };
 export type OutputSpaceRow = {
@@ -433,6 +435,10 @@ export type OutputSpaceRow = {
   insufficient: boolean;
 };
 export type Plan = {
+  /** the plan that took care of what this one left (ORG-058) */
+  retried?: { plan_id: string; status: string };
+  /** how many of its files can be tried again (ORG-058) */
+  retryable?: number;
   /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */
   thresholds?: Thresholds & { from: "chosen" | "settings" | "default" };
   /** while it is carried out and a worker has it: what 暫停 and 繼續 act on */
@@ -665,6 +671,8 @@ export const api = {
   /** 捨棄計畫 (ORG-018): closed without output; files untouched */
   discardPlan: (id: string) => req<{ id: string; discarded: boolean }>("POST", `/output-plans/${id}/discard`),
   approve: (id: string, body: { move_confirmed?: boolean; confirm_text?: string } = {}) => req<Plan>("POST", `/output-plans/${id}/approve`, body),
+  /** what a plan could not organise, as a new plan to approve (ORG-058) */
+  retryPlan: (id: string) => req<{ plan_id: string; job_id: string; count: number }>("POST", `/output-plans/${encodeURIComponent(id)}/retry`),
   undo: (id: string) => req<Plan>("POST", `/output-plans/${id}/undo`),
   retryUndo: (id: string) => req<Plan>("POST", `/output-plans/${encodeURIComponent(id)}/undo/retry`, {}),
   duplicates: () => req<{ groups: DuplicateGroup[] }>("GET", "/duplicates"),
@@ -674,6 +682,8 @@ export const api = {
   /** `keep`: the copy that stays, for the groups where it is not the representative (SRCH-DUP-015) */
   cleanupPlan: (group_ids: string[], keep: Record<string, string> = {}) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids, keep }),
   recommendation: (worker_id: string) => req<Recommendation>("GET", `/onboarding/recommendation?worker_id=${encodeURIComponent(worker_id)}`),
+  removeInstallation: (worker_id: string, id: string) =>
+    req<{ operation_id: string; freed_bytes: number }>("DELETE", `/workers/${encodeURIComponent(worker_id)}/installations/${encodeURIComponent(id)}`),
   installCombo: (worker_id: string, variants: string[]) =>
     req<{
       operations: string[]; blocked: Array<{ variant: string; code: string }>; order?: string[];
@@ -714,8 +724,9 @@ export const api = {
   quickAvailable: () => req<{ available: boolean }>("GET", "/quick-suggestions"),
   quickSuggestions: (asset_ids: string[], lang: string) =>
     req<QuickReply>("POST", "/quick-suggestions", { asset_ids, lang: lang === "en" ? "en" : "zh-TW" }),
-  selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }) =>
-    req<{ plan_id: string; job_id: string }>("POST", `/selections/${id}/organize`, { target }),
+  /** `date`: in folders by year and month under the target, not all in it (COL-033) */
+  selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }, layout?: "date") =>
+    req<{ plan_id: string; job_id: string }>("POST", `/selections/${id}/organize`, { target, ...(layout ? { layout } : {}) }),
   models: (worker_id: string) => req<{ items: ModelView[] }>("GET", `/models?worker_id=${encodeURIComponent(worker_id)}`),
   discoverModels: (body: HubSearch) => req<{ items: HubEntry[] }>("POST", "/models/discover", body),
   modelSelection: (wid: string, requestId?: string) => req<ModelSelection>("GET",

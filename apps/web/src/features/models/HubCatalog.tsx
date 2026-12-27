@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { StudioIcon } from "../../components/StudioIcon";
+import { BuiltinPicks } from "./BuiltinPicks";
 import { ApiError, api, type HubEntry, type HubSearch } from "../../lib/api";
 
 const examples = [
@@ -108,6 +109,7 @@ export function HubCatalog({ back }: { back: () => void }) {
         <p id="hub-privacy" className="model-muted model-inline">
           <StudioIcon name="lock" size={15} />{t("modelHub.privacy")}
         </p>
+        {/[^\x00-\x7f]/.test(query) && <p role="status" className="model-muted">{t("modelHub.onlyEnglish")}</p>}
         {!query && form.task === "all" && <p className="model-muted">{t("modelHub.browseScope")}</p>}
         {search.isError && (
           <div role="alert" className="model-fallback">
@@ -117,6 +119,7 @@ export function HubCatalog({ back }: { back: () => void }) {
           </div>
         )}
       </form>
+      <BuiltinPicks query={query} task={form.task} />
       {search.isIdle && (
         <div className="model-examples">
           <h2>{t("modelHub.examples")}</h2>

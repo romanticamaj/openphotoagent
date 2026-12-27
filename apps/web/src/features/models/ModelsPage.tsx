@@ -12,6 +12,7 @@ import { formatBytes } from "../../lib/format";
 import { CaptionIndex } from "./CaptionIndex";
 import { HubCatalog } from "./HubCatalog";
 import { AssignmentStatus, ModelAssignment } from "./ModelAssignment";
+import { DownloadControl } from "./DownloadControl";
 import { VariantDownload } from "./VariantDownload";
 import "./models.css";
 import { PageShell, PageTitle } from "../../components/PageShell";
@@ -114,8 +115,17 @@ function LocalModels() {
     && combo.variants.every((key) => combo.installed?.includes(key) ?? rows.some((row) => row.installed?.key === key));
   const memory = (amount: number) => amount.toLocaleString(i18n.language, { maximumFractionDigits: 1 });
   const qc = useQueryClient();
+  const downloads = useQuery({
+    queryKey: ["operations", "downloads", "active"], queryFn: () => api.operations("status=active&type=model.download"),
+    enabled: Boolean(wid), refetchInterval: 1500,
+  });
+  const downloadOf = (keys: string[]) => downloads.data?.find((o) => keys.includes(String(o.subject?.id)) && (!o.worker_id || o.worker_id === wid));
+  const mine = (downloads.data ?? []).filter((o) => combo?.variants.includes(String(o.subject?.id)));
+  const halted = mine.length > 0 && mine.every((o) => ["paused", "interrupted"].includes(o.status));
+  // what nobody is downloading: after one of the two was cancelled there was no way to get it (MDL-UI-023)
+  const rest = (combo?.variants ?? []).filter((key) => !combo?.installed?.includes(key) && !combo?.in_progress?.includes(key));
   const install = useMutation({
-    mutationFn: () => api.installCombo(wid!, combo!.variants),
+    mutationFn: () => api.installCombo(wid!, rest),
     onSettled: () => Promise.all([
       qc.invalidateQueries({ queryKey: ["recommendation", wid] }),
       qc.invalidateQueries({ queryKey: ["models", wid] }),
@@ -132,7 +142,8 @@ function LocalModels() {
               {hw.gpu || t("modelHub.cpu")}
               {/* a number stays with its unit: 「VRAM 15.9」 over 「GB」 at 390 px (VIEW-116) */}
               {hw.vram_gb != null && <>{" · "}<span className="whitespace-nowrap">{t("models.vram", { gb: memory(hw.vram_gb) })}</span></>}
-              {" · "}<span className="whitespace-nowrap">{t("models.ram", { gb: memory(hw.ram_gb) })}</span>
+              {/* 0: the size is not known, never 「RAM 0 GB」 */}
+              {hw.ram_gb ? <>{" · "}<span className="whitespace-nowrap">{t("models.ram", { gb: memory(hw.ram_gb) })}</span></> : null}
             </strong>
             {models.data && (
               <p className="model-muted">
@@ -150,14 +161,14 @@ function LocalModels() {
                   <p className="model-muted">
                     {t("modelHub.duration", { min: Math.max(1, Math.ceil(combo.download_minutes)) })}
                   </p>
-                  {!combo.in_progress?.length && (
+                  {rest.length > 0 && (
                     <Button variant="primary" aria-busy={install.isPending} onClick={() => { if (!install.isPending) install.mutate(); }}>
-                      {t("modelHub.installAll", { n: combo.variants.length })}
+                      {rest.length === combo.variants.length ? t("modelHub.installAll", { n: rest.length }) : t("modelHub.installRest", { n: rest.length })}
                     </Button>
                   )}
                 </>
               ) : complete ? <strong>{t("models.installedBadge")}</strong>
-                : combo.in_progress?.length ? <strong>{t("modelHub.downloading")}</strong> : null}
+                : combo.in_progress?.length ? <strong>{t(halted ? "activity.status.paused" : "modelHub.downloading")}</strong> : null}
             </div>
           )}
         </div>
@@ -189,7 +200,9 @@ function LocalModels() {
                 <th>{t("models.status")}</th>
               </tr></thead>
               <tbody>
-                {matches.map(({ m, best, recommended, installed }) => (
+                {matches.map(({ m, best, recommended, installed }) => {
+                  const download = downloadOf(m.variants.map((x) => x.key));
+                  return (
                   <tr key={m.id} className={recommended ? "model-recommended" : undefined}>
                     <td>
                       <Link to="/models/$modelId" params={{ modelId: m.id }}>
@@ -201,16 +214,21 @@ function LocalModels() {
                           {best.id} · {formatBytes(best.size_bytes, i18n.language)}{best.size_estimated && t("models.estimated")}
                         </div>
                       )}
+                      {/* why this one, in numbers the person can check (MDL-UI-027) */}
+                      {recommended?.compat.vram?.need_gb && hw?.vram_gb ? (
+                        <div className="model-muted tnum">{t("modelHub.why", { need: memory(recommended.compat.vram.need_gb), have: memory(hw.vram_gb) })}</div>
+                      ) : null}
                     </td>
                     <td>{t(`models.kinds.${m.kind}`, { defaultValue: m.kind })}</td>
                     <td>
                       <div className="model-notes">
-                        <LocalStatus model={m} variant={best} setup={combo} />
+                        {download ? <DownloadControl op={download} name={m.display_name} /> : <LocalStatus model={m} variant={best} setup={combo} />}
                         {installed && installed.verification !== "checking" && <AssignmentStatus variant={installed} compact />}
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           ) : (
@@ -321,7 +339,7 @@ export function ModelCard({ modelId }: { modelId: string }) {
                   <AssignmentStatus variant={v} />
                 </div>
                 <VariantDownload key={wid} worker={wid} variant={v} needsConsent={needsConsent(m, v)}
-                  blocked={code} running={running} checked={(ok) => setChecks((prev) => ({ ...prev, [checkKey]: ok }))}
+                  name={m.display_name} removable={!face} blocked={code} running={running} checked={(ok) => setChecks((prev) => ({ ...prev, [checkKey]: ok }))}
                   operations={ops.data ?? []} refresh={() => void ops.refetch()} />
               </li>
             );

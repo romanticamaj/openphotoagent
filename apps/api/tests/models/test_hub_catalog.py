@@ -257,3 +257,22 @@ def test_browse_across_tasks_merges_duplicates_and_ranks_by_selected_metric(hub)
     }
     assert all(x.url.params["sort"] == "downloads" and "search" not in x.url.params for x in hub.calls)
     assert [x["downloads"] for x in r.json()["items"]] == [42, 33, 5, 5]
+
+
+@pytest.mark.contract
+@pytest.mark.tc("MDL-HUB-011")
+def test_altered_derivatives_come_after_the_others_when_recommending(hub):
+    """回歸: searching qwen, the first ones recommended were abliterated and uncensored derivatives."""
+    rows = [
+        entry("someone/Qwen4-9B-abliterated-GGUF", createdAt="2026-12-20T00:00:00Z"),
+        entry("someone/Qwen4-9B-Uncensored", createdAt="2026-12-19T00:00:00Z"),
+        entry("Qwen/Qwen4-9B", createdAt="2026-10-01T00:00:00Z", tags=["safetensors"]),
+        entry("Qwen/Qwen4-4B", createdAt="2026-11-01T00:00:00Z"),
+    ]
+    hub.reply = lambda _: httpx.Response(200, json=rows)
+    ask = {"online": True, "query": "qwen", "task": "all"}
+    got = [i["repo"] for i in hub.client.post(URL, json={**ask, "sort": "recommended"}, headers=UI).json()["items"]]
+    assert got == ["Qwen/Qwen4-4B", "Qwen/Qwen4-9B", rows[0]["id"], rows[1]["id"]]
+    # asked for by date it is by date: nothing is hidden or moved
+    newest = [i["repo"] for i in hub.client.post(URL, json={**ask, "sort": "newest"}, headers=UI).json()["items"]]
+    assert newest[0] == rows[0]["id"] and len(newest) == 4

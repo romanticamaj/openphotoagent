@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { groupOps, needsYou, type Op, opStatusKey, opTypeKey, planStateKey } from "./model";
+import { groupOps, needsYou, type Op, opModelId, opStatusKey, opTypeKey, planStateKey } from "./model";
 import { OperationProgress } from "./OperationProgress";
 import { MOTION, usePresence } from "../../lib/motion";
 import { PanelClose } from "../../components/PanelClose";
@@ -57,6 +57,11 @@ export function ActivityCenter({
   }, [open]);
   if (!shown.mounted) return null;
   type Row = (typeof recent)[number];
+  const opName = (op: Row | Op) => {
+    const type = t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type });
+    const model = opModelId(op);
+    return model ? `${type} · ${t(`models.names.${model}`, { defaultValue: model })}` : type;
+  };
   /** one finished or waiting row: what it was, which plan, how many and where to, and a way back to it */
   const row = ({ op, times }: { op: Row; times: number }) => {
       const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string; reviews_pending?: number };
@@ -64,7 +69,7 @@ export function ActivityCenter({
       const kind = sub.plan_kind ? t(`activity.planKind.${sub.plan_kind}`, { defaultValue: "" }) : "";
       // in the user's words (ACT-UI-023): 「掃描／套用／復原」 alone named the machinery, not what happened
       const plain = PLAIN[opTypeKey(op)];
-      const typeName = plain ? t(`activity.recentType.${plain}`) : t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type });
+      const typeName = plain ? t(`activity.recentType.${plain}`) : opName(op);
       const name = times > 1 ? t("activity.repeated", { name: typeName, n: times }) : typeName;
       const planState = planStateKey(op);
       // which plan, how many and where to, and a way back to it (ACT-022)
@@ -121,9 +126,12 @@ export function ActivityCenter({
               <li key={op.id} data-op={op.id}>
                 {op.type === "video.copy.prepare" && onOpenVideoDraft ?
                   <button type="button" className="underline" onClick={() => onOpenVideoDraft(op.id)}>{t("activity.type.video.copy.prepare")}</button> :
-                  <span>{t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type })}</span>}
+                  <span>{opName(op)}</span>}
                 <OperationProgress op={op} variant="compact" />
                 {op.auto_resumed ? <span className="text-xs text-[var(--text-muted)]">{t("activity.autoResumed")}</span> : null}
+                {op.status === "waiting" && op.error ? (
+                  <p role="status" className="text-sm">{t(`errors.${op.error.code}.title`, { ...(op.error as { params?: object }).params, defaultValue: op.error.code })}</p>
+                ) : null}
                 {actions?.(op)}
                 {op.status === "failed" && op.error ? (
                   <div role="group" aria-label={t(`errors.${op.error.code}.title`, { defaultValue: op.error.code })}>

@@ -526,6 +526,48 @@
     "done": "完成"
   },
   "organize": {
+    "problemsTitle": "沒有整理的檔案",
+    "retryFiles": "重試這 {n} 個檔案",
+    "retryMeans": "會先建立一份新的計畫讓你核准，不會直接動檔案。",
+    "retryFailed": "沒有建立計畫。請重新掃描資料夾後再整理。",
+    "why": {
+      "PLAN_STALE": {
+        "title": "{n} 個：原檔在建立計畫後改變或不見了",
+        "fix": "請重新掃描資料夾，再建立一份計畫。"
+      },
+      "PATH_VIOLATION": {
+        "title": "{n} 個：目的地不能使用",
+        "fix": "名稱不合法，或有同名的檔案擋住了要建立的資料夾。移開或改名後可以重試。"
+      },
+      "FS_FILE_LOCKED": {
+        "title": "{n} 個：檔案正被其他程式使用",
+        "fix": "關閉正在使用它的程式後可以重試。"
+      },
+      "FS_NOT_WRITABLE": {
+        "title": "{n} 個：目的地不能寫入",
+        "fix": "請檢查資料夾的權限，或磁碟是否為唯讀，再重試。"
+      },
+      "COPY_FAILED": {
+        "title": "{n} 個：複製沒有完成",
+        "fix": "原檔還在，沒有變動。請檢查磁碟後重試。"
+      },
+      "TRASH_FAILED": {
+        "title": "{n} 個：沒有移到垃圾桶",
+        "fix": "原檔還在原處。"
+      },
+      "APPLY_INTERRUPTED": {
+        "title": "{n} 個：執行到一半中斷，無法確定是否已寫入",
+        "fix": "可以用「復原」清掉已寫入的部分，再重新整理。"
+      },
+      "MOVE_NOT_CONFIRMED": {
+        "title": "{n} 個：移動沒有經過確認",
+        "fix": "原檔還在原處。可以重試並確認移動。"
+      },
+      "other": {
+        "title": "{n} 個：沒有完成",
+        "fix": "原檔還在。請重試；若仍失敗，可以到「環境檢查」看看。"
+      }
+    },
     "outKeptForAnother": "{n} 個沒有移走，因為它是先前清理時為另一張留下的",
     "stopped": {
       "DISK_INSUFFICIENT_OUTPUT": "輸出的磁碟滿了，先停在這裡。清出空間後按「繼續」，會從停下的地方接著做。",
@@ -689,6 +731,9 @@
     "chooseTarget": "請選擇輸出位置",
     "subfolder": "子資料夾名稱",
     "subHint": "可留空。只接受單層名稱，不能包含斜線或保留名稱。",
+    "retriedBy": "已由另一份計畫處理，查看結果",
+    "undated": "{n} 張沒有拍攝日期，會依檔案的修改時間分到資料夾。",
+    "longFolder": "名稱太長，請縮短到約 80 個中文字以內。",
     "badFolder": "請換一個有效的資料夾名稱，移除特殊字元、結尾句點或前後空格。",
     "overlap": "請選擇來源資料夾以外的位置。",
     "sampleCount": "{n} 張樣本",
@@ -899,6 +944,7 @@
       "estimating": "估算中…"
     },
     "type": {
+      "model.remove": "移除模型",
       "model.download": "下載模型",
       "video.index": "建立影片索引",
       "video.copy.prepare": "準備影片複製草稿",
@@ -1454,6 +1500,10 @@
     "createPlan": "建立計畫",
     "updated": "已更新 {n} 張",
     "cancel": "取消",
+    "layout": "資料夾的分法",
+    "layoutOne": "全部放在這個資料夾",
+    "layoutDate": "依年月分資料夾",
+    "layoutExample": "例如 2024 年 5 月拍的照片",
     "copyNote": "會先建立計畫給你核准；照片複製一份到這裡，原檔不動。"
   },
   "share": {
@@ -1518,6 +1568,31 @@
     "retry": "重新檢查"
   },
   "modelHub": {
+    "picksTitle": "可以直接下載的模型",
+    "picksNote": "這些版本已經過驗證，可以在這台電腦上執行。",
+    "onlyEnglish": "線上目錄只能用英文名稱搜尋；內建的模型可以用中文找。",
+    "why": "約需 {need} GB 顯示記憶體，這台有 {have} GB",
+    "pause": "暫停",
+    "pauseOf": "暫停下載 {name}",
+    "resumeOf": "繼續下載 {name}",
+    "cancelOf": "取消下載 {name}",
+    "cancelAsk": "取消下載 {name}？",
+    "cancelLoses": "已下載的 {size} 會刪除，之後要從頭下載。只是想停一下可以改用「暫停」。",
+    "cancelNothing": "之後可以再下載。",
+    "cancelYes": "確定取消",
+    "cancelNo": "不要取消",
+    "autoRetry": "會自動再試",
+    "retryNow": "立即重試",
+    "retryOf": "立即重試下載 {name}",
+    "actionFailed": "沒有完成，請再試一次。",
+    "installRest": "下載其餘 {n} 個模型",
+    "remove": "移除",
+    "removeOf": "移除 {name}",
+    "removeAsk": "移除 {name}？",
+    "removeMeans": "會空出 {size}。之後要用時需要重新下載；照片和已有的分析結果不受影響。",
+    "removeActive": "這是目前使用中的模型。移除後會空出 {size}，需要它的功能會停用，直到重新下載；照片和已有的分析結果不受影響。",
+    "removeYes": "確定移除",
+    "removing": "正在移除…",
     "codeBlocked": "此版本需要自訂程式碼，已禁止從此處下載或執行。",
     "unknownCompat": "相容性未知，確認前無法下載。",
     "faceOff": "尚未啟用人臉功能。請先在設定中確認。",

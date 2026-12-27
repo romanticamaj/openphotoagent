@@ -781,7 +781,9 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
         p = c.execute(select(output_plan).where(output_plan.c.id == plan_id).with_for_update(read=True)).first()
         if p is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
-        j = c.execute(select(job.c.id, job.c.params, job.c.plan_id, job.c.status).where(job.c.id == p.job_id)).one()
+        j = c.execute(
+            select(job.c.id, job.c.kind, job.c.params, job.c.plan_id, job.c.status).where(job.c.id == p.job_id)
+        ).one()
         params = j.params or {}
         status = "superseded" if p.status == "draft" and not _current_plan(c, p, j) else p.status
         hints: dict[str, Any] = {}
@@ -836,6 +838,10 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
         from .video_copy import public_action
 
         items = [public_action({k: v for k, v in a._mapping.items() if k != "plan_id"}) for a in acts]
+        if retried := _retried(c, plan_id):
+            hints["retried"] = retried
+        elif again := len(_retryable(p, j, acts)):
+            hints["retryable"] = again  # 「重試這 N 個檔案」 (ORG-058)
         if status in ("undoing", "undone"):
             from .undo_progress import project_legacy, view
 
@@ -1027,6 +1033,101 @@ def _approve_locked(st: AppState, c: Any, p: Any, j: Any, body: ApproveIn) -> No
             },
         )
     )
+
+
+@router.post("/output-plans/{plan_id}/retry", status_code=201)
+def retry_plan(plan_id: str, req: Request) -> dict[str, Any]:
+    """The files a plan could not organise, as a new plan to look at and approve (ORG-058): the cause is put right by a
+    person, and nothing is written before the approval, as with every plan (invariant 3). Asked again while that plan
+    still waits: the same one."""
+    from .approvals import ui_only
+    from .operations import plan_made
+
+    ui_only(req)
+    st = _st(req)
+    with st.engine.begin() as c:
+        p, j = _plan_job(c, plan_id)
+        params = j.params or {}
+        if params.get("origin") or j.kind != "organize":  # an assistant's or a video's plan is made where it came from
+            raise HTTPException(409, detail={"code": "ACTION_UNSUPPORTED"})
+        waiting = c.execute(
+            select(job.c.id, job.c.plan_id).where(
+                job.c.status == "awaiting_approval", job.c.params["retry_of"].astext == plan_id
+            )
+        ).first()
+        acts = c.execute(
+            select(output_action).where(output_action.c.plan_id == plan_id).order_by(output_action.c.seq)
+        ).all()
+        rows = _retryable(p, j, acts)
+        if waiting is not None:
+            return {"job_id": waiting.id, "plan_id": waiting.plan_id, "count": len(rows)}
+        if not rows or _retried(c, plan_id):
+            raise HTTPException(409, detail={"code": "NOTHING_TO_RETRY"})
+        jid, pid = uuid7(st.clock), uuid7(st.clock)
+        kept = {k: params[k] for k in ("source_id", "target", "worker_id") if params.get(k)}
+        kept["worker_id"] = plan_worker(c, j)
+        c.execute(
+            insert(job).values(
+                id=jid,
+                workspace_id=j.workspace_id,
+                kind="organize",
+                status="awaiting_approval",
+                mode="dry_run",
+                plan_id=pid,
+                # as a selection: its photos are checked against the library again when it is approved
+                params={**kept, "preset": "selection", "action": rows[0].action, "retry_of": plan_id},
+            )
+        )
+        summary: dict[str, Any] = {op: sum(a.action == op for a in rows) for op in {a.action for a in rows}}
+        summary |= {"total": len(rows), "folders": len({a.dst_rel.rpartition("/")[0] for a in rows})}
+        c.execute(insert(output_plan).values(id=pid, job_id=jid, status="draft", summary=summary))
+        keep = ("asset_id", "action", "src_alias", "src_rel", "dst_alias", "dst_rel", "src_hash", "date_source")
+        c.execute(
+            insert(output_action),
+            [
+                {"id": uuid7(st.clock), "plan_id": pid, "seq": i, **{k: a._mapping[k] for k in keep}}
+                for i, a in enumerate(rows)
+            ],
+        )
+        plan_made(c, st.clock, jid, pid, "organize")
+    return {"job_id": jid, "plan_id": pid, "count": len(rows)}
+
+
+# may have been written, or is kept on purpose: not simply tried again
+_NOT_AGAIN = frozenset(
+    {"APPLY_INTERRUPTED", "PLAN_STALE", "KEPT_COPY_MISSING", "KEPT_COPY_SAME_FILE", "KEPT_FOR_ANOTHER"}
+)
+
+
+def _retried(c: Any, plan_id: str) -> dict[str, str] | None:
+    """The plan that has taken care of this one's leftovers; what failed there is retried from there."""
+    row = c.execute(
+        select(output_plan.c.id, output_plan.c.status)
+        .join(job, job.c.id == output_plan.c.job_id)
+        .where(
+            job.c.params["retry_of"].astext == plan_id,
+            output_plan.c.status.in_(("applying", "applied", "partially_applied")),
+        )
+        .order_by(output_plan.c.id.desc())
+        .limit(1)
+    ).first()
+    return {"plan_id": row.id, "status": row.status} if row else None
+
+
+def _retryable(p: Any, j: Any, acts: Sequence[Any]) -> list[Any]:
+    """The copies and moves that were not carried out and can be asked for again: refused ones, and those a cancelled
+    run never came to."""
+    if p.status not in ("partially_applied", "failed", "cancelled") or j.kind != "organize":
+        return []
+    if (j.params or {}).get("origin"):
+        return []
+    return [
+        a
+        for a in acts
+        if a.action in ("copy", "move")
+        and (a.status == "failed" or (a.status == "planned" and p.status != "failed"))
+        and a.error not in _NOT_AGAIN
+    ]
 
 
 @router.post("/output-plans/{plan_id}/undo")

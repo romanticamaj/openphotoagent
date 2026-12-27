@@ -63,3 +63,15 @@ for (const first of [/^移除 地點/, /^移除 .*\d{4}/]) {
     await expect(page).toHaveURL(/:\d+\/$/);
   });
 }
+
+test("[COL-UI-002] 複製對話框：依年月分資料夾，選項是圓的，計畫的路徑有年和月", async ({ page }) => {
+  await page.goto("/search?q=&year=2024");
+  await page.locator(".studio-results [role=gridcell]").first().click({ modifiers: ["Control"] });
+  await page.getByRole("button", { name: "複製到資料夾…" }).click();
+  const byDate = page.getByRole("radio", { name: "依年月分資料夾" });
+  await byDate.check();
+  const box = (await byDate.boundingBox())!;
+  expect(Math.abs(box.width - box.height)).toBeLessThan(1);
+  await page.getByRole("button", { name: "建立計畫" }).click();
+  await expect(page.getByTestId("plan-tree")).toContainText(/sorted\/2024\/2024-\d\d/, { timeout: 30_000 });
+});

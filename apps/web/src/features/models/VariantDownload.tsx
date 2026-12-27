@@ -5,15 +5,15 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { ApiError, api, type Operation, type Preflight, type VariantView } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
-import { OperationProgress } from "../activity/OperationProgress";
-import { fromApi } from "../activity/model";
+import { DownloadControl } from "./DownloadControl";
+import { RemoveModel } from "./RemoveModel";
 
 type Props = {
   worker: string; variant: VariantView; needsConsent: boolean; operations: Operation[]; refresh: () => void;
-  blocked?: string; running?: boolean; checked: (ready: boolean) => void;
+  blocked?: string; running?: boolean; /** what people call the model */ name?: string; /** false: another page looks after it (faces) */ removable?: boolean; checked: (ready: boolean) => void;
 };
 
-export function VariantDownload({ worker, variant: v, needsConsent, operations, refresh, blocked, running, checked }: Props) {
+export function VariantDownload({ worker, variant: v, needsConsent, operations, refresh, blocked, running, checked, name, removable = true }: Props) {
   const { t, i18n } = useTranslation();
   const [preparing, setPreparing] = useState(false);
   const check = useMutation({
@@ -36,9 +36,9 @@ export function VariantDownload({ worker, variant: v, needsConsent, operations, 
   const problem = (issue?: { code: string; params?: Record<string, unknown> } | null) =>
     issue && t(`errors.${issue.code}.title`, { ...issue.params, defaultValue: t("modelHub.checkError") });
 
-  if (v.installation?.status === "installed") return null;
+  if (v.installation?.status === "installed") return removable ? <RemoveModel worker={worker} variant={v} /> : null;
   if (op && !["failed", "cancelled"].includes(op.status)) {
-    return <OperationProgress op={fromApi(op)} />;
+    return <DownloadControl op={op} name={name ?? v.id} />;
   }
   if (install.isSuccess && !op) return <p role="status">{t("modelHub.queued")}</p>;
   if (running && !op) return <p role="status">{t("modelHub.downloading")}</p>;

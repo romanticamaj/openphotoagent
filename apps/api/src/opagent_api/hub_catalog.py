@@ -24,6 +24,8 @@ TASK_TAGS = {
 }
 BROWSE_TASKS = ("vision", "classify", "video")
 REPO = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}")
+# changed by others to drop a model's refusals: shown, but not what 「優先推薦」 puts first (MDL-HUB-011)
+ALTERED = re.compile(r"ablit|uncensor|heretic|unfilter|jailbr|nsfw|decensor", re.IGNORECASE)
 PRIORITY = {"catalog": 2, "documented": 1, "review": 0}
 MEDIA_NAME = re.compile(
     r"\.(?:jpe?g|png|heic|heif|webp|tiff?|gif|avif|bmp|dng|cr[23]|nef|arw|raf|orf|rw2|pef|srw|nrw|"
@@ -149,6 +151,7 @@ async def discover(body: CatalogSearch, registry: Registry) -> dict[str, Any]:
         q = body.query.casefold()
         items.sort(key=lambda item: q in (item["repo"].casefold(), item["repo"].split("/")[1].casefold()), reverse=True)
         items.sort(key=lambda item: PRIORITY[item["priority"]], reverse=True)
+        items.sort(key=lambda item: not item["local_model"] and bool(ALTERED.search(item["repo"])))
     for item in items:
         if item["created"]:
             item["created"] = item["created"][:10]

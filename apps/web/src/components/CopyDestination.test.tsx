@@ -60,3 +60,32 @@ it("[ORG-053] 複製草稿建立中不能改送出目的地、重複送出或假
   await waitFor(() => expect(s.nav).toHaveBeenCalledWith({ to: "/plans/$planId", params: { planId: "p" } }));
   expect(s.create).toHaveBeenCalledTimes(1);
 });
+
+it("[COL-UI-001] 選取的照片可以依年月分資料夾；預設仍是放同一個資料夾，先看得到路徑長怎樣", async () => {
+  s.create.mockReset();
+  s.create.mockResolvedValue({ plan_id: "p9" });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CopyToFolderButton select={async () => ({ id: "chosen" })} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "複製到資料夾…" }));
+  await screen.findByRole("dialog");
+  expect((screen.getByRole("radio", { name: "全部放在這個資料夾" }) as HTMLInputElement).checked).toBe(true);
+  const root = screen.getByRole("combobox") as HTMLSelectElement;
+  await waitFor(() => expect(root.options.length).toBeGreaterThan(1));
+  fireEvent.change(root, { target: { value: root.options[1]!.value } });
+  fireEvent.click(screen.getByRole("radio", { name: "依年月分資料夾" }));
+  expect(screen.getByRole("dialog").textContent).toContain(`${root.options[1]!.value}/2024/2024-05`);
+  fireEvent.click(screen.getByRole("button", { name: "建立計畫" }));
+  await waitFor(() => expect(s.create).toHaveBeenCalledWith("chosen", { root_alias: root.options[1]!.value, sub_path: "" }, "date"));
+});
+
+it("[COL-UI-003] 回歸：名稱太長時說太長，不說有特殊字元", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><CopyToFolderButton select={async () => ({ id: "x" })} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "複製到資料夾…" }));
+  await screen.findByRole("option", { name: "archive" });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "archive" } });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "長".repeat(200) } });
+  expect(screen.getByRole("dialog").textContent).toContain("名稱太長");
+});

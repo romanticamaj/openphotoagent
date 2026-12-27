@@ -383,3 +383,42 @@ describe("model library and Hugging Face", () => {
     expect(queries.preflight).not.toHaveBeenCalled();
   });
 });
+
+describe("what can be downloaded comes first", () => {
+  const picks = () => screen.getByRole("region", { name: "可以直接下載的模型" });
+
+  it("[MDL-HUB-012] 回歸：探索頁先列已驗證、可下載的內建模型，不必上網；未釘選、受阻、待同意與人臉的不列", async () => {
+    page();
+    click("探索 Hugging Face");
+    const link = await within(await screen.findByRole("region", { name: "可以直接下載的模型" })).findByRole("link", { name: /Local Vision/ });
+    expect(link.getAttribute("href")).toBe("/models/vision");
+    expect(picks().textContent).toContain("2.4 GB");
+    expect(picks().textContent).toContain("看懂照片");
+    expect(within(picks()).getByRole("link", { name: /Local Embed/ }).closest("li")!.textContent).toContain("已安裝");
+    for (const no of ["Preview 2B", "Other Model", "Private model"]) expect(picks().textContent).not.toContain(no);
+    expect(queries.discover).not.toHaveBeenCalled();
+  });
+
+  it("[MDL-HUB-012] 中文也找得到內建模型；線上目錄只收英文，說清楚而不是只說格式錯誤", async () => {
+    page();
+    click("探索 Hugging Face");
+    await screen.findByRole("link", { name: /Local Vision/ });
+    type("模型或作者", "看懂照片");
+    expect(within(picks()).getByRole("link", { name: /Local Vision/ })).toBeTruthy();
+    expect(within(picks()).queryByRole("link", { name: /Local Embed/ })).toBeNull();
+    expect(screen.getByText(/線上目錄只能用英文名稱搜尋/)).toBeTruthy();
+    type("模型或作者", "Embed");
+    expect(within(picks()).queryByRole("link", { name: /Local Vision/ })).toBeNull();
+    type("模型或作者", "nothing-like-it");
+    expect(screen.queryByRole("region", { name: "可以直接下載的模型" })).toBeNull();
+  });
+
+  it("[MDL-HUB-012] 任務也套用在內建模型上", async () => {
+    page();
+    click("探索 Hugging Face");
+    await screen.findByRole("link", { name: /Local Vision/ });
+    type("任務", "retrieve");
+    expect(within(picks()).getByRole("link", { name: /Local Embed/ })).toBeTruthy();
+    expect(within(picks()).queryByRole("link", { name: /Local Vision/ })).toBeNull();
+  });
+});

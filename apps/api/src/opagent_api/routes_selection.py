@@ -110,6 +110,7 @@ class Target(BaseModel):
 class BatchOrganize(BaseModel):
     target: Target
     action: str = Field(default="copy", pattern="^(copy|move)$")
+    layout: str = Field(default="one", pattern="^(one|date)$")  # all in the folder, or in folders by month (COL-033)
 
 
 def check_output_roots(c: Any, wid: str, sources: set[str], targets: set[str]) -> None:
@@ -199,7 +200,8 @@ def batch_organize(sid: str, body: BatchOrganize, req: Request) -> dict[str, Any
             )
             for r in picked
         ]
-        planned = assign_collisions(plan(items, "by-date", body.target.sub_path.strip("/"), template="{stem}{ext}"))
+        template = None if body.layout == "date" else "{stem}{ext}"
+        planned = assign_collisions(plan(items, "by-date", body.target.sub_path.strip("/"), template=template))
         jid, pid = uuid7(st.clock), uuid7(st.clock)
         src_alias = {r.asset_id: r.root_alias for r in picked}
         c.execute(

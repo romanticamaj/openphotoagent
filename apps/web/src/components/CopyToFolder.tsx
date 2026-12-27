@@ -29,9 +29,9 @@ export function CopyToFolderButton({ select, count, person }: { count?: number; 
             setMoving(false);
             requestAnimationFrame(() => moveRef.current?.querySelector("button")?.focus()); // back where it opened
           }}
-          onCreate={async (target) => {
+          onCreate={async ({ byDate, ...target }) => {
             const s = await select();
-            const r = await api.selectionOrganize(s.id, target);
+            const r = await (byDate ? api.selectionOrganize(s.id, target, "date") : api.selectionOrganize(s.id, target));
             if (person) rememberPerson(r.plan_id, person);
             void nav({ to: "/plans/$planId", params: { planId: r.plan_id } });
           }}
@@ -41,11 +41,12 @@ export function CopyToFolderButton({ select, count, person }: { count?: number; 
   );
 }
 
-function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; folder: string; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string }) => Promise<void> }) {
+function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; folder: string; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string; byDate: boolean }) => Promise<void> }) {
   const { t } = useTranslation();
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
   const { writable, alias, setChosen } = useDestination(roots.data);
   const [sub, setSub] = useState(folder);
+  const [byDate, setByDate] = useState(false);
   const problem = folderProblem(sub);
   const submitting = useRef(false);
   const create = useMutation({
@@ -53,7 +54,7 @@ function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; f
     onSettled: () => { submitting.current = false; },
   });
   const busy = create.isPending ? { code: "BUSY", message: t("common.working") } : null;
-  const destination = create.isPending ? create.variables : { root_alias: alias, sub_path: sub };
+  const destination = create.isPending ? create.variables : { root_alias: alias, sub_path: sub, byDate };
   const why = !alias ? (writable.length ? "chooseTarget" : "noWritableTarget") : problem;
   // the dialog takes the keyboard as it opens (audit round 58: focus stayed on the button behind it)
   const first = useRef<HTMLSelectElement>(null);
@@ -92,9 +93,19 @@ function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; f
           <input aria-invalid={Boolean(problem)} aria-describedby="copy-sub-hint" readOnly={create.isPending} value={destination.sub_path} onChange={(e) => { if (!submitting.current) setSub(e.target.value); }} className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
         </label>
         <p id="copy-sub-hint" className="text-xs text-[var(--text-muted)]">{t("organize.subHint")}</p>
+        <fieldset className="space-y-1 text-sm">
+          <legend className="sr-only">{t("batch.layout")}</legend>
+          {[false, true].map((v) => (
+            <label key={String(v)} className="flex min-h-8 items-center gap-2">
+              <input type="radio" name="copy-layout" style={{ minHeight: 0 }} checked={destination.byDate === v} onChange={() => { if (!submitting.current) setByDate(v); }} />
+              {t(v ? "batch.layoutDate" : "batch.layoutOne")}
+            </label>
+          ))}
+        </fieldset>
         {destination.root_alias && !problem && (
           <p dir="auto" aria-live="polite" className="break-all text-sm font-medium">
-            <bdi>{[destination.root_alias, destination.sub_path].filter(Boolean).join("/")}</bdi>
+            <bdi>{[destination.root_alias, destination.sub_path].filter(Boolean).join("/")}{destination.byDate ? "/2024/2024-05" : ""}</bdi>
+            {destination.byDate ? <span className="block font-normal text-[var(--text-muted)]">{t("batch.layoutExample")}</span> : null}
           </p>
         )}
         {create.isError && <p role="alert">{t("organize.draftError")}</p>}
@@ -105,7 +116,7 @@ function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; f
             onClick={() => {
               if (submitting.current || why) return;
               submitting.current = true;
-              create.mutate({ root_alias: alias, sub_path: sub });
+              create.mutate({ root_alias: alias, sub_path: sub, byDate });
             }}
           >
             {t("batch.createPlan")}

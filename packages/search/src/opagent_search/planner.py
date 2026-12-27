@@ -197,7 +197,103 @@ def _lunar_new_year_range(y: int) -> tuple[date, date] | None:
     return (d - timedelta(days=4), d + timedelta(days=5)) if d else None
 
 
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_MONTH = (
+    r"(?P<month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+)
+_DAY = r"(?P<day>3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?(?!\d)"
+_YEAR = r"(?P<year>(?:19|20)\d\d)(?!\d)"
+_SEASON = r"(?P<season>spring|summer|autumn|fall|winter)"
+_SEASON_FROM = {"spring": 3, "summer": 6, "autumn": 9, "fall": 9, "winter": 12}
+# may, march, fall are words too: a month needs a year, a day or 「in」 with it, a season a year or 「last」
+# (SRCH-PLAN-040)
+_ENGLISH = tuple(
+    re.compile(rf"(?<![a-z\d])(?:(?:in|on|from|during|of|since)\s+)?(?:the\s+)?(?P<said>{p})(?![a-z\d])", re.IGNORECASE)
+    for p in (
+        rf"{_MONTH}\s+{_DAY}(?:\s*,?\s*{_YEAR})?",
+        rf"{_DAY}\s+(?:of\s+)?{_MONTH}(?:\s*,?\s*{_YEAR})?",
+        rf"{_MONTH}\s*,?\s*(?:of\s+)?{_YEAR}",
+        rf"{_SEASON}\s+(?:of\s+)?{_YEAR}",
+        rf"(?P<which>last|this)\s+(?:(?P<unit>year|month|week)|{_SEASON})",
+        rf"christmas(?!\s+(?:tree|light|card|hat|market))(?:\s+(?:of\s+)?{_YEAR})?",
+        r"(?P<near>yesterday|today(?=\s*$|'s|\s+(?:photo|picture)))",
+    )
+)
+_IN_MONTH = re.compile(rf"(?<![a-z])(?:in|during)\s+(?P<said>{_MONTH})(?![a-z\d])", re.IGNORECASE)
+
+
+def _english_dates(t: _Text, today: date, explain: list[str]) -> dict[str, str] | None:
+    """「last year」 「May 3, 2024」 「summer 2024」, read as the Chinese ones are."""
+    for pattern in (*_ENGLISH, _IN_MONTH):
+        m = pattern.search(t.s)
+        if m is None:
+            continue
+        g = {k: v.lower() for k, v in m.groupdict().items() if v}
+        said, year = m.group("said"), int(g["year"]) if "year" in g else None
+        month = _MONTHS.index(g["month"][:3]) + 1 if "month" in g else 0
+        day_of_all: str | None = None
+        try:
+            if "day" in g:
+                date(year or 2024, month, int(g["day"]))
+                if year is None:
+                    day_of_all = f"{month:02d}-{int(g['day']):02d}"
+                    a = b = today
+                else:
+                    a = date(year, month, int(g["day"]))
+                    b = a + timedelta(days=1)
+            elif month:
+                a = date(year or today.year, month, 1)
+                b = _next_month(a.year, month)
+            elif "season" in g:
+                first = _SEASON_FROM[g["season"]]
+
+                def season(y: int, first: int = first) -> tuple[date, date]:
+                    return date(y, first, 1), date(y + (first == 12), (first + 2) % 12 + 1, 1)
+
+                y = year or today.year
+                a, b = season(y)
+                while g.get("which") == "last" and b > today:  # the one that has ended
+                    y -= 1
+                    a, b = season(y)
+            elif "unit" in g:
+                last = g["which"] == "last"
+                if g["unit"] == "year":
+                    a = date(today.year - last, 1, 1)
+                    b = date(a.year + 1, 1, 1)
+                elif g["unit"] == "month":
+                    a = date(today.year, today.month, 1)
+                    if last:
+                        a = (a - timedelta(days=1)).replace(day=1)
+                    b = _next_month(a.year, a.month)
+                else:
+                    a = today - timedelta(days=today.weekday() + 7 * last)
+                    b = a + timedelta(days=7)
+            elif "near" in g:
+                a = today - timedelta(days=g["near"] == "yesterday")
+                b = a + timedelta(days=1)
+            else:
+                a, b = _christmas(year or today.year)
+                if year is None and a > today:
+                    a, b = _christmas(today.year - 1)
+        except ValueError:  # February 30
+            continue
+        # 「last Christmas」 is the one that was, as Christmas alone
+        begin = re.search(r"(?<![a-z])last\s+$", t.s[: m.start()], re.IGNORECASE)
+        said = " ".join(f"{begin.group(0) if begin else ''}{said}".split())
+        t.s = t.s[: begin.start() if begin else m.start()] + " " + t.s[m.end() :]
+        if day_of_all:
+            explain.append(f"「{said}」→ 每年的 {day_of_all}")
+            return {"month_day": day_of_all}
+        end = b - timedelta(days=1)
+        explain.append(f"「{said}」→ {_iso(a)}" + (f" – {_iso(end)}" if end != a else ""))
+        return _range(a, b)
+    return None
+
+
 def _dates(t: _Text, today: date, tz: str, explain: list[str]) -> dict[str, str] | None:
+    if re.search(r"[a-z]{3}", t.s, re.IGNORECASE) and (english := _english_dates(t, today, explain)):
+        return english
     # relative months first (no year needed)
     if t.take_word("上個月") or t.take_word("上月"):
         first = date(today.year, today.month, 1)
@@ -375,7 +471,11 @@ def _dates(t: _Text, today: date, tz: str, explain: list[str]) -> dict[str, str]
     return None
 
 
-_RELATIVE = re.compile(r"[前去今]年|[上這]個月|上月|本月|[上這本]個?(?:週|周|星期|禮拜)|昨[天日]|前天|今天")
+_RELATIVE = re.compile(
+    r"[前去今]年|[上這]個月|上月|本月|[上這本]個?(?:週|周|星期|禮拜)|昨[天日]|前天|今天"
+    r"|\b(?:last|this)\s+(?:year|month|week|spring|summer|autumn|fall|winter)\b|\byesterday\b",
+    re.IGNORECASE,
+)
 
 
 def relative_dates(q: str, today: date, tz: str = "Asia/Taipei") -> tuple[str, str, str] | None:

@@ -32,6 +32,12 @@ export function opTypeKey(op: Pick<Op, "type"> & { subject?: unknown }): string 
   return op.type;
 }
 
+/** 「下載模型 · Qwen3-VL 8B」: two downloads side by side were told apart by nothing (ACT-UI-036). */
+export function opModelId(op: Pick<Op, "type"> & { subject?: unknown }): string | null {
+  const id = (op.subject as { id?: string } | undefined)?.id;
+  return op.type === "model.download" && id ? id.split("@")[0]! : null;
+}
+
 /** The status a row shows: an organize plan waiting for approval is not 「完成」 (ACT-018), though its analysis is. */
 export function opStatusKey(op: Pick<Op, "type" | "status"> & { subject?: unknown }): string {
   return opTypeKey(op) === "job.planWaiting" ? "awaitingApproval" : op.status;
