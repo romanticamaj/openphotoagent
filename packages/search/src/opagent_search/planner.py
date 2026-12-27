@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Collection
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -404,6 +405,100 @@ def _is_place(name: str, s: str) -> bool:
     return re.search(rf"{_BEFORE}{re.escape(name)}{_AFTER}", s) is not None
 
 
+# names that are ordinary words too: only 「在信義」, 「信義拍的」 mean the place (ADR-0095)
+WEAK_PLACES = frozenset(
+    {
+        "春日",
+        "信義",
+        "中山",
+        "中正",
+        "大同",
+        "和平",
+        "仁愛",
+        "復興",
+        "光復",
+        "三民",
+        "民族",
+        "民生",
+        "大安",
+        "成功",
+        "平安",
+        "太平",
+        "安定",
+        "永安",
+        "自由",
+        "光明",
+        "新興",
+        "永和",
+        "永康",
+        "三星",
+        "大樹",
+        "五股",
+        "觀音",
+        "七星",
+        "花園",
+        "公園",
+        "溫泉",
+        "長安",
+        "朝日",
+        "日出",
+        "太陽",
+        "月光",
+        "明日",
+        "新生",
+        "希望",
+        "幸福",
+        "長濱",
+        "大社",
+        "高樹",
+        "仁德",
+        "東山",
+        "北",
+        "南",
+        "東",
+        "西",
+        "中",
+        "東區",
+        "西區",
+        "南區",
+        "北區",
+        "中區",
+    }
+)
+_THERE = r"(?:在|去|到|於|從)"
+_IN = r"\b(?:in|from|at|near)\s+"
+_NOT_AFTER = ("以外", "之外", "人", "語", "文", "不")
+
+
+def _library_place(t: _Text, places: Collection[str], explain: list[str]) -> tuple[dict[str, str] | None, str | None]:
+    """A place where the library has photos (ADR-0095): the filter, or, when it is not sure, the name to offer.
+    ``places`` are written as ``opagent_geo.areas.norm`` writes them."""
+    s = t.s.lower().replace("臺", "台")
+    if len(s) != len(t.s):
+        return None, None
+    offer: str | None = None
+    for name in sorted((n for n in places if n and n in s), key=lambda n: (-len(n), n)):
+        word = re.escape(name)
+        if name.isascii():  # "nice", "bath": a word like any other, unless told where
+            m = re.search(rf"{_IN}{word}(?![a-z])", s)
+        elif name in WEAK_PLACES:
+            m = re.search(rf"{_THERE}{word}{_AFTER}|{_BEFORE}{word}(?=拍)", s)
+        else:
+            m = re.search(rf"{_BEFORE}{word}{_AFTER}", s)
+        if m:
+            at = m.start() + m.group(0).rindex(name)
+            begin = m.start() if name.isascii() or re.match(_THERE, m.group(0)) else at
+            t.s = t.s[:begin] + " " + t.s[at + len(name) :]
+            explain.append(f"「{name}」→ 地點")
+            return {"name": name}, None
+        if offer is None and not name.isascii():
+            m = re.search(rf"{_BEFORE}{word}(.*)$", s)
+            after = m.group(1).strip() if m else None
+            if after is not None and not after.startswith(_NOT_AFTER) and (name in WEAK_PLACES or len(after) >= 2):
+                offer = name
+    return None, offer
+
+
 def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | None:
     if gazetteer is None:
         return None
@@ -507,6 +602,7 @@ def plan(
     persons: dict[str, str] | None = None,
     scopes: set[str] | None = None,
     cameras: bool = True,
+    places: Collection[str] = (),
 ) -> dict[str, Any]:
     """Plan a query. ``gazetteer`` and ``cameras`` only for a caller that applies those filters: a word taken out of
     the text and then not used listed the whole library (SRCH-PLAN-038).
@@ -528,7 +624,7 @@ def plan(
             filters["month_day"] = span["month_day"]  # every year's (SRCH-PLAN-026)
         elif span:
             filters["taken_at"] = span
-        place = _place(t, gazetteer, explain)
+        place, offer = _library_place(t, places, explain) if places else (_place(t, gazetteer, explain), None)
         if place:
             filters["place"] = place
         cam = _camera(t, explain) if cameras else None
@@ -550,7 +646,12 @@ def plan(
         return {
             "text": text,
             "filters": filters,
-            "planner": {"source": "rules", "confidence": max(confidence, 0.0), "explain": explain},
+            "planner": {
+                "source": "rules",
+                "confidence": max(confidence, 0.0),
+                "explain": explain,
+                **({"place_offer": offer} if offer else {}),
+            },
         }
     except Exception:
         return {"text": q or "", "filters": {}, "planner": {"source": "rules", "confidence": 0.0, "explain": []}}

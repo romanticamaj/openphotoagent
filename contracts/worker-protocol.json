@@ -1189,6 +1189,19 @@
             ],
             "title": "Persons None"
           },
+          "place": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
           "review_state": {
             "anyOf": [
               {
@@ -3077,6 +3090,11 @@
             "title": "Limit",
             "type": "integer"
           },
+          "place_as_words": {
+            "default": false,
+            "title": "Place As Words",
+            "type": "boolean"
+          },
           "plan": {
             "default": false,
             "title": "Plan",
@@ -3085,6 +3103,11 @@
           "plan_persons": {
             "default": false,
             "title": "Plan Persons",
+            "type": "boolean"
+          },
+          "plan_places": {
+            "default": false,
+            "title": "Plan Places",
             "type": "boolean"
           },
           "q": {
@@ -3575,6 +3598,19 @@
               }
             ],
             "title": "Persons None"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
           },
           "review_state": {
             "anyOf": [

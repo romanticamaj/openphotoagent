@@ -284,7 +284,9 @@ export type SearchBody = {
   q?: string | null;
   plan?: boolean;
   soft_only?: boolean;
-  filters?: { tags_all?: string[]; tags_any?: string[]; taken_from?: string; taken_to?: string; category?: string; persons_any?: string[]; persons_all?: string[]; month_day?: string };
+  filters?: { tags_all?: string[]; tags_any?: string[]; taken_from?: string; taken_to?: string; category?: string; persons_any?: string[]; persons_all?: string[]; month_day?: string; /** where it was taken, by name (ADR-0095) */ place?: string };
+  /** a place in the words is only a word */
+  place_as_words?: boolean;
   limit?: number;
   cursor?: string | null;
   facets?: string[];
@@ -304,6 +306,8 @@ export type Planner = {
   text: string;
   filters: { taken_at?: { from: string; to: string }; tags_any?: string[]; [k: string]: unknown };
   unapplied: string[];
+  /** a word that may be a place where the library has photos; not applied (ADR-0095) */
+  place_offer?: string;
 };
 export type SearchResult = {
   items: SearchHit[];
@@ -334,6 +338,10 @@ export type SearchResult = {
   /** the library's today, for memory titles (SRCH-UI-064) */
   today?: string;
   degraded: string[];
+  /** the photos of a place: by position, by folder or caption, and how many have no position (ADR-0095) */
+  place?: { name: string; label: string; by_position: number; by_words: number; unknown: number } | null;
+  /** a well-known place the library has no photo of: the words were searched */
+  place_none?: string | null;
   planner?: Planner;
 };
 

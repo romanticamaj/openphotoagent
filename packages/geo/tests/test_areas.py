@@ -88,3 +88,21 @@ def test_geo_004_ten_thousand_places_are_found_quickly() -> None:
     secs = time.perf_counter() - t0
     assert len(found) == len(pts) and found[0] == a.at(*pts[0])
     assert secs < 3.0, f"{secs:.2f} s"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-GEO-005")
+def test_geo_005_the_names_of_a_library_are_those_that_hold_a_photo() -> None:
+    """Only these are looked for in a query; working them out must not make the first search wait (it took 15 s)."""
+    pts = [(23.0015, 120.1606), (25.1700, 121.4400), (34.9949, 135.7850)]
+    names = A.names_of(pts, A.many(pts))
+    assert {"台南", "台南市", "安平", "淡水", "新北", "台灣", "日本", "京都", "kyoto", "台南安平區"} <= names
+    assert not {"台北", "高雄", "東京", "nice", "法國", "台北中山區"} & names
+    assert all(any(A.inside(n, pts)) for n in names)
+    assert A.names_of([], []) == frozenset()
+    many = [(22.7 + (i % 997) * 0.0024, 120.2 + (i % 1009) * 0.0012) for i in range(50_000)]
+    where = A.many(many)
+    t0 = time.perf_counter()
+    A.names_of(many, where)
+    secs = time.perf_counter() - t0
+    assert secs < 3.0, f"{secs:.2f} s"

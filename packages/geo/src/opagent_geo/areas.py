@@ -23,6 +23,7 @@ import numpy as np
 DATA = Path(__file__).with_name("data")
 EARTH_KM = 6371.0
 FAR_KM = 100.0  # farther than this from every town: at sea, or nowhere we can name
+MAX_RADIUS_KM = 25.0  # of the circle a town's name covers
 SHORE_KM = 3.0  # the drawn borders are simplified; a beach or a pier may lie outside them
 _TW_ENDS = re.compile(r"(?:縣|市|區|鄉|鎮|\s(?:county|city|district|township))$")
 _ENDS = re.compile(r"(?<=..)(?:都|道|府|縣|県|省|州|市|區|\s(?:prefecture|province|city))$")
@@ -63,7 +64,7 @@ def _km(chord2: Any) -> Any:
 
 
 def _radius_km(population: int) -> float:
-    return float(min(25.0, max(3.0, 0.015 * math.sqrt(max(population, 1)))))
+    return float(min(MAX_RADIUS_KM, max(3.0, 0.015 * math.sqrt(max(population, 1)))))
 
 
 class _Township:
@@ -120,6 +121,12 @@ class Areas:
         self._edge_xyz = _unit(edge[:, 1], edge[:, 0])
         self._edge_of = np.repeat(np.arange(len(self._townships)), [len(t.points) for t in self._townships])
         self._index = self._names_index()
+        self._named: dict[Any, set[str]] = {}  # the other way round: a place → its names
+        for name, means in self._index.items():
+            for whats in means.values():
+                for what in whats:
+                    self._named.setdefault(what, set()).add(name)
+        self.town_names = frozenset(n for n, means in self._index.items() if "town" in means)
 
     def _names_index(self) -> dict[str, dict[str, list[Any]]]:
         """name → the region keys, township keys, countries and town rows it can mean."""
@@ -138,6 +145,10 @@ class Areas:
                 add(n, "region", t.at.region_key, _TW_ENDS)
             for n in t.town_names:
                 add(n, "town", t.at.town_key, _TW_ENDS)
+            county, town = norm(t.at.region), norm(t.at.town)
+            for a in (county, _TW_ENDS.sub("", county)):  # 台北中山區 is one of the 中山區
+                for b in {town, short if len(short := _TW_ENDS.sub("", town)) >= 2 else town}:
+                    index.setdefault(a + b, {}).setdefault("town", []).append(t.at.town_key)
         for key, names in self._region_names.items():
             for n in names:
                 add(n, "region" if "." in key else "country", key, _ENDS)
@@ -160,10 +171,14 @@ class Areas:
         for t in self._townships:
             xy = p[left][:, ::-1]
             near = np.flatnonzero(((xy >= t.low) & (xy <= t.high)).all(axis=1))
-            if len(near):
-                for i in left[near[t.holds(xy[near])]]:
+            taken = np.zeros(len(left), dtype=bool)
+            for start in range(0, len(near), 512):  # points × border lines: in parts, for memory
+                part = near[start : start + 512]
+                taken[part] = t.holds(xy[part])
+            if taken.any():
+                for i in left[taken]:
                     out[i] = t.at
-                left = np.array([i for i in left if out[i] is None], dtype=int)
+                left = left[~taken]
         for start in range(0, len(left), 256):
             part = left[start : start + 256]
             v = _unit(p[part, 0], p[part, 1])
@@ -192,6 +207,41 @@ class Areas:
     def known(self, name: str) -> bool:
         return norm(name) in self._index
 
+    def well_known(self, name: str) -> bool:
+        """A country, a region, or a town of 100,000: worth a word when the library has no photo there."""
+        means = self._index.get(norm(name), {})
+        big = any(self._towns[i][2] >= 100_000 for i in means.get("near", ()))
+        return bool(means.get("country") or means.get("region") or big)
+
+    def names_of(self, points: Sequence[tuple[float, float]], where: Sequence[At | None]) -> frozenset[str]:
+        """Every name that has at least one of these points in it."""
+        out: set[str] = set()
+        for a in {a for a in where if a is not None}:
+            for key in (a.region_key, a.town_key, a.country):
+                out |= self._named.get(key, set())
+        cells = {(round(la, 2), round(lo, 2)) for (la, lo), a in zip(points, where, strict=True) if a is not None}
+        if not cells:
+            return frozenset(out)
+        v = _unit(*np.array(sorted(cells)).T)
+        # first the towns within the largest circle of any point, roughly; then those few exactly
+        rough = np.zeros(len(self._towns), dtype=bool)
+        far = math.cos((MAX_RADIUS_KM + 5) / EARTH_KM)
+        for start in range(0, len(v), 256):
+            rough |= (v[start : start + 256] @ self._xyz.T).max(axis=0) > far
+        near = []
+        for i in np.flatnonzero(rough).tolist():
+            if _km(((v - self._xyz[i]) ** 2).sum(axis=1).min()) <= _radius_km(self._towns[i][2]):
+                near.append(i)
+        for i in near:  # its circle holds one of the points, and counts unless borders say where the name is
+            out |= {n for n in self._named.get(i, ()) if self._towns[i][0] not in self._bordered(self._index[n])}
+        return frozenset(out)
+
+    @staticmethod
+    def _bordered(means: dict[str, list[Any]]) -> set[str]:
+        """The countries whose borders say where this name is: 「台北」 is not 淡水, though that is near."""
+        keys = [*means.get("region", ()), *means.get("town", ())]
+        return {k.replace(":", ".").split(".")[0] for k in keys} | set(means.get("country", ()))
+
     def contains(self, name: str, lat: float, lon: float) -> bool:
         return self.inside(name, [(lat, lon)])[0]
 
@@ -206,13 +256,12 @@ class Areas:
         keys = {*means.get("region", ()), *means.get("town", ())}
         lands = set(means.get("country", ()))
         got = [a is not None and (a.region_key in keys or a.town_key in keys or a.country in lands) for a in where]
-        # a town's circle, unless borders already say where this name is in that country: 「台北」 is not 淡水
-        bordered = {k.replace(":", ".").split(".")[0] for k in keys} | lands
+        p = np.array(points, dtype=float).reshape(-1, 2)
+        bordered = self._bordered(means)
         for i in means.get("near", ()):
             cc, _, pop, _ = self._towns[i]
             if cc in bordered or not points:
                 continue
-            p = np.array(points, dtype=float).reshape(-1, 2)
             km = _km(((_unit(p[:, 0], p[:, 1]) - self._xyz[i]) ** 2).sum(axis=1))
             got = [g or bool(k <= _radius_km(pop)) for g, k in zip(got, km, strict=True)]
         return got
