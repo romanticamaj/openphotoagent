@@ -392,6 +392,18 @@ def relative_dates(q: str, today: date, tz: str = "Asia/Taipei") -> tuple[str, s
     return span["from"], span["to"], t.rest()
 
 
+# a place is a word of its own (SRCH-PLAN-037): 日本料理 is a dish, 台灣黑熊 an animal, 「日本以外」 everywhere else.
+# What may stand before it, and after it.
+_BEFORE = r"(?:^|[\s,，、。.!！?？]|(?:在|去|到|於|從|年|月|日|天|週))"
+_AFTER = r"(?=$|[\s,，、。.!！?？]|的|拍|旅|玩|時)"
+
+
+def _is_place(name: str, s: str) -> bool:
+    if name.isascii():  # "nice photo", "uk punk": only after a word that says where
+        return re.search(rf"\b(?:in|from|at|near|to)\s+{re.escape(name)}(?![a-z])", s) is not None or s.strip() == name
+    return re.search(rf"{_BEFORE}{re.escape(name)}{_AFTER}", s) is not None
+
+
 def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | None:
     if gazetteer is None:
         return None
@@ -399,8 +411,8 @@ def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | Non
     for name in gazetteer.names():
         if not name or name not in lowered:
             continue
-        if re.fullmatch(r"[a-z ]+", name) and not re.search(rf"(?<![a-z]){re.escape(name)}(?![a-z])", lowered):
-            continue  # latin names only as whole words
+        if not _is_place(name, lowered):
+            continue
         t.take_word(name)
         cc = gazetteer.country(name)
         if cc:
@@ -414,6 +426,9 @@ def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | Non
         explain.append(f"「{name}」→ {p.name}（{p.admin1}, {p.country_code}）{more}")
         return {"city": p.name, "admin1": p.admin1, "country_code": p.country_code}
     return None
+
+
+TAKEN_THERE = re.compile(r"^\s*在?(\S(?:.*\S)?(?<![自空航偷街跟抓翻]))\s*拍(?:攝|到)?的?\s*(?:照片|相片|圖片)?\s*$")
 
 
 def _when_words(t: _Text) -> None:
@@ -491,8 +506,12 @@ def plan(
     vocabulary: dict[str, str] | None = None,
     persons: dict[str, str] | None = None,
     scopes: set[str] | None = None,
+    cameras: bool = True,
 ) -> dict[str, Any]:
-    """Plan a query. Never raises: anything unexpected leaves the whole query as plain text."""
+    """Plan a query. ``gazetteer`` and ``cameras`` only for a caller that applies those filters: a word taken out of
+    the text and then not used listed the whole library (SRCH-PLAN-038).
+
+     Never raises: anything unexpected leaves the whole query as plain text."""
     global _VOCAB
     tzname = str(tz)
     try:
@@ -512,11 +531,13 @@ def plan(
         place = _place(t, gazetteer, explain)
         if place:
             filters["place"] = place
-        cam = _camera(t, explain)
+        cam = _camera(t, explain) if cameras else None
         if cam:
             filters["camera_make"] = cam
         if span or place:
             _when_words(t)
+        else:  # 「在日本拍的照片」, 「iPhone 拍的」 with nothing taken out: 日本, iPhone are what is looked for
+            t.s = TAKEN_THERE.sub(r"\1", t.s)
         tags = _tags(t, vocabulary, explain)
         if tags:
             filters["tags_any"] = tags

@@ -2004,3 +2004,17 @@ def test_srch_sem_053_library_fixture_has_genuine_visual_hits_and_contrasting_sc
         assert len(hits("photo")) >= 10
     finally:
         stop.set()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-PLAN-038")
+@pytest.mark.parametrize("q", ["日本的照片", "在日本拍的照片", "photos from Japan", "iPhone 拍的照片"])
+def test_plan_038_what_search_cannot_filter_by_stays_a_word(s, q):
+    """回歸: the place or the camera was taken out of the text and then not applied, so the whole library came back."""
+    s.add(1, caption="一隻狗", vec=False)
+    s.add(2, caption="海邊", folder="2019 日本 Japan iPhone", vec=False)
+    s.add(3, caption="晚餐", vec=False)
+    s.index()
+    r = s.search(q=q, plan=True, semantic=False)
+    assert [i["asset_id"] for i in r["items"]] == ["a00002"] and r["total"] == 1
+    assert r["planner"]["unapplied"] == [] and r["planner"]["text"]

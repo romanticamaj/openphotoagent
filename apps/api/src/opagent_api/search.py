@@ -505,7 +505,6 @@ def _apply_plan(
 ) -> tuple[dict[str, Any], SearchIn]:
     from zoneinfo import ZoneInfo
 
-    from opagent_geo.gazetteer import Gazetteer
     from opagent_search.planner import plan
 
     from .faces import person_aliases
@@ -515,13 +514,15 @@ def _apply_plan(
         names = person_aliases(c) if body.plan_persons else {}  # named people become a filter (SRCH-PLAN-022)
     if known_people is not None:  # a token's folders: a name from elsewhere stays plain text (MCP-FOLD-020)
         names = {n: pid for n, pid in names.items() if pid in known_people}
-    p = plan(q, today=st.clock.now().astimezone(tz).date(), tz=tz, gazetteer=Gazetteer.default(), persons=names)
+    p = plan(q, today=st.clock.now().astimezone(tz).date(), tz=tz, persons=names, cameras=False)
     if p["planner"]["confidence"] < LLM_PLAN_BELOW:
         llm = _llm_plan(st, q)
         if llm is not None:
             p = llm
     f = body.filters.model_copy()
     pf = p["filters"]
+    if p["planner"].get("source") == "llm" and any(k in pf for k in UNINDEXED):  # its text lost those words too
+        p = {**p, "text": q, "filters": (pf := {k: v for k, v in pf.items() if k not in UNINDEXED})}
     if "taken_at" in pf and not (f.taken_from or f.taken_to):
         f.taken_from, f.taken_to = pf["taken_at"]["from"], pf["taken_at"]["to"]
     if pf.get("month_day") and not (f.month_day or f.taken_from or f.taken_to):
