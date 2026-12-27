@@ -61,6 +61,20 @@ it("[ORG-UI-115] 「重試」建立一份新的計畫並帶過去核准，不直
   expect(api.approve).not.toHaveBeenCalled();
 });
 
+it("[ORG-UI-118] 回歸：已由另一份計畫處理的，帶到那一份，不再叫人重試", async () => {
+  show(plan("partially_applied", [["done"], ["failed", "PATH_VIOLATION"]], { retried: { plan_id: "p2", status: "applied" } }));
+  const box = await screen.findByRole("region", { name: "沒有整理的檔案" });
+  expect(within(box).getByRole("link", { name: "已由另一份計畫處理，查看結果" })).toBeTruthy();
+  expect(within(box).queryByRole("button", { name: /重試/ })).toBeNull();
+});
+
+it("[ORG-UI-119] 回歸：沒有拍攝日期的照片依檔案時間分類，核准前說得出有幾張", async () => {
+  const p = plan("draft", [["planned"], ["planned"], ["planned"]]);
+  p.actions = p.actions.map((a, i) => ({ ...a, date_source: i ? "mtime" : "exif_offset" }) as never);
+  show(p);
+  expect((await screen.findByTestId("plan-undated")).textContent).toContain("2 張沒有拍攝日期");
+});
+
 it("[ORG-UI-116] 回歸：另一個分頁核准後，這一頁會跟上；晚按的「捨棄計畫」說得出原因，不露出 {status}", async () => {
   show(plan("draft", [["planned"]]));
   const discard = await screen.findByRole("button", { name: "捨棄計畫" });

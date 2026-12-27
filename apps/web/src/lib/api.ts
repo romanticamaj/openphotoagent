@@ -422,6 +422,8 @@ export type Job = {
   operation?: Operation | null;
 };
 export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null;
+  /** where the date in its path came from; `mtime`: the photo has none of its own */
+  date_source?: string | null;
   /** a clean-up: the copy that stays for this one (TRASH-024) */
   payload?: { keep?: { alias: string; rel: string } } | null };
 export type OutputSpaceRow = {
@@ -433,6 +435,8 @@ export type OutputSpaceRow = {
   insufficient: boolean;
 };
 export type Plan = {
+  /** the plan that took care of what this one left (ORG-058) */
+  retried?: { plan_id: string; status: string };
   /** how many of its files can be tried again (ORG-058) */
   retryable?: number;
   /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */

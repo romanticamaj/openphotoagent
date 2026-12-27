@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 
-const s = vi.hoisted(() => ({ ops: [] as Record<string, unknown>[], calls: [] as string[], progress: [] as string[], installed: ["siglip@f16"] as string[], ram: 64 }));
+const s = vi.hoisted(() => ({ ops: [] as Record<string, unknown>[], calls: [] as string[], progress: [] as string[], installed: ["siglip@f16"] as string[], ram: 64, bytes: 4_000_000 }));
 beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
 });
@@ -32,7 +32,7 @@ vi.mock("../../lib/api", async (orig) => ({
     modelSelection: async () => null,
     recommendation: async () => ({
       mode: "standard", hardware: { os: "windows", gpu: "Example GPU", vram_gb: 16, ram_gb: s.ram },
-      combo: { variants: ["qwen@q4", "siglip@f16"], packs: [], download_bytes: 4_000_000, download_minutes: 1, installed: s.installed, in_progress: s.progress, blocked: [] },
+      combo: { variants: ["qwen@q4", "siglip@f16"], packs: [], download_bytes: s.bytes, download_minutes: 1, installed: s.installed, in_progress: s.progress, blocked: [] },
     }),
     operations: async () => s.ops,
     pauseOp: async (id: string) => { s.calls.push(`pause ${id}`); s.ops = s.ops.map((o) => (o.id === id ? { ...o, status: "paused" } : o)); },
@@ -69,6 +69,18 @@ describe("one download", () => {
     expect(screen.queryByRole("button", { name: /暫停下載/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "繼續下載 Qwen3-VL 8B" }));
     await waitFor(() => expect(s.calls).toEqual(["resume d1"]));
+  });
+
+  it("[MDL-UI-028] 回歸：暫停後馬上按「繼續」要送出：等清單重新讀取的時候按了沒反應", async () => {
+    const client = new QueryClient();
+    client.invalidateQueries = (() => new Promise(() => {})) as never; // the lists are still being read again
+    const show = (o: Record<string, unknown>) => <QueryClientProvider client={client}><DownloadControl op={op(o) as never} name="Qwen3-VL 8B" /></QueryClientProvider>;
+    const view = render(show({}));
+    fireEvent.click(screen.getByRole("button", { name: /^暫停下載/ }));
+    await waitFor(() => expect(s.calls).toEqual(["pause d1"]));
+    view.rerender(show({ status: "paused" }));
+    fireEvent.click(screen.getByRole("button", { name: /^繼續下載/ }));
+    await waitFor(() => expect(s.calls).toEqual(["pause d1", "resume d1"]));
   });
 
   it("[MDL-UI-021] 取消前先問，並說已下載的部分會刪除", async () => {
@@ -115,6 +127,18 @@ describe("the models page", () => {
     expect(document.body.textContent).toContain("VRAM 16 GB");
     expect(document.body.textContent).not.toContain("RAM 0 GB");
     s.ram = 64;
+  });
+
+  it("[MDL-UI-029] 回歸：唯一的下載已暫停時，推薦卡不說「下載中」", async () => {
+    s.ops = [op({ status: "paused" })];
+    s.progress = ["qwen@q4"];
+    s.installed = ["siglip@f16"];
+    s.bytes = 0; // the server counts only what is not on its way
+    draw(<ModelsPage />);
+    const card = (await screen.findByText(/Example GPU/)).closest(".model-hardware")!;
+    await waitFor(() => expect(card.textContent).toContain("已暫停"));
+    expect(card.textContent).not.toContain("下載中");
+    s.bytes = 4_000_000;
   });
 
   it("[MDL-UI-024] 已安裝的版本可以移除：先問、說會空出多少，再移除", async () => {

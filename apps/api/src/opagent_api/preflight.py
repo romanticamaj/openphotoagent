@@ -563,6 +563,18 @@ class Pre:
             for r in self.c.execute(select(job.c.id, job.c.params).where(job.c.status.in_(ACTIVE_JOBS)))
             if inst.key in ((r.params or {}).get("models") or [])
         ]
+        # an analysis names no model: it uses the one this computer describes photos with (MDL-017)
+        from .routes_models import job_vlm_key
+
+        working = [
+            r.id
+            for r in self.c.execute(
+                select(job.c.id, job.c.params).where(job.c.status.in_(("queued", "running", "paused", "planning")))
+            )
+            if (r.params or {}).get("task_config") and r.id not in using
+        ]
+        if working and job_vlm_key(self.c, self.st, inst.worker_id) == inst.key:
+            using += working
         if using:
             self.add("MODEL_IN_USE", {"model": inst.key, "n": len(using)}, "model", details={"jobs": using})
 

@@ -26,7 +26,7 @@ import { PageShell, PageTitle } from "../../components/PageShell";
 
 const MOVE_TEXT_ABOVE = 10_000;
 const GROUP_ABOVE = 6;
-const DRAFT_POLL_MS = 5000;
+const DRAFT_POLL_MS = 2000;
 const FINAL = new Set(["applied", "partially_applied", "cancelled", "failed", "undone", "superseded"]);
 
 export function PlanPage({ planId }: { planId: string }) {
@@ -158,6 +158,7 @@ function PlanContent({ planId }: { planId: string }) {
   const counts = new Map<string, number>();
   for (const a of p.actions ?? []) counts.set(a.action, (counts.get(a.action) ?? 0) + 1);
   const moves = counts.get("move") ?? 0;
+  const undated = (p.actions ?? []).filter((a) => a.date_source === "mtime").length;
   const isTrash = counts.has("trash") || Boolean(p.summary.trash);
   const assistant = p.origin === "assistant";
   const blocked = proposalError(approve.error) ?? p.approval_blocker ?? unsupportedProposal(p);
@@ -217,6 +218,7 @@ function PlanContent({ planId }: { planId: string }) {
               <Link to="/review" search={{ job: p.job_id }} className="touch-row underline">{t("organize.startReview")}</Link>
             </div>
           )}
+          {undated > 0 && !video && <p data-testid="plan-undated" className="org-conflicts">{t("organize.undated", { n: undated.toLocaleString(i18n.language) })}</p>}
           {moves > 0 && !video && <p className="org-conflicts">{t("organize.moveLimits")}</p>}
           {blocked ? video ? <VideoStale /> : <ProposalWarning reason={blocked} assistant={assistant} /> : <p className="text-sm text-[var(--text-muted)]">{t("organize.verifyPlan")}</p>}
           {!blocked && frames.view}

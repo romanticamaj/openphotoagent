@@ -120,6 +120,8 @@ function LocalModels() {
     enabled: Boolean(wid), refetchInterval: 1500,
   });
   const downloadOf = (keys: string[]) => downloads.data?.find((o) => keys.includes(String(o.subject?.id)) && (!o.worker_id || o.worker_id === wid));
+  const mine = (downloads.data ?? []).filter((o) => combo?.variants.includes(String(o.subject?.id)));
+  const halted = mine.length > 0 && mine.every((o) => ["paused", "interrupted"].includes(o.status));
   // what nobody is downloading: after one of the two was cancelled there was no way to get it (MDL-UI-023)
   const rest = (combo?.variants ?? []).filter((key) => !combo?.installed?.includes(key) && !combo?.in_progress?.includes(key));
   const install = useMutation({
@@ -166,7 +168,7 @@ function LocalModels() {
                   )}
                 </>
               ) : complete ? <strong>{t("models.installedBadge")}</strong>
-                : combo.in_progress?.length ? <strong>{t("modelHub.downloading")}</strong> : null}
+                : combo.in_progress?.length ? <strong>{t(halted ? "activity.status.paused" : "modelHub.downloading")}</strong> : null}
             </div>
           )}
         </div>

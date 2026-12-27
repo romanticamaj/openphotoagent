@@ -110,6 +110,41 @@ def test_dl_002_install_flow_writes_installation_and_event(env):
 
 
 @pytest.mark.integration
+@pytest.mark.tc("MDL-017")
+def test_mdl_017_the_model_an_analysis_uses_is_in_use_and_removed_once(env):
+    """回歸: removing the model of a running analysis asked nothing, and two presses queued two removals."""
+    c, w = env["client"], env["worker"]
+    vlm = "qwen3-vl-8b-instruct@q4_k_m"
+    eng = engine_for(env["dsn"])
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "insert into installation(id, worker_id, kind, key, status, size_bytes, files)"
+                " values ('i1','w1','model',:k,'installed',5,'[]')"
+            ),
+            {"k": vlm},
+        )
+        conn.execute(
+            text(
+                "insert into job(id, workspace_id, kind, status, params) values ('jx','default','label','running',:p)"
+            ),
+            {"p": json.dumps({"task_config": {"classify": {}}})},
+        )
+    r = c.delete("/api/v1/workers/w1/installations/i1")
+    assert r.status_code == 409 and r.json()["blockers"][0]["code"] == "MODEL_IN_USE"
+    with eng.begin() as conn:
+        conn.execute(text("update job set status='completed' where id='jx'"))
+    eng.dispose()
+    first = c.delete("/api/v1/workers/w1/installations/i1")
+    again = c.delete("/api/v1/workers/w1/installations/i1")
+    assert first.status_code == again.status_code == 202
+    assert first.json()["operation_id"] == again.json()["operation_id"]
+    _drain(w)
+    ops = c.get("/api/v1/operations", params={"status": "all", "type": "model.remove"}).json()
+    assert [o["status"] for o in ops] == ["succeeded"]
+
+
+@pytest.mark.integration
 @pytest.mark.tc("DL-002")
 def test_install_unpinned_builtin_is_blocked(env):
     r = env["client"].post("/api/v1/workers/w1/installs", json={"variant": "qwen3-vl-8b-instruct@q5_k_m"})

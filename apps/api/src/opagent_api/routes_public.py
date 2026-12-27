@@ -838,7 +838,9 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
         from .video_copy import public_action
 
         items = [public_action({k: v for k, v in a._mapping.items() if k != "plan_id"}) for a in acts]
-        if again := len(_retryable(p, j, acts)):
+        if retried := _retried(c, plan_id):
+            hints["retried"] = retried
+        elif again := len(_retryable(p, j, acts)):
             hints["retryable"] = again  # 「重試這 N 個檔案」 (ORG-058)
         if status in ("undoing", "undone"):
             from .undo_progress import project_legacy, view
@@ -1059,7 +1061,7 @@ def retry_plan(plan_id: str, req: Request) -> dict[str, Any]:
         rows = _retryable(p, j, acts)
         if waiting is not None:
             return {"job_id": waiting.id, "plan_id": waiting.plan_id, "count": len(rows)}
-        if not rows:
+        if not rows or _retried(c, plan_id):
             raise HTTPException(409, detail={"code": "NOTHING_TO_RETRY"})
         jid, pid = uuid7(st.clock), uuid7(st.clock)
         kept = {k: params[k] for k in ("source_id", "target", "worker_id") if params.get(k)}
@@ -1095,6 +1097,21 @@ def retry_plan(plan_id: str, req: Request) -> dict[str, Any]:
 _NOT_AGAIN = frozenset(
     {"APPLY_INTERRUPTED", "PLAN_STALE", "KEPT_COPY_MISSING", "KEPT_COPY_SAME_FILE", "KEPT_FOR_ANOTHER"}
 )
+
+
+def _retried(c: Any, plan_id: str) -> dict[str, str] | None:
+    """The plan that has taken care of this one's leftovers; what failed there is retried from there."""
+    row = c.execute(
+        select(output_plan.c.id, output_plan.c.status)
+        .join(job, job.c.id == output_plan.c.job_id)
+        .where(
+            job.c.params["retry_of"].astext == plan_id,
+            output_plan.c.status.in_(("applying", "applied", "partially_applied")),
+        )
+        .order_by(output_plan.c.id.desc())
+        .limit(1)
+    ).first()
+    return {"plan_id": row.id, "status": row.status} if row else None
 
 
 def _retryable(p: Any, j: Any, acts: Sequence[Any]) -> list[Any]:

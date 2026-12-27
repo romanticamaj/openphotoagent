@@ -80,3 +80,12 @@ it("[COL-UI-001] 選取的照片可以依年月分資料夾；預設仍是放同
   fireEvent.click(screen.getByRole("button", { name: "建立計畫" }));
   await waitFor(() => expect(s.create).toHaveBeenCalledWith("chosen", { root_alias: root.options[1]!.value, sub_path: "" }, "date"));
 });
+
+it("[COL-UI-003] 回歸：名稱太長時說太長，不說有特殊字元", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><CopyToFolderButton select={async () => ({ id: "x" })} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "複製到資料夾…" }));
+  await screen.findByRole("option", { name: "archive" });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "archive" } });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "長".repeat(200) } });
+  expect(screen.getByRole("dialog").textContent).toContain("名稱太長");
+});

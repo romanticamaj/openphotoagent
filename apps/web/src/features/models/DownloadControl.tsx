@@ -36,7 +36,10 @@ export function DownloadControl({ op, name: known, bare = false }: { op: Operati
     mutationFn: (what: "pause" | "resume" | "cancel" | "retry") =>
       what === "pause" ? api.pauseOp(op.id) : what === "resume" ? api.resumeOp(op.id) : what === "cancel" ? api.cancelOp(op.id) : retryNow(op.id),
     retry: false,
-    onSettled: () => Promise.all(["operations", "recommendation", "models", "model"].map((key) => cache.invalidateQueries({ queryKey: [key] }))),
+    // not waited for: until the lists were read again, 「繼續」 right after 「暫停」 did nothing (MDL-UI-028)
+    onSettled: () => {
+      for (const key of ["operations", "recommendation", "models", "model"]) void cache.invalidateQueries({ queryKey: [key] });
+    },
   });
   const { done = 0, total = 0 } = op.progress ?? {};
   const size = (n: number) => formatBytes(n, i18n.language);

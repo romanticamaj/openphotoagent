@@ -179,3 +179,5 @@
 .model-picks a { display: inline-flex; align-items: center; gap: 4px; min-height: var(--control-sm); font-size: 15px; }
 .model-picks a:hover { text-decoration: underline; text-underline-offset: 4px; }
 @container (max-width: 550px) { .model-picks li { grid-template-columns: minmax(0, 1fr); } }
+/* a finger's size on a phone (review round 2: 26 by 32 px) */
+@media (max-width: 720px), (pointer: coarse) { .download-actions .model-action { min-width: 44px; min-height: var(--control-lg); } }

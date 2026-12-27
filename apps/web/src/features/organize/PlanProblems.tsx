@@ -1,7 +1,7 @@
 // What a plan did not organise (ORG-UI-114, 115): the files by reason, what to do about each, and trying them again as
 // a new plan to approve. Never a code, never only a number.
 import { useMutation } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
@@ -48,11 +48,12 @@ export function PlanProblems({ plan }: { plan: Plan }) {
   });
   const groups = byReason(plan.actions ?? []);
   const again = plan.retryable ?? 0;
-  if (!groups.length && !again) return null;
+  if (!groups.length && !again && !plan.retried) return null;
   return (
     <section aria-labelledby={id} className="org-problems">
       <h3 id={id} className="font-semibold">{t("organize.problemsTitle")}</h3>
       {groups.length ? <ul className="space-y-3">{groups.map(([why, files]) => <Group key={why} why={why} files={files} />)}</ul> : null}
+      {plan.retried ? <Link to="/plans/$planId" params={{ planId: plan.retried.plan_id }} className="touch-row underline">{t("organize.retriedBy")}</Link> : null}
       {again ? (
         <div className="space-y-1">
           <Button variant="ghost" disabledReason={retry.isPending ? { code: "BUSY", message: t("common.working") } : null} onClick={() => retry.mutate()}>{t("organize.retryFiles", { n: again })}</Button>

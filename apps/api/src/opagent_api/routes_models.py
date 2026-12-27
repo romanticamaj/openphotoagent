@@ -336,12 +336,23 @@ def remove_installation(worker_id: str, inst_id: str, req: Request) -> dict[str,
     st = _st(req)
     with st.engine.begin() as c:
         inst = c.execute(
-            select(installation).where(installation.c.id == inst_id, installation.c.worker_id == worker_id)
+            select(installation)
+            .where(installation.c.id == inst_id, installation.c.worker_id == worker_id)
+            .with_for_update()
         ).first()
         if inst is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
         from .preflight import enforce
 
+        waiting = c.execute(  # pressed twice: the removal that is on its way (MDL-017)
+            select(worker_task.c.id).where(
+                worker_task.c.kind == "remove",
+                worker_task.c.status.in_(("pending", "leased")),
+                worker_task.c.payload["installation_id"].astext == inst.id,
+            )
+        ).scalar()
+        if waiting:
+            return {"operation_id": waiting, "freed_bytes": inst.size_bytes or 0}
         enforce(c, st, "model.delete", {"installation_id": inst.id, "worker_id": worker_id})
         tid = uuid7(st.clock)
         c.execute(

@@ -43,6 +43,10 @@ def test_org_058_the_failed_files_become_a_new_plan_to_approve(embedded_pg, sand
     _idle(w)
     assert client.get(f"/api/v1/output-plans/{new['id']}").json()["status"] == "applied"
     assert (sandbox_tree.sorted / "late" / "x.jpg").exists()
+    # done by the other plan: this one leads there and does not offer it again
+    old = client.get(f"/api/v1/output-plans/{pid}").json()
+    assert old["retried"] == {"plan_id": new["id"], "status": "applied"} and "retryable" not in old
+    assert client.post(f"/api/v1/output-plans/{pid}/retry", headers=UI).json()["code"] == "NOTHING_TO_RETRY"
     # each plan undoes its own files only
     assert client.post(f"/api/v1/output-plans/{new['id']}/undo").status_code == 200
     _idle(w)
