@@ -617,6 +617,8 @@ body {
     right: 8px;
   }
 }
+/* the end of an analysis on a phone (ACT-031): across the foot of the page, easy to tap, and gone with 關閉 */
+.dock-phone .progress-dock { left: 8px; right: 8px; width: auto; }
 .page {
   overflow: auto;
   min-width: 0;

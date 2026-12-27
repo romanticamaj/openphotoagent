@@ -11,6 +11,10 @@ import { ProblemCard, type Fix } from "../../components/ProblemCard";
 import { api, type Recommendation } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import { FirstLook, ImportFirst, SetupProgress } from "./FirstLook";
+import { modelName } from "../organize/modelName";
+
+/** An estimate in whole minutes, and never 「約 0 分鐘」 (STUDIO-010). */
+const minutes = (n: number) => Math.max(1, Math.round(n));
 
 type Step = "welcome" | "plan" | "folder";
 
@@ -117,7 +121,7 @@ export function Welcome() {
         <article data-testid="plan-card" className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-5">
           <h2 className="section-heading">{t(available ? `onboarding.plan.${r.mode}` : "firstLook.emptyPlan")}</h2>
           {available && r.combo.variants.filter((v) => v.startsWith("siglip")).map((key) => (
-            <p key={key} className="text-sm">{key}</p>
+            <p key={key} title={key} className="text-sm">{modelName(t, key)}</p>
           ))}
           {available && vlmKey && (
             <p className="flex items-center gap-2 text-sm">
@@ -137,13 +141,13 @@ export function Welcome() {
           {available && !install.data && (
             <p className="tnum">
               {ready ? t(pending ? "firstLook.queued" : "onboarding.plan.allInstalled")
-                : canDownload ? t("onboarding.plan.download", { size: formatBytes(r.combo.download_bytes, i18n.language), min: r.combo.download_minutes })
+                : canDownload ? t("onboarding.plan.download", { size: formatBytes(r.combo.download_bytes, i18n.language), min: minutes(r.combo.download_minutes) })
                 : null}
             </p>
           )}
           {available && r.per_1000_minutes && (
             <p className="tnum" data-testid="per-1000">
-              {t("onboarding.plan.per1000", { lo: r.per_1000_minutes[0], hi: r.per_1000_minutes[1] })}
+              {t("onboarding.plan.per1000", { lo: minutes(r.per_1000_minutes[0]), hi: minutes(r.per_1000_minutes[1]) })}
             </p>
           )}
           {available && <p>{t("onboarding.plan.runtime", { runtime: t(`onboarding.plan.${runtimeOf(r, pack)}`) })}</p>}

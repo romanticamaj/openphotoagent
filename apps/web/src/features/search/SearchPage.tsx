@@ -27,6 +27,7 @@ import { readOnlyDemo } from "../../lib/demo";
 import { QuickSuggestions } from "../explore/QuickSuggestions";
 import { TrashButton } from "../../components/TrashButton";
 import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, relaxedText, softView, tileLabel, type Chip, type SearchParams, weakNeedsMore, weakTail, withFacet, withoutFacet, withoutPerson, withoutWords } from "./searchPlan";
+import { useSettle } from "./useSettle";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
 const sameChips = (a: Chip[], b: Chip[]) => a.length === b.length && a.every((c, i) => JSON.stringify(c) === JSON.stringify(b[i]));
@@ -118,7 +119,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
     if (hits.length) lastShown.current = hits.slice(0, SKELETON_TILES).map((h) => ({ id: h.asset_id, ch: h.ch }));
   });
 
-  const gridRef = useRef<HTMLDivElement>(null);
+  // the photos slide from where the placeholders stood; not before the words' own filters are on the page (MOTION-066)
+  const { waiting, grid: gridRef } = useSettle(res.isPending ? "asking" : hits.length && (planned || !plannerOut) ? "settled" : "answered");
   // where the photos begin: the next question's placeholders begin there too (SRCH-UI-096)
   const lastTop = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -375,7 +377,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
       ) : null}
       {res.isPending ? (
         // room is kept for the rows the answer brings, so the grid does not drop when it comes (SRCH-UI-078)
-        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} top={lastTop.current} />
+        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} top={lastTop.current} tilesRef={waiting} />
       ) : null}
       {res.isSuccess && hits.length > 0 && first?.suggest?.length ? (
         // one or two found: the related words too, 跳房子 had 1 doubtful photo and no next step (round 148, SRCH-UI-066)

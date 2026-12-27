@@ -87,6 +87,51 @@ for (const [where, viewport] of [["桌機", { width: 1280, height: 800 }], ["手
   });
 }
 
+test("[MOTION-067] 真的瀏覽器：這次的結果上方多一列時，照片從佔位格的位置滑下去；減少動態時直接到位", async ({ page }) => {
+  await page.goto("/search?q=photo");
+  await expect(page.getByTestId("search-result").first()).toBeVisible();
+  await page.route("**/api/v1/search", async (r) => {
+    const answer = await r.fetch();
+    await new Promise((done) => setTimeout(done, 400)); // long enough for the placeholders to show
+    await r.fulfill({ response: answer, json: { ...(await answer.json()), suggest: [{ q: "sea", n: 3 }] } }); // one row more than the last answer had
+  });
+  const search = async (words: string) => {
+    await page.evaluate(() => {
+      const seen = { waiting: 0, from: [] as string[] };
+      (window as unknown as { seen: typeof seen }).seen = seen;
+      const known = new Set<Animation>();
+      const look = () => {
+        const wait = document.querySelector('[data-testid="search-skeleton"]');
+        if (wait) seen.waiting = Math.round(wait.getBoundingClientRect().top);
+        const grid = document.querySelector('.studio-results [role="grid"]');
+        for (const a of grid?.getAnimations() ?? []) {
+          if (known.has(a) || a instanceof CSSTransition || a instanceof CSSAnimation) continue; // only the slide script starts
+          known.add(a);
+          seen.from.push(String((a.effect as KeyframeEffect).getKeyframes()[0].transform));
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const box = page.getByRole("searchbox", { name: "搜尋照片" });
+    await box.fill(words);
+    await box.press("Enter");
+    await expect(page.getByTestId("search-skeleton")).toBeVisible();
+    await expect(page.getByTestId("suggest-more")).toBeVisible();
+    await page.waitForFunction(() => document.querySelector('.studio-results [role="grid"]')!.getAnimations().every((a) => a.playState !== "running"));
+    const top = await page.locator('.studio-results [role="grid"]').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    return { ...(await page.evaluate(() => (window as unknown as { seen: { waiting: number; from: string[] } }).seen)), top };
+  };
+  const moved = await search("beach");
+  expect(moved.top - moved.waiting).toBeGreaterThan(20); // the row that is new
+  expect(moved.from).toHaveLength(1);
+  expect(Math.abs(Number.parseFloat(moved.from[0].slice("translateY(".length)) - (moved.waiting - moved.top)), JSON.stringify(moved)).toBeLessThanOrEqual(2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/search?q=photo");
+  await expect(page.getByTestId("search-result").first()).toBeVisible();
+  expect((await search("beach")).from).toEqual([]);
+});
+
 test.describe("big library", () => {
   test.use({ scenario: { photos: "library", library: true, organize: "by-content-12" } });
 

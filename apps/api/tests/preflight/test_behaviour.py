@@ -202,3 +202,16 @@ def test_pf_085_detail_fields_named_like_problem_members():
     body = r.json()
     assert body["code"] == "PLAN_NOT_APPLIED" and body["status"] == 409
     assert body["params"] == {"status": "applying", "title": "t", "type": "y"}  # what ProblemCard interpolates
+
+
+@pytest.mark.unit
+@pytest.mark.tc("PF-086")
+def test_pf_086_a_missing_model_is_named_with_its_size(env):
+    """回歸：沒有模型時寫「需要 classify（{size}），尚未下載」。"""
+    env.worker()
+    pf = env.preflight("job.start", env.job_params())
+    [b] = [b for b in pf["blockers"] if b["code"] == "MODEL_NOT_INSTALLED"]
+    assert b["params"]["model"] == pf["models"][0]["key"] and b["params"]["size"] >= 1_000_000
+    [fix] = [f for f in b["fixes"] if f["type"] == "download"]
+    assert fix["payload"]["variant"] == b["params"]["model"]
+    assert not pf["ready"]

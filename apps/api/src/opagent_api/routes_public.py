@@ -472,8 +472,9 @@ def cancel_job(job_id: str, req: Request, body: CancelIn | None = None) -> dict[
                 raise HTTPException(
                     409, detail={"code": "CANCEL_DISCARDS_WORK", "n": n, "discard_s": round(discard, 1)}
                 )
-        _ensure_job_op(c, st, job_id)
-        cur = c.execute(select(job.c.status).where(job.c.id == job_id)).scalar_one()
+        cur = c.execute(select(job.c.status).where(job.c.id == job_id)).scalar()
+        if cur != "applying":  # there the plan's own work stops; one made for the job stayed queued (VID-COPY-023)
+            _ensure_job_op(c, st, job_id)
         if cur == "applying":  # stop between file actions; what is done stays done and can be undone (OUT-EXE-017)
             from opagent_db.schema import operation
 

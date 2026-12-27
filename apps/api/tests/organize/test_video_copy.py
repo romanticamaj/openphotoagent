@@ -730,3 +730,26 @@ def test_no_space_is_asked_for_what_is_there_already(movie):
         finish(m, lease(m), {"status": "done", "items": [proof(m)], "destinations": found})
         plan = m.client.get(f"{PLAN}/{status(m, oid)['plan_id']}", headers=m.ui).json()
         assert [row["required_bytes"] for row in plan["output_space"]] == needed
+
+
+@pytest.mark.tc("VID-COPY-023")
+def test_a_stopped_copy_leaves_no_work_queued_in_the_activity_list(movie):
+    """回歸：取消影片複製後，活動一直列著一個「整理 · 排隊中」。"""
+    m = movie
+    body, proofs = pair(m)
+    oid = start(m, body)
+    finish(m, lease(m), {"status": "done", "items": proofs})
+    pid = status(m, oid)["plan_id"]
+    m.client.post(f"{PLAN}/{pid}/approve", headers=m.ui)
+    task = lease(m, "apply")
+    job_id = m.sql("select job_id from output_plan where id=:p", p=pid).scalar()
+    assert m.client.post(f"/api/v1/jobs/{job_id}/cancel", headers=m.ui).status_code == 200
+    first = task["payload"]["actions"][0]
+    done = {"action_id": first["action_id"], "status": "done", "dst_rel": first["dst_rel"]}
+    finish(m, task, {"status": "partially_applied", "results": [done]})
+    live = "select type, status from operation where status in ('queued','running','waiting','cancelling')"
+    assert m.sql(live).all() == []
+    # one that an earlier version left behind goes when the worker starts
+    m.sql("insert into operation(id,type,status,subject,seq) values (:i,'job.label','queued','{}',1)", i=job_id)
+    register(m, boot="boot-2")
+    assert m.sql(live).all() == []

@@ -35,7 +35,7 @@ let release: (() => void) | null = null;
 function holdArrows() {
   release?.();
   early = 0;
-  const page = window; // the late clean-up is for this page, also when it is gone by then (VIEW-165)
+  const listening = new AbortController(); // the late clean-up asks nothing of the page: it may be gone by then (VIEW-165, 170)
   const on = (e: KeyboardEvent) => {
     if ((e.key !== "ArrowRight" && e.key !== "ArrowLeft") || e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector("[data-testid=lightbox]")) return; // it is there: the key is its own
@@ -45,14 +45,14 @@ function holdArrows() {
   };
   const done = () => {
     clearTimeout(timer);
-    page.removeEventListener("keydown", on, true);
+    listening.abort();
     if (release === done) release = null;
   };
   const timer = setTimeout(() => {
     early = 0;
     done();
   }, 600);
-  page.addEventListener("keydown", on, true);
+  window.addEventListener("keydown", on, { capture: true, signal: listening.signal });
   release = done;
 }
 /** How many photos forward (or back, negative) were asked for while the Lightbox was opening. */

@@ -264,3 +264,21 @@ it("[VIEW-165] 回歸：開啟後 600 ms 的收尾只碰它開始時的頁面，
     vi.useRealTimers();
   }
 });
+
+it("[VIEW-170] 回歸：頁面拆掉時連方法也沒了，600 ms 的收尾仍不出錯；之後的按鍵不再被攔下", () => {
+  vi.useFakeTimers();
+  const remove = window.removeEventListener;
+  try {
+    withTransition(() => undefined, document.body);
+    // what the test environment does at the end of a file: the window object stays, its methods do not
+    Object.defineProperty(window, "removeEventListener", { value: undefined, configurable: true, writable: true });
+    expect(() => vi.advanceTimersByTime(700)).not.toThrow();
+    const press = new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true });
+    window.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false); // nobody listens any more
+    expect(takeEarlySteps()).toBe(0);
+  } finally {
+    Object.defineProperty(window, "removeEventListener", { value: remove, configurable: true, writable: true });
+    vi.useRealTimers();
+  }
+});

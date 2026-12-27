@@ -152,6 +152,7 @@ def register(body: RegisterIn, req: Request) -> dict[str, Any]:
         if body.output_replay:
             _settle_stuck_applies(c, st, body.worker_id)
             _recover_outputs(c, st, body.worker_id, body.boot_id)
+        _settle_orphan_jobs(c, st)
         video_play.recover(c, st.clock, body.worker_id, body.boot_id)
         _recover_jobs(c, st, body.worker_id, body.boot_id, interrupt_running=new_process and bool(prev))
         if changed:  # preflight results depending on these checks must be recomputed (DOC-019)
@@ -943,6 +944,18 @@ def _settle_stuck_applies(c: Any, st: AppState, worker_id: str) -> None:
         ensure_operation(c, st.clock, tid, "output.apply", {"kind": "task", "id": tid})
         for s in ("queued", "running", "cancelling"):
             set_op_status(c, st.clock, tid, s)
+
+
+def _settle_orphan_jobs(c: Any, st: AppState) -> None:
+    """Stopping a copy made a queued entry for a job that was past its analysis, and nothing ever ended it
+    (VID-COPY-023). Its job is over: so is the entry."""
+    over = [s.value for s in (JobStatus.completed, JobStatus.undone, JobStatus.cancelled, JobStatus.failed)]
+    for oid in c.execute(
+        select(operation.c.id)
+        .join(job, job.c.id == operation.c.id)
+        .where(operation.c.type == "job.label", operation.c.status == "queued", job.c.status.in_(over))
+    ).scalars():
+        set_op_status(c, st.clock, oid, "cancelled")
 
 
 def _on_undo(st: AppState, c: Any, t: Any, ok: bool, result: dict[str, Any]) -> tuple[bool, dict[str, Any]]:

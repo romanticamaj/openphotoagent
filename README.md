@@ -14,9 +14,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F5A524?style=flat-square)](LICENSE)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-8A7F74?style=flat-square)](#-roadmap)
 [![Desktop: Win · macOS · Linux](https://img.shields.io/badge/desktop-Win%20%C2%B7%20macOS%20%C2%B7%20Linux-3B5B6E?style=flat-square)](#-quick-start)
-[![100% local](https://img.shields.io/badge/privacy-100%25%20local-3B5B6E?style=flat-square)](#-privacy-by-design)
+[![Local by default](https://img.shields.io/badge/privacy-local%20by%20default-3B5B6E?style=flat-square)](#-privacy-by-design)
 [![MCP server](https://img.shields.io/badge/MCP-server-5A4E7A?style=flat-square)](#-for-ai-agents-mcp)
-[![Runs on 8 GB GPUs, Apple Silicon or CPU](https://img.shields.io/badge/runs%20on-8%20GB%20GPU%20%C2%B7%20Apple%20Silicon%20%C2%B7%20CPU-2F4A35?style=flat-square)](#-models)
+[![Tested on Windows 11 with a 16 GB GPU](https://img.shields.io/badge/tested%20on-Windows%2011%20%C2%B7%2016%20GB%20GPU-2F4A35?style=flat-square)](#-models)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-C98A4B?style=flat-square)](CONTRIBUTING.md)
 
 **English** · [繁體中文](README.zh-TW.md)

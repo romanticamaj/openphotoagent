@@ -5,7 +5,7 @@ import i18n from "../../lib/i18n";
 import { OrganizeWizard } from "./OrganizeWizard";
 
 const s = vi.hoisted(() => ({
-  roots: vi.fn(), create: vi.fn(), nav: vi.fn(), reapply: vi.fn(), preflight: vi.fn(), preview: vi.fn(), sample: vi.fn(), rerender: vi.fn(),
+  roots: vi.fn(), create: vi.fn(), nav: vi.fn(), reapply: vi.fn(), preflight: vi.fn(), preview: vi.fn(), sample: vi.fn(), rerender: vi.fn(), install: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useNavigate: () => s.nav,
@@ -20,7 +20,7 @@ vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   mediaUrl: (id: string) => "/" + id,
   api: {
-    roots: s.roots, createJob: s.create, reapply: s.reapply, preflightFull: s.preflight, createPreview: s.preview, preview: s.sample, rerender: s.rerender,
+    roots: s.roots, createJob: s.create, reapply: s.reapply, preflightFull: s.preflight, createPreview: s.preview, preview: s.sample, rerender: s.rerender, installCombo: s.install,
     job: async () => ({ id: "j", status: "awaiting_approval", plan_id: "p" }),
     preset: async () => ({ categories: [{ key: "pets", name: "寵物" }] }),
   },
@@ -279,4 +279,48 @@ it("[ORG-UI-106] 調整門檻後有樣本不會問就進「其他」時，直接
   expect(screen.queryByTestId("threshold-warning")).toBeNull();
   change(review(), "0.9");
   expect((await screen.findByTestId("threshold-warning")).textContent).toContain("1 張樣本不會問你，直接放進「其他」");
+});
+
+const VLM = "qwen3-vl-8b-instruct@q4_k_m";
+const missing = { ready: false, models: [{ role: "vlm", key: VLM, compat: { level: "ok", reasons: [] } }],
+  blockers: [{ code: "MODEL_NOT_INSTALLED", params: { model: VLM, size: 6_100_000_000 }, fixes: [] }] };
+
+it("[ORG-UI-109] 回歸：還沒下載看圖模型時，說要下載哪個、多大，並有下載按鈕；不是「需要 classify（{size}）」", async () => {
+  s.roots.mockResolvedValue([readOnly, { ...sorted, worker_id: "w1" }]);
+  s.preflight.mockResolvedValue(missing);
+  s.install.mockResolvedValue({ operations: ["op"], blocked: [] });
+  await open(/依內容/);
+  const box = await screen.findByTestId("readiness");
+  await waitFor(() => expect(box.textContent).toContain("尚未下載"));
+  const why = document.getElementById(preview().getAttribute("aria-describedby")!.split(" ")[0])!;
+  expect(why.textContent).toBe("需要先下載看圖模型 Qwen3-VL 8B（6.1 GB）");
+  expect(document.body.textContent).not.toMatch(/classify|\{size\}/);
+  s.preflight.mockResolvedValue({ ...missing, blockers: [{ code: "MODEL_DOWNLOADING", params: { model: VLM, pct: 3 }, fixes: [] }] });
+  fireEvent.click(screen.getByRole("button", { name: "下載（6.1 GB）" }));
+  await waitFor(() => expect(s.install).toHaveBeenCalledWith("w1", [VLM]));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^下載（/ })).toBeNull()); // asked again: it is downloading
+});
+
+it("[ORG-UI-109] 下載不能開始時說出來，並帶到模型頁", async () => {
+  s.roots.mockResolvedValue([readOnly, { ...sorted, worker_id: "w1" }]);
+  s.preflight.mockResolvedValue(missing);
+  s.install.mockResolvedValue({ operations: [], blocked: [{ variant: VLM, code: "LICENSE_CONSENT_REQUIRED" }] });
+  await open(/依內容/);
+  fireEvent.click(await screen.findByRole("button", { name: "下載（6.1 GB）" }));
+  expect((await screen.findByText(/沒有開始下載/)).closest('[role="alert"]')).not.toBeNull();
+  expect(screen.getByText("到模型頁處理")).toBeTruthy();
+});
+
+it("[ORG-UI-110] 回歸：同一個資料夾還有一份整理時，說明白並能打開那一份；不露出內部代號", async () => {
+  const { ApiError } = await import("../../lib/api");
+  s.create.mockRejectedValue(new ApiError(409, { blockers: [{ code: "JOB_CONFLICT_RUNNING", params: { job: "01a2b367-aaaa" },
+    fixes: [{ id: "view_job", type: "open_docs", target: "view-job" }, { id: "queue_after", type: "choose_alternative", target: "queue_after" }] }] }));
+  await open(/依日期/);
+  await waitFor(() => expect(preview().hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(preview());
+  const card = (await screen.findByText(/這個資料夾還有一份整理沒有結束/)).closest("[data-code]")!;
+  expect(card.textContent).not.toContain("01a2b367");
+  expect([...card.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["打開那一份"]); // no button that does nothing
+  fireEvent.click(card.querySelector("button")!);
+  await waitFor(() => expect(s.nav).toHaveBeenCalledWith({ to: "/plans/$planId", params: { planId: "p" } }));
 });

@@ -62,6 +62,17 @@ describe("offline first look", () => {
     expect(screen.queryByRole("button", { name: /核准|approve/i })).toBeNull();
     expect(fake.createSource).not.toHaveBeenCalled();
   });
+  it("[STUDIO-010] 回歸：推薦組合寫人看得懂的模型名稱與整數分鐘；不寫「@onnx-fp16」「約 0 分鐘」「9.8–20.83 分鐘」", async () => {
+    const base = ready(5000);
+    fake.recommendation.mockResolvedValue({ ...base, per_1000_minutes: [9.8, 20.83], combo: { ...base.combo, variants: ["siglip2-so400m-384@onnx-fp16"], download_minutes: 0 } });
+    open();
+    click(/開始|get started/i);
+    const card = await screen.findByTestId("plan-card");
+    expect(card.textContent).toMatch(/SigLIP 2/);
+    expect(card.textContent).not.toMatch(/@|onnx|fp16/);
+    expect(card.textContent).toMatch(/約 1 分鐘|about 1 min/i);
+    expect(screen.getByTestId("per-1000").textContent).toMatch(/10–21/);
+  });
   it("[STUDIO-008] a missing worker has a recovery path while registration continues", async () => {
     fake.roots.mockResolvedValue([]);
     open();

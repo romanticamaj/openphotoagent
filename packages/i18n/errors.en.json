@@ -295,9 +295,9 @@
   },
   "JOB_CONFLICT_RUNNING": {
     "cta": "View job (queue after it)",
-    "message": "A job “{job}” is already running on the same source",
+    "message": "Another plan for this folder is not finished",
     "severity": "B",
-    "title": "A job “{job}” is already running on the same source"
+    "title": "Another plan for this folder is not finished"
   },
   "JOB_NOTHING_TO_DO": {
     "cta": "Re-apply thresholds (force rerun)",

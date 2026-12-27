@@ -174,6 +174,23 @@ describe("progress on every page (ADR-0029, invariant 9)", () => {
     expect(screen.queryByRole("link", { name: "整理到資料夾" })).toBeNull(); // nothing new to organise (驗證第 25 輪)
   });
 
+  it("[ACT-031] 回歸：手機上側欄收著，分析完成的訊息與下一步要在頁面上看得到，可以關掉", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(max-width: 720px)", addEventListener: () => undefined, removeEventListener: () => undefined }));
+    state.ops = [op("job.label", 0, 3, { id: "L1" })];
+    const qc = new QueryClient();
+    render(<QueryClientProvider client={qc}><div data-testid="closed-drawer"><ProgressDock /></div></QueryClientProvider>);
+    const drawer = screen.getByTestId("closed-drawer");
+    await waitFor(() => expect(drawer.querySelector('[data-testid="progress-dock"]')).not.toBeNull()); // while it runs: in the drawer, as before
+    state.ops = [];
+    await act(async () => { await qc.refetchQueries({ queryKey: ["operations"] }); });
+    const card = await screen.findByText(/分析完成：3 張照片/);
+    expect(drawer.contains(card)).toBe(false);
+    expect(screen.getByRole("link", { name: "整理到資料夾" }).getAttribute("href")).toBe("/organize");
+    expect(card.closest('[role="status"]')).not.toBeNull(); // said aloud too: nobody looks for it
+    fireEvent.click(screen.getByRole("button", { name: "關閉" }));
+    expect(screen.queryByText(/分析完成/)).toBeNull();
+    vi.unstubAllGlobals();
+  });
   it("[ACT-014] 回歸：分析很快完成、卡片只看到 0 張時，依最後結果說分析了幾張（CI：說成「都已分析過」）", async () => {
     state.ops = [op("job.label", 0, 0, { id: "L1" }), op("scan", 3, 3)];
     state.finals = [{ id: "L1", type: "job.label", status: "succeeded", progress: { done: 3, total: 3 } }];
