@@ -100,7 +100,11 @@ class CompleteIn(BaseModel):
 
 @router.post("/register")
 def register(body: RegisterIn, req: Request) -> dict[str, Any]:
-    roots = [{"alias": r["alias"], "mode": r.get("mode", "ro")} for r in body.roots]  # never absolute paths
+    # never absolute paths; where one folder lies inside another, by their names (SRCH-DUP-024)
+    nest = ("within", "within_rel")
+    roots = [
+        {"alias": r["alias"], "mode": r.get("mode", "ro"), **{k: r[k] for k in nest if k in r}} for r in body.roots
+    ]
     st = _st(req)
     caps: dict[str, Any] = {
         "models": body.models,
@@ -690,7 +694,9 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
                 return {"status": "ignored"}  # a staged assignment requires a boot-bound receipt
             body.ok, body.result = model_selection.finish(c, t, False, body.result)
         if t.kind == "apply":
-            stopped = body.ok and body.result.get("status") == "paused"
+            # a full or unplugged drive stops it like 「暫停」: not over, and it goes on from there (OUT-EXE-039)
+            waits = body.result.get("status") == "waiting" and t.payload.get("video_copy") is not True
+            stopped = body.ok and (waits or body.result.get("status") == "paused")
             if stopped and _hold_apply(st, c, t, body.result):
                 return {"status": "ok"}
             if not stopped and _op_now(c, t.id) == "paused":  # 「暫停」 on the last file: nothing was left
@@ -764,8 +770,8 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
             elif rs == "paused":  # resume re-queues the task and the download continues from its .part
                 set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER")  # confirms a pausing op
             elif rs == "cancelled" or (
-                rs == "partially_applied" and _op_now(c, t.id) == "cancelling"
-            ):  # the worker stopped as asked; what it finished stays (OUT-EXE-017)
+                rs in ("partially_applied", "applied") and _op_now(c, t.id) == "cancelling"
+            ):  # the worker stopped as asked; what it finished stays (OUT-EXE-017), also when that was all of it
                 set_op_status(c, st.clock, t.id, "cancelled")
             else:
                 set_op_status(
@@ -837,13 +843,20 @@ def _hold_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> bool:
     if _op_now(c, t.id) in ("cancelling", "cancelled"):
         result["status"] = "partially_applied" if result["results"] else "cancelled"
         return False
+    organize.mark_trashed(c, _newly_done(c, t.payload["plan_id"], result["results"]), t.worker_id)
     _record_actions(c, t.payload["plan_id"], result["results"])
     n = {"done": len(result["results"]), "total": len(t.payload.get("actions") or []), "unit": "files"}
     c.execute(update(operation).where(operation.c.id == t.id).values(progress=n))
-    set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER", only_from=("pausing",))
+    if result.get("status") == "waiting":
+        set_op_status(c, st.clock, t.id, "pausing", only_from=("running",))
+    why = result.get("waiting_reason") or "PAUSED_BY_USER"
+    set_op_status(c, st.clock, t.id, "paused", why, only_from=("pausing",))
     # a lease that was held before: only a worker that can replay its journal takes it. ``held``: the rows written
     # above are all there is. A paused task without it lost its worker, and only the journal knows (OUT-EXE-035)
-    back = {"status": "pending", "lease_expires_at": st.clock.now(), "payload": {**t.payload, "held": n["done"]}}
+    # nor are they when a drive went in the middle of a file: cancelled then, the worker is asked (OUT-EXE-040)
+    known = {} if result.get("status") == "waiting" else {"held": n["done"]}
+    payload = {k: v for k, v in t.payload.items() if k != "held"} | known
+    back = {"status": "pending", "lease_expires_at": st.clock.now(), "payload": payload}
     c.execute(update(worker_task).where(worker_task.c.id == t.id).values(**back))
     return True
 
@@ -860,6 +873,14 @@ def end_held_apply(st: AppState, c: Any, t: Any) -> None:
     ).all()
     rows = [{"action_id": r.id, **{k: getattr(r, k) for k in ("status", "error", "dst_rel", "conflict")}} for r in acts]
     _on_apply(st, c, t, {"results": rows})
+
+
+def _newly_done(c: Any, pid: str, results: list[dict[str, Any]]) -> list[str]:
+    """The files this report says went, that no earlier report of the plan had: a paused plan names them all again at
+    the end, and one put back meanwhile is not gone (TRASH-031)."""
+    a = output_action.c
+    known = set(c.execute(select(a.id).where(a.plan_id == pid, a.status == "done")).scalars())
+    return [r["action_id"] for r in results if r["status"] == "done" and r["action_id"] not in known]
 
 
 def _record_actions(c: Any, pid: str, results: list[dict[str, Any]]) -> int:
@@ -883,6 +904,9 @@ def _on_apply(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
     from .undo_progress import UNSURE
 
     pid = t.payload["plan_id"]
+    organize.mark_trashed(c, _newly_done(c, pid, result["results"]), t.worker_id)
+    lost = [r["action_id"] for r in result["results"] if r.get("error") == "KEPT_COPY_MISSING"]
+    organize.mark_kept_missing(c, pid, lost, t.worker_id)
     done = _record_actions(c, pid, result["results"])
     failed = sum(r["status"] == "failed" for r in result["results"])
     total = c.execute(

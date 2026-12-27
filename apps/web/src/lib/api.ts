@@ -411,7 +411,9 @@ export type Job = {
   /** what it is waited for right now: its scan, then its analysis (ORG-054) */
   operation?: Operation | null;
 };
-export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null };
+export type PlanAction = { id: string; asset_id: string | null; video?: VideoSnapshot; action: string; src_alias?: string; src_rel: string; dst_alias: string; dst_rel: string; status: string; conflict: string; error?: string | null;
+  /** a clean-up: the copy that stays for this one (TRASH-024) */
+  payload?: { keep?: { alias: string; rel: string } } | null };
 export type OutputSpaceRow = {
   root: string;
   required_bytes: number;
@@ -424,7 +426,7 @@ export type Plan = {
   /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */
   thresholds?: Thresholds & { from: "chosen" | "settings" | "default" };
   /** while it is carried out and a worker has it: what 暫停 and 繼續 act on */
-  run?: { operation_id: string; status: string };
+  run?: { operation_id: string; status: string; /** why it stopped by itself: a full or unplugged drive (OUT-EXE-039) */ reason?: string };
   reviews_pending?: number;
   output_space?: OutputSpaceRow[];
   undo_progress?: {
@@ -473,7 +475,13 @@ export type Review = {
 };
 
 export type DuplicateMember = {
-  root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string };
+  root_alias?: string; width?: number | null; height?: number | null; size_bytes?: number; asset_id: string; ch?: string | null; rel_path?: string | null; source_id?: string;
+  /** a near copy: every file it is in, the ones a clean-up would move (SRCH-DUP-016) */
+  locations?: Array<{ root_alias: string; rel_path: string }>;
+  /** the others of the group it is itself a near copy of: only those are extra when it stays (SRCH-DUP-025) */
+  near?: string[];
+  /** an earlier clean-up kept it for a copy that is in the trash now: it stays (SRCH-DUP-026) */
+  held?: boolean };
 export type DuplicateGroup = {
   group_id: string;
   reason: "hash" | "near";
@@ -653,7 +661,8 @@ export const api = {
   /** a photo's near-duplicate group, its kept photo first (SRCH-DUP-011) */
   assetDuplicates: (id: string) =>
     req<{ photos: Array<{ asset_id: string; ch: string | null; rot?: number; taken_at?: string | null }> }>("GET", `/assets/${encodeURIComponent(id)}/duplicates`),
-  cleanupPlan: (group_ids: string[]) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids }),
+  /** `keep`: the copy that stays, for the groups where it is not the representative (SRCH-DUP-015) */
+  cleanupPlan: (group_ids: string[], keep: Record<string, string> = {}) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids, keep }),
   recommendation: (worker_id: string) => req<Recommendation>("GET", `/onboarding/recommendation?worker_id=${encodeURIComponent(worker_id)}`),
   installCombo: (worker_id: string, variants: string[]) =>
     req<{

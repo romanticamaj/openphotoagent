@@ -526,6 +526,14 @@
     "done": "完成"
   },
   "organize": {
+    "outKeptForAnother": "{n} 個沒有移走，因為它是先前清理時為另一張留下的",
+    "stopped": {
+      "DISK_INSUFFICIENT_OUTPUT": "輸出的磁碟滿了，先停在這裡。清出空間後按「繼續」，會從停下的地方接著做。",
+      "FS_ROOT_UNAVAILABLE": "找不到這次用到的資料夾，磁碟可能沒接上，先停在這裡。接回來後按「繼續」，會從停下的地方接著做。"
+    },
+    "outSameFile": "{n} 個沒有移走，因為它和要保留的是同一個檔案",
+    "willKeep": "會保留 {n} 個檔案",
+    "outKeptMissing": "{n} 個沒有移走，因為要保留的那一張已經不在原位",
     "needModel": "需要先下載看圖模型 {model}（{size}）",
     "needModelPlain": "需要先下載看圖模型 {model}",
     "downloadModel": "下載（{size}）",
@@ -1676,6 +1684,26 @@
     "failed": "有一項工作失敗，點這裡查看原因"
   },
   "duplicates": {
+    "nothingExtra": "勾選的組裡沒有可以移走的照片",
+    "goesElsewhere": "在另一組會移走",
+    "held": "先前清理時為另一張留下的，會保留",
+    "locked": "沒有建立計畫：資料夾 {folders} 是唯讀的，裡面的照片不能移到垃圾桶。請只勾選其他資料夾的組，或複製檔案清單自己處理。",
+    "pickFirst": "先勾選要清理的組",
+    "total": "多出 {n} 個檔案，共 {size}",
+    "all": "全部 {n}",
+    "exactN": "完全相同 {n}",
+    "nearN": "近似 {n}",
+    "show": "顯示哪些",
+    "keepThis": "改留這張",
+    "keepFile": "改留 {file}",
+    "kept": "保留這張",
+    "compare": "並排比較",
+    "copyList": "複製檔案清單",
+    "copied": "已複製 {n} 組的清單",
+    "copyFailed": "沒有複製成功，請再試一次。",
+    "listKeep": "保留",
+    "listExtra": "多的",
+    "refused": "沒有建立計畫，也沒有動到任何檔案。照片可能剛有變動，清單已重新整理，請再選一次。",
     "enlarge": "放大看 {file}",
     "open": "開啟位置",
     "reveal": "開啟 {file} 的所在位置",
@@ -1689,7 +1717,7 @@
     "near": "近似",
     "makePlan": "產生清理計畫（移到垃圾桶 {count} 張）",
     "empty": "沒有找到重複照片",
-    "explain": "每組保留代表張（解析度最高、檔案最大、最早拍攝），其餘移到原資料夾的垃圾桶，可隨時復原。",
+    "explain": "每組先選好一張保留（解析度最高、檔案最大、最早拍攝），你可以改留別張；其餘移到原資料夾的垃圾桶，可隨時復原。",
     "explainReadOnly": "這裡列出內容相同或幾乎相同的照片。圖庫的資料夾都是唯讀的，所以只能看，不能把多的移到垃圾桶。"
   },
   "mcp": {

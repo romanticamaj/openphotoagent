@@ -311,6 +311,24 @@
     "severity": "B",
     "title": "工作狀態為 {status}"
   },
+  "KEPT_COPY_MISSING": {
+    "cta": "重新產生計畫",
+    "message": "要保留的那一張已經不在原位，所以沒有移走另一張；沒有動到這些檔案",
+    "severity": "B",
+    "title": "要保留的那一張已經不在原位"
+  },
+  "KEPT_COPY_SAME_FILE": {
+    "cta": "重新產生計畫",
+    "message": "它和要保留的是同一個檔案的兩個名字，移走就一份都不剩，所以沒有移走",
+    "severity": "B",
+    "title": "它和要保留的是同一個檔案的兩個名字"
+  },
+  "KEPT_FOR_ANOTHER": {
+    "cta": "重新產生計畫",
+    "message": "它是先前清理時為另一張留下的，那一張還在垃圾桶，所以沒有移走",
+    "severity": "B",
+    "title": "它是先前清理時為另一張留下的"
+  },
   "LICENSE_CONSENT_REQUIRED": {
     "cta": "閱讀並同意授權",
     "message": "使用 {model} 前需要同意 {license}",
@@ -616,6 +634,12 @@
     "message": "搜尋索引是用 {old} 建立的，與目前預設 {new} 不同",
     "severity": "W",
     "title": "搜尋索引是用 {old} 建立的"
+  },
+  "SELECTION_CHANGED": {
+    "cta": "重新產生計畫",
+    "message": "照片在選取之後有變動，沒有動到任何檔案；請重新選取，再建立一次計畫",
+    "severity": "B",
+    "title": "照片在選取之後有變動"
   },
   "SELECTION_EMPTY": {
     "cta": "放寬條件",

@@ -7,7 +7,7 @@ from typing import Any
 
 from opagent_core.state_machine import JobStatus, transition
 from opagent_db.schema import event, job, workspace
-from sqlalchemy import Text, case, func, insert, literal, select, update
+from sqlalchemy import ARRAY, Text, any_, case, cast, func, insert, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.engine import Connection
 
@@ -54,3 +54,9 @@ def to_aware(ts: datetime | None, offset_min: int | None) -> datetime | None:
 def offset_minutes(dt: datetime) -> int:
     off = dt.utcoffset()
     return int(off.total_seconds() // 60) if off is not None else 0
+
+
+def among(col: Any, values: Any) -> Any:
+    """``col IN values`` as one parameter. One per value stops at 65,535: a plan with more files could not report that
+    it was done (OUT-EXE-041)."""
+    return col == any_(cast(list(values), ARRAY(Text)))

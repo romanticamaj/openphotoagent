@@ -109,9 +109,16 @@ def resume_apply(
     try:
         done, pending = _inspect(plan_id, actions, executor.journal.entries(plan_id), confirmed)
         if pending:
-            with contextlib.suppress(OSError, PathViolation, RootNotAllowed, RootUnavailable):
+            away = False
+            try:
                 executor.recover(plan_id=plan_id)
+            except RootUnavailable:
+                away = True
+            except (OSError, PathViolation, RootNotAllowed):
+                pass
             done, pending = _inspect(plan_id, actions, executor.journal.entries(plan_id), confirmed)
+        if pending and away and stop != "cancel":  # its drive is still not there: it can be closed when it is back
+            return ApplyReport(list(done.values()), "waiting", "FS_ROOT_UNAVAILABLE")
     except (KeyError, TypeError, ValueError, OSError):
         return ApplyReport([ActionResult(a.action_id, "failed", error="PLAN_STALE") for a in actions], "failed")
     done |= {aid: ActionResult(aid, "failed", error="APPLY_INTERRUPTED") for aid in pending}

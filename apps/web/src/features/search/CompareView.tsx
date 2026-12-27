@@ -6,7 +6,9 @@ import { mediaUrl } from "../../lib/api";
 
 export const COMPARE_MAX = 4;
 
-export function CompareView({ ids, onClose }: { ids: string[]; onClose: () => void }) {
+export type CompareLabel = { kept?: string; name: string; detail: string };
+
+export function CompareView({ ids, labels, onClose }: { ids: string[]; /** what each photo is, in the order of `ids`: copies look the same (SRCH-DUP-021) */ labels?: CompareLabel[]; onClose: () => void }) {
   const { t } = useTranslation();
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -42,7 +44,7 @@ export function CompareView({ ids, onClose }: { ids: string[]; onClose: () => vo
         </button>
       </div>
       <div
-        className={`grid h-full gap-1 ${ids.length > 2 ? "grid-cols-2" : "grid-cols-" + ids.length}`}
+        className={`compare-panes grid h-full gap-1 ${ids.length > 2 ? "grid-cols-2" : "grid-cols-" + ids.length}`}
         onPointerDown={(e) => (drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y })}
         onPointerMove={(e) => drag.current && setPan({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y })}
         onPointerUp={() => (drag.current = null)}
@@ -50,6 +52,13 @@ export function CompareView({ ids, onClose }: { ids: string[]; onClose: () => vo
         {ids.map((id, i) => (
           <div key={id} data-testid="compare-pane" aria-current={i === main ? "true" : undefined} className={`relative overflow-hidden ${i === main ? "outline outline-2 outline-[var(--accent)]" : ""}`}>
             <img src={mediaUrl(id, "p1024")} alt={t("compare.photo", { n: i + 1 })} style={{ transform, transformOrigin: "center" }} className="h-full w-full object-contain" draggable={false} />
+            {labels?.[i] ? (
+              <p className="compare-label">
+                {labels[i].kept ? <strong>{labels[i].kept}</strong> : null}
+                <span className="break-all">{labels[i].name}</span>
+                <span className="tnum">{labels[i].detail}</span>
+              </p>
+            ) : null}
           </div>
         ))}
       </div>

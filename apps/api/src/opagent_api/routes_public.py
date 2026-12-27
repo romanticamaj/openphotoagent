@@ -800,7 +800,7 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
             from opagent_db.schema import operation
 
             run = c.execute(
-                select(operation.c.id, operation.c.status)
+                select(operation.c.id, operation.c.status, operation.c.waiting_reason)
                 .join(worker_task, worker_task.c.id == operation.c.id)
                 .where(
                     worker_task.c.job_id == p.job_id,
@@ -811,6 +811,8 @@ def get_plan(plan_id: str, req: Request) -> dict[str, Any]:
             ).first()
             if run is not None:
                 hints["run"] = {"operation_id": run.id, "status": run.status}
+                if run.status == "paused" and run.waiting_reason != "PAUSED_BY_USER":
+                    hints["run"]["reason"] = run.waiting_reason  # a full or unplugged drive (OUT-EXE-039)
         if params.get("origin") == "video":
             from . import video_index
 
@@ -977,6 +979,10 @@ def _approve_locked(st: AppState, c: Any, p: Any, j: Any, body: ApproveIn) -> No
         from .routes_selection import verify_selection_plan
 
         verify_selection_plan(c, wid, plan_id, acts, person=(j.params or {}).get("preset") == "person")
+    if j.kind == "cleanup":
+        from .routes_duplicates import verify_kept
+
+        verify_kept(c, wid, acts)
     from .video_copy import task_flags
 
     flags = task_flags(c, st, j, wid)
