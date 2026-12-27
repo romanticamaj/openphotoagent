@@ -97,7 +97,7 @@ function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; f
           <legend className="sr-only">{t("batch.layout")}</legend>
           {[false, true].map((v) => (
             <label key={String(v)} className="flex min-h-8 items-center gap-2">
-              <input type="radio" name="copy-layout" className="h-[18px] w-[18px] flex-none" checked={destination.byDate === v} onChange={() => { if (!submitting.current) setByDate(v); }} />
+              <input type="radio" name="copy-layout" style={{ minHeight: 0 }} checked={destination.byDate === v} onChange={() => { if (!submitting.current) setByDate(v); }} />
               {t(v ? "batch.layoutDate" : "batch.layoutOne")}
             </label>
           ))}
