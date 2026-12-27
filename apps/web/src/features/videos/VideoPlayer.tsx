@@ -54,8 +54,14 @@ export function VideoPlayer({ clip, match, keys, manage }: {
     refetchInterval: (q) => q.state.data?.status === "preparing" ? 500 : false,
   });
   const make = useMutation({
+    // a question asked before the press may be answered after it: 「not there」 then hid the copy being made, nobody asked
+    // again, and play did nothing (VID-PLAY-UI-015)
+    onMutate: () => client.cancelQueries({ queryKey }),
     mutationFn: () => api.playVideo(clip.id),
-    onSuccess: (now) => client.setQueryData(queryKey, now),
+    onSuccess: async (now) => {
+      await client.cancelQueries({ queryKey }); // one asked meanwhile, too
+      client.setQueryData(queryKey, now);
+    },
   });
   const control = useMutation({
     mutationFn: (act: "cancel" | "resume") => act === "cancel" ? api.cancelOp(op!.id) : api.resumeOp(op!.id),

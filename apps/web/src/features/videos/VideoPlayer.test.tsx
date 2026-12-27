@@ -322,3 +322,17 @@ it("[VID-PLAY-UI-014] 回歸：已準備好的影片也有大播放鈕，開始�
   fireEvent.play(movie());
   expect(screen.queryByRole("button", { name: /從 .* 播放/ })).toBeNull();
 });
+
+it("[VID-PLAY-UI-015] 回歸：還沒問到「準備好了沒」就按播放時，晚到的舊答案不蓋掉「準備中」（CI 上按了播放卻什麼都沒發生）", async () => {
+  let late: (v: unknown) => void = () => undefined;
+  m.videoPlayback.mockImplementationOnce(() => new Promise((r) => (late = r))); // asked on opening, answered slowly
+  m.playVideo.mockResolvedValue(real.preparing);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /從 00:10 播放/ }));
+  expect(await screen.findByRole("progressbar")).toBeTruthy();
+  m.videoPlayback.mockResolvedValue(real.preparing);
+  await act(async () => late(real.none)); // what was true before the press
+  expect(screen.getByRole("progressbar")).toBeTruthy();
+  m.videoPlayback.mockResolvedValue(real.ready);
+  await waitFor(() => expect(movie()).toBeTruthy(), { timeout: 3000 });
+});
