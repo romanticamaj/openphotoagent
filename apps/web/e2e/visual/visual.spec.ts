@@ -123,14 +123,16 @@ test.describe("pages", () => {
         test.setTimeout(180_000);
         track(page);
         await chooseTheme(page, theme);
+        // what 那年今日 finds depends on the day the pictures are taken
+        await page.route("**/api/v1/memories/on-this-day*", (route) => route.fulfill({ json: { scope: "day", today: "2026-01-04", groups: [] } }));
         for (const r of ROUTES) {
           await r.open(page, stack, lang);
           await expectTheme(page, theme);
           await settle(page);
           await expect(page).toHaveScreenshot(`page-${r.name.replace(/\s/g, "-")}-${theme}-${lang}.png`, {
             fullPage: false,
-            // time-dependent text: elapsed time, ETA, timestamps, IDs
-            mask: [page.locator('[data-testid="elapsed"]'), page.locator("[data-eta]"), page.locator("time"), page.locator("[translate=no]")],
+            // text that depends on the time or the machine: elapsed time, ETA, timestamps, IDs, free space
+            mask: [page.locator('[data-testid="elapsed"]'), page.locator("[data-eta]"), page.locator("time"), page.locator("[data-volatile]"), page.locator("[translate=no]")],
           });
         }
       });

@@ -103,6 +103,65 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
   });
 }
 
+test.describe("small months share a row", () => {
+  test.use({ scenario: { photos: "trip", library: true } });
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 1024, height: 768 }, { width: 390, height: 844 }]) {
+    test(`[VIEW-171] 回歸：幾個月份共用一列時，「那年這個月」也不蓋住任何文字，出現時照片不動（${viewport.width} px）`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      let tiles: unknown;
+      const places = () => page.locator(".desk-scroll [role=gridcell]").evaluateAll((els) => els.slice(0, 4).map((e) => e.getBoundingClientRect().toJSON()));
+      await page.route("**/api/v1/memories/on-this-day*", async (route) => {
+        await expect(page.locator(".desk-scroll img").first()).toBeVisible(); // the photos are here first
+        await page.locator('[data-testid="photo-grid"][data-settled="true"]').waitFor();
+        tiles = await places();
+        await route.fulfill({ json: { scope: "month", today: "2026-01-04", groups: [{ year: 2025, years_ago: 1, photos: [{ asset_id: "00000000-0000-0000-0000-000000000001" }], total: 1 }] } });
+      });
+      await page.goto("/");
+      const pill = page.locator(".otd-pill");
+      await expect(pill).toBeVisible();
+      await page.waitForTimeout(300); // it has settled
+      const b = (await pill.boundingBox())!;
+      expect(b.x >= 0 && b.x + b.width <= viewport.width).toBe(true);
+      const under = await page.locator(".photo-desk").evaluate((box, r) => {
+        const words = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        const hit: string[] = [];
+        for (let n = words.nextNode(); n; n = words.nextNode()) {
+          if (n.parentElement?.closest(".otd-pill, .visually-hidden, .sr-only")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          for (const q of range.getClientRects()) if (q.width && q.left < r.x + r.width && q.right > r.x && q.top < r.y + r.height && q.bottom > r.y) hit.push(n.textContent ?? "");
+        }
+        return hit;
+      }, b);
+      expect(under).toEqual([]);
+      expect(await places()).toEqual(tiles);
+      if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/otd-${viewport.width}.png` });
+    });
+  }
+  test("[VIEW-171] 標題列最擠的時候（英文、有「找一個人」）按鈕也不和其他按鈕重疊", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.route("**/api/v1/faces/settings", async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ json: { ...(await r.json()), enabled: true } });
+    });
+    await page.route("**/api/v1/memories/on-this-day*", async (route) => {
+      await expect(page.locator(".desk-scroll img").first()).toBeVisible();
+      await route.fulfill({ json: { scope: "month", today: "2026-01-04", groups: [{ year: 2025, years_ago: 1, photos: [{ asset_id: "00000000-0000-0000-0000-000000000001" }], total: 1 }] } });
+    });
+    await page.goto("/?lang=en");
+    await expect(page.locator(".desk-find")).toBeVisible();
+    const pill = page.locator(".otd-pill");
+    await expect(pill).toBeVisible();
+    await page.waitForTimeout(300);
+    const b = (await pill.boundingBox())!;
+    const hit = await page.locator(".desk-tools > *").evaluateAll((els, r) => els.filter((e) => {
+      const q = e.getBoundingClientRect();
+      return q.left < r.x + r.width + 8 && q.right + 8 > r.x && q.top < r.y + r.height && q.bottom > r.y;
+    }).map((e) => `${e.className || e.tagName} ${e.getBoundingClientRect().left}-${e.getBoundingClientRect().right}`), b);
+    expect(hit, `pill ${b.x}-${b.x + b.width}`).toEqual([]);
+  });
+});
+
 test("[ASK-COPY-005] 窄視窗保留工具列文字、草稿附件與原選取", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await selectPhotos(page);
