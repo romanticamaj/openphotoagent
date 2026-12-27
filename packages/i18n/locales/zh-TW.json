@@ -1497,6 +1497,10 @@
     "createPlan": "建立計畫",
     "updated": "已更新 {n} 張",
     "cancel": "取消",
+    "layout": "資料夾的分法",
+    "layoutOne": "全部放在這個資料夾",
+    "layoutDate": "依年月分資料夾",
+    "layoutExample": "例如 2024 年 5 月拍的照片",
     "copyNote": "會先建立計畫給你核准；照片複製一份到這裡，原檔不動。"
   },
   "share": {

@@ -720,8 +720,9 @@ export const api = {
   quickAvailable: () => req<{ available: boolean }>("GET", "/quick-suggestions"),
   quickSuggestions: (asset_ids: string[], lang: string) =>
     req<QuickReply>("POST", "/quick-suggestions", { asset_ids, lang: lang === "en" ? "en" : "zh-TW" }),
-  selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }) =>
-    req<{ plan_id: string; job_id: string }>("POST", `/selections/${id}/organize`, { target }),
+  /** `date`: in folders by year and month under the target, not all in it (COL-033) */
+  selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }, layout?: "date") =>
+    req<{ plan_id: string; job_id: string }>("POST", `/selections/${id}/organize`, { target, ...(layout ? { layout } : {}) }),
   models: (worker_id: string) => req<{ items: ModelView[] }>("GET", `/models?worker_id=${encodeURIComponent(worker_id)}`),
   discoverModels: (body: HubSearch) => req<{ items: HubEntry[] }>("POST", "/models/discover", body),
   modelSelection: (wid: string, requestId?: string) => req<ModelSelection>("GET",

@@ -212,6 +212,12 @@
             "title": "Action",
             "type": "string"
           },
+          "layout": {
+            "default": "one",
+            "pattern": "^(one|date)$",
+            "title": "Layout",
+            "type": "string"
+          },
           "target": {
             "$ref": "#/components/schemas/opagent_api__routes_selection__Target"
           }

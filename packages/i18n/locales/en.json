@@ -1497,6 +1497,10 @@
     "createPlan": "Create plan",
     "updated": "{n} photos updated",
     "cancel": "Cancel",
+    "layout": "How to divide the folders",
+    "layoutOne": "All in this folder",
+    "layoutDate": "In folders by year and month",
+    "layoutExample": "For example, photos taken in May 2024",
     "copyNote": "You approve a plan first; the photos are copied here and the originals stay untouched."
   },
   "share": {
