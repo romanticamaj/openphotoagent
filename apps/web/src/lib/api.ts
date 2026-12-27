@@ -433,6 +433,8 @@ export type OutputSpaceRow = {
   insufficient: boolean;
 };
 export type Plan = {
+  /** how many of its files can be tried again (ORG-058) */
+  retryable?: number;
   /** a draft sorted by content: what decided it, and how many photos nobody has answered for (ORG-UI-103/104) */
   thresholds?: Thresholds & { from: "chosen" | "settings" | "default" };
   /** while it is carried out and a worker has it: what 暫停 and 繼續 act on */
@@ -665,6 +667,8 @@ export const api = {
   /** 捨棄計畫 (ORG-018): closed without output; files untouched */
   discardPlan: (id: string) => req<{ id: string; discarded: boolean }>("POST", `/output-plans/${id}/discard`),
   approve: (id: string, body: { move_confirmed?: boolean; confirm_text?: string } = {}) => req<Plan>("POST", `/output-plans/${id}/approve`, body),
+  /** what a plan could not organise, as a new plan to approve (ORG-058) */
+  retryPlan: (id: string) => req<{ plan_id: string; job_id: string; count: number }>("POST", `/output-plans/${encodeURIComponent(id)}/retry`),
   undo: (id: string) => req<Plan>("POST", `/output-plans/${id}/undo`),
   retryUndo: (id: string) => req<Plan>("POST", `/output-plans/${encodeURIComponent(id)}/undo/retry`, {}),
   duplicates: () => req<{ groups: DuplicateGroup[] }>("GET", "/duplicates"),

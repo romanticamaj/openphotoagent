@@ -9454,6 +9454,48 @@
         "summary": "Discard"
       }
     },
+    "/api/v1/output-plans/{plan_id}/retry": {
+      "post": {
+        "description": "The files a plan could not organise, as a new plan to look at and approve (ORG-058): the cause is put right by a\nperson, and nothing is written before the approval, as with every plan (invariant 3). Asked again while that plan\nstill waits: the same one.",
+        "operationId": "retry_plan_api_v1_output_plans__plan_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retry Plan Api V1 Output Plans  Plan Id  Retry Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Plan"
+      }
+    },
     "/api/v1/output-plans/{plan_id}/undo": {
       "post": {
         "operationId": "undo_api_v1_output_plans__plan_id__undo_post",

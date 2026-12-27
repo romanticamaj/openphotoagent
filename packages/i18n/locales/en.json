@@ -526,6 +526,48 @@
     "done": "Done"
   },
   "organize": {
+    "problemsTitle": "Files that were not organized",
+    "retryFiles": "Try these {n} files again",
+    "retryMeans": "This makes a new plan for you to approve first; no file is touched directly.",
+    "retryFailed": "No plan was made. Please scan the folder again and organize from there.",
+    "why": {
+      "PLAN_STALE": {
+        "title": "{n}: the original changed or disappeared after the plan was made",
+        "fix": "Scan the folder again, then make a new plan."
+      },
+      "PATH_VIOLATION": {
+        "title": "{n}: the destination cannot be used",
+        "fix": "The name is not allowed, or a file with that name stands where a folder has to be. Move or rename it, then try again."
+      },
+      "FS_FILE_LOCKED": {
+        "title": "{n}: the file is in use by another program",
+        "fix": "Close the program that uses it, then try again."
+      },
+      "FS_NOT_WRITABLE": {
+        "title": "{n}: the destination cannot be written to",
+        "fix": "Check the folder’s permissions, or whether the disk is read-only, then try again."
+      },
+      "COPY_FAILED": {
+        "title": "{n}: the copy did not finish",
+        "fix": "The original is still there, unchanged. Check the disk, then try again."
+      },
+      "TRASH_FAILED": {
+        "title": "{n}: not moved to the trash",
+        "fix": "The original is still where it was."
+      },
+      "APPLY_INTERRUPTED": {
+        "title": "{n}: interrupted halfway; it is not certain whether they were written",
+        "fix": "Undo clears what was written; then organize again."
+      },
+      "MOVE_NOT_CONFIRMED": {
+        "title": "{n}: the move was not confirmed",
+        "fix": "The original is still where it was. Try again and confirm the move."
+      },
+      "other": {
+        "title": "{n}: not finished",
+        "fix": "The original is still there. Try again; if it still fails, see the environment check."
+      }
+    },
     "outKeptForAnother": "{n} not moved, because an earlier clean-up kept it for another photo",
     "stopped": {
       "DISK_INSUFFICIENT_OUTPUT": "The output drive is full, so it stopped here. Free some space and press Resume: it goes on from where it stopped.",

@@ -136,6 +136,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/operations/{op_id}/{action}"): J,
     ("POST", "/api/v1/output-plans/{plan_id}/approve"): OUT,
     ("POST", "/api/v1/output-plans/{plan_id}/discard"): OUT,
+    ("POST", "/api/v1/output-plans/{plan_id}/retry"): OUT,
     ("POST", "/api/v1/output-plans/{plan_id}/undo"): OUT,
     ("POST", "/api/v1/output-plans/{plan_id}/undo/retry"): OUT,
     ("POST", "/api/v1/people/merges/{token}/undo"): FW,
