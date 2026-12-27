@@ -36,7 +36,7 @@ export function useOutputSpace(plan: UseQueryResult<Plan>, error: unknown, reset
             <span className="text-[var(--text-muted)]">{t("outputSpace.shared", { size: bytes(row.shared_required_bytes) })}</span>
           )}
           {row.queued_bytes > 0 && <span>{t("outputSpace.reserved", { size: bytes(row.queued_bytes) })}</span>}
-          <span className={row.insufficient ? "font-semibold" : undefined}>
+          <span data-volatile className={row.insufficient ? "font-semibold" : undefined}>
             {row.insufficient && <StudioIcon name="alert" size={16} />}
             {row.free_bytes == null ? t("outputSpace.unknown") : t("outputSpace.free", { size: bytes(row.free_bytes) })}
           </span>

@@ -72,7 +72,7 @@ export function ActivityCenter({
       const when = (
         <span className="tnum whitespace-nowrap text-xs text-[var(--text-muted)]">
           {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
-          {op.finished_at ? <>{" · "}<span className="whitespace-nowrap">{formatDate(op.finished_at, "time", i18n.language)}</span></> : ""}
+          {op.finished_at ? <>{" · "}<time dateTime={op.finished_at}><span className="whitespace-nowrap">{formatDate(op.finished_at, "time", i18n.language)}</span></time></> : ""}
         </span>
       );
       return (

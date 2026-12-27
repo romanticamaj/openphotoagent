@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import { ROUTES } from "../routes";
+import { chooseTheme, expectTheme } from "../theme";
 
 // component stories come from the built Storybook (ADR-0003); fonts are bundled so baselines are reproducible
 const SB = "http://127.0.0.1:6007";
@@ -121,14 +122,17 @@ test.describe("pages", () => {
       test(`[VIS-002] 頁面視覺回歸 — ${theme} · ${lang}`, async ({ page, stack }) => {
         test.setTimeout(180_000);
         track(page);
-        await page.emulateMedia({ colorScheme: theme });
+        await chooseTheme(page, theme);
+        // what 那年今日 finds depends on the day the pictures are taken
+        await page.route("**/api/v1/memories/on-this-day*", (route) => route.fulfill({ json: { scope: "day", today: "2026-01-04", groups: [] } }));
         for (const r of ROUTES) {
           await r.open(page, stack, lang);
+          await expectTheme(page, theme);
           await settle(page);
           await expect(page).toHaveScreenshot(`page-${r.name.replace(/\s/g, "-")}-${theme}-${lang}.png`, {
             fullPage: false,
-            // time-dependent text: elapsed time, ETA, timestamps, IDs
-            mask: [page.locator('[data-testid="elapsed"]'), page.locator("[data-eta]"), page.locator("time"), page.locator("[translate=no]")],
+            // text that depends on the time or the machine: elapsed time, ETA, timestamps, IDs, free space
+            mask: [page.locator('[data-testid="elapsed"]'), page.locator("[data-eta]"), page.locator("time"), page.locator("[data-volatile]"), page.locator("[translate=no]")],
           });
         }
       });
