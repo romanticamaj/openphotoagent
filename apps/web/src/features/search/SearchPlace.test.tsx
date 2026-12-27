@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
-import { bodyFor, chipLabel, chipsFrom, searchParams } from "./searchPlan";
+import { bodyFor, chipLabel, chipsFrom, searchParams, takenIn } from "./searchPlan";
 
 beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
@@ -151,5 +151,31 @@ describe("a place in the search (ADR-0095)", () => {
     expect(b.className).toContain("place-action");
     fireEvent.click(b);
     await waitFor(() => expect(document.activeElement?.id).toBe("search-h"));
+  });
+
+  it("[SRCH-UI-107] 回歸：網址帶年份時，選項按鈕仍在", async () => {
+    const plain = page({ place: null, planner: planner({ filters: {}, explain: [], text: "淡水夕陽", place_offers: ["淡水"] }) });
+    const second = { ...plain, planner: undefined };
+    s.result = plain;
+    show("淡水夕陽", { year: "2026" });
+    await screen.findByRole("button", { name: "只看在淡水拍的" });
+    s.result = second; // the search that follows, with the year, is not planned again
+    await waitFor(() => expect(s.bodies.length).toBeGreaterThan(1));
+    await new Promise((r) => setTimeout(r, 50));
+    fireEvent.click(screen.getByRole("button", { name: "只看在淡水拍的" }));
+    expect(s.nav.at(-1)).toEqual({ to: "/search", search: { q: "在淡水拍的 夕陽", year: "2026" } });
+  });
+
+  it("[SRCH-UI-107] 回歸：從兩個地點選一個時，其他的字還在；英文地名的寫法", () => {
+    expect(takenIn("台北和東京的貓", "台北", ["台北", "東京"])).toBe("在台北拍的 貓");
+    expect(takenIn("從東京到巴黎", "巴黎", ["東京", "巴黎"])).toBe("在巴黎拍的照片");
+    expect(takenIn("cats in tokyo and paris", "paris", ["tokyo", "paris"])).toBe("cats from Paris");
+    expect(takenIn("Taipei", "taipei", ["taipei"])).toBe("photos from Taipei");
+  });
+
+  it("[SRCH-UI-107] 否定的地點：說明還看不懂，不假裝套用了", async () => {
+    s.result = page({ place: null, planner: planner({ filters: {}, explain: [], text: "不是 台北", place_not: "台北" }) });
+    show("不是在台北拍的");
+    expect(await screen.findByText("還不能排除地點，所以沒有套用「台北」；下面是依文字找到的。")).toBeTruthy();
   });
 });

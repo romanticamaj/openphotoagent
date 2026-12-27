@@ -1336,6 +1336,7 @@
     "placeUnknown": "另有 {n} 張沒有位置資訊，無法判斷。",
     "placeZero": "在「{name}」沒有符合其他條件的照片。",
     "placeLeftOut": "沒有位置資訊的照片（{n} 張）沒有列入。",
+    "placeNot": "還不能排除地點，所以沒有套用「{name}」；下面是依文字找到的。",
     "placeAsWords": "改用文字「{name}」搜尋",
     "placeOffer": "只看在{name}拍的",
     "placeNone": "沒有位置在「{name}」的照片，下面是依文字找到的。",

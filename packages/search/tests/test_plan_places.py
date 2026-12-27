@@ -77,8 +77,11 @@ LIBRARY = {
 }
 
 
+INSIDE = {("東京", "日本"), ("台北", "台灣"), ("tokyo", "japan"), ("paris", "france")}  # (narrower, wider)
+
+
 def at(q: str, places: set[str] = LIBRARY) -> dict:
-    return plan(q, today=date(2026, 12, 27), tz=TZ, places=places, cameras=False)
+    return plan(q, today=date(2026, 12, 27), tz=TZ, places=places, cameras=False, nested=lambda a, b: (a, b) in INSIDE)
 
 
 @pytest.mark.unit
@@ -174,7 +177,7 @@ def test_place_014_part_of_a_word_or_a_no_is_not_a_place(q: str) -> None:
         ("在台北玩的照片", "台北"),
         ("台北旅行的照片", "台北"),
         ("在台北玩時拍的", "台北"),
-        ("日本東京的照片", "日本東京"),
+        ("日本東京的照片", "東京"),
         ("在中山拍的", "中山"),
         ("in New York", "new york"),
     ],
@@ -199,3 +202,53 @@ def test_place_015_two_places_are_offered_not_half_applied(q: str) -> None:
 )
 def test_place_015_an_english_name_alone_is_offered(q: str, offers: list[str] | None) -> None:
     assert at(q, CITIES)["planner"].get("place_offers") == offers
+
+
+WORLD = CITIES | {"japan", "paris", "france", "台灣"}
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-018")
+@pytest.mark.parametrize(
+    ("q", "place", "text"),
+    [
+        ("in Tokyo, Japan", "tokyo", ""),
+        ("in tokyo japan", "tokyo", ""),
+        ("photos from Paris, France", "paris", ""),
+        ("日本 東京", "東京", ""),
+        ("台灣台北", "台北", ""),
+        ("除夕在台北", "台北", "除夕"),
+        ("別人在台北拍的", "台北", "別人"),
+        ("trip to Tokyo", "tokyo", "trip"),
+        ("in the Tokyo", "tokyo", ""),
+    ],
+)
+def test_place_018_the_narrower_of_two_and_words_that_are_no_no(q: str, place: str, text: str) -> None:
+    p = at(q, WORLD)
+    assert p["filters"].get("place") == {"name": place}
+    assert p["text"].replace("photos", "").strip() == text
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-018")
+@pytest.mark.parametrize(
+    ("q", "offers"),
+    [
+        ("photos from tokyo and paris", ["tokyo", "paris"]),
+        ("台北或東京", ["台北", "東京"]),
+        ("tokyo trip", ["tokyo"]),
+        ("Paris, France", ["paris"]),
+        ("台北拍照", ["台北"]),
+    ],
+)
+def test_place_018_offered(q: str, offers: list[str]) -> None:
+    p = at(q, WORLD)
+    assert "place" not in p["filters"] and p["planner"].get("place_offers") == offers
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-018")
+def test_place_018_a_no_is_said_not_to_be_understood() -> None:
+    assert at("不是在台北拍的", WORLD)["planner"].get("place_not") == "台北"
+    assert at("台北以外的照片", WORLD)["planner"].get("place_not") == "台北"
+    assert at("在台北拍的", WORLD)["planner"].get("place_not") is None

@@ -102,11 +102,19 @@ export function withoutPlace(q: string, name: string): string {
   return /^(?:的?(?:照片|相片|圖片)|photos?|pictures?)$/i.test(rest) ? "" : rest; // 「照片」 alone asks for nothing
 }
 
-/** The query a doubtful place becomes once the person says it is one: 「淡水夕陽」 → 「在淡水拍的 夕陽」. */
+/** A place's name to read: they come in lower case, as they are looked up. */
+export function placeName(name: string): string {
+  return /^[\x20-\x7e]+$/.test(name) ? name.replace(/(^|[\s-])[a-z]/g, (c) => c.toUpperCase()) : name;
+}
+
+/** The query a doubtful place becomes once the person says it is one: 「淡水夕陽」 → 「在淡水拍的 夕陽」. Of two places
+ * the other one goes, it would be a word no photo has; the rest stays (SRCH-UI-105, SRCH-UI-107). */
 export function takenIn(q: string, name: string, offers: string[] = []): string {
-  if (/^[\x20-\x7e]+$/.test(name)) return `photos from ${name}`;
-  // of two places, the other one goes: it would be a word no photo has (SRCH-UI-105)
-  return offers.length > 1 ? `在${name}拍的照片` : `在${name}拍的 ${withoutPlace(q, name)}`.trim();
+  const rest = [name, ...offers].reduce((s, x) => withoutPlace(s, x), q)
+    .replace(/(^|\s)(?:(?:and|or|to|in|from|trip|the)(?=\s|$)|[和與跟到或從,，](?=\s|$|的))/gi, "$1")
+    .replace(/^\s*的?\s*|\s+/g, " ").trim();
+  if (/^[\x20-\x7e]+$/.test(name)) return `${rest || "photos"} from ${placeName(name)}`;
+  return rest ? `在${name}拍的 ${rest}` : `在${name}拍的照片`;
 }
 
 /** The query without a person's name: removing the 「人物」 chip takes the name out of the box too (SRCH-UI-013). */

@@ -1336,6 +1336,7 @@
     "placeUnknown": "{n} more have no location, so nobody can tell. ",
     "placeZero": "No photo in “{name}” meets the other conditions. ",
     "placeLeftOut": "Photos without a location ({n}) are left out. ",
+    "placeNot": "Leaving out a place is not possible yet, so “{name}” was not applied. These were found by the words.",
     "placeAsWords": "Search for the word “{name}” instead",
     "placeOffer": "Only photos taken in {name}",
     "placeNone": "No photo has a location in “{name}”. These were found by the words.",

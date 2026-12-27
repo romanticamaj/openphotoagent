@@ -33,7 +33,22 @@ _ENDS = re.compile(r"(?<=..)(?:都|道|府|縣|県|省|州|市|區|\s(?:prefectu
 
 
 # how Taiwan writes a few places that GeoNames has only in another spelling
-SAME = {"峇里島": "巴厘島", "峇里": "巴厘島", "橫濱": "横浜", "橫濱市": "横浜", "america": "usa", "u.s.a.": "usa"}
+SAME = {
+    "峇里島": "巴厘島",
+    "峇里": "巴厘島",
+    "橫濱": "横浜",
+    "橫濱市": "横浜",
+    "america": "usa",
+    "u.s.a.": "usa",
+    "us": "usa",
+} | {
+    "nyc": "new york city",
+    "華盛頓": "washington",
+    "雪梨": "悉尼",
+    "佛羅倫斯": "佛羅倫薩",
+    "輕井澤": "軽井沢",
+    "胡志明市": "Ho Chi Minh City",
+}
 
 
 def norm(name: str) -> str:
@@ -71,7 +86,7 @@ def _km(chord2: Any) -> Any:
 
 
 def _radius_km(population: int) -> float:
-    return float(min(MAX_RADIUS_KM, max(3.0, 0.008 * math.sqrt(max(population, 1)))))
+    return float(min(MAX_RADIUS_KM, max(3.0, 0.012 * math.sqrt(max(population, 1)))))
 
 
 class _Township:
@@ -165,8 +180,9 @@ class Areas:
             for n in names:
                 add(n, "near", i, _ENDS)
         for n, same in SAME.items():
-            if norm(same) in index:
-                index.setdefault(norm(n), index[norm(same)])
+            for kind, whats in index.get(norm(same), {}).items():
+                got = index.setdefault(norm(n), {}).setdefault(kind, [])
+                got += [w for w in whats if w not in got]
         return index
 
     # ---- coordinates → place ----
@@ -252,12 +268,18 @@ class Areas:
 
     def _circles(self, means: dict[str, list[Any]]) -> list[int]:
         """The towns whose circle this name covers. None when Taiwan's borders or a country bear the name: 台東 is not
-        東京's 台東区, "Usa" not 宇佐; else those of countries where no border already says where the name is."""
+        東京's 台東区, "Usa" not 宇佐; nor for a town in the region of its name, as 京都 is
+        (Washington is not in Washington)."""
         keys = [*means.get("region", ()), *means.get("town", ())]
         if means.get("country") or any(k.startswith("TW:") for k in keys):
             return []
-        bordered = {k.split(".")[0] for k in keys}
-        return [i for i in means.get("near", ()) if self._towns[i][0] not in bordered]
+        lands = {k.split(".")[0] for k in keys}
+        out = []
+        for i in means.get("near", ()):
+            cc, a1, pop, _ = self._towns[i]
+            if cc not in lands or (f"{cc}.{a1}" not in keys and pop >= 100_000):
+                out.append(i)
+        return out
 
     def contains(self, name: str, lat: float, lon: float) -> bool:
         return self.inside(name, [(lat, lon)])[0]
@@ -269,12 +291,7 @@ class Areas:
         key = norm(name)
         where = self.many(points) if where is None else where
         means = self._index.get(key)
-        if not means:  # 日本東京: in both
-            for cut in range(2, len(key) - 1):
-                a, b = key[:cut], key[cut:]
-                if a in self._index and b in self._index:
-                    both = zip(self.inside(a, points, where), self.inside(b, points, where), strict=True)
-                    return [x and y for x, y in both]
+        if not means:
             return [False] * len(points)
         keys = {*means.get("region", ()), *means.get("town", ())}
         lands = set(means.get("country", ()))

@@ -26,7 +26,7 @@ import { AskSelection } from "../ask/AskSelection";
 import { readOnlyDemo } from "../../lib/demo";
 import { QuickSuggestions } from "../explore/QuickSuggestions";
 import { TrashButton } from "../../components/TrashButton";
-import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, placeText, relaxedText, softView, takenIn, tileLabel, type Chip, type SearchParams, weakNeedsMore, weakTail, withFacet, withoutFacet, withoutPerson, withoutPlace, withoutWords } from "./searchPlan";
+import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, placeName, placeText, relaxedText, softView, takenIn, tileLabel, type Chip, type SearchParams, weakNeedsMore, weakTail, withFacet, withoutFacet, withoutPerson, withoutPlace, withoutWords } from "./searchPlan";
 import { useSettle } from "./useSettle";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -71,7 +71,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   const [chips, setChips] = useState<Chip[]>(seed);
   const [tagNames, setTagNames] = useState<Record<string, string>>({});
   // the rule planner runs once per query; its filters become chips and the rest of the words stay the query (05 §2.3)
-  const [planned, setPlanned] = useState<{ text: string; dates: string[]; chips: Chip[]; place?: boolean } | null>(null);
+  const [planned, setPlanned] = useState<{ text: string; dates: string[]; chips: Chip[]; place?: boolean; offers?: string[]; not?: string } | null>(null);
   const [sel, setSel] = useState<{ all: boolean; ids: Set<string>; anchor: number | null; multi?: boolean }>({ all: false, ids: new Set(), anchor: null });
   const [toast, setToast] = useState<string | null>(null);
   const [comparing, setComparing] = useState<string[] | null>(null);
@@ -114,7 +114,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
     if (planned || !plannerOut) return;
     const auto = chipsFrom(plannerOut);
     setChips([...auto, ...seed]); // the address's filters stand beside what the words asked for (SRCH-UI-087)
-    setPlanned({ text: plannerOut.text, dates: dateWords(plannerOut.explain), chips: auto, place: auto.some((c) => c.kind === "place") });
+    setPlanned({ text: plannerOut.text, dates: dateWords(plannerOut.explain), chips: auto, place: auto.some((c) => c.kind === "place"), offers: plannerOut.place_offers, not: plannerOut.place_not });
   }, [plannerOut, planned, seed]);
   const index = useQuery({ queryKey: ["search-index"], queryFn: api.searchIndex, refetchInterval: 5000 });
   const first = res.data?.pages[0];
@@ -318,17 +318,19 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
           <p role="status">{placeText(t, first.place, i18n.language)}</p>
           {q && planned?.chips.some((c) => c.kind === "place") ? (
             <button type="button" className="chip place-action" onClick={() => again({ ...here, words: "1" })}>
-              {t("search.placeAsWords", { name: first.place.name })}
+              {t("search.placeAsWords", { name: placeName(first.place.name) })}
             </button>
           ) : null}
         </div>
       ) : first?.place_none ? (
         <p role="status" className="text-sm text-[var(--text-muted)]">{t(total ? "search.placeNone" : "search.placeNoneAtAll", { name: first.place_none })}</p>
-      ) : plannerOut?.place_offers?.length && !words ? (
+      ) : planned?.not ? (
+        <p role="status" className="text-sm text-[var(--text-muted)]">{t("search.placeNot", { name: placeName(planned.not) })}</p>
+      ) : planned?.offers?.length && !words ? (
         <div className="flex flex-wrap gap-2 text-sm">
-          {plannerOut.place_offers.map((name) => (
-            <button key={name} type="button" className="chip place-action" onClick={() => again({ ...here, q: takenIn(q, name, plannerOut.place_offers) })}>
-              {t("search.placeOffer", { name })}
+          {planned.offers.map((name) => (
+            <button key={name} type="button" className="chip place-action" onClick={() => again({ ...here, q: takenIn(q, name, planned.offers) })}>
+              {t("search.placeOffer", { name: placeName(name) })}
             </button>
           ))}
         </div>

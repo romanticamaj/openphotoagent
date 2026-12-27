@@ -308,6 +308,8 @@ export type Planner = {
   unapplied: string[];
   /** words that may be places where the library has photos; not applied (ADR-0095) */
   place_offers?: string[];
+  /** 「不在台北」: a place to leave out, which search cannot do yet */
+  place_not?: string;
 };
 export type SearchResult = {
   items: SearchHit[];

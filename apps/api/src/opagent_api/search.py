@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_embedding, embedding_space, search_doc, worker, worker_task
+from opagent_geo.areas import norm
 from pydantic import BaseModel, Field
 from sqlalchemy import ARRAY, Text, and_, bindparam, cast, exists, false, func, or_, select, text
 
@@ -515,8 +516,14 @@ UNINDEXED = ("place", "camera_make")  # what the LLM planner may answer and sear
 
 
 def _apply_plan(
-    st: AppState, body: SearchIn, q: str, known_people: set[str] | None = None, places: frozenset[str] = frozenset()
+    st: AppState,
+    body: SearchIn,
+    q: str,
+    known_people: set[str] | None = None,
+    lib: places.LibraryPlaces | None = None,
+    only: list[str] | None = None,
 ) -> tuple[dict[str, Any], SearchIn]:
+    """``only``: a later page reads the places the first one read, whatever was added since (SRCH-PLACE-009)."""
     from zoneinfo import ZoneInfo
 
     from opagent_search.planner import plan
@@ -528,12 +535,20 @@ def _apply_plan(
         names = person_aliases(c) if body.plan_persons else {}  # named people become a filter (SRCH-PLAN-022)
     if known_people is not None:  # a token's folders: a name from elsewhere stays plain text (MCP-FOLD-020)
         names = {n: pid for n, pid in names.items() if pid in known_people}
-    p = plan(q, today=st.clock.now().astimezone(tz).date(), tz=tz, persons=names, cameras=False, places=places)
+    p = plan(
+        q,
+        today=st.clock.now().astimezone(tz).date(),
+        tz=tz,
+        persons=names,
+        cameras=False,
+        places=(lib.names if only is None else only) if lib else (),
+        nested=lib.nested if lib else None,
+    )
     if p["planner"]["confidence"] < LLM_PLAN_BELOW:
         llm = _llm_plan(st, q)
         if llm is not None:
-            offers = p["planner"].get("place_offers")
-            p = {**llm, "planner": {**llm["planner"], **({"place_offers": offers} if offers else {})}}
+            about = {k: v for k, v in p["planner"].items() if k.startswith("place_")}
+            p = {**llm, "planner": {**llm["planner"], **about}}
     f = body.filters.model_copy()
     pf = p["filters"]
     if p["planner"].get("source") == "llm" and any(k in pf for k in UNINDEXED):  # its text lost those words too
@@ -621,14 +636,13 @@ def run_search(
     degraded: list[str] = []
     q = (body.q or "").strip()
     planned: dict[str, Any] | None = None
+    lib: places.LibraryPlaces | None = None
+    said = norm(q)
     if body.plan and q:
-        names: frozenset[str] = frozenset()
-        if cur:  # the next page reads the place as the first one did, whatever was added since (SRCH-PLACE-009)
-            names = frozenset([cur["p"]] if cur.get("p") else [])
-        elif body.plan_places and not body.place_as_words:
+        if body.plan_places and not body.place_as_words:
             with st.engine.begin() as c:
-                names = places.library(st, c).names
-        planned, body = _apply_plan(st, body, q, known_people, names)
+                lib = places.library(st, c)
+        planned, body = _apply_plan(st, body, q, known_people, lib, (cur.get("p") or []) if cur else None)
         q = (body.q or "").strip()
     if q:
         q = tokenizer().without_verbs(q)  # 去爬山 is 爬山, 吃蛋糕 蛋糕 (SRCH-TOK-023/024, SRCH-CNC-020/021)
@@ -1107,7 +1121,9 @@ def run_search(
             if counts.get(i["asset_id"]):
                 i["duplicates"] = int(counts[i["asset_id"]])
     nxt = off + body.limit
-    place_read = ((planned or {}).get("filters", {}).get("place") or {}).get("name")
+    place_read: list[str] = []
+    if lib and planned and planned["filters"].get("place"):
+        place_read = [n for n in lib.names if len(n) > 1 and n in said]
     out: dict[str, Any] = {
         "items": items,
         "facets": facets,

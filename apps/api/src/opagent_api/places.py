@@ -48,6 +48,11 @@ class LibraryPlaces:
             self.found[key] = [i for i, h in enumerate(hits) if h]
         return self.found[key]
 
+    def nested(self, inner: str, outer: str) -> bool:
+        """Every photo of the one is in the other: 東京 in 日本."""
+        a, b = self.inside(inner), self.inside(outer)
+        return bool(a) and set(a) <= set(b)
+
 
 @dataclass
 class Found:
@@ -130,7 +135,7 @@ def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[st
 def nowhere(st: AppState, c: Any, words: str) -> str | None:
     """A well-known place that was asked for on its own, where the library has no photo."""
     w = re.sub(r"\s*(?:的?(?:照片|相片|圖片)|\bphotos?\b)\s*", "", words).strip()
-    if not w or (w.isascii() and not w[0].isupper()):  # turkey, bath: said as a word
+    if len(w) < 2 or (w.isascii() and not w[0].isupper()):  # turkey, bath: said as a word
         return None
     lib = library(st, c)
     return w if lib.ids and norm(w) not in lib.names and Areas.shared().well_known(w) else None

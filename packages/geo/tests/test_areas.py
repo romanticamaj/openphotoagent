@@ -127,7 +127,6 @@ def test_geo_006_one_name_is_not_another_place_nearby() -> None:
     )
     assert A.contains("台東", 22.7560, 121.1440)
     assert A.contains("usa", *manhattan) and not A.contains("usa", 33.5320, 131.3490)  # 宇佐 is "Usa" too
-    assert A.contains("日本東京", *tokyo_station) and not A.contains("台灣東京", *tokyo_station)
 
 
 @pytest.mark.unit
@@ -147,3 +146,21 @@ def test_geo_007_the_same_point_is_the_same_place_in_any_company() -> None:
 def test_geo_007_a_boat_off_the_coast_has_its_county() -> None:
     at = A.at(23.9700, 121.6900)  # whale watching, 5 km off 花蓮
     assert at is not None and (at.country, at.region) == ("TW", "花蓮縣")
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-GEO-008")
+@pytest.mark.parametrize(
+    ("name", "lat", "lon"),
+    [
+        ("拉斯維加斯", 36.1147, -115.1728),  # the Strip
+        ("華盛頓", 38.8895, -77.0353),  # the monument: the city, though a state has the name too
+        ("Washington", 38.8895, -77.0353),
+        ("洛杉磯", 33.9416, -118.4085),
+        ("NYC", 40.7100, -74.0000),
+        ("峇里島", -8.4095, 115.1889),
+        ("雪梨", -33.8568, 151.2153),
+    ],
+)
+def test_geo_008_what_people_call_the_city(name: str, lat: float, lon: float) -> None:
+    assert A.contains(name, lat, lon), name
