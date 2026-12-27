@@ -2,8 +2,8 @@
 
 ``/api/models/{repo}`` (siblings + LFS sha256), ``/{repo}/resolve/{rev}/{path}`` → 302 → ``/cdn/{sha}`` with
 ``Range`` / ``If-Range`` / ``ETag``. Scenarios (09a DL-*): ``ok``, ``drop-at-50%``, ``bad-sha``, ``bad-sha-once``,
-``etag-changed``, ``429-retry-after-5``, ``401``, ``403-gated``, ``404``, ``5xx-x3``. ``rate_bps`` throttles the
-CDN. Every request is logged with open/close times so tests can assert "socket closed within 2 s" and
+``etag-changed``, ``429-retry-after-5``, ``401``, ``403-gated``, ``404``, ``5xx-x3``. ``rate_bps`` throttles each
+CDN connection, ``total_bps`` all of them together (a host with a fixed uplink). Every request is logged with open/close times so tests can assert "socket closed within 2 s" and
 "no GET happened".
 """
 
@@ -83,12 +83,14 @@ class HfServer:
     more: dict[str, list[HfFile]] = field(default_factory=dict)  # additional repos served by the same host
     releases: dict[str, HfFile] = field(default_factory=dict)  # GitHub release assets by path
     rate_bps: float | None = None
+    total_bps: float | None = None
     requests: list[dict[str, Any]] = field(default_factory=list)
     _httpd: QuietHTTPServer | None = None
     _count: dict[str, int] = field(default_factory=dict)
     _active: int = 0
     max_active: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _free_at: float = 0.0  # when the shared uplink has sent everything handed to it
 
     @property
     def url(self) -> str:
@@ -114,6 +116,15 @@ class HfServer:
         with self._lock:
             self._count[key] = self._count.get(key, 0) + 1
             return self._count[key]
+
+    def _uplink(self, n: int) -> float:
+        """Seconds to wait after sending ``n`` more bytes over the uplink that every connection shares."""
+        if not self.total_bps:
+            return 0.0
+        with self._lock:
+            now = time.monotonic()
+            self._free_at = max(now, self._free_at) + n / self.total_bps
+            return self._free_at - now
 
     def start(self) -> HfServer:
         srv = self
@@ -253,6 +264,8 @@ class HfServer:
                     self.wfile.write(piece)
                     i += len(piece)
                     rec["sent"] = i
+                    if (wait := srv._uplink(len(piece))) > 0:
+                        time.sleep(wait)
                     if srv.rate_bps:
                         ahead = i / srv.rate_bps - (time.monotonic() - t0)
                         if ahead > 0:
@@ -269,10 +282,10 @@ class HfServer:
             self._httpd.server_close()
 
 
-def serve_in_child(conn: Any, repo: str, files: list[tuple[str, int, int]], rate_bps: float | None) -> None:
+def serve_in_child(conn: Any, repo: str, files: list[tuple[str, int, int]], total_bps: float | None) -> None:
     """Entry point for a ``multiprocessing`` child: files served from another process, like a remote host
     (DL-019 measures worker throughput, which a server sharing the test's GIL would distort)."""
-    srv = HfServer(repo, [HfFile(p, n, seed=s) for p, n, s in files], rate_bps=rate_bps).start()
+    srv = HfServer(repo, [HfFile(p, n, seed=s) for p, n, s in files], total_bps=total_bps).start()
     conn.send((srv.url, [(f.path, f.size, f.sha256) for f in srv.files]))
     conn.recv()  # until the parent says stop
     srv.stop()
