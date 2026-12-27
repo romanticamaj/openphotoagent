@@ -24,7 +24,7 @@ from opagent_core.lunar import lunar_new_year
 QUESTION_FRAME = re.compile(
     # 「拍了什麼」 「有哪些」 ask about what is in the range: the question, not a word to find (SRCH-PLAN-025)
     r"拍了些?什麼|拍了哪些|拍了啥|有哪些|有什麼|是什麼|"
-    r"我有|我的|有沒有|有幾張|有多少張?|多少張|幾張|幫我找|幫我|請列出|請問|請|列出|找出|所有|全部|"
+    r"我有|我的|有沒有|(?:總共|一共|共)?(?:有幾張|有多少張?|多少張|幾張)|幫我找|幫我|請列出|請問|請|列出|找出|所有|全部|"
     r"的?照片|的?相片|的?圖片|how many|do i have|show me|find me|find all|[？?！!。，,]+",
     re.IGNORECASE,
 )
@@ -395,9 +395,10 @@ def relative_dates(q: str, today: date, tz: str = "Asia/Taipei") -> tuple[str, s
 
 # a place is a word of its own (SRCH-PLAN-037): 日本料理 is a dish, 台灣黑熊 an animal, 「日本以外」 everywhere else.
 # What may stand before it, and after it.
-_BEFORE = r"(?:(?:^|[\s,，、。.!！?？])的?|(?:在|去|到|於|從|和|與|跟|或|年|月|日|天|週))"
+_BEFORE = r"(?:(?:^|[\s,，、。.!！?？])的?|(?:在|去|到|於|從|和|與|跟|或|年|月|日|天|週|那))"
 _AFTER = (
-    r"(?=$|[\s,，、。.!！?？]|的|到|和|與|跟|或|拍(?=$|[\s的到攝])|(?:玩|旅行|旅遊)(?=$|[\s的時拍])|時(?=$|[\s的拍]))"
+    r"(?=$|[\s,，、。.!！?？]|的|到|和|與|跟|或|呢|有(?=幾|多少|沒有|哪)|拍(?=$|[\s的到了過攝])"
+    r"|(?:玩|旅行|旅遊)(?=$|[\s的時拍])|時(?=$|[\s的拍]))"
 )
 
 
@@ -465,6 +466,8 @@ WEAK_PLACES = frozenset(
 _THERE = r"(?:在|去|到|於|從)"
 _IN = r"(?<![a-z])(?:in|from|at|near|to)\s+(?:the\s+)?"
 _AND = r"(?<![a-z])(?:and|or|to)\s+$|[,&]\s*$"
+_ASKS = re.compile(r"[哪各比都誰]|(?:相比|幾張|多少)")
+_JOINS = re.compile(r"\s*(?:和|與|跟|或|到|、)\s*$")
 # 除夕 and 別人 are no no
 _NO = re.compile(
     r"(?:不(?:是|要|想|含|包括)?|沒(?:有|去過|到過|在)?|非|除了|除去|扣掉|(?<![a-z])(?:not|except|outside|without)\s+)"
@@ -559,7 +562,9 @@ def _library_place(
         if name in WEAK_PLACES:
             good = bool((there and ends) or (starts and re.match(r"拍(?=$|[\s的到攝])", after)))
         else:
-            good = bool(starts and ends)
+            # 「台北和東京哪裡拍得多」: joined to a place and followed by a question, it is one too (SRCH-PLAN-039)
+            joined = sure and _ASKS.match(after) and (j := _JOINS.search(before)) and j.start() == sure[-1][1]
+            good = bool(starts and ends) or bool(joined)
         if good:
             sure.append((there.start() if there else a, b, name))
         elif starts and not after.startswith(_NOT_AFTER) and (name in WEAK_PLACES or len(after.strip()) >= 2):

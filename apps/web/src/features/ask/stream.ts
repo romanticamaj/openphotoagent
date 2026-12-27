@@ -21,6 +21,8 @@ export type Turn = {
   question: string;
   /** the photo it was asked about (「問這張」) */
   about?: string;
+  /** asked again after its conditions were changed: the words above are no longer all of it (ASK-UI-087) */
+  edited?: boolean;
   /** Created by the panel only. SSE text never creates a video request. */
   video?: VideoIntent;
   turnId: string | null;
@@ -29,7 +31,7 @@ export type Turn = {
   path: string | null;
   steps: Step[];
   filters: { applied: Record<string, unknown>; text: string; explain: string[]; names?: Record<string, string>; /** the text is the last question's: a follow-up (ASK-CONV-001) */ carried?: boolean } | null;
-  photos: { total: number; /** near copies the count has and the grid folds */ alike?: number; items: string[]; role: string; hashes?: Record<string, string | null> } | null;
+  photos: { total: number; /** near copies the count has and the grid folds */ alike?: number; items: string[]; role: string; hashes?: Record<string, string | null>; /** what was searched for them (ASK-UI-085) */ asked?: { query: string; filters: Record<string, unknown> } } | null;
   text: string;
   cards: PlanCard[];
   notices: Array<{ code: string; text: string; level: string }>;
@@ -97,6 +99,7 @@ export function reduce(s: Turn, e: SseEvent): Turn {
           alike: d.alike,
           items: (d.items ?? []).map((i: D) => i.id),
           role: d.role,
+          ...(d.asked ? { asked: d.asked } : {}),
           ...((d.items ?? []).some((i: D) => i.ch) ? { hashes: Object.fromEntries((d.items ?? []).map((i: D) => [i.id, i.ch ?? null])) } : {}),
         },
       };

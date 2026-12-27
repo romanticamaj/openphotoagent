@@ -117,6 +117,31 @@ export function takenIn(q: string, name: string, offers: string[] = []): string 
   return rest ? `在${name}拍的 ${rest}` : `在${name}拍的照片`;
 }
 
+/** The words that ask the search page for what 「問 AI」 searched: its planner reads them back into the same conditions
+ * (ASK-UI-085). "" when nothing was asked. */
+export function askedAs(query: string, filters: Record<string, unknown>, names: Record<string, string> = {}): string {
+  const at = filters.taken_at as { from?: string; to?: string } | undefined;
+  const name = (ids: unknown) => ((ids as string[] | undefined) ?? []).map((x) => names[x]).filter((x): x is string => Boolean(x));
+  const day = /^(\d\d)-(\d\d)$/.exec(String(filters.month_day ?? ""));
+  const tags = [...name(filters.tags_any), ...name(filters.tags_all)];
+  const words = [...name(filters.persons_all), ...(query ? [query] : tags)].join(" ");
+  const place = (filters.place as { city?: string } | undefined)?.city;
+  return [
+    at?.from && at.to ? spanWords(at.from, at.to) : "",
+    day ? `${Number(day[1])}月${Number(day[2])}日` : "",
+    place ? takenIn(words, place) : words,
+  ].filter(Boolean).join(" ");
+}
+
+/** [from, to) in words: a year, a month, a day, or its first and last day. */
+function spanWords(from: string, to: string): string {
+  const last = new Date(Date.parse(`${to}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const [y, m, d] = from.split("-").map(Number) as [number, number, number];
+  if (from === `${y}-01-01` && last === `${y}-12-31`) return `${y} 年`;
+  if (d === 1 && to === new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10)) return `${y} 年 ${m} 月`;
+  return from === last ? `${y} 年 ${m} 月 ${d} 日` : `${from} 到 ${last}`;
+}
+
 /** The query without a person's name: removing the 「人物」 chip takes the name out of the box too (SRCH-UI-013). */
 export function withoutPerson(q: string, name: string): string {
   const i = q.toLowerCase().indexOf(name.toLowerCase());

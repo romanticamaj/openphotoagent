@@ -110,6 +110,15 @@ def among(ids: list[str]) -> Any:
     return search_doc.c.asset_id.in_(select(func.unnest(cast(ids, ARRAY(Text)))))
 
 
+_NO_POSITION = text("asset.exif->'gps'->>'lat' IS NULL")
+
+
+def unplaced(c: Any) -> int:
+    """The photos without a position."""
+    q = select(func.count()).select_from(search_doc.join(asset, asset.c.id == search_doc.c.asset_id))
+    return int(c.execute(q.where(_NO_POSITION)).scalar_one())
+
+
 def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[str, Any]:
     """How the photos on the page were found (``match``: the query's words), and how many photos that meet the other
     conditions nobody can tell, whatever the words."""
@@ -121,7 +130,7 @@ def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[st
     words = [] if match is None else [match]
     placed = count(among(found.by_position), *words) if found.by_position else 0
     everyone = count(here, *words) if found.ids else 0
-    no_position = search_doc.c.asset_id.in_(select(asset.c.id).where(text("asset.exif->'gps'->>'lat' IS NULL")))
+    no_position = search_doc.c.asset_id.in_(select(asset.c.id).where(_NO_POSITION))
     return {
         "name": found.name,
         "label": found.label,
@@ -130,6 +139,35 @@ def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[st
         "unknown": count(no_position, ~here) if found.ids else count(no_position),
         "words_too": match is not None,
     }
+
+
+def elsewhere(st: AppState, c: Any, question: str) -> frozenset[str]:
+    """The well-known places a question names where the library has no photo: a condition like any other place, that
+    finds nothing, instead of a word or the photos that look a little like it (ASK-RET-017)."""
+    lib = library(st, c)
+    if not lib.ids:
+        return frozenset()
+    areas, asked = Areas.shared(), question[:300].replace("臺", "台")
+    here = [m.span() for n in lib.names if n in asked for m in re.finditer(re.escape(n), asked)]
+    out: set[str] = set()
+    for run in re.finditer(r"[\u4e00-\u9fff]+", asked):
+        for a in range(run.start(), run.end()):
+            for b in range(a + 2, min(a + 8, run.end()) + 1):
+                name = norm(asked[a:b])
+                # 南京 is not in 「台南京都」, where 台南 and 京都 have photos
+                cut = any(x < b and a < y and not (a <= x and y <= b) for x, y in here)
+                if name not in lib.names and not cut and areas.well_known(name):
+                    out.add(name)
+    words = list(re.finditer(r"[A-Za-z]+", asked))
+    for i, w in enumerate(words):
+        for last in words[i : i + 3]:
+            name = asked[w.start() : last.end()]
+            # turkey, bath: said as a word
+            if name[0].isupper() and re.fullmatch(r"[A-Za-z ]+", name):
+                key = norm(name)
+                if key not in lib.names and areas.well_known(key):
+                    out.add(key)
+    return frozenset(out)
 
 
 def nowhere(st: AppState, c: Any, words: str) -> str | None:

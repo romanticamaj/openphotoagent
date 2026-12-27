@@ -57,7 +57,13 @@
 @media (min-width: 1100px) {
   .shell:has(> .ask-panel) > .page { margin-right: min(420px, 100vw); }
 }
+/* the conditions of an answer, each a button (ASK-UI-087) */
+.ask-chip { display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; }
+.ask-chip:hover { background: var(--surface-2); }
+.ask-rerun, .ask-rerun:hover { border-color: transparent; background: var(--accent); color: var(--accent-fg); }
+.ask-edited { display: block; font-size: 12px; font-weight: 400; color: var(--text-muted); }
 /* a phone, or any touch screen: 16 px in the question fields, or iOS zooms the page on focus (ASK-UI-073) */
 @media (max-width: 720px), (pointer: coarse) {
   .ask-panel input, .ask-photo-field input { font-size: 16px; }
+  .ask-chip { min-height: 44px; padding-inline: 14px; }
 }

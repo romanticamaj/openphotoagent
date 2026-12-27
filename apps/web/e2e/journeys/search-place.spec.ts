@@ -32,3 +32,34 @@ test("[SRCH-UI-103] 沒有在那裡拍的照片時說出來，不列出整個圖
   await expect(page.getByText(/沒有位置在「韓國」的照片/)).toBeVisible();
   await expect(page.locator(".studio-results [role=gridcell]")).toHaveCount(0);
 });
+
+test("[ASK-UI-088] 問 AI 追問另一個地點後，搜尋頁找到一樣多張；手機上面板收起來", async ({ page, request }) => {
+  await request.post("/__e2e/gps-library");
+  await page.goto("/");
+  await page.getByRole("button", { name: "✦ 問 AI" }).click();
+  const panel = page.getByTestId("ask-panel");
+  const field = panel.getByRole("textbox", { name: "問點什麼" });
+  for (const q of ["在台北拍的照片有幾張？", "那東京呢？"]) {
+    await field.fill(q);
+    await field.press("Enter");
+    await expect(panel.getByTestId("ask-assistant").last()).toContainText("共有 5 張");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.getByRole("link", { name: "在搜尋頁看全部 5 張" }).last().click();
+  await expect(panel).toBeHidden();
+  await expect(page.getByText("地點：東京")).toBeVisible();
+  await expect(page.getByTestId("result-count")).toContainText("5 張");
+});
+
+for (const first of [/^移除 地點/, /^移除 .*\d{4}/]) {
+  test(`[SRCH-UI-108] 「去年在台北」依序移除兩個條件（先 ${first}），回到照片頁，不是空白查詢`, async ({ page, request }) => {
+    await request.post("/__e2e/gps-library");
+    await page.goto("/search?q=" + encodeURIComponent("去年在台北"));
+    const chips = page.getByRole("list", { name: "篩選條件" }).getByRole("button");
+    await expect(chips).toHaveCount(2);
+    await page.getByRole("button", { name: first }).click();
+    await expect(chips).toHaveCount(1);
+    await chips.first().click();
+    await expect(page).toHaveURL(/:\d+\/$/);
+  });
+}

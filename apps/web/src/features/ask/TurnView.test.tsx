@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../../lib/i18n";
 
@@ -6,7 +6,7 @@ beforeAll(async () => {
   await i18n.changeLanguage("zh-TW");
 });
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children, search }: { children: React.ReactNode; search?: { q?: string } }) => <a data-q={search?.q}>{children}</a>,
+  Link: ({ children, search, onClick }: { children: React.ReactNode; search?: { q?: string }; onClick?: () => void }) => <a data-q={search?.q} onClick={onClick}>{children}</a>,
 }));
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), mediaUrl: (id: string) => `/m/${id}` }));
 
@@ -92,5 +92,64 @@ describe("nothing found, said once", () => {
     render(<TurnView turn={turn({ photos: { total: 0, items: [], role: "candidates" }, text: "找不到符合條件的照片。", suggest: [{ q: "遊樂場", n: 14 }] })} onRerun={() => {}} />);
     expect(screen.queryByTestId("ask-photos-total")).toBeNull();
     expect(screen.getByText("遊樂場（14 張以上）")).toBeTruthy();
+  });
+});
+
+describe("the search page shows the same photos", () => {
+  const link = (applied: Record<string, unknown>, text: string, names?: Record<string, string>) => {
+    render(<TurnView turn={turn({ question: "那巴黎呢？", filters: { applied, text, explain: [], carried: true, ...(names ? { names } : {}) } })} onRerun={() => {}} />);
+    return screen.getByText(/看全部 14 張/).closest("a")?.getAttribute("data-q");
+  };
+  it.each([
+    [{ place: { city: "巴黎" }, taken_at: { from: "2026-01-01", to: "2027-01-01" } }, "", "2026 年 在巴黎拍的照片"],
+    [{ place: { city: "東京" }, taken_at: { from: "2024-12-01", to: "2025-01-01" } }, "狗", "2024 年 12 月 在東京拍的 狗"],
+    [{ place: { city: "tokyo" } }, "cat", "cat from Tokyo"],
+    [{ taken_at: { from: "2024-06-01", to: "2024-09-01" } }, "貓", "2024-06-01 到 2024-08-31 貓"],
+    [{ taken_at: { from: "2024-05-03", to: "2024-05-04" } }, "", "2024 年 5 月 3 日"],
+    [{ month_day: "11-10" }, "貓", "11月10日 貓"],
+  ])("[ASK-UI-085] 回歸：追問的「在搜尋頁看全部」帶著用到的條件，不是「那巴黎呢？」（%j）", (applied, text, q) => {
+    expect(link(applied, text)).toBe(q);
+  });
+  it("[ASK-UI-085] 人物用名字；只剩標籤時用標籤的名稱", () => {
+    expect(link({ persons_all: ["p9"], tags_any: ["animal.cat"] }, "", { p9: "測試B", "animal.cat": "貓" })).toBe("測試B 貓");
+  });
+});
+
+describe("what the server searched", () => {
+  it("[ASK-UI-085] 連結用實際搜尋的字與條件：「幾張」不是要找的字，「哪一年拍最多」是那一年", () => {
+    const asked = { query: "", filters: { place: { city: "台南" }, taken_at: { from: "2024-01-01", to: "2025-01-01" } } };
+    render(<TurnView turn={turn({ photos: { total: 14, items: ["a"], role: "candidates", asked }, filters: { applied: {}, text: "幾張", explain: [] } })} onRerun={() => {}} />);
+    expect(screen.getByText(/看全部 14 張/).closest("a")?.getAttribute("data-q")).toBe("2024 年 在台南拍的照片");
+  });
+});
+
+describe("on a phone the panel covers the page", () => {
+  const press = (narrow: boolean) => {
+    const was = window.matchMedia;
+    window.matchMedia = ((m: string) => ({ matches: narrow && m.includes("max-width"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    const onOpen = vi.fn();
+    render(<TurnView turn={turn({ suggest: [{ q: "遊樂場", n: 14 }] })} onRerun={() => {}} onOpen={onOpen} />);
+    fireEvent.click(screen.getByText(/看全部 14 張/));
+    fireEvent.click(screen.getByText("遊樂場（14 張以上）"));
+    window.matchMedia = was;
+    return onOpen;
+  };
+  it("[ASK-UI-086] 回歸：手機上按「在搜尋頁看全部」和建議的字，面板收起來才看得到結果", () => {
+    expect(press(true)).toHaveBeenCalledTimes(2);
+  });
+  it("[ASK-UI-086] 桌機上面板留著", () => {
+    expect(press(false)).not.toHaveBeenCalled();
+  });
+});
+
+describe("changing the conditions of a question", () => {
+  it("[ASK-UI-087] 回歸：移除一個條件後，焦點在「以這些條件重新執行」，不是掉到頁面", () => {
+    render(<TurnView turn={turn({ filters: { applied: { place: { city: "台北" } }, text: "貓", explain: [] } })} onRerun={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /地點：台北/ }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "以這些條件重新執行" }));
+  });
+  it("[ASK-UI-087] 回歸：重新執行的那一題說明條件改過了：問句還是「今年在台北…」，答案是全部的張數", () => {
+    render(<TurnView turn={turn({ edited: true })} onRerun={() => {}} />);
+    expect(screen.getByTestId("ask-user").textContent).toContain("條件已修改");
   });
 });

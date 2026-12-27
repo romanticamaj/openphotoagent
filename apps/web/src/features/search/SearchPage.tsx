@@ -68,6 +68,12 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
     if (left || tag || year || tags) void nav({ to: "/search", search: { ...here, q: left, words: undefined } });
     else void nav({ to: "/" });
   };
+  /** Without the date, the same way (SRCH-UI-108). */
+  const leaveDate = (dates: string[]) => {
+    const left = withoutWords(q, dates);
+    if (left || tag || year || tags) void nav({ to: "/search", search: { ...here, q: left } });
+    else void nav({ to: "/" });
+  };
   const [chips, setChips] = useState<Chip[]>(seed);
   const [tagNames, setTagNames] = useState<Record<string, string>>({});
   // the rule planner runs once per query; its filters become chips and the rest of the words stay the query (05 §2.3)
@@ -362,7 +368,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
                     : c.kind === "place" && withoutPlace(q, c.value) !== q
                     ? leavePlace(c.value) // and so does the place (SRCH-UI-098)
                     : (c.kind === "range" || c.kind === "day") && planned?.dates.length && withoutWords(q, planned.dates) !== q
-                      ? void nav({ to: "/search", search: { q: withoutWords(q, planned.dates) } }) // the date leaves the box too (SRCH-UI-021)
+                      ? leaveDate(planned.dates) // the date leaves the box too (SRCH-UI-021)
                       : setChips(chips.filter((x) => x !== c)));
                 }}>
                 ×
