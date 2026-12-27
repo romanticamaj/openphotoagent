@@ -1,0 +1,34 @@
+import { expect, test } from "../fixtures";
+
+// geotagged photos on a real back end: found by where they were taken (ADR-0095)
+test.use({ scenario: { photos: "trip", library: true } });
+
+test("[SRCH-UI-103] 搜尋「台灣的照片」依拍攝位置找，可移除、可改用文字；換頁面再回來仍一樣", async ({ page, request }) => {
+  await request.post("/__e2e/gps-library"); // Tokyo, Taipei, Paris, New York: 5 each, 2 without a position
+  await page.goto("/search?q=" + encodeURIComponent("台灣的照片"));
+  const chip = page.getByRole("list", { name: "篩選條件" }).getByText("地點：台灣");
+  await expect(chip).toBeVisible();
+  const note = page.getByTestId("place-note");
+  await expect(note).toContainText("依拍攝位置");
+  const there = Number((await page.getByTestId("result-count").textContent())!.replace(/\D/g, ""));
+  expect(there).toBe(5);
+  await expect(page.locator(".studio-results [role=gridcell]")).toHaveCount(there);
+  if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/place.png` });
+  await page.getByRole("button", { name: "改用文字「台灣」搜尋" }).click();
+  await expect(page).toHaveURL(/words=/);
+  await expect(chip).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("台灣");
+  await expect(chip).toHaveCount(0);
+  await page.goBack();
+  await expect(chip).toBeVisible();
+  await page.getByRole("button", { name: "移除 地點：台灣" }).click();
+  await expect(chip).toHaveCount(0);
+});
+
+test("[SRCH-UI-103] 沒有在那裡拍的照片時說出來，不列出整個圖庫", async ({ page, request }) => {
+  await request.post("/__e2e/gps-library");
+  await page.goto("/search?q=" + encodeURIComponent("韓國的照片"));
+  await expect(page.getByText(/沒有位置在「韓國」的照片/)).toBeVisible();
+  await expect(page.locator(".studio-results [role=gridcell]")).toHaveCount(0);
+});

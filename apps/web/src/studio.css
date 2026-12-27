@@ -373,6 +373,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
   /* a chip is 44 px itself (SHELL-019): its row scrolls sideways, which clips an overlay above and below whatever
      padding the row is given (the target measured 30 px) */
   .facet-chip { min-height: var(--control-lg); }
+  .place-action { min-height: var(--control-lg); }
   /* a checkbox is pressed through its label */
   .connections label:has(> input[type="checkbox"]) { min-height: 44px; }
   .chip-remove::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }

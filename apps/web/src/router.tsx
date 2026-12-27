@@ -393,8 +393,8 @@ const search = createRoute({
   path: "/search",
   validateSearch: searchParams,
   component: function SearchRoute() {
-    const { q, tag, year, name, title, tags } = search.useSearch();
-    return <SearchPage q={q} tag={tag} year={year} name={name} title={title} tags={tags} />;
+    const { q, tag, year, name, title, tags, words } = search.useSearch();
+    return <SearchPage q={q} tag={tag} year={year} name={name} title={title} tags={tags} words={words} />;
   },
 });
 const importRoute = createRoute({ getParentRoute: () => root, path: "/import", component: ImportPage, loader: () => ImportPage.ready() });

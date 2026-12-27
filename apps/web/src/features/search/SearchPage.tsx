@@ -26,7 +26,7 @@ import { AskSelection } from "../ask/AskSelection";
 import { readOnlyDemo } from "../../lib/demo";
 import { QuickSuggestions } from "../explore/QuickSuggestions";
 import { TrashButton } from "../../components/TrashButton";
-import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, relaxedText, softView, tileLabel, type Chip, type SearchParams, weakNeedsMore, weakTail, withFacet, withoutFacet, withoutPerson, withoutWords } from "./searchPlan";
+import { bodyFor, cappedNote, chipLabel, chipsFrom, dateWords, gridAssetOf, headerCount, loadMoreText, onlyByMeaning, placeName, placeText, relaxedText, softView, takenIn, tileLabel, type Chip, type SearchParams, weakNeedsMore, weakTail, withFacet, withoutFacet, withoutPerson, withoutPlace, withoutWords } from "./searchPlan";
 import { useSettle } from "./useSettle";
 import { PageShell, PageTitle } from "../../components/PageShell";
 
@@ -40,7 +40,7 @@ export const searchRetry = 1;
 /** the first tiles come in one after another, 20 ms apart; the rest at once (SRCH-UI-069) */
 const ENTER_STAGGER = 24;
 
-export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: string; tag?: string; year?: string; name?: string; /** a memory's own name, from its card (SRCH-UI-065) */ title?: string; /** more tags from the address, comma-joined (SRCH-UI-085) */ tags?: string }) {
+export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { /** 「改用文字搜尋」: a place in the words stays a word */ words?: string; q: string; tag?: string; year?: string; name?: string; /** a memory's own name, from its card (SRCH-UI-065) */ title?: string; /** more tags from the address, comma-joined (SRCH-UI-085) */ tags?: string }) {
   // blanks alone are no query: a URL of 「　」 was titled 「「　」的搜尋結果」 over the whole library (SRCH-UI-061)
   const q = asked.trim();
   const caps = useQuery({ queryKey: ["capabilities"], queryFn: api.capabilities ?? skipToken, enabled: false });
@@ -52,20 +52,36 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
     () => [...[...(tag ? [tag] : []), ...(tags ? tags.split(",") : [])].map((value) => ({ kind: "tag" as const, value })), ...(year ? [{ kind: "year" as const, value: year }] : [])],
     [tag, year, tags],
   );
-  const here: SearchParams = { q, ...(tag ? { tag } : {}), ...(name ? { name } : {}), ...(tags ? { tags } : {}), ...(year ? { year } : {}) };
+  const here: SearchParams = { q, ...(tag ? { tag } : {}), ...(name ? { name } : {}), ...(tags ? { tags } : {}), ...(year ? { year } : {}), ...(words ? { words } : {}) };
+  /** The same page asked another way: the button that was pressed goes with the answer, so focus goes to the title. */
+  const again = (search: SearchParams) => {
+    void nav({ to: "/search", search });
+    requestAnimationFrame(() => {
+      const h = document.getElementById("search-h");
+      h?.setAttribute("tabindex", "-1");
+      h?.focus({ preventScroll: true });
+    });
+  };
+  /** Without the place; when it was all that was asked, back to the photos, not to a search for nothing. */
+  const leavePlace = (place: string) => {
+    const left = withoutPlace(q, place);
+    if (left || tag || year || tags) void nav({ to: "/search", search: { ...here, q: left, words: undefined } });
+    else void nav({ to: "/" });
+  };
   const [chips, setChips] = useState<Chip[]>(seed);
   const [tagNames, setTagNames] = useState<Record<string, string>>({});
   // the rule planner runs once per query; its filters become chips and the rest of the words stay the query (05 §2.3)
-  const [planned, setPlanned] = useState<{ text: string; dates: string[]; chips: Chip[] } | null>(null);
+  const [planned, setPlanned] = useState<{ text: string; dates: string[]; chips: Chip[]; place?: boolean; offers?: string[]; not?: string } | null>(null);
   const [sel, setSel] = useState<{ all: boolean; ids: Set<string>; anchor: number | null; multi?: boolean }>({ all: false, ids: new Set(), anchor: null });
   const [toast, setToast] = useState<string | null>(null);
   const [comparing, setComparing] = useState<string[] | null>(null);
   const [showWeak, setShowWeak] = useState(false);
   const [viewingPossible, setViewingPossible] = useState<number | null>(null);
-  const asking = useRef(q);
+  const reading = `${words ?? ""}|${q}`; // the same words read another way are another question
+  const asking = useRef(reading);
   useEffect(() => {
     setSel({ all: false, ids: new Set(), anchor: null });
-    if (asking.current === q) {
+    if (asking.current === reading) {
       // the same words, other filters (a facet chosen, 上一頁): the plan for the words stands (SRCH-UI-088)
       setChips((now) => {
         const next = [...now.filter((c) => c.kind !== "tag" && c.kind !== "year"), ...seed];
@@ -73,17 +89,17 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
       });
       return;
     }
-    asking.current = q;
+    asking.current = reading;
     setShowWeak(false);
     setChips(seed);
     setPlanned(null);
-  }, [q, seed]);
+  }, [reading, seed]);
 
   // the planned answer is the first one: while its chips stand as planned, ask the same question again for each page,
   // not a second search for the same answer (SRCH-UI-035); a chip the user changes asks anew
   const body: SearchBody = useMemo(
-    () => (planned && sameChips(chips, planned.chips) ? bodyFor(q, [], null) : bodyFor(q, chips, planned)),
-    [q, chips, planned],
+    () => (planned && sameChips(chips, planned.chips) ? bodyFor(q, [], null, Boolean(words)) : bodyFor(q, chips, planned, Boolean(words))),
+    [q, chips, planned, words],
   );
   const res = useInfiniteQuery({
     queryKey: ["search", body],
@@ -98,7 +114,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
     if (planned || !plannerOut) return;
     const auto = chipsFrom(plannerOut);
     setChips([...auto, ...seed]); // the address's filters stand beside what the words asked for (SRCH-UI-087)
-    setPlanned({ text: plannerOut.text, dates: dateWords(plannerOut.explain), chips: auto });
+    setPlanned({ text: plannerOut.text, dates: dateWords(plannerOut.explain), chips: auto, place: auto.some((c) => c.kind === "place"), offers: plannerOut.place_offers, not: plannerOut.place_not });
   }, [plannerOut, planned, seed]);
   const index = useQuery({ queryKey: ["search-index"], queryFn: api.searchIndex, refetchInterval: 5000 });
   const first = res.data?.pages[0];
@@ -296,6 +312,29 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
           {t("search.indexing", { have: index.data.searchable.toLocaleString(i18n.language), total: index.data.total.toLocaleString(i18n.language) })}
         </p>
       )}
+      {first?.place && chips.some((c) => c.kind === "place") ? (
+        // which photos these are and which nobody can tell: a library often has no position for most (ADR-0095)
+        <div data-testid="place-note" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--text-muted)]">
+          <p role="status">{placeText(t, first.place, i18n.language)}</p>
+          {q && planned?.chips.some((c) => c.kind === "place") ? (
+            <button type="button" className="chip place-action" onClick={() => again({ ...here, words: "1" })}>
+              {t("search.placeAsWords", { name: placeName(first.place.name) })}
+            </button>
+          ) : null}
+        </div>
+      ) : first?.place_none ? (
+        <p role="status" className="text-sm text-[var(--text-muted)]">{t(total ? "search.placeNone" : "search.placeNoneAtAll", { name: first.place_none })}</p>
+      ) : planned?.not ? (
+        <p role="status" className="text-sm text-[var(--text-muted)]">{t("search.placeNot", { name: placeName(planned.not) })}</p>
+      ) : planned?.offers?.length && !words ? (
+        <div className="flex flex-wrap gap-2 text-sm">
+          {planned.offers.map((name) => (
+            <button key={name} type="button" className="chip place-action" onClick={() => again({ ...here, q: takenIn(q, name, planned.offers) })}>
+              {t("search.placeOffer", { name: placeName(name) })}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {/* not in an empty library: there is nothing to search, by words or by picture (EMPTY-014) */}
       {isDegraded(first) && !emptyLibrary && <p role="status">{t("search.degraded")}</p>}
       {/* one row that scrolls sideways: two wrapped rows of chips made the header busy (audit round 26) */}
@@ -305,8 +344,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
         <ul aria-label={t("search.chips")} className="active-chips">
           {chips.map((c) => (
             <li key={`${c.kind}:${c.value}`} className="flex items-center gap-1 rounded-full border border-[var(--border)] px-3 py-0.5 text-sm">
-              {chipLabel(t, c, { ...tagNames, ...first?.tag_names })}
-              <button type="button" className="chip-remove" aria-label={t("search.remove", { what: chipLabel(t, c, { ...tagNames, ...first?.tag_names }) })} onClick={(e) => {
+              {chipLabel(t, c, { ...tagNames, ...first?.tag_names }, first?.place?.label)}
+              <button type="button" className="chip-remove" aria-label={t("search.remove", { what: chipLabel(t, c, { ...tagNames, ...first?.tag_names }, first?.place?.label) })} onClick={(e) => {
                   // focus stays in the chips, on the next one, or the search box (SRCH-UI-043)
                   const list = e.currentTarget.closest("ul");
                   const at = [...(list?.querySelectorAll("button") ?? [])].indexOf(e.currentTarget);
@@ -320,6 +359,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
                       (setChips(chips.filter((x) => x !== c)), void nav({ to: "/search", search: withoutFacet(here, c.kind, c.value) }))
                     : c.kind === "person"
                     ? void nav({ to: "/search", search: { q: withoutPerson(q, c.value) } }) // the box follows (SRCH-UI-013)
+                    : c.kind === "place" && withoutPlace(q, c.value) !== q
+                    ? leavePlace(c.value) // and so does the place (SRCH-UI-098)
                     : (c.kind === "range" || c.kind === "day") && planned?.dates.length && withoutWords(q, planned.dates) !== q
                       ? void nav({ to: "/search", search: { q: withoutWords(q, planned.dates) } }) // the date leaves the box too (SRCH-UI-021)
                       : setChips(chips.filter((x) => x !== c)));
@@ -402,7 +443,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags }: { q: stri
           title={t(first?.no_words ? "search.noWords" : first?.possible_total ? "search.noneSure" : "search.none")}
           // dropping a filter is advice only where one is applied (EMPTY-012)
           body={first?.no_words || first?.possible_total ? undefined : t(chips.length ? "search.noneBody" : "search.noneBodyPlain")}
-          action={PERSON_WORDS.test(q) ? { label: t("search.findPerson"), onClick: () => void nav({ to: "/people/find" }) } : chips.length && !first?.no_words ? {
+          action={PERSON_WORDS.test(q) ? { label: t("search.findPerson"), onClick: () => void nav({ to: "/people/find" }) } : chips.length && !first?.no_words && !(planned && !planned.text && !seed.length) ? {
             label: t("search.clearFilters"),
             onClick: () => {
               setChips([]);

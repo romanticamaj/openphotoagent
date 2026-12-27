@@ -2040,6 +2040,12 @@ requires-dist = [
 name = "opagent-geo"
 version = "0.0.1"
 source = { editable = "packages/geo" }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "numpy", specifier = ">=2.0" }]
 
 [[package]]
 name = "opagent-inference-adapters"

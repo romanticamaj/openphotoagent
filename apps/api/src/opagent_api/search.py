@@ -20,9 +20,11 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from opagent_db.schema import asset, asset_embedding, embedding_space, search_doc, worker, worker_task
+from opagent_geo.areas import norm
 from pydantic import BaseModel, Field
 from sqlalchemy import ARRAY, Text, and_, bindparam, cast, exists, false, func, or_, select, text
 
+from . import places
 from .state import AppState
 
 router = APIRouter()
@@ -60,6 +62,7 @@ class Filters(BaseModel):
     persons_any: list[str] | None = None
     persons_none: list[str] | None = None
     review_state: Literal["pending", "approved", "corrected"] | None = None  # waiting for, or given by, a person
+    place: str | None = Field(default=None, min_length=1, max_length=80)  # where it was taken, by name (ADR-0095)
 
 
 class SearchIn(BaseModel):
@@ -75,6 +78,10 @@ class SearchIn(BaseModel):
     # client: the app's own search sets it, MCP and 問 AI only with faces:read on a workspace that opened faces to AI
     # assistants (MCP-SCOPE-010). Off by default, so a new caller fails closed.
     plan_persons: bool = False
+    # a place in q becomes a filter (ADR-0095). Set by the server for the app's own search; MCP keeps it a word, so a
+    # folder-limited token learns nothing about photos outside its folders (SRCH-PLACE-012)
+    plan_places: bool = False
+    place_as_words: bool = False  # 「改用文字搜尋」: the person wants the word, not the place
     sort: Literal["relevance", "taken_at_desc", "taken_at_asc"] = "relevance"  # of the whole result (MCP-TOOL-050)
     soft_only: bool = False  # 「只看開心」: only the photos that show the query's expression (SRCH-CNC-012)
     lang: str = "zh-TW"  # the language of tag_names (IMP-022)
@@ -257,8 +264,12 @@ def _within(scopes: list[Scope]) -> Any:
     return search_doc.c.scope_keys.overlap(keys or ["-"])
 
 
-def _where(f: Filters, snapshot: str | None, *, possible_people: bool = False) -> tuple[list[Any], dict[str, Any]]:
-    """``possible_people``: a person counts where the app only thinks it may be them, too (MCP-TOOL-045)."""
+def _where(
+    f: Filters, snapshot: str | None, *, possible_people: bool = False, place: list[str] | None = None
+) -> tuple[list[Any], dict[str, Any]]:
+    """``place``: the photos of ``f.place``, from ``places.find``; left out by mistake, it must not find everything.
+
+    ``possible_people``: a person counts where the app only thinks it may be them, too (MCP-TOOL-045)."""
     who: Any = search_doc.c.person_ids
     if possible_people:
         nobody = cast([], ARRAY(Text))
@@ -306,6 +317,10 @@ def _where(f: Filters, snapshot: str | None, *, possible_people: bool = False) -
         w.append(search_doc.c.review_state == f.review_state)
     if f.within is not None:
         w.append(_within(f.within))
+    if f.place:
+        if place is None:
+            raise ValueError("place not resolved")
+        w.append(places.among(place))
     if snapshot:
         w.append(search_doc.c.first_indexed_at <= datetime.fromisoformat(snapshot))
     return w, {}
@@ -497,15 +512,20 @@ def _tidy(q: str) -> str:
     return q[keep[0] : keep[-1] + 1] if keep else q
 
 
-UNINDEXED = ("place", "camera_make")  # planner filters the search index cannot apply yet
+UNINDEXED = ("place", "camera_make")  # what the LLM planner may answer and search does not take from it
 
 
 def _apply_plan(
-    st: AppState, body: SearchIn, q: str, known_people: set[str] | None = None
+    st: AppState,
+    body: SearchIn,
+    q: str,
+    known_people: set[str] | None = None,
+    lib: places.LibraryPlaces | None = None,
+    only: list[str] | None = None,
 ) -> tuple[dict[str, Any], SearchIn]:
+    """``only``: a later page reads the places the first one read, whatever was added since (SRCH-PLACE-009)."""
     from zoneinfo import ZoneInfo
 
-    from opagent_geo.gazetteer import Gazetteer
     from opagent_search.planner import plan
 
     from .faces import person_aliases
@@ -515,22 +535,35 @@ def _apply_plan(
         names = person_aliases(c) if body.plan_persons else {}  # named people become a filter (SRCH-PLAN-022)
     if known_people is not None:  # a token's folders: a name from elsewhere stays plain text (MCP-FOLD-020)
         names = {n: pid for n, pid in names.items() if pid in known_people}
-    p = plan(q, today=st.clock.now().astimezone(tz).date(), tz=tz, gazetteer=Gazetteer.default(), persons=names)
+    p = plan(
+        q,
+        today=st.clock.now().astimezone(tz).date(),
+        tz=tz,
+        persons=names,
+        cameras=False,
+        places=(lib.names if only is None else only) if lib else (),
+        nested=lib.nested if lib else None,
+    )
     if p["planner"]["confidence"] < LLM_PLAN_BELOW:
         llm = _llm_plan(st, q)
         if llm is not None:
-            p = llm
+            about = {k: v for k, v in p["planner"].items() if k.startswith("place_")}
+            p = {**llm, "planner": {**llm["planner"], **about}}
     f = body.filters.model_copy()
     pf = p["filters"]
+    if p["planner"].get("source") == "llm" and any(k in pf for k in UNINDEXED):  # its text lost those words too
+        p = {**p, "text": q, "filters": (pf := {k: v for k, v in pf.items() if k not in UNINDEXED})}
     if "taken_at" in pf and not (f.taken_from or f.taken_to):
         f.taken_from, f.taken_to = pf["taken_at"]["from"], pf["taken_at"]["to"]
     if pf.get("month_day") and not (f.month_day or f.taken_from or f.taken_to):
         f.month_day = str(pf["month_day"])
     if pf.get("persons_all") and not f.persons_all:
         f.persons_all = list(pf["persons_all"])
+    if pf.get("place") and not f.place:
+        f.place = str(pf["place"]["name"])
     # tag words stay in the query text, where the tag route (R4) ranks by them; as a hard filter they would cut
     # the image-vector route's recall (a photo of a dog that nobody tagged "dog" would vanish)
-    flat = {**p["planner"], "filters": pf, "text": p["text"], "unapplied": [k for k in UNINDEXED if k in pf]}
+    flat = {**p["planner"], "filters": pf, "text": p["text"], "unapplied": []}
     return flat, body.model_copy(update={"filters": f, "q": p["text"]})
 
 
@@ -603,14 +636,24 @@ def run_search(
     degraded: list[str] = []
     q = (body.q or "").strip()
     planned: dict[str, Any] | None = None
+    lib: places.LibraryPlaces | None = None
+    said = norm(q)
     if body.plan and q:
-        planned, body = _apply_plan(st, body, q, known_people)
+        if body.plan_places and not body.place_as_words:
+            with st.engine.begin() as c:
+                lib = places.library(st, c)
+        planned, body = _apply_plan(st, body, q, known_people, lib, (cur.get("p") or []) if cur else None)
         q = (body.q or "").strip()
     if q:
         q = tokenizer().without_verbs(q)  # 去爬山 is 爬山, 吃蛋糕 蛋糕 (SRCH-TOK-023/024, SRCH-CNC-020/021)
     with st.engine.begin() as c:
         snapshot = cur["s"] if cur else str(c.execute(select(func.now())).scalar_one().isoformat())
-        where, _ = _where(body.filters, snapshot, possible_people=possible_people)
+        there = places.find(st, c, body.filters.place) if body.filters.place else None
+        where, _ = _where(body.filters, snapshot, possible_people=possible_people, place=there.ids if there else None)
+        anywhere, _ = _where(body.filters.model_copy(update={"place": None}), snapshot, possible_people=possible_people)
+        nowhere = None
+        if body.plan_places and planned is not None and not (there or body.place_as_words or cur):
+            nowhere = places.nowhere(st, c, q)
         collapsed = 0
         if body.collapse_duplicates:  # pre-filter, so total / facets / selection agree (ADR-0005)
             from opagent_db.schema import duplicate_member
@@ -1030,6 +1073,7 @@ def run_search(
             if page or near_ids or maybe
             else {}
         )
+        place_out = places.summary(c, there, anywhere, match if q else None) if there and off == 0 else None
         turns = (
             dict(
                 c.execute(select(asset.c.id, asset.c.rotation).where(asset.c.id.in_(page), asset.c.rotation != 0)).all()
@@ -1077,6 +1121,9 @@ def run_search(
             if counts.get(i["asset_id"]):
                 i["duplicates"] = int(counts[i["asset_id"]])
     nxt = off + body.limit
+    place_read: list[str] = []
+    if lib and planned and planned["filters"].get("place"):
+        place_read = [n for n in lib.names if len(n) > 1 and n in said]
     out: dict[str, Any] = {
         "items": items,
         "facets": facets,
@@ -1089,7 +1136,9 @@ def run_search(
             ),
             body.lang,
         ),
-        "next_cursor": _sign({"o": nxt, "s": snapshot, "h": asked}) if nxt < total else None,
+        "next_cursor": _sign({"o": nxt, "s": snapshot, "h": asked, **({"p": place_read} if place_read else {})})
+        if nxt < total
+        else None,
         "total": total,
         "relaxed": relaxed,  # words no photo shows, left out so the rest still answers (ADR-0032)
         "soft": soft_out,
@@ -1124,6 +1173,8 @@ def run_search(
         ],
         "fulltext_mode": mode,
         "degraded": degraded,
+        "place": place_out,  # how the photos of a place were found (ADR-0095)
+        "place_none": nowhere,  # a well-known place without a photo: the words were searched instead
     }
     if degraded:
         out["notice"] = "degraded_search"
@@ -1164,7 +1215,7 @@ def _facets(c: Any, ids: list[str] | None, where: list[Any], fields: list[str]) 
 @router.post("/search")
 def search(body: SearchIn, req: Request) -> dict[str, Any]:
     # the app's own search: names resolve, behind the same faces gate as a persons_* filter (07 §3.3)
-    return run_search(_st(req), body.model_copy(update={"plan_persons": True}))
+    return run_search(_st(req), body.model_copy(update={"plan_persons": True, "plan_places": True}))
 
 
 class VisualFilters(Filters, extra="forbid"):
@@ -1193,7 +1244,9 @@ def visual_suggestions(body: VisualSuggestionsIn, req: Request) -> dict[str, Any
     if f.persons_all or f.persons_any or f.persons_none:
         return {"possible": [], "reason": "not_visual"}
     try:
-        where, _ = _where(f, None)
+        with st.engine.begin() as c:
+            there = places.find(st, c, f.place).ids if f.place else None
+        where, _ = _where(f, None, place=there)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_ARGUMENT"}) from exc
     if body.collapse_duplicates:

@@ -10,11 +10,13 @@ export type Chip =
   /** that day in every year, 「11月10日」 with no year (SRCH-PLAN-026) */
   | { kind: "day"; value: string; monthDay: string }
   | { kind: "person"; value: string; id: string }
+  /** where it was taken, by name (ADR-0095) */
+  | { kind: "place"; value: string }
   /** 「只看開心」: the same query, only the photos that show the expression (SRCH-CNC-012) */
   | { kind: "soft"; value: string; word: string };
 
 /** What /search reads from the address. */
-export type SearchParams = { q: string; tag?: string; year?: string; name?: string; title?: string; /** more tags, comma-joined */ tags?: string };
+export type SearchParams = { q: string; tag?: string; year?: string; name?: string; title?: string; /** more tags, comma-joined */ tags?: string; /** a place in the words is a word (ADR-0095) */ words?: string };
 
 // a tag is a preset key (people.child) or a free word (地板): letters, digits and . _ - : and spaces inside
 const TAG = /^[\p{L}\p{N}_.:-](?:[\p{L}\p{N}_.: -]{0,62}[\p{L}\p{N}_.:-])?$/u;
@@ -32,6 +34,7 @@ export function searchParams(s: Record<string, unknown>): SearchParams {
     ...(typeof s.name === "string" ? { name: s.name } : {}),
     ...(year ? { year } : {}),
     ...(more.length ? { tags: more.join(",") } : {}),
+    ...(String(s.words) === "1" ? { words: "1" } : {}),
   };
 }
 
@@ -64,7 +67,7 @@ const PERSON = /^「(.+)」→ 人物/;
 /** The words of the query a date came from: 「去年」, 「11月10日」 (SRCH-UI-021). */
 export function dateWords(explain: string[]): string[] {
   return explain
-    .filter((e) => /→/.test(e) && !/→ (人物|標籤|國家|相機)/.test(e) && /\d{4}|每年/.test(e.split("→")[1] ?? ""))
+    .filter((e) => /→/.test(e) && !/→ (人物|標籤|國家|相機|地點)/.test(e) && /\d{4}|每年/.test(e.split("→")[1] ?? ""))
     .map((e) => /^「(.+?)」/.exec(e)?.[1])
     .filter((x): x is string => Boolean(x));
 }
@@ -84,7 +87,34 @@ export function chipsFrom(p: Planner): Chip[] {
   const ids = (p.filters.persons_all as string[] | undefined) ?? [];
   const names = p.explain.map((e) => PERSON.exec(e)?.[1]).filter((x): x is string => Boolean(x));
   ids.forEach((id, i) => out.push({ kind: "person", value: names[i] ?? id, id }));
+  const place = (p.filters.place as { name?: string } | undefined)?.name;
+  if (place) out.push({ kind: "place", value: place });
   return out;
+}
+
+/** The query without the place, and without the words that only tied it to the rest: 「在台南拍的貓」 is 「貓」. */
+export function withoutPlace(q: string, name: string): string {
+  const at = q.toLowerCase().replaceAll("臺", "台").indexOf(name);
+  if (at < 0) return q;
+  const before = q.slice(0, at).replace(/(?:[在去到於從]|\b(?:in|from|at|near)\s+)$/i, "");
+  const after = q.slice(at + name.length).replace(/^(?:拍(?:攝|到)?)?的?/, "");
+  const rest = `${before} ${after}`.replace(/\s+/g, " ").trim();
+  return /^(?:的?(?:照片|相片|圖片)|photos?|pictures?)$/i.test(rest) ? "" : rest; // 「照片」 alone asks for nothing
+}
+
+/** A place's name to read: they come in lower case, as they are looked up. */
+export function placeName(name: string): string {
+  return /^[\x20-\x7e]+$/.test(name) ? name.replace(/(^|[\s-])[a-z]/g, (c) => c.toUpperCase()) : name;
+}
+
+/** The query a doubtful place becomes once the person says it is one: 「淡水夕陽」 → 「在淡水拍的 夕陽」. Of two places
+ * the other one goes, it would be a word no photo has; the rest stays (SRCH-UI-105, SRCH-UI-107). */
+export function takenIn(q: string, name: string, offers: string[] = []): string {
+  const rest = [name, ...offers].reduce((s, x) => withoutPlace(s, x), q)
+    .replace(/(^|\s)(?:(?:and|or|to|in|from|trip|the)(?=\s|$)|[和與跟到或從,，](?=\s|$|的))/gi, "$1")
+    .replace(/^\s*的?\s*|\s+/g, " ").trim();
+  if (/^[\x20-\x7e]+$/.test(name)) return `${rest || "photos"} from ${placeName(name)}`;
+  return rest ? `在${name}拍的 ${rest}` : `在${name}拍的照片`;
 }
 
 /** The query without a person's name: removing the 「人物」 chip takes the name out of the box too (SRCH-UI-013). */
@@ -94,8 +124,12 @@ export function withoutPerson(q: string, name: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
-export function bodyFor(q: string, chips: Chip[], planned: { text: string } | null): SearchBody {
-  if (!planned && q) return { q, plan: true, filters: {} };
+export function bodyFor(q: string, chips: Chip[], planned: { text: string; place?: boolean } | null, asWords = false): SearchBody {
+  if (!planned && q) return { q, plan: true, ...(asWords ? { place_as_words: true } : {}), filters: {} };
+  // the words were a place, perhaps with a date, and the last of them is gone: asked as words, never as an empty query that lists
+  // the whole library under the old title (SRCH-UI-104)
+  if (planned?.place && !planned.text && q && !chips.length) return { q, filters: {} };
+  const place = chips.find((c) => c.kind === "place")?.value;
   const tags = chips.filter((c) => c.kind === "tag").map((c) => c.value);
   const year = chips.find((c) => c.kind === "year")?.value;
   const range = chips.find((c): c is Extract<Chip, { kind: "range" }> => c.kind === "range");
@@ -109,6 +143,7 @@ export function bodyFor(q: string, chips: Chip[], planned: { text: string } | nu
       ...(range ? { taken_from: range.from, taken_to: range.to } : year ? { taken_from: `${year}-01-01`, taken_to: `${year}-12-31` } : {}),
       ...(people.length ? { persons_all: people } : {}),
       ...(day ? { month_day: day.monthDay } : {}),
+      ...(place ? { place } : {}),
     },
   };
 }
@@ -157,8 +192,17 @@ export function cappedNote(t: T, n: number, capped: boolean, more: boolean): str
   return capped && !more ? t("search.cappedNote", { n: n.toLocaleString() }) : null;
 }
 
+/** How the photos of a place were found, and how many nobody can tell (ADR-0095). Nothing that is 0. */
+export function placeText(t: T, p: { name: string; by_position: number; by_words: number; unknown: number; words_too?: boolean }, lang: string): string {
+  const n = (x: number) => x.toLocaleString(lang);
+  const found = p.by_position && p.by_words ? t("search.placeBoth", { a: n(p.by_position), b: n(p.by_words) }) : p.by_position ? t("search.placePosition", { a: n(p.by_position) }) : p.by_words ? t("search.placeWords", { b: n(p.by_words) }) : t("search.placeZero", { name: p.name });
+  // with other words in the query, those photos were not asked whether they show them
+  return found + (p.unknown ? t(p.words_too ? "search.placeLeftOut" : "search.placeUnknown", { n: n(p.unknown) }) : "");
+}
+
 /** What a chip says, and what its remove button names (SRCH-UI-017): never an internal key. */
-export function chipLabel(t: T, c: Chip, tagNames: Record<string, string>): string {
+export function chipLabel(t: T, c: Chip, tagNames: Record<string, string>, place?: string): string {
+  if (c.kind === "place") return t("search.placeChip", { name: place ?? c.value });
   if (c.kind === "person") return t("search.personChip", { name: c.value });
   if (c.kind === "soft") return t("search.softChip", { word: c.word });
   return (c.kind === "tag" && tagNames[c.value]) || c.value;

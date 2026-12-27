@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable, Collection
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -392,6 +393,191 @@ def relative_dates(q: str, today: date, tz: str = "Asia/Taipei") -> tuple[str, s
     return span["from"], span["to"], t.rest()
 
 
+# a place is a word of its own (SRCH-PLAN-037): 日本料理 is a dish, 台灣黑熊 an animal, 「日本以外」 everywhere else.
+# What may stand before it, and after it.
+_BEFORE = r"(?:(?:^|[\s,，、。.!！?？])的?|(?:在|去|到|於|從|和|與|跟|或|年|月|日|天|週))"
+_AFTER = (
+    r"(?=$|[\s,，、。.!！?？]|的|到|和|與|跟|或|拍(?=$|[\s的到攝])|(?:玩|旅行|旅遊)(?=$|[\s的時拍])|時(?=$|[\s的拍]))"
+)
+
+
+def _is_place(name: str, s: str) -> bool:
+    if name.isascii():  # "nice photo", "uk punk": only after a word that says where
+        return re.search(rf"\b(?:in|from|at|near|to)\s+{re.escape(name)}(?![a-z])", s) is not None or s.strip() == name
+    return re.search(rf"{_BEFORE}{re.escape(name)}{_AFTER}", s) is not None
+
+
+# names that are ordinary words too: only 「在信義」, 「信義拍的」 mean the place (ADR-0095)
+WEAK_PLACES = frozenset(
+    {
+        "春日",
+        "信義",
+        "中山",
+        "中正",
+        "大同",
+        "和平",
+        "仁愛",
+        "復興",
+        "光復",
+        "三民",
+        "民族",
+        "民生",
+        "大安",
+        "成功",
+        "平安",
+        "太平",
+        "安定",
+        "永安",
+        "自由",
+        "光明",
+        "新興",
+        "永和",
+        "永康",
+        "三星",
+        "大樹",
+        "五股",
+        "觀音",
+        "七星",
+        "花園",
+        "公園",
+        "溫泉",
+        "長安",
+        "朝日",
+        "日出",
+        "太陽",
+        "月光",
+        "明日",
+        "新生",
+        "希望",
+        "幸福",
+        "長濱",
+        "大社",
+        "高樹",
+        "仁德",
+        "東山",
+        "東區",
+        "西區",
+        "南區",
+        "北區",
+        "中區",
+    }
+)
+_THERE = r"(?:在|去|到|於|從)"
+_IN = r"(?<![a-z])(?:in|from|at|near|to)\s+(?:the\s+)?"
+_AND = r"(?<![a-z])(?:and|or|to)\s+$|[,&]\s*$"
+# 除夕 and 別人 are no no
+_NO = re.compile(
+    r"(?:不(?:是|要|想|含|包括)?|沒(?:有|去過|到過|在)?|非|除了|除去|扣掉|(?<![a-z])(?:not|except|outside|without)\s+)"
+    r"(?:在|去|到|(?:in|from|at)\s+)?$"
+)
+_ELSEWHERE = ("以外", "之外", "外的")
+_NOT_AFTER = (*_ELSEWHERE, "人", "語", "文")
+# English words that are towns too: not even offered
+_WORDS_TOO = frozenset(
+    {
+        "nice",
+        "bath",
+        "reading",
+        "mobile",
+        "orange",
+        "turkey",
+        "china",
+        "victoria",
+        "sandy",
+        "beach",
+        "park",
+        "lake",
+        "bay",
+        "hill",
+        "spring",
+        "sale",
+        "rugby",
+        "buffalo",
+        "phoenix",
+        "cork",
+        "split",
+        "bari",
+        "essen",
+        "deal",
+        "ware",
+        "nancy",
+        "tours",
+        "angers",
+        "male",
+        "bergen",
+        "chester",
+        "lima",
+        "mary",
+        "surprise",
+        "eagle",
+    }
+)
+_PHOTOS = re.compile(
+    r"\s*(?:的?(?:照片|相片|圖片)|(?<![a-z])(?:photos?|pictures?|pics|trip|travel|vacation)(?![a-z]))\s*"
+)
+
+
+def _library_place(
+    t: _Text, places: Collection[str], explain: list[str], nested: Callable[[str, str], bool] | None = None
+) -> tuple[dict[str, str] | None, dict[str, Any]]:
+    """A place where the library has photos (ADR-0095): the filter, or, when it is not sure, what the page can offer.
+    ``places`` are written as ``opagent_geo.areas.norm`` writes them; ``nested(a, b)``: all photos of a are in b."""
+    s = t.s.lower().replace("臺", "台")
+    if len(s) != len(t.s):
+        return None, {}
+    spans: list[tuple[int, int, str]] = []
+    for name in sorted((n for n in places if len(n) > 1 and n in s), key=lambda n: (-len(n), n)):
+        edge = "(?<![a-z]){}(?![a-z])" if name.isascii() else "{}"
+        for m in re.finditer(edge.format(re.escape(name)), s):
+            if all(m.end() <= a or m.start() >= b for a, b, _ in spans):
+                spans.append((m.start(), m.end(), name))
+    spans.sort()
+    for n in range(len(spans) - 1, 0, -1):  # 日本東京, "Tokyo, Japan": one place, the narrower of the two
+        (a, b, first), (c, d, second) = spans[n - 1], spans[n]
+        if nested and re.fullmatch(r"[\s,，]*", s[b:c]):
+            one = second if nested(second, first) else first if nested(first, second) else None
+            if one:
+                spans[n - 1 : n + 1] = [(a, d, one)]
+    for a, b, name in spans:
+        if _NO.search(s[:a]) or s[b:].startswith(_ELSEWHERE):  # not understood, and never taken for its opposite
+            return None, {"place_not": name}
+    sure: list[tuple[int, int, str]] = []
+    offers: list[str] = []
+    for a, b, name in spans:
+        before, after = s[:a], s[b:]
+        ends = re.match(_AFTER, after) is not None
+        if name.isascii():  # "nice", "bath": a word like any other, unless told where
+            if told := re.search(rf"{_IN}$", before):
+                sure.append((told.start(), b, name))
+            elif sure and re.search(_AND, before):
+                sure.append((a, b, name))
+            elif name not in _WORDS_TOO and not _PHOTOS.sub("", s[:a] + s[b:]).strip(" ,."):
+                offers.append(name)
+            continue
+        there = re.search(rf"{_THERE}$", before)
+        starts = re.search(rf"{_BEFORE}$", before)
+        if name in WEAK_PLACES:
+            good = bool((there and ends) or (starts and re.match(r"拍(?=$|[\s的到攝])", after)))
+        else:
+            good = bool(starts and ends)
+        if good:
+            sure.append((there.start() if there else a, b, name))
+        elif starts and not after.startswith(_NOT_AFTER) and (name in WEAK_PLACES or len(after.strip()) >= 2):
+            offers.append(name)
+    named = list(dict.fromkeys(n for _, _, n in sure))
+    if len(named) > 1:  # 「從東京到巴黎」: one of them would leave the other as a word no photo has
+        return None, {"place_offers": named}
+    if not named:
+        return None, {"place_offers": list(dict.fromkeys(offers))} if offers else {}
+    a, b, name = sure[0]
+    trip = re.match(r"(?:玩|旅行|旅遊)?時?(?=$|[\s的拍])", s[b:])  # 「台北旅行的照片」
+    b += len(trip.group(0)) if trip else 0
+    a -= 1 if a and s[a - 1] == "的" else 0  # 「去年的台北」
+    t.s = t.s[:a] + " " + t.s[b:]
+    explain.append(f"「{name}」→ 地點")
+    return {"name": name}, {}
+
+
 def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | None:
     if gazetteer is None:
         return None
@@ -399,8 +585,8 @@ def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | Non
     for name in gazetteer.names():
         if not name or name not in lowered:
             continue
-        if re.fullmatch(r"[a-z ]+", name) and not re.search(rf"(?<![a-z]){re.escape(name)}(?![a-z])", lowered):
-            continue  # latin names only as whole words
+        if not _is_place(name, lowered):
+            continue
         t.take_word(name)
         cc = gazetteer.country(name)
         if cc:
@@ -414,6 +600,9 @@ def _place(t: _Text, gazetteer: Any, explain: list[str]) -> dict[str, str] | Non
         explain.append(f"「{name}」→ {p.name}（{p.admin1}, {p.country_code}）{more}")
         return {"city": p.name, "admin1": p.admin1, "country_code": p.country_code}
     return None
+
+
+TAKEN_THERE = re.compile(r"^\s*在?(\S(?:.*\S)?(?<![自空航偷街跟抓翻]))\s*拍(?:攝|到)?的?\s*(?:照片|相片|圖片)?\s*$")
 
 
 def _when_words(t: _Text) -> None:
@@ -491,8 +680,14 @@ def plan(
     vocabulary: dict[str, str] | None = None,
     persons: dict[str, str] | None = None,
     scopes: set[str] | None = None,
+    cameras: bool = True,
+    places: Collection[str] = (),
+    nested: Callable[[str, str], bool] | None = None,
 ) -> dict[str, Any]:
-    """Plan a query. Never raises: anything unexpected leaves the whole query as plain text."""
+    """Plan a query. ``gazetteer`` and ``cameras`` only for a caller that applies those filters: a word taken out of
+    the text and then not used listed the whole library (SRCH-PLAN-038).
+
+     Never raises: anything unexpected leaves the whole query as plain text."""
     global _VOCAB
     tzname = str(tz)
     try:
@@ -509,14 +704,16 @@ def plan(
             filters["month_day"] = span["month_day"]  # every year's (SRCH-PLAN-026)
         elif span:
             filters["taken_at"] = span
-        place = _place(t, gazetteer, explain)
+        place, about = _library_place(t, places, explain, nested) if places else (_place(t, gazetteer, explain), {})
         if place:
             filters["place"] = place
-        cam = _camera(t, explain)
+        cam = _camera(t, explain) if cameras else None
         if cam:
             filters["camera_make"] = cam
         if span or place:
             _when_words(t)
+        else:  # 「在日本拍的照片」, 「iPhone 拍的」 with nothing taken out: 日本, iPhone are what is looked for
+            t.s = TAKEN_THERE.sub(r"\1", t.s)
         tags = _tags(t, vocabulary, explain)
         if tags:
             filters["tags_any"] = tags
@@ -529,7 +726,12 @@ def plan(
         return {
             "text": text,
             "filters": filters,
-            "planner": {"source": "rules", "confidence": max(confidence, 0.0), "explain": explain},
+            "planner": {
+                "source": "rules",
+                "confidence": max(confidence, 0.0),
+                "explain": explain,
+                **about,
+            },
         }
     except Exception:
         return {"text": q or "", "filters": {}, "planner": {"source": "rules", "confidence": 0.0, "explain": []}}

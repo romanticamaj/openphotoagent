@@ -3,7 +3,7 @@ name = "opagent-geo"
 version = "0.0.1"
 requires-python = ">=3.12"
 description = "Offline place names (GeoNames extract) for search and the viewer (05 §1.2 place, 10 §2.5)"
-dependencies = []
+dependencies = ["numpy>=2.0"]
 
 [build-system]
 requires = ["hatchling"]
