@@ -1561,6 +1561,9 @@
     "retry": "Check again"
   },
   "modelHub": {
+    "picksTitle": "Models you can download here",
+    "picksNote": "These versions are verified and run on this computer.",
+    "onlyEnglish": "The online catalogue is searched by English names only; built-in models are found in either language.",
     "why": "Needs about {need} GB of graphics memory; this computer has {have} GB",
     "pause": "Pause",
     "pauseOf": "Pause downloading {name}",

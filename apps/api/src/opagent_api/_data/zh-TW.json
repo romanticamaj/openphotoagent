@@ -1561,6 +1561,9 @@
     "retry": "重新檢查"
   },
   "modelHub": {
+    "picksTitle": "可以直接下載的模型",
+    "picksNote": "這些版本已經過驗證，可以在這台電腦上執行。",
+    "onlyEnglish": "線上目錄只能用英文名稱搜尋；內建的模型可以用中文找。",
     "why": "約需 {need} GB 顯示記憶體，這台有 {have} GB",
     "pause": "暫停",
     "pauseOf": "暫停下載 {name}",

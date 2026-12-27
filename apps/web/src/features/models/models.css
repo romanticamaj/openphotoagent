@@ -173,3 +173,9 @@
 .download-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .download-ask p { flex: 1 1 100%; }
 .download-stuck { color: var(--warning); }
+.model-picks { margin-top: 22px; }
+.model-picks ul { margin-top: 10px; }
+.model-picks li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: center; gap: 2px 18px; padding: 12px 2px; border-top: 1px solid var(--border); }
+.model-picks a { display: inline-flex; align-items: center; gap: 4px; min-height: var(--control-sm); font-size: 15px; }
+.model-picks a:hover { text-decoration: underline; text-underline-offset: 4px; }
+@container (max-width: 550px) { .model-picks li { grid-template-columns: minmax(0, 1fr); } }
