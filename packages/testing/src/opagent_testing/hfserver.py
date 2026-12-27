@@ -2,9 +2,9 @@
 
 ``/api/models/{repo}`` (siblings + LFS sha256), ``/{repo}/resolve/{rev}/{path}`` → 302 → ``/cdn/{sha}`` with
 ``Range`` / ``If-Range`` / ``ETag``. Scenarios (09a DL-*): ``ok``, ``drop-at-50%``, ``bad-sha``, ``bad-sha-once``,
-``etag-changed``, ``429-retry-after-5``, ``401``, ``403-gated``, ``404``, ``5xx-x3``. ``rate_bps`` throttles each
-CDN connection, ``total_bps`` all of them together (a host with a fixed uplink). Every request is logged with open/close times so tests can assert "socket closed within 2 s" and
-"no GET happened".
+``etag-changed``, ``429-retry-after-5``, ``401``, ``403-gated``, ``404``, ``5xx-x3``.
+``rate_bps`` throttles each CDN connection, ``total_bps`` all of them together (a host with a fixed uplink). Every
+request is logged with open/close times so tests can assert "socket closed within 2 s" and "no GET happened".
 """
 
 from __future__ import annotations

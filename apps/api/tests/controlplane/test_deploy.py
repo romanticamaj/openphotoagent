@@ -232,9 +232,7 @@ def test_deploy_001_compose(tmp_path):
     cp = ["-p", "opa-cp", "-f", "deploy/compose/controlplane.yml"]
     # Linux has no host.docker.internal by itself, and neither ``compose run`` nor ``up`` takes --add-host
     hosts = tmp_path / "hosts.yml"
-    hosts.write_text(
-        'services:\n  worker:\n    extra_hosts: ["host.docker.internal:host-gateway"]\n', encoding="utf-8"
-    )
+    hosts.write_text('services:\n  worker:\n    extra_hosts: ["host.docker.internal:host-gateway"]\n', encoding="utf-8")
     wk = ["-p", "opa-wk", "-f", "deploy/compose/worker.yml", "-f", str(hosts)]
     try:
         _compose(*cp, "up", "-d", "--build", "--wait", env=env)
