@@ -2180,6 +2180,13 @@
     }
   },
   "ask": {
+    "newThread": "新對話",
+    "go": {
+      "duplicates": "開啟重複照片",
+      "assistant": "開啟助手設定",
+      "map": "開啟地圖",
+      "faces": "開啟人臉設定"
+    },
     "open": "✦ 問 AI",
     "title": "問你的照片",
     "close": "關閉",

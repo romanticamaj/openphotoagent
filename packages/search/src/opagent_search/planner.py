@@ -240,6 +240,18 @@ def _dates(t: _Text, today: date, tz: str, explain: list[str]) -> dict[str, str]
             lo, hi = min(first_day, last_day), max(first_day, last_day)
             explain.append(f"「{m.group(0).strip()}」→ {_iso(lo)} – {_iso(hi)}")
             return _range(lo, hi + timedelta(days=1))
+    # a range of months, 「2024 年 3 月到 5 月」 「去年 6-8 月」: all of them (SRCH-PLAN-036)
+    m = t.take(
+        r"(?<!\d)(?:(1[89]\d\d|20\d\d)\s*年|(前年|去年|今年))\s*的?\s*(1[0-2]|0?[1-9])\s*月?\s*(?:到|至|~|～|－|–|—|-)\s*"
+        r"(?:(1[89]\d\d|20\d\d)\s*年\s*)?(1[0-2]|0?[1-9])\s*月(?!\s*\d)份?"
+    )
+    if m:
+        y1 = int(m.group(1)) if m.group(1) else today.year - {"前年": 2, "去年": 1, "今年": 0}[m.group(2)]
+        m_from = date(y1, int(m.group(3)), 1)
+        m_to = date(int(m.group(4) or y1), int(m.group(5)), 1)
+        lo, hi = min(m_from, m_to), max(m_from, m_to)
+        explain.append(f"「{m.group(0).strip()}」→ {lo:%Y-%m} – {hi:%Y-%m}")
+        return _range(lo, _next_month(hi.year, hi.month))
     # a whole date, 「2025年11月10日」 「2025/11/10」: that day (SRCH-PLAN-023)
     m = t.take(r"(?<!\d)(1[89]\d\d|20\d\d)\s*[年/.-]\s*(1[0-2]|0?[1-9])\s*[月/.-]\s*(3[01]|[12]\d|0?[1-9])\s*[日號]?")
     if m:

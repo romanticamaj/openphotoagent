@@ -2180,6 +2180,13 @@
     }
   },
   "ask": {
+    "newThread": "New chat",
+    "go": {
+      "duplicates": "Open duplicates",
+      "assistant": "Open assistant settings",
+      "map": "Open the map",
+      "faces": "Open face settings"
+    },
     "open": "✦ Ask AI",
     "title": "Ask your photos",
     "close": "Close",

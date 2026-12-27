@@ -11,10 +11,15 @@ import { readOnlyDemo } from "../../lib/demo";
 import { AskVideo } from "./AskVideo";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { api, mediaUrl } from "../../lib/api";
+import { memoryGrid } from "../memories/OnThisDay";
+import { forgetThread, loadThread, saveThread } from "./thread";
 import { initialTurn, photoStatus, reduce, renderAnswer, seconds, streamAsk, type Step, type Turn } from "./stream";
+
+const Lightbox = lazy(() => import("../viewer/Lightbox").then((m) => ({ default: m.Lightbox })));
 
 const SLOW_OK = "opa.ask.slowLocal";
 /** How far from the end still counts as reading the newest message. */
@@ -34,17 +39,34 @@ function slowAccepted(): boolean {
   }
 }
 
-export function useAsk() {
-  const [turns, setTurns] = useState<Turn[]>([]);
+/** What was asked about single photos, until the page goes: the viewer builds its panel again for every photo, and
+ * going back to one had lost its questions (ASK-UI-082). */
+let photoTurns: Turn[] = [];
+const PHOTO_TURNS = 60;
+
+/** `kept`: the panel's conversation, which outlives the panel (ASK-UI-077); 「問這張」 has its own while the viewer is open. */
+export function useAsk(kept = false) {
+  const [start] = useState(() => (kept ? loadThread() : { id: null, turns: photoTurns }));
+  const [turns, setTurns] = useState<Turn[]>(start.turns);
+  const conversation = useRef<string | null>(start.id);
+  useEffect(() => {
+    if (kept && turns.length) saveThread({ id: conversation.current, turns });
+    if (!kept) photoTurns = turns.filter((x) => x.status !== "streaming").slice(-PHOTO_TURNS);
+  }, [kept, turns]);
   const abort = useRef<AbortController | null>(null);
   const busy = turns.at(-1)?.status === "streaming";
   const run = async (question: string, extra: Record<string, unknown> = {}) => {
     const idx = turns.length;
-    setTurns((ts) => [...ts, initialTurn(question)]);
+    const about = (extra.context as { scope?: string; photo_ids?: string[] } | undefined)?.scope === "photo" ? (extra.context as { photo_ids: string[] }).photo_ids[0] : undefined;
+    setTurns((ts) => [...ts, { ...initialTurn(question), ...(about ? { about } : {}) }]);
     abort.current = new AbortController();
     await streamAsk(
-      { message: question, ...extra },
-      (e) => setTurns((ts) => ts.map((t, i) => (i === idx ? reduce(t, e) : t))),
+      { message: question, ...extra, ...(kept && conversation.current ? { conversation_id: conversation.current } : {}) },
+      (e) => {
+        const id = e.event === "turn.started" ? (e.data as { conversation_id?: string | null }).conversation_id : undefined;
+        if (id) conversation.current = id;
+        setTurns((ts) => ts.map((t, i) => (i === idx ? reduce(t, e) : t)));
+      },
       abort.current.signal,
     ).catch(() => setTurns((ts) => ts.map((t, i) => (i === idx && t.status === "streaming" ? { ...t, status: "failed" } : t))));
   };
@@ -54,7 +76,14 @@ export function useAsk() {
   };
   const showVideo = (question: string, video: VideoIntent) =>
     setTurns((ts) => [...ts, { ...initialTurn(question), mode: "local", status: "completed", video }]);
-  return { turns, busy, run, showVideo, stop };
+  const reset = () => {
+    if (busy) stop();
+    abort.current?.abort();
+    conversation.current = null;
+    forgetThread();
+    setTurns([]);
+  };
+  return { turns, busy, run, showVideo, stop, reset };
 }
 
 function StepRow({ s }: { s: Step }) {
@@ -143,7 +172,7 @@ export function chipLabel(t: (k: string, o?: Record<string, unknown>) => string,
 
 const STRIP = 8;
 
-function Answer({ text, onPhoto, hashes }: { text: string; onPhoto?: (id: string) => void; hashes?: Record<string, string | null> }) {
+function Answer({ text, onPhoto, hashes }: { text: string; onPhoto?: (id: string, from: HTMLElement) => void; hashes?: Record<string, string | null> }) {
   const { t } = useTranslation();
   const parts = renderAnswer(text);
   const photos = parts.filter((p) => p.kind === "photo");
@@ -157,7 +186,7 @@ function Answer({ text, onPhoto, hashes }: { text: string; onPhoto?: (id: string
           {photos.map((p) =>
             p.kind === "photo" ? (
               <li key={p.id}>
-                <button type="button" onClick={() => onPhoto?.(p.id)} aria-label={t("ask.openPhoto")} className="block overflow-hidden rounded-[var(--radius-sm)]">
+                <button type="button" onClick={(e) => onPhoto?.(p.id, e.currentTarget)} aria-label={t("ask.openPhoto")} className="block overflow-hidden rounded-[var(--radius-sm)]">
                   <img src={mediaUrl(p.id, "t512", hashes?.[p.id])} alt="" width={72} height={72} className="h-[72px] w-[72px] object-cover" />
                 </button>
               </li>
@@ -169,9 +198,30 @@ function Answer({ text, onPhoto, hashes }: { text: string; onPhoto?: (id: string
   );
 }
 
-export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filters: Record<string, unknown>, text: string) => void; onOpen?: () => void }) {
+/** Where to go for what a question cannot do here (ASK-UI-081): the server's notice codes. */
+const PLACES = {
+  go_duplicates: ["/duplicates", "ask.go.duplicates"],
+  about_app: ["/settings/assistant", "ask.go.assistant"],
+  place_unused: ["/map", "ask.go.map"],
+  faces_off: ["/settings/faces", "ask.go.faces"],
+} as const;
+
+export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRerun: (filters: Record<string, unknown>, text: string) => void; onOpen?: () => void; /** a photo of the answer, among the others of it */ onPhoto?: (from: HTMLElement, ids: string[], at: number, hashes?: Record<string, string | null>) => void }) {
   const { t } = useTranslation();
   const [edited, setEdited] = useState<Record<string, unknown> | null>(null);
+  const [noText, setNoText] = useState(false);
+  // one word, one chip: a subject that is a tag as well shows as the tag, and goes with it (ASK-UI-080)
+  const applied = turn.filters?.applied ?? {};
+  const tagged = ((applied.tags_any as string[] | undefined) ?? []).map((k) => turn.filters?.names?.[k]);
+  const asTag = Boolean(turn.filters?.carried && tagged.length === 1 && tagged[0] === turn.filters.text);
+  const carried = turn.filters?.carried && turn.filters.text && !noText && !asTag ? turn.filters.text : null;
+  // the number is said once: an answer that is only 「找到 3 張。」 gives way to the line above the photos, and one that
+  // names the number in its own words needs no such line (ASK-UI-079)
+  const n = turn.photos?.role === "candidates" ? turn.photos.total : 0;
+  const plain = turn.text.replace(/[,，]/g, "").trim();
+  const onlyCount = n > 0 && turn.status === "completed" && !turn.photos?.alike && plain === `找到 ${n} 張。`;
+  const saysCount = new RegExp(`(^|\\D)${n}(\\D|$)`).test(plain);
+  const cited = renderAnswer(turn.text).flatMap((p) => (p.kind === "photo" ? [p.id] : []));
   const filters = edited ?? turn.filters?.applied ?? {};
   return (
     <article className="ask-turn">
@@ -183,21 +233,27 @@ export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filt
       <div data-testid="ask-assistant" className="ask-bubble ask-assistant space-y-2">
       <span className="sr-only">{t("ask.ai")}：</span>
       <Steps steps={turn.steps} running={turn.status === "streaming"} />
-      {turn.filters && Object.keys(turn.filters.applied).length > 0 ? (
+      {turn.filters && (Object.keys(turn.filters.applied).length > 0 || turn.filters.carried) ? (
         <div className="flex flex-wrap items-center gap-2">
+          {carried ? (
+            // the subject a follow-up took over from the question before it (ASK-UI-080)
+            <button type="button" aria-label={t("ask.removeChip", { label: t("ask.chipText", { text: carried }) })} onClick={() => { setNoText(true); setEdited(filters); }} className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">
+              {t("ask.chipText", { text: carried })} ×
+            </button>
+          ) : null}
           {Object.entries(filters).map(([k, v]) => (
             <button
               key={k}
               type="button"
               aria-label={t("ask.removeChip", { label: chipLabel(t, k, v, turn.filters?.names) })}
-              onClick={() => setEdited(Object.fromEntries(Object.entries(filters).filter(([x]) => x !== k)))}
+              onClick={() => { if (asTag && k === "tags_any") setNoText(true); setEdited(Object.fromEntries(Object.entries(filters).filter(([x]) => x !== k))); }}
               className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs"
             >
               {chipLabel(t, k, v, turn.filters?.names)} ×
             </button>
           ))}
           {edited !== null ? (
-            <button type="button" onClick={() => onRerun(edited, turn.filters?.text ?? "")} className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-2 py-0.5 text-xs text-[var(--accent-fg)]">
+            <button type="button" onClick={() => onRerun(edited, noText ? "" : (turn.filters?.text ?? ""))} className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-2 py-0.5 text-xs text-[var(--accent-fg)]">
               {t("ask.rerun")}
             </button>
           ) : null}
@@ -210,8 +266,11 @@ export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filt
           <span aria-hidden="true" className="ask-dots"><i /><i /><i /></span>
         </p>
       ) : null}
-      {turn.text ? <Answer text={turn.text} hashes={turn.photos?.hashes} /> : null}
+      {turn.text && !onlyCount ? <Answer text={turn.text} hashes={turn.photos?.hashes} onPhoto={onPhoto && ((id, from) => onPhoto(from, cited, cited.indexOf(id), turn.photos?.hashes))} /> : null}
       {turn.video && <AskVideo intent={turn.video} onOpen={onOpen} />}
+      {turn.notices.flatMap((n) => (n.code in PLACES ? [PLACES[n.code as keyof typeof PLACES]] : [])).map(([to, label]) => (
+        <p key={to} className="text-sm"><Link to={to} onClick={onOpen} className="ask-primary">{t(label)}</Link></p>
+      ))}
       {turn.notices.some((notice) => notice.code === "organize_clarify") && (
         // why there is no plan, and the one place plans are made: a link only, nothing here applies anything (ASK-UI-062)
         <div data-testid="ask-organize-card" className="ask-card text-sm">
@@ -239,7 +298,7 @@ export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filt
         </div>
       ) : null}
       {/* nothing found is said by the answer: 「找到 0 張」 after it said it again (round 140, ASK-UI-025) */}
-      {turn.photos && turn.photos.role === "candidates" && turn.photos.total > 0 ? (
+      {turn.photos && turn.photos.role === "candidates" && turn.photos.total > 0 && (turn.photos.alike || onlyCount || !saysCount) ? (
         <p data-testid="ask-photos-total" className="text-sm text-[var(--text-muted)]">
           {t(turn.photos.alike ? "ask.foundAlike" : "ask.found", { n: turn.photos.total.toLocaleString(), more: turn.photos.alike?.toLocaleString() })}
         </p>
@@ -248,9 +307,11 @@ export function TurnView({ turn, onRerun, onOpen }: { turn: Turn; onRerun: (filt
         // what the answer is about, next to it: a number alone is hard to trust (ASK-UI-010)
         <div className="space-y-1">
           <ul data-testid="ask-photos" aria-label={t("ask.cited")} className="grid grid-cols-4 gap-1">
-            {turn.photos.items.slice(0, STRIP).map((id) => (
+            {turn.photos.items.slice(0, STRIP).map((id, i) => (
               <li key={id}>
-                <img src={mediaUrl(id, "t256", turn.photos?.hashes?.[id])} alt="" loading="lazy" className="aspect-square w-full rounded-[var(--radius-sm)] object-cover" />
+                <button type="button" className="ask-photo block w-full" aria-label={t("ask.openPhoto")} onClick={(e) => onPhoto?.(e.currentTarget, turn.photos!.items, i, turn.photos?.hashes)}>
+                  <img src={mediaUrl(id, "t256", turn.photos?.hashes?.[id])} alt="" loading="lazy" className="aspect-square w-full rounded-[var(--radius-sm)] object-cover" />
+                </button>
               </li>
             ))}
           </ul>
@@ -289,7 +350,9 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
   const [demoQuery, setDemoQuery] = useState("");
   const settings = useQuery({ queryKey: ["assistant-settings"], queryFn: api.assistantSettings, enabled: open && !demo });
   const sugg = useQuery({ queryKey: ["ask-suggestions"], queryFn: () => api.askSuggestions(), enabled: open && !demo });
-  const { turns, busy, run, showVideo, stop } = useAsk();
+  const { turns, busy, run, showVideo, stop, reset } = useAsk(true);
+  const [viewing, setViewing] = useState<{ photos: Array<{ id: string; ch?: string }>; at: number } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [q, setQ] = useState("");
   const [slow, setSlow] = useState(slowAccepted);
   // An explicit selection is an attachment for just one local draft. Never reuse the previous text.
@@ -354,6 +417,9 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
           </span>
         ) : null}
         <span className="flex-1" />
+        {turns.length ? (
+          <button type="button" className="chip" onClick={() => { reset(); setQ(""); input.current?.focus(); }}>{t("ask.newThread")}</button>
+        ) : null}
         <PanelClose label={t("ask.closePanel")} onClose={onClose} />
       </header>
       {cloud ? (
@@ -396,7 +462,7 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
         aria-live="polite"
       >
         {turns.map((turn, i) => (
-          <TurnView key={i} turn={turn} onOpen={onClose} onRerun={(filters, text) => void run(turn.question, { filters, text })} />
+          <TurnView key={i} turn={turn} onOpen={onClose} onPhoto={(from, ids, at, hashes) => { opener.current = from; setViewing({ photos: ids.map((id) => ({ id, ch: hashes?.[id] ?? undefined })), at }); }} onRerun={(filters, text) => void run(turn.question, { filters, text })} />
         ))}
         {demo && !ids && (
           <div className="space-y-2 text-sm">
@@ -456,6 +522,10 @@ export function AskPanel({ open, onClose, local = false, closing = false }: { op
           )}
         </form>
       )}
+      {viewing ? createPortal(
+        <Suspense fallback={null}>
+          <Lightbox start={viewing.at} grid={memoryGrid(viewing.photos)} onClose={() => { setViewing(null); window.setTimeout(() => opener.current?.focus(), 0); }} />
+        </Suspense>, document.body) : null}
     </aside>
   );
 }
@@ -471,7 +541,8 @@ export function AskPhoto({ assetId, focusTick, takeFocus }: { assetId: string; f
   const sugg = useQuery({ queryKey: ["ask-suggestions", assetId], queryFn: () => api.askSuggestions(assetId) });
   const { turns, busy, run } = useAsk();
   const [q, setQ] = useState("");
-  const last = turns.at(-1);
+  const mine = turns.filter((x) => x.about === assetId); // another photo has its own questions
+  const last = mine.at(-1);
   const go = (text: string) => {
     if (!text.trim() || busy) return;
     setQ("");
@@ -516,7 +587,17 @@ export function AskPhoto({ assetId, focusTick, takeFocus }: { assetId: string; f
           {photoStatus(last, i18n.language)}
         </p>
       ) : null}
-      {last?.text ? <Answer text={last.text} /> : null}
+      {/* what was asked and what was said, the newest last (ASK-UI-082): each answer replaced the one before */}
+      {mine.length ? (
+        <div role="log" aria-label={t("ask.photo.title")} className="ask-photo-log space-y-2">
+          {mine.map((x, i) => (
+            <div key={i} className="space-y-1">
+              <p data-who="you" className="ask-bubble ask-user text-sm">{x.question}</p>
+              {x.text ? <div data-who="ai"><Answer text={x.text} /></div> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }

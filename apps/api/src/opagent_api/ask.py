@@ -23,6 +23,7 @@ from fastapi.responses import StreamingResponse
 from opagent_assistant import grounding as G
 from opagent_assistant.llm import FakeLLM, Reply
 from opagent_assistant.loop import Budget, loop_enabled
+from opagent_assistant.memory import merge
 from opagent_core.ids import uuid7
 from opagent_db.schema import (
     asset,
@@ -76,12 +77,88 @@ MOST = re.compile(
 )
 # words that ask, not words to look for: 「那 2025 年的呢？」 searched 「那 呢」 and found nothing (ASK-RET-005)
 QUESTION_WORDS = re.compile(
-    r"^\s*(?:那麼|那|還有|然後|另外)|有哪些|拍了哪些|拍了什麼|都拍了?些?什麼|是什麼|什麼|哪些|[呢嗎吧啊呀耶]"
+    r"^\s*(?:那麼|那(?![個些天年月時種張位])|還有|然後|另外)|有哪些|拍了哪些|拍了什麼|都拍了?些?什麼|是什麼|什麼|哪些|[呢嗎吧啊呀耶]"
 )
 EMPTY_WORDS = re.compile(r"[的了在和與跟、，。？?！!\s]|照片|相片|圖片|photos?|pictures?", re.IGNORECASE)
 # 「拍了什麼」 over a date or a person: the answer also says what the photos mostly show (ASK-RET-006)
 WHAT_IS_IN = re.compile(r"拍了?(?:些)?什麼|有哪些|拍了哪些|what did i (?:take|shoot)", re.IGNORECASE)
 EDITED = "使用你編輯的條件"
+# a question that leans on the one before it (ASK-CONV-001/002). A wrong carry-over is worse than none: 「那個資料夾」,
+# 「那天」 and 「那你呢」 name something of their own
+NOT_THAT = r"(?![個些天年月時種張位邊裡你妳我他她它])"
+WHAT_ABOUT = re.compile(
+    rf"^\s*(?:那麼|那{NOT_THAT}|換成|what about|how about)|^(?!.*[你妳我他她它]\s*呢).*呢\s*[？?]?\s*$", re.IGNORECASE
+)
+THOSE = r"(?:這些|那些|其中|裡面)(?:照片|相片)?(?:裡面|裡|中|當中)?"
+NARROW = re.compile(rf"^\s*(?:只要|只看|只留|再|{THOSE}|only\b|of those)", re.IGNORECASE)
+NARROW_WORDS = re.compile(rf"只要|只看|只留|^\s*再|{THOSE}|有沒有|有哪些|有幾張|有|only|of those", re.IGNORECASE)
+HOW_MANY = re.compile(
+    r"^\s*(?:那麼|那)?(?:總共|一共)?有?(?:幾張|多少張?)[呢？?]*\s*$|^\s*how many\s*\??\s*$", re.IGNORECASE
+)
+ANY_DATE = re.compile(
+    r"(?:不要|不用|取消|別)(?:再)?限定?(?:年份|日期|時間)|不限(?:年份|日期|時間)|(?:所有|任何|全部)(?:的)?(?:年份|日期|時間)"
+    r"|any (?:date|year|time)",
+    re.IGNORECASE,
+)
+
+
+def follows(q: str) -> bool:
+    return any(p.search(q) for p in (WHAT_ABOUT, NARROW, HOW_MANY, ANY_DATE))
+
+
+# what it does not do, answered as what it is: each of these said 「找不到符合條件的照片」 (ASK-ACT-016)
+DUPLICATES = re.compile(r"(?:刪|清|整理|移|丟).{0,8}重複|重複.{0,8}(?:刪|清|整理|移|丟)")
+DELETE = re.compile(r"刪掉|刪除|刪了|丟掉|\b(?:delete|erase)\b", re.IGNORECASE)
+ABOUT = re.compile(
+    r"(?:什麼|哪個|哪一個|哪種)(?:AI)?\s*模型|(?:會|有沒有|是否).{0,6}(?:上傳|外流|離開)|隱私"
+    r"|(?:which|what) model|upload|privacy",
+    re.IGNORECASE,
+)
+# somebody asked for by name: 「小明的照片」 (ASK-RET-013)
+SOMEBODY = re.compile(r"(?:有沒有|有|找|看)([\u4e00-\u9fff]{2,3})的(?:照片|相片)")
+# how a name begins: a common surname, or a way to call somebody. 長頸鹿 is nobody
+NAME_BEGINS = frozenset(
+    "小阿老大王李張劉陳楊黃趙周吳徐孫朱馬胡郭林何高梁鄭羅宋謝唐韓曹許鄧蕭馮曾程蔡彭潘袁于董余蘇葉呂魏蔣田杜丁沈姜范江傅"
+    "鍾盧汪戴崔任陸廖姚方金邱夏譚韋賈鄒石熊孟秦閻薛侯雷白龍段郝孔邵史毛常萬顧賴武康賀嚴尹錢施牛洪龔莊簡游詹柯紀"
+)
+
+
+def fixed_answer(q: str, context: dict[str, Any], cloud: bool) -> tuple[str, str] | None:
+    """(what to say, which card goes with it) for a question that no search answers."""
+    if context.get("scope") in ("photo", "selection"):
+        return None
+    if DUPLICATES.search(q):
+        return (
+            "重複的照片請到「重複照片」頁處理：先看每組要保留哪一張，再核准清理計畫。這裡不會移動或刪除檔案。",
+            "go_duplicates",
+        )
+    if DELETE.search(q):
+        return "這裡不會刪除照片。請先找到照片，選取後按「移到垃圾桶」；核准計畫後才會移動，而且可以復原。", "no_delete"
+    if ABOUT.search(q):
+        return (
+            "你設定了雲端模型：問題與照片的文字描述會送到那個服務，照片影像不會送出。"
+            if cloud
+            else "這裡用的是這台電腦上的模型與規則，照片和問題都不會離開這台電腦。"
+        ) + "用哪個模型可以在「助手設定」查看和更換。", "about_app"
+    return None
+
+
+def unused_place(q: str) -> str | None:
+    """The place a question names as where photos were taken: search cannot use it yet, and says so (ASK-RET-012).
+    日本料理 names a dish."""
+    from opagent_geo.gazetteer import COUNTRIES, Gazetteer
+
+    for name in Gazetteer.default().names() or COUNTRIES:
+        if len(name) < 2 or name not in q.lower():
+            continue
+        n = re.escape(name)
+        if re.search(
+            rf"(?:在|去|到|來自){n}|{n}(?:以外|拍|旅|玩|時|的(?:照片|相片|時候))|\b(?:in|from) {n}\b", q, re.IGNORECASE
+        ):
+            return name if not name.isascii() else name.title()
+    return None
+
+
 # where or when the photo was taken, not where someone in it stands (ASK-ONE-005): 「她站在哪裡？」 got the GPS answer
 WHERE = re.compile(
     "|".join(
@@ -513,6 +590,14 @@ def _count_words(text_q: str) -> str:
     return " ".join(w for w in tokenizer().words(text_q) if w not in COUNT_FILLER and not G.STAT.fullmatch(w))
 
 
+def tokenizer_key(word: str) -> str | None:
+    """The concept a word names, if any."""
+    from .labels import tokenizer
+
+    key: str | None = tokenizer().tag_key(word)
+    return key
+
+
 def searchable(text: str) -> str:
     """The words of a question that name something to look for; "" when only question words are left."""
     t = re.sub(r"\s+", " ", QUESTION_WORDS.sub(" ", text)).strip()
@@ -618,7 +703,21 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     s = _settings(st)
     keep = int(s.get("retention_days", 90)) > 0
     intent = route(body.message, body.context)
-    local_action = intent == "action"
+    fixed = fixed_answer(body.message, body.context, s.get("provider") == "openai_compat")
+    if fixed:
+        intent = "help"
+    # what the conversation is about, for a question that leans on it (ASK-CONV-001); one deleted meanwhile is new
+    prev: dict[str, Any] = {}
+    if body.conversation_id is not None:
+        with st.engine.begin() as c:
+            row = c.execute(select(conversation.c.state).where(conversation.c.id == body.conversation_id)).first()
+        if row is None:
+            body.conversation_id = None
+        elif body.filters is None and intent in ("retrieval", "count") and follows(body.message):
+            prev = row.state or {}
+    if prev and intent == "retrieval" and (prev.get("intent") == "count" or HOW_MANY.search(body.message)):
+        intent = "count"
+    local_action = intent in ("action", "help")
     cloud = not local_action and s.get("provider") == "openai_compat"
     llm = None if local_action else (getattr(st, "llm", None) or configured_llm(st, s))
     sent_before = int(getattr(llm, "bytes_out", 0) or 0)
@@ -828,6 +927,21 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             filters["persons_all"] = p["filters"]["persons_all"]
         if p["filters"].get("tags_any"):
             filters["tags_any"] = p["filters"]["tags_any"]
+        if prev:
+            narrow = NARROW.search(body.message)
+            bare = HOW_MANY.search(body.message) or ANY_DATE.search(body.message)  # names no subject
+            words = "" if bare else searchable(NARROW_WORDS.sub(" ", p["text"] or "") if narrow else p["text"] or "")
+            filters = merge(prev.get("filters") or {}, filters)
+            if words or p["filters"].get("tags_any"):  # another subject; or, 「只要…」, one more
+                if not p["filters"].get("tags_any"):
+                    filters.pop("tags_any", None)
+                if narrow:
+                    words = f"{prev.get('text') or ''} {words}".strip()
+            else:
+                words = str(prev.get("text") or "")
+            if ANY_DATE.search(body.message):
+                filters = {k: v for k, v in filters.items() if k not in ("taken_at", "month_day")}
+            p = {**p, "text": words, "filters": dict(filters)}
     from .search import tag_names
 
     keys = [str(k) for k in (filters.get("tags_any") or []) + (filters.get("tags_all") or [])]
@@ -847,6 +961,7 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             "planner_explain": explain,
             "tag_names": tnames,
             "editable": True,
+            **({"carried": True} if prev else {}),
         },
     )
     yield "step.completed", completed(sid, t0, "ok", "；".join(explain) or "以文字搜尋")
@@ -967,6 +1082,9 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
             if cloud
             else "要依人物回答，請先在「設定 › 人臉」開啟人臉辨識。"
         )
+    elif fixed:
+        final = fixed[0]
+        yield "notice", {"level": "info", "code": fixed[1], "text": final}
     elif intent == "most":
         # which month or year has the most (or fewest) photos: the facet counts, then that period's photos
         # (ASK-AGG-001); 「哪個月拍最多？」 had searched its words and answered 「找不到」
@@ -996,6 +1114,10 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
         words = _count_words(p["text"] or "") if p["filters"] else _count_words(text_q)
         cargs: dict[str, Any] = {"filters": soft, **({"query": words} if words else {})}
         yield from run("count_photos", cargs)
+        if counts and not counts[-1] and body.filters is None:  # what one condition less would find (ASK-RET-014)
+            for f in [k for k in soft if k in ("taken_at", "month_day", "persons_all")]:
+                rest = {k: v for k, v in soft.items() if k != f}
+                relax.append((f, int(H.count_photos(ctx, {**cargs, "filters": rest})["count"])))
         if counts and counts[-1]:  # what was counted, shown next to the number (the panel draws a "photos" event)
             yield from run("search_photos", {**cargs, "limit": COUNT_SHOWN})
     elif intent == "action":
@@ -1173,6 +1295,20 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
                     + "、".join(f"「{x['q']}」有 {x['n']:,} 張以上可能相關" for x in tried)
                     + "。"
                 )
+        if intent == "count" and counts == [0]:
+            answer = f"{answer.rstrip()}{G.relaxed(relax)}"
+        if intent in ("retrieval", "count") and not blocked:
+            if place := unused_place(body.message):
+                if total == 0:  # not both 「找不到」 and 「沒有用到」: it did not look there at all
+                    answer = ""
+                answer = f"{answer.rstrip()}（沒有用到地點「{place}」：這裡還不能依地點找，可以到「地圖」看。）"
+                yield "notice", {"level": "info", "code": "place_unused", "text": place}
+            who = SOMEBODY.search(body.message) if not faces_on and not total and not any(counts) else None
+            if who and who.group(1)[0] in NAME_BEGINS and not tokenizer_key(who.group(1)):
+                answer = (
+                    f"{answer.rstrip()}如果「{who.group(1)}」是人名，要先開啟人臉辨識，並為這個人命名，才能依人物找。"
+                )
+                yield "notice", {"level": "info", "code": "faces_off", "text": who.group(1)}
         for chunk in re.findall(r".{1,24}", answer, re.S):
             yield "token", {"text": chunk}
         if tried:
@@ -1183,6 +1319,12 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     total_ms = int((time.perf_counter() - t_start) * 1000)
     if keep:
         with st.engine.begin() as c:
+            if intent in ("retrieval", "count") and not blocked:
+                about = _count_words(p["text"] or "") if intent == "count" else searchable(p["text"] or "")
+                state = {"filters": filters, "text": about, "intent": intent}
+                c.execute(
+                    update(conversation).where(conversation.c.id == conv).values(state=state, updated_at=st.clock.now())
+                )
             c.execute(
                 update(message)
                 .where(message.c.id == msg_id)
