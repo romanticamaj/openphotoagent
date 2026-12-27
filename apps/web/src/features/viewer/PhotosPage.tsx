@@ -1,5 +1,5 @@
 import { applyTileSize, storedTileSize } from "../../lib/tiles";
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
+import { Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
@@ -7,6 +7,7 @@ import { PageIcon } from "../../components/StudioIcon";
 import { api } from "../../lib/api";
 import { readOnlyDemo } from "../../lib/demo";
 import { withLanguage } from "../../lib/i18n";
+import { lazyPage } from "../../lib/lazyPage";
 import { typingIn } from "../../lib/typing";
 import { memoryGrid, OnThisDay } from "../memories/OnThisDay";
 import type { Density } from "./timeline";
@@ -23,8 +24,15 @@ let faceCard: ComponentType | null = null;
 const loadFaceCard = () => import("../people/FaceOptInCard").then((m) => (faceCard = m.FaceOptInCard));
 /** how long the timeline waits for the banners above it to be decided before it shows without them (VIEW-160) */
 const BANNER_WAIT_MS = 300;
-const TimelineBatch = lazy(() => withLanguage(import("./TimelineBatch")));
-const Lightbox = lazy(() => withLanguage(import("./Lightbox")).then((m) => ({ default: m.Lightbox })));
+// Drawn at once when their code is there: `lazy` alone shows its placeholder first, and React then keeps that for
+// 300 ms, with the page frozen in the photo's transition (MOTION-073)
+const TimelineBatch = lazyPage(() => withLanguage(import("./TimelineBatch")), (m) => m.default);
+const Lightbox = lazyPage(() => withLanguage(import("./Lightbox")), (m) => m.Lightbox);
+/** Fetched as the pointer or the keyboard reaches a photo. Not at start: it is no part of the first load (PERF-003). */
+const readyViewer = () => {
+  void Lightbox.ready();
+  void TimelineBatch.ready();
+};
 const sizes = ["compact", "standard", "comfortable"] as const;
 
 export function PhotosPage() {
@@ -128,7 +136,7 @@ export function PhotosPage() {
       {gate === "banners" && FaceCard && !choosing && !picking && !scrolledAway && <FaceCard />}
       <OnThisDay gridShown={gate !== "held"} away={scrolledAway || choosing || picking} onOpen={(ids, start) => setOpen({ ord: start, grid: memoryGrid(ids) })} />
       {choosing && <Suspense fallback={<p role="status" className="desk-hint">{t("common.loading")}</p>}><TimelineBatch sel={sel} onClear={clear} /></Suspense>}
-      <div className="desk-scroll min-h-0 flex-1" data-held={gate === "held" || undefined}>
+      <div onPointerOver={readyViewer} onFocus={readyViewer} className="desk-scroll min-h-0 flex-1" data-held={gate === "held" || undefined}>
       <PhotoGrid
         density={density}
         focusAsset={back}

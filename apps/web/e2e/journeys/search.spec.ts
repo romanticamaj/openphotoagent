@@ -307,3 +307,26 @@ test.describe("motion of the results", () => {
     expect(await page.locator('[data-testid="search-result"][data-enter]').count()).toBeLessThanOrEqual(2);
   });
 });
+
+test("[MOTION-073] 回歸：第一次打開照片不停住：游標到照片上時，看圖器的程式就先載入", async ({ page }) => {
+  await page.goto("/");
+  const tile = page.locator('[role="gridcell"]').first();
+  await expect(tile).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const code = page.waitForRequest(/\/assets\/Lightbox-.*\.js/, { timeout: 3_000 });
+  await tile.hover();
+  await code; // before any press: the transition waited for it with the page frozen
+  await page.waitForTimeout(300);
+  const longest = page.evaluate(() => new Promise<number>((done) => {
+    let last = performance.now(), worst = 0;
+    const end = last + 900;
+    const f = (now: number) => { worst = Math.max(worst, now - last); last = now; if (now < end) requestAnimationFrame(f); else done(worst); };
+    requestAnimationFrame((now) => { last = now; requestAnimationFrame(f); });
+  }));
+  await tile.click();
+  await expect(page.getByTestId("lightbox")).toBeVisible();
+  const ms = await longest;
+  test.info().annotations.push({ type: "longest frame", description: `${Math.round(ms)} ms` });
+  // it stood still for 317 ms: React shows a component that is loaded late no sooner than 300 ms after its placeholder
+  expect(ms).toBeLessThan(290);
+});
