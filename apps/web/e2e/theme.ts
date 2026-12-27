@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 export type Theme = "light" | "dark";
 
-/** The app's own setting (³]©w ¡÷ ¥~Æ[) decides, and its default is dark: a light system alone changes nothing. Tests
+/** The app's own setting (è¨­å®š â†’ å¤–è§€) decides, and its default is dark: a light system alone changes nothing. Tests
  * that only emulated the system's scheme saw the dark theme twice and never the light one. */
 export async function chooseTheme(page: Page, theme: Theme) {
   await page.emulateMedia({ colorScheme: theme });
