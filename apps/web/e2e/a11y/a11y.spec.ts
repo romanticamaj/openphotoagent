@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "../fixtures";
 import { ROUTES } from "../routes";
+import { chooseTheme, expectTheme } from "../theme";
 
 // a library organized by content: every main route has real content to check
 test.use({ scenario: { photos: "library", library: true, organize: "by-content-12" } });
@@ -9,10 +10,11 @@ for (const scheme of ["light", "dark"] as const) {
   for (const lang of ["zh-TW", "en"]) {
     test(`[A11Y-001] axe 全路由 0 serious／critical — ${scheme} · ${lang}`, async ({ page, stack }) => {
       test.setTimeout(180_000);
-      await page.emulateMedia({ colorScheme: scheme });
+      await chooseTheme(page, scheme);
       const problems: string[] = [];
       for (const r of ROUTES) {
         await r.open(page, stack, lang);
+        await expectTheme(page, scheme);
         // contrast is measured on the final frame, not mid fade-in
         // content that arrives late fades in too: wait until nothing has been animating for 300 ms
         await page.evaluate(async () => {
