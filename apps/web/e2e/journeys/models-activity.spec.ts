@@ -133,3 +133,51 @@ test.describe("activity", () => {
     expect(j.counters.leased ?? 0).toBe(0); // leases given back
   });
 });
+
+test.describe("downloads", () => {
+  test.use({ scenario: { hw: "rtx5070ti-win11", photos: "trip", models: "none" } });
+
+  test("[MDL-UI-025] 模型頁：下載有進度、能暫停與繼續、取消先問；活動裡看得出是哪個模型；裝好後能移除", async ({ page, request }) => {
+    await request.post("/__e2e/slow-downloads", { data: { rate_bps: 300_000 } });
+    await page.goto("/models");
+    await page.getByRole("button", { name: /^下載推薦的/ }).click();
+    const row = page.getByRole("row", { name: /Qwen3-VL 8B/ });
+    await expect(row.getByTestId("download-amount")).toHaveText(/ \/ /, { timeout: 20_000 });
+    if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/models-downloading.png` });
+    await row.getByRole("button", { name: /^暫停下載/ }).click();
+    await expect(row.getByRole("button", { name: /^繼續下載/ })).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press("ControlOrMeta+j");
+    const drawer = page.getByRole("dialog", { name: "活動" });
+    await expect(drawer).toContainText("下載模型 · Qwen3-VL 8B");
+    if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/models-activity.png` });
+    await page.keyboard.press("Escape");
+    await row.getByRole("button", { name: /^繼續下載/ }).click();
+    await row.getByRole("button", { name: /^取消下載/ }).click();
+    await row.getByRole("button", { name: "確定取消" }).click();
+    await request.post("/__e2e/slow-downloads", { data: { rate_bps: 50_000_000 } });
+    await page.getByRole("button", { name: /^下載(其餘|推薦的) \d 個模型/ }).click({ timeout: 30_000 });
+    await expect(row).toContainText("已安裝", { timeout: 60_000 });
+    await row.getByRole("link").first().click();
+    await page.getByRole("button", { name: /^移除 / }).click();
+    await page.getByRole("button", { name: "確定移除" }).click();
+    await expect(page.getByTestId("variant-q4_k_m").getByTestId("installed")).toHaveText("未下載", { timeout: 30_000 });
+  });
+});
+
+test.describe("downloads without a network", () => {
+  test.use({ scenario: { hw: "rtx5070ti-win11", photos: "trip", models: "none", net: "off" } });
+
+  test("[MDL-UI-026] 連不上網路：模型頁說明原因，可以立即重試、看環境檢查、取消", async ({ page }) => {
+    await page.goto("/models");
+    await page.getByRole("button", { name: /^下載推薦的/ }).click();
+    // one at a time, the search model first: the other one waits its turn
+    const row = page.getByRole("row", { name: /SigLIP ?2/ });
+    await expect(row.getByRole("status").filter({ hasText: "無法連線到" })).toBeVisible({ timeout: 60_000 });
+    if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/models-offline.png` });
+    await row.getByRole("button", { name: /^立即重試/ }).click();
+    await expect(row.getByRole("status").filter({ hasText: "無法連線到" })).toBeVisible({ timeout: 60_000 });
+    await row.getByRole("button", { name: /^取消下載/ }).click();
+    await row.getByRole("button", { name: "確定取消" }).click();
+    await expect(page.getByRole("button", { name: /^下載(其餘|推薦的)/ })).toBeVisible({ timeout: 30_000 });
+  });
+});

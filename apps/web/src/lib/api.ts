@@ -384,7 +384,7 @@ export type VariantView = {
   size_estimated: boolean;
   vram_gb: { weights?: number; mmproj?: number; runtime_overhead?: number };
   ram_gb: number | null;
-  compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }>; prep?: { code: string }[] };
+  compat: { level: string; reasons: Array<{ code: string; params?: Record<string, unknown> }>; vram?: { need_gb?: number | null } | null; prep?: { code: string }[] };
   installation: { id: string; status: string } | null;
   verification?: "unknown" | "checking" | "verified" | "corrupt";
   assignment?: { tasks: string[]; mode: ModelMode; device: string | null } | null;
@@ -674,6 +674,8 @@ export const api = {
   /** `keep`: the copy that stays, for the groups where it is not the representative (SRCH-DUP-015) */
   cleanupPlan: (group_ids: string[], keep: Record<string, string> = {}) => req<{ plan_id: string; trash: number }>("POST", "/duplicates/cleanup-plan", { group_ids, keep }),
   recommendation: (worker_id: string) => req<Recommendation>("GET", `/onboarding/recommendation?worker_id=${encodeURIComponent(worker_id)}`),
+  removeInstallation: (worker_id: string, id: string) =>
+    req<{ operation_id: string; freed_bytes: number }>("DELETE", `/workers/${encodeURIComponent(worker_id)}/installations/${encodeURIComponent(id)}`),
   installCombo: (worker_id: string, variants: string[]) =>
     req<{
       operations: string[]; blocked: Array<{ variant: string; code: string }>; order?: string[];

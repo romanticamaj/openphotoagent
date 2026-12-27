@@ -2,16 +2,19 @@
 // and the recovery card after a restart (OP-006).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { Collapse } from "../../components/Presence";
 import { StudioIcon } from "../../components/StudioIcon";
-import { ApiError, api } from "../../lib/api";
+import { ApiError, api, type Operation } from "../../lib/api";
 import { formatDuration } from "../../lib/format";
 import { loadLanguage } from "../../lib/i18n";
 import { ActivityCenter } from "./ActivityCenter";
-import { fromApi, indicatorState, needsYou, type Op, opTypeKey, worthListing } from "./model";
+import { fromApi, indicatorState, needsYou, type Op, opTypeKey, opModelId, worthListing } from "./model";
+
+// its words and its question are only needed while something downloads
+const DownloadControl = lazy(() => import("../models/DownloadControl").then((m) => ({ default: m.DownloadControl })));
 
 export function useActivity() {
   return useQuery({
@@ -99,7 +102,11 @@ export function ActivityDrawer({ open, setOpen }: { open: boolean; setOpen: (v: 
           setOpen(false);
           void nav({ to: "/plans/$planId", params: { planId } });
         }}
-        actions={(op) => (
+        actions={(op) => opModelId(op) ? (
+          <Suspense fallback={null}>
+            <DownloadControl bare op={op as unknown as Operation} />
+          </Suspense>
+        ) : (
           <span className="flex gap-2">
             {["paused", "interrupted"].includes(op.status) && (
               <button type="button" className="text-sm underline" onClick={() => resume.mutate(op.id)}>

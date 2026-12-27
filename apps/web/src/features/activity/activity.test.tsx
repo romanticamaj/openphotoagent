@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "../../lib/i18n";
+import i18n from "../../lib/i18n";
 import { ActivityCenter } from "./ActivityCenter";
 import { groupOps, indicatorState } from "./model";
 import { OperationProgress } from "./OperationProgress";
@@ -27,6 +27,27 @@ describe("activity center", () => {
   it("[ACT-002] grouped by worker × lane", () => {
     const g = groupOps([op({ id: "a", lane: "gpu" }), op({ id: "b", lane: "download" }), op({ id: "c", lane: "control", worker: null })]);
     expect(g.map((x) => x.key)).toEqual(["w1 · gpu", "w1 · download", "control"]);
+  });
+
+  it("[ACT-UI-036] 回歸：兩個下載都叫「下載模型」，取消到別的那個；連不上網路只寫「等待中」", async () => {
+    await i18n.changeLanguage("zh-TW");
+    render(
+      <ActivityCenter
+        open
+        ops={[
+          op({ id: "a", subject: { kind: "variant", id: "qwen3-vl-8b-instruct@q4_k_m" } }),
+          op({ id: "b", subject: { kind: "variant", id: "siglip2-so400m-384@onnx-fp16" }, status: "waiting", waiting_reason: "NET_UNREACHABLE", error: { code: "NET_UNREACHABLE", params: { host: "huggingface.co" }, fixes: [] } }),
+          op({ id: "c", type: "scan" }),
+        ]}
+        onClose={() => {}}
+        actions={(o) => <button type="button">{`取消 ${o.id}`}</button>}
+      />,
+    );
+    expect(document.querySelector('[data-op="a"]')!.textContent).toContain("下載模型 · Qwen3-VL 8B");
+    expect(document.querySelector('[data-op="b"]')!.textContent).toContain("SigLIP 2");
+    expect(document.querySelector('[data-op="b"]')!.textContent).toContain("無法連線到 huggingface.co");
+    expect(document.querySelector('[data-op="c"]')!.textContent).not.toContain("·");
+    await i18n.changeLanguage("en");
   });
 
   it("[ACT-003] a failed row renders the problem's fixes, not just retry", () => {

@@ -167,3 +167,9 @@
 }
 .model-summary .btn, .model-summary button { margin-block-start: 8px; }
 .model-refused { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-block: 8px 0; color: var(--danger, #f0a39a); font-size: 13px; }
+.download-control { display: grid; gap: 4px; width: 100%; min-width: min(220px, 100%); }
+.download-actions { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.download-actions a.model-action { font-size: inherit; font-weight: 560; min-height: var(--control-sm); }
+.download-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.download-ask p { flex: 1 1 100%; }
+.download-stuck { color: var(--warning); }
