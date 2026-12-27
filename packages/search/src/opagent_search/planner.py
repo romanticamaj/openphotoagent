@@ -395,9 +395,10 @@ def relative_dates(q: str, today: date, tz: str = "Asia/Taipei") -> tuple[str, s
 
 # a place is a word of its own (SRCH-PLAN-037): 日本料理 is a dish, 台灣黑熊 an animal, 「日本以外」 everywhere else.
 # What may stand before it, and after it.
-_BEFORE = r"(?:(?:^|[\s,，、。.!！?？])的?|(?:在|去|到|於|從|和|與|跟|或|年|月|日|天|週))"
+_BEFORE = r"(?:(?:^|[\s,，、。.!！?？])的?|(?:在|去|到|於|從|和|與|跟|或|年|月|日|天|週|那))"
 _AFTER = (
-    r"(?=$|[\s,，、。.!！?？]|的|到|和|與|跟|或|拍(?=$|[\s的到攝])|(?:玩|旅行|旅遊)(?=$|[\s的時拍])|時(?=$|[\s的拍]))"
+    r"(?=$|[\s,，、。.!！?？]|的|到|和|與|跟|或|呢|有(?=幾|多少|沒有|哪)|拍(?=$|[\s的到了過攝])"
+    r"|(?:玩|旅行|旅遊)(?=$|[\s的時拍])|時(?=$|[\s的拍]))"
 )
 
 

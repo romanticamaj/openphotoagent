@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { api, mediaUrl } from "../../lib/api";
 import { memoryGrid } from "../memories/OnThisDay";
 import { forgetThread, loadThread, saveThread } from "./thread";
+import { placeName } from "../search/searchPlan";
 import { initialTurn, photoStatus, reduce, renderAnswer, seconds, streamAsk, type Step, type Turn } from "./stream";
 
 const Lightbox = lazy(() => import("../viewer/Lightbox").then((m) => ({ default: m.Lightbox })));
@@ -165,6 +166,7 @@ export function chipLabel(t: (k: string, o?: Record<string, unknown>) => string,
     return t("ask.chipDate", { from: r.from ?? "", to: last });
   }
   if (key === "month_day") return t("ask.chipDay", { day: String(v ?? "") }); // every year's (SRCH-PLAN-026)
+  if (key === "place") return t("search.placeChip", { name: placeName(String((v as { city?: string } | undefined)?.city ?? "")) }); // ADR-0095
   if (key === "tags_any" || key === "tags_all") return t("ask.chipTag", { tag: ((v as string[]) ?? []).map((x) => names[x] ?? x).join("、") });
   if (key === "persons_all" || key === "persons_any") return t("ask.chipPerson", { names: ((v as string[]) ?? []).map((x) => names[x] ?? "?").join("、") });
   return key;

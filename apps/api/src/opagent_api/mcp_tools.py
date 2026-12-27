@@ -44,6 +44,7 @@ from opagent_mcp.scopes import Settings
 from sqlalchemy import ARRAY, Text, and_, cast, func, insert, select, update
 from sqlalchemy.dialects.postgresql import array
 
+from . import places
 from .mcp_server import ToolError
 from .state import DEFAULT_WS, AppState
 
@@ -344,6 +345,12 @@ def attach_images(ctx: Ctx, c: Any, ids: list[str], want: int, size: int = 256) 
 
 
 # ---------------------------------------------------------------- search
+def _places(ctx: Ctx) -> bool:
+    """Only the panel in the app finds photos by place: where they were taken is not in what a connected assistant
+    may read, and a count by place would tell it (ADR-0095, MCP-TOOL-031)."""
+    return bool(getattr(ctx.tok, "places", False)) and not ctx.tok.folders
+
+
 def _search_body(ctx: Ctx, c: Any, args: dict[str, Any]) -> dict[str, Any]:
     f = args.get("filters") or {}
     if any(f.get(k) for k in ("persons_all", "persons_any", "persons_none")) and not (
@@ -381,6 +388,7 @@ def _search_body(ctx: Ctx, c: Any, args: dict[str, Any]) -> dict[str, Any]:
             "review_state": f.get("review_state") if f.get("review_state") != "any" else None,
             "scope": folders or ([{"source_id": "-", "path": ""}] if f.get("folders") else None),
             "within": within_scopes(ctx, c),
+            "place": ((f.get("place") or {}).get("city") or None) if _places(ctx) else None,
             **{k: f[k] for k in ("persons_all", "persons_any", "persons_none") if f.get(k)},
         },
         "sort": args.get("sort") or "relevance",
@@ -425,11 +433,13 @@ _UNINDEXED = ("place", "camera", "min_confidence", "rating_min", "favorite", "or
 _UNINDEXED_UNLESS = {"media_kind": ("any",)}
 
 
-def _unindexed(args: dict[str, Any], *, counting: bool = False) -> list[str]:
+def _unindexed(args: dict[str, Any], *, counting: bool = False, places: bool = False) -> list[str]:
     """The conditions of a request that had no effect on the answer (MCP-TOOL-031/032). ``counting``: a count never
     folds look-alikes, so only ``duplicates: include`` is what it does."""
     f = args.get("filters") or {}
     out = [k for k in _UNINDEXED if f.get(k) not in (None, {}, [])]
+    if places and set(f.get("place") or ()) == {"city"}:
+        out.remove("place")
     out += [k for k, same in _UNINDEXED_UNLESS.items() if f.get(k) is not None and f[k] not in same]
     dup = f.get("duplicates")
     if dup == "only" or (counting and dup == "collapse"):
@@ -448,6 +458,8 @@ def _regate(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
         raise ToolError(
             "MCP_INSUFFICIENT_SCOPE", "人物條件需要 faces:read，且人臉功能需在 app 內開啟", scope="faces:read"
         )
+    if f.get("place") and not _places(ctx):
+        raise ToolError("FILTER_NOT_SUPPORTED", "這個條件目前無法套用：place", unsupported=["place"])
     return {**body, "plan_persons": allowed}
 
 
@@ -553,7 +565,8 @@ def search_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             if v and k not in ("within", "scope")
         },
         "planner_explain": list(planner.get("explain") or []),
-        "degraded": list(r.get("degraded") or []) + _unindexed(args) + partial,
+        "degraded": list(r.get("degraded") or []) + _unindexed(args, places=_places(ctx)) + partial,
+        **({"place": r["place"]} if _places(ctx) and r.get("place") else {}),  # how they were found (ASK-RET-015)
         "facets": facets,
         "media_withheld_reason": withheld,
     }
@@ -759,7 +772,8 @@ def _scoped_docs(ctx: Ctx, c: Any, filters: dict[str, Any] | None) -> Any:
     from .search import Filters, _where
 
     body = _search_body(ctx, c, {"filters": filters or {}, "parse_query": False})
-    where, _ = _where(Filters(**body["filters"]), None)
+    f = Filters(**body["filters"])
+    where, _ = _where(f, None, place=places.find(ctx.st, c, f.place).ids if f.place else None)
     return and_(*where)
 
 
@@ -1053,7 +1067,7 @@ def _asset_scope(ctx: Ctx, scope: dict[str, Any], limit: int) -> list[str]:
             raise ToolError("NOT_FOUND", f"找不到 {len(missing)} 張照片")
         return ids
     args = {"filters": scope.get("filters") or {"folders": scope.get("folders") or []}, "parse_query": False}
-    ignored = _unindexed(args, counting=True)
+    ignored = _unindexed(args, counting=True, places=_places(ctx))
     if ignored:  # a job or a plan over photos the condition did not pick is not what was asked for (MCP-TOOL-033)
         raise ToolError(
             "FILTER_NOT_SUPPORTED",
@@ -1993,7 +2007,9 @@ def count_photos(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             else ("semantic" if args.get("query") else "filter")
         )
     )
-    degraded = list(r.get("degraded") or []) + _unindexed({"filters": args.get("filters") or {}}, counting=True)
+    degraded = list(r.get("degraded") or []) + _unindexed(
+        {"filters": args.get("filters") or {}}, counting=True, places=_places(ctx)
+    )
     return {"count": int(r["total"]), **_possible(ctx, body, r), "basis": basis, "degraded": degraded}
 
 

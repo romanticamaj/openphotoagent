@@ -12,3 +12,11 @@ describe("the date chip (audit round 47)", () => {
     expect(label).not.toContain("2025-11-16");
   });
 });
+
+describe("a place (ADR-0095)", () => {
+  it("[ASK-UI-084] 「地點：台南」，不是欄位名稱；英文地名首字大寫", () => {
+    const say = (k: string, o?: Record<string, unknown>) => `${k}:${String(o?.name)}`;
+    expect(chipLabel(say, "place", { city: "台南" })).toBe("search.placeChip:台南");
+    expect(chipLabel(say, "place", { city: "new york" })).toBe("search.placeChip:New York");
+  });
+});
