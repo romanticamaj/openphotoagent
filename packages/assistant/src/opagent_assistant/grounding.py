@@ -28,6 +28,7 @@ MD_LINK = re.compile(r"(?<!\[)\[([^\]\[]+)\]\((?:https?:|//|www\.)[^)]*\)")
 BARE_URL = re.compile(r"https?://\S+")
 FIELD_LABEL = {
     "taken_at": "日期",
+    "month_day": "日期",
     "tags_any": "標籤",
     "tags_all": "標籤",
     "place": "地點",

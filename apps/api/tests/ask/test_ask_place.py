@@ -55,7 +55,7 @@ def test_ret_015_what_it_cannot_do_is_still_said(trips):
     [(f, said, _)] = _talk(trips, "台南以外的照片")
     assert "place" not in f["applied_filters"] and "沒有用到地點「台南」" in said
     [(f, said, _)] = _talk(trips, "在法國拍的照片")
-    assert "place" not in f["applied_filters"] and "沒有位置在「法國」的照片" in said
+    assert f["applied_filters"]["place"] == {"city": "法國"} and "沒有位置在「法國」的照片" in said
 
 
 @pytest.mark.integration
@@ -90,20 +90,28 @@ def test_ret_015_a_doubtful_place_is_not_said_to_have_no_photo(trips):
         ("在大阪拍的照片有幾張", "大阪"),
         ("大阪的照片", "大阪"),
         ("2024 年在大阪拍的照片有幾張", "大阪"),
+        ("在大阪拍的貓有幾張", "大阪"),
+        ("大阪有幾張貓的照片", "大阪"),
+        ("大阪和韓國的照片", "大阪」「韓國"),
+        ("how many photos in Korea", "Korea"),
+        ("photos from Osaka", "Osaka"),
     ],
 )
 def test_ret_017_no_photo_there_is_said_however_it_is_asked(trips, q, place):
     """回歸：「韓國有幾張」只答「共有 0 張。」，沒說是因為沒有位置在那裡的照片。"""
-    [(_f, said, _)] = _talk(trips, q)
+    [(_f, said, ev)] = _talk(trips, q)
     assert f"沒有位置在「{place}」的照片" in said
+    assert not shown(ev)  # 回歸：「共有 20 張。（沒有位置在「Korea」的照片。）」
 
 
 @pytest.mark.integration
 @pytest.mark.tc("ASK-RET-017")
 def test_ret_017_the_next_place_replaces_the_one_before(trips):
     """回歸：「那大阪呢？」在台南的照片裡找「大阪」。"""
-    _, (f, said, _) = _talk(trips, "2024 年在台南拍了幾張照片？", "那大阪呢？")
-    assert "place" not in f["applied_filters"] and "沒有位置在「大阪」的照片" in said
+    _, (f, said, _), (f2, said2, _) = _talk(trips, "2024 年在台南拍了幾張照片？", "那大阪呢？", "那狗呢？")
+    assert f["applied_filters"]["place"] == {"city": "大阪"} and "沒有位置在「大阪」的照片" in said
+    # 回歸：第三題忘了地點，答整個圖庫的狗
+    assert f2["applied_filters"]["place"] == {"city": "大阪"} and "沒有位置在「大阪」的照片" in said2
 
 
 @pytest.mark.integration
@@ -124,6 +132,38 @@ def test_ret_019_how_many_photos_have_no_position(trips, q):
     """回歸：答「共有 0 張。」，別的回答卻說另有 6 張沒有位置資訊。"""
     [(_f, said, ev)] = _talk(trips, q)
     assert "整個圖庫有 6 張照片沒有位置資訊" in said and not shown(ev)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-019")
+@pytest.mark.parametrize("q", ["餐廳沒有位置只能站著吃", "演唱會沒位置", "沒有地點的婚禮"])
+def test_ret_019_a_seat_is_no_position(trips, q):
+    """回歸：答「整個圖庫有 51 張照片沒有位置資訊」。"""
+    [(_f, said, _)] = _talk(trips, q)
+    assert "整個圖庫" not in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-019")
+def test_ret_019_with_something_else_asked_for_it_says_what_it_cannot(trips):
+    [(_f, said, _)] = _talk(trips, "沒有位置資訊的貓")
+    assert "整個圖庫有 6 張照片沒有位置資訊" in said and "不能再加上其他條件" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-014")
+def test_ret_014_a_day_of_every_year_has_a_name(trips):
+    """回歸：「不限month_day有 8 張」。"""
+    [(_f, said, _)] = _talk(trips, "12月27日的貓有幾張")
+    assert "不限日期有" in said and "month_day" not in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-017")
+@pytest.mark.parametrize("q", ["大阪燒的照片", "韓國泡菜有幾張"])
+def test_ret_017_a_dish_named_after_a_place_is_still_a_dish(trips, q):
+    [(f, said, _)] = _talk(trips, q)
+    assert "place" not in f["applied_filters"] and "沒有位置在" not in said and "拍的照片」" not in said
 
 
 @pytest.mark.integration

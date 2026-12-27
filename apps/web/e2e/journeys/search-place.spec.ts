@@ -50,3 +50,16 @@ test("[ASK-UI-088] 問 AI 追問另一個地點後，搜尋頁找到一樣多張
   await expect(page.getByText("地點：東京")).toBeVisible();
   await expect(page.getByTestId("result-count")).toContainText("5 張");
 });
+
+for (const first of [/^移除 地點/, /^移除 .*\d{4}/]) {
+  test(`[SRCH-UI-108] 「去年在台北」依序移除兩個條件（先 ${first}），回到照片頁，不是空白查詢`, async ({ page, request }) => {
+    await request.post("/__e2e/gps-library");
+    await page.goto("/search?q=" + encodeURIComponent("去年在台北"));
+    const chips = page.getByRole("list", { name: "篩選條件" }).getByRole("button");
+    await expect(chips).toHaveCount(2);
+    await page.getByRole("button", { name: first }).click();
+    await expect(chips).toHaveCount(1);
+    await chips.first().click();
+    await expect(page).toHaveURL(/:\d+\/$/);
+  });
+}

@@ -35,6 +35,7 @@ from opagent_db.schema import (
     message_step,
     workspace,
 )
+from opagent_geo.areas import norm
 from opagent_mcp.ratelimit import kind_for  # noqa: F401 - same buckets as MCP when needed
 from opagent_mcp.scopes import allowed
 from opagent_mcp.tools import BY_NAME
@@ -148,6 +149,11 @@ NO_POSITION = re.compile(
     r"(?:沒有?|無|缺少?)(?:拍攝)?(?:位置|地點|定位|\s*GPS)|(?:no|without)(?: a)? (?:location|position|gps)",
     re.IGNORECASE,
 )
+_ABOUT_PHOTOS = re.compile(
+    r"資訊|資料|照片|相片|圖片|總共|一共|幾張|多少張?|哪些|有|的|張|嗎|呢|[\s？?。！!]"
+    r"|\b(?:how many|which|photos?|pictures?|have|has|are|is|there|info(?:rmation)?|data)\b",
+    re.IGNORECASE,
+)
 BEEN = re.compile(r"(?:去|到)過(?:的)?(?:哪|什麼地方|幾個)|where have i been", re.IGNORECASE)
 
 
@@ -156,23 +162,19 @@ def about_positions(st: AppState, q: str, context: dict[str, Any]) -> tuple[str,
     (ASK-RET-019)."""
     if context.get("scope") in ("photo", "selection") or ACTION.search(q):
         return None
-    if NO_POSITION.search(q):
+    no = NO_POSITION.search(q)
+    rest = _ABOUT_PHOTOS.sub("", NO_POSITION.sub(" ", q)) if no else ""
+    # 「餐廳沒有位置」 is a seat: only about photos, or when it says it is about data
+    if no and (not rest or re.search(r"資訊|資料|gps|定位", q, re.IGNORECASE)):
         with st.engine.begin() as c:
             n = places.unplaced(c)
-        return (
-            f"整個圖庫有 {n:,} 張照片沒有位置資訊。這裡還不能把它們單獨列出來。" if n else "圖庫的照片都有位置資訊。"
-        ), "place_unused"
+        if not n:
+            return "圖庫的照片都有位置資訊。", "place_unused"
+        more = "，也不能再加上其他條件" if rest else ""
+        return f"整個圖庫有 {n:,} 張照片沒有位置資訊。這裡還不能把它們單獨列出來{more}。", "place_unused"
     if BEEN.search(q):
         return "照片拍過的地方請到「地圖」看，也可以直接問「在某個地方拍的照片」。", "place_unused"
     return None
-
-
-# what is left of 「在大阪拍的照片有幾張」 is 大阪
-_ASKED_THERE = re.compile(
-    r"(?:總共|一共|共)?有?(?:拍了?)?(?:幾|多少)張?|^\s*(?:在|去|到)|拍(?:攝|到)?[了的]?\s*(?=$|照片|相片)"
-    r"|\bhow many\b|\b(?:taken|in|from|at)\b|[？?。！!]",
-    re.IGNORECASE,
-)
 
 
 def _why_no_place(st: AppState, place: str, q: str, planner: dict[str, Any]) -> str:
@@ -965,7 +967,6 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     today = date.fromisoformat(body.today) if body.today else st.clock.now().astimezone(ZoneInfo(LOCAL_TZ)).date()
     filters: dict[str, Any] = {}
     unsure: dict[str, Any] = {}  # places named and not used, and why (ADR-0095)
-    nowhere: str | None = None  # a well-known place without a photo (ASK-RET-017)
     names_seen = False  # a person named while faces are not open to AI assistants (MCP-SCOPE-010)
     if local_action:
         p: dict[str, Any] = {"text": "", "filters": {}, "planner": {"explain": []}}
@@ -977,17 +978,16 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
 
         with st.engine.begin() as c:
             lib = places.library(st, c)
+            away = places.elsewhere(st, c, body.message)
             known = person_aliases(c)  # 「測試B有幾張照片？」 counts that person (ASK-GRD-008)
         if not ("faces:read" in ctx.tok.scopes and ctx.settings.faces_enabled):
             # the name is recognised only to say where to open faces; no person filter reaches a tool (MCP-SCOPE-010)
             names_seen = bool(plan(body.message, today=today, persons=known)["filters"].get("persons_all"))
             known = {}
-        p = plan(body.message, today=today, persons=known, cameras=False, places=lib.names, nested=lib.nested)
+        p = plan(body.message, today=today, persons=known, cameras=False, places=lib.names | away, nested=lib.nested)
         unsure = p["planner"]
-        if not (p["filters"].get("place") or unsure.get("place_offers") or unsure.get("place_not")):
-            with st.engine.begin() as c:
-                asked = _ASKED_THERE.sub(" ", QUESTION_WORDS.sub(" ", p["text"] or ""))
-                nowhere = places.nowhere(st, c, asked.strip())
+        offers = [n for n in unsure.get("place_offers") or [] if n not in away or len(unsure["place_offers"]) > 1]
+        unsure = {**unsure, "place_offers": offers}  # one without a photo is not worth asking for
         if p["filters"].get("place"):
             p["filters"]["place"] = {"city": p["filters"]["place"]["name"]}  # as the tools' schema has it
             filters["place"] = p["filters"]["place"]
@@ -1011,8 +1011,6 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
                     words = f"{prev.get('text') or ''} {words}".strip()
             else:
                 words = str(prev.get("text") or "")
-            if nowhere:  # another place, not that word among the photos of the last one
-                filters.pop("place", None)
             if ANY_DATE.search(body.message):
                 filters = {k: v for k, v in filters.items() if k not in ("taken_at", "month_day")}
             p = {**p, "text": words, "filters": dict(filters)}
@@ -1154,6 +1152,11 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
     blocked = names_seen or (
         bool(filters.get("persons_all")) and not ("faces:read" in ctx.tok.scopes and ctx.settings.faces_enabled)
     )
+    # places without a photo: the filter's, also when it came from the question before, or all that were named
+    named = [str(filters["place"].get("city"))] if filters.get("place") else unsure.get("place_offers") or []
+    with st.engine.begin() as c:
+        have = places.library(st, c)
+    absent = named if have.ids and named and not any(norm(n) in have.names for n in named) else []
     # photos of everywhere but there: no number and no photos, they were those of the place itself (ASK-RET-018)
     left_out = unsure.get("place_not") if not blocked and intent in ("retrieval", "count") else None
     if left_out:
@@ -1381,16 +1384,23 @@ def _turn(st: AppState, body: AskIn, turn: str) -> Iterator[tuple[str, dict[str,
         if intent == "count" and counts == [0]:
             answer = f"{answer.rstrip()}{G.relaxed(relax)}"
         if intent in ("retrieval", "count") and not blocked and not left_out:
+            if absent:
+                if not filters.get("place"):
+                    answer = ""
+                there = "」「".join(n.title() if n.isascii() else n for n in absent)
+                answer = f"{answer.rstrip()}（沒有位置在「{there}」的照片。）"
             nothing = total == 0 or (total is None and counts == [0])
             if filters.get("place"):
                 if placed.get("unknown"):
                     # with other words asked for, nobody looked whether those photos show them
                     why = "沒有檢查它們是否符合" if placed.get("words_too") else "無法判斷是不是在那裡拍的"
                     answer = f"{answer.rstrip()}（另有 {placed['unknown']:,} 張沒有位置資訊，{why}。）"
+            elif absent:
+                pass
             elif unsure.get("place_offers") and len(unsure["place_offers"]) == 1:
                 if nothing:  # a dish or a view named after a place: how to ask for the place itself
                     answer = f"{answer.rstrip()}要只看那裡拍的照片，可以問「在{unsure['place_offers'][0]}拍的照片」。"
-            elif place := (nowhere or unused_place(body.message) or next(iter(unsure.get("place_offers") or []), None)):
+            elif place := (unused_place(body.message) or next(iter(unsure.get("place_offers") or []), None)):
                 if total == 0:  # not both 「找不到」 and 「沒有用到」: it did not look there at all
                     answer = ""
                 answer = f"{answer.rstrip()}{_why_no_place(st, place, body.message, unsure)}"

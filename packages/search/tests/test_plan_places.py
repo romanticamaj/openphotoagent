@@ -264,3 +264,18 @@ def test_plan_039_the_second_of_two_places_is_not_a_word(q: str) -> None:
     """回歸: 「台北和東京哪裡拍得多」 looked in 台北 for 「和東京哪裡拍得多」, and said 0 photos."""
     p = at(q)
     assert "place" not in p["filters"] and p["planner"]["place_offers"] == ["台南", "京都"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-039")
+@pytest.mark.parametrize("q", ["台南和日本料理", "台南跟京都著衣"])
+def test_plan_039_what_follows_the_second_may_make_it_another_word(q: str) -> None:
+    """回歸: 「台北和日本料理」 offered 日本 as a second place."""
+    assert "place_offers" not in at(q)["planner"] or "台南" not in at(q)["planner"]["place_offers"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-039")
+@pytest.mark.parametrize("q", ["京都總共有多少", "京都一共幾張", "京都共有幾張"])
+def test_plan_039_altogether_may_follow_a_place(q: str) -> None:
+    assert at(q)["filters"].get("place") == {"name": "京都"}
