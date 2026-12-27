@@ -1389,13 +1389,13 @@ class WorkerAgent:
             return reverse_all(executor, p["plan_id"], p.get("action_ids"), p.get("unsure_ids"), control)
 
     def _progress_poster(self, task_id: str, on_control: Any) -> Any:
-        """Stream download progress to the Operation (≤ 4/s) and hand pause/cancel requests back (06 §2)."""
+        """Stream download progress to the Operation (≤ 2/s, DL-042) and hand pause/cancel requests back (06 §2)."""
         last = [0.0]
 
         def progress(ev: dict[str, Any]) -> None:
             now = self.clock.monotonic()
             waiting = ev.get("waiting_reason")
-            if not waiting and now - last[0] < 0.25 and ev["done_bytes"] < ev["total_bytes"]:
+            if not waiting and now - last[0] < 0.5 and ev["done_bytes"] < ev["total_bytes"]:
                 return
             last[0] = now
             body: dict[str, Any] = {

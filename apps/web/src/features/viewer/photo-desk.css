@@ -151,6 +151,12 @@
   .photo-desk .otd-pill { animation: otd-pill-in 180ms var(--ease) backwards; }
   @keyframes otd-pill-in { from { opacity: 0; translate: 0 -4px; } }
 }
+/* …and on a desk with room it waits in the title's row, left of the sizes, 「找一個人」 and 「選取照片」: small months
+   share a row there, and the button covered the heading of one of them (VIEW-171) */
+@container desk (min-width: 760px) {
+  .photo-desk .otd-float { position: absolute; top: var(--page-top); right: 0; }
+  .photo-desk .otd-pill { top: 0; right: calc(var(--desk-padding) + 400px); box-shadow: none; }
+}
 /* a phone on its side: the two banners took 106 of 390 px; neither is shown, nor the button */
 @media (max-height: 479px) { /* desk landscape */
   .photo-desk [data-testid="faces-optin-card"], .photo-desk .on-this-day, .photo-desk .otd-pill { display: none; }
