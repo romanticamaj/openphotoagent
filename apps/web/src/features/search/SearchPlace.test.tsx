@@ -130,6 +130,18 @@ describe("a place in the search (ADR-0095)", () => {
     expect(bodyFor("去年在台南", [], { text: "", place: true })).toEqual({ q: "去年在台南", filters: {} });
   });
 
+  it("[SRCH-UI-108] 回歸：查詢只剩日期時移除它，回到照片頁，不是網址空白的整個圖庫；年份標籤等其他條件留著", async () => {
+    const dated = { filters: { taken_at: { from: "2025-01-01", to: "2026-01-01" } }, explain: ["「去年」→ 2025"], text: "" };
+    s.result = page({ place: null, planner: planner(dated) });
+    const one = show("去年");
+    fireEvent.click(await screen.findByRole("button", { name: /^移除 .*2025/ }));
+    expect(s.nav.at(-1)).toEqual({ to: "/" });
+    one.unmount();
+    show("去年", { tag: "art" });
+    fireEvent.click(await screen.findByRole("button", { name: /^移除 .*2025/ }));
+    expect(s.nav.at(-1)).toEqual({ to: "/search", search: { q: "", tag: "art" } });
+  });
+
   it("[SRCH-UI-105] 有別的字時，沒有位置資訊的張數不說成是符合這些字的", async () => {
     s.result = page({ total: 6, place: { name: "台南", label: "台南", by_position: 4, by_words: 2, unknown: 30, words_too: true } });
     show("台南的貓");

@@ -2228,6 +2228,7 @@
     "elapsed": "{s} s",
     "removeChip": "Remove condition: {label}",
     "foundAlike": "{n} shown below; {more} more are nearly identical and folded in",
+    "edited": "Conditions changed",
     "rerun": "Run again with these conditions",
     "chipDate": "Date {from}–{to}",
     "chipTag": "Tag {tag}",

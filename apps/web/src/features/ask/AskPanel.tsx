@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 import { api, mediaUrl } from "../../lib/api";
 import { memoryGrid } from "../memories/OnThisDay";
 import { forgetThread, loadThread, saveThread } from "./thread";
-import { placeName } from "../search/searchPlan";
+import { askedAs, placeName } from "../search/searchPlan";
 import { initialTurn, photoStatus, reduce, renderAnswer, seconds, streamAsk, type Step, type Turn } from "./stream";
 
 const Lightbox = lazy(() => import("../viewer/Lightbox").then((m) => ({ default: m.Lightbox })));
@@ -59,7 +59,7 @@ export function useAsk(kept = false) {
   const run = async (question: string, extra: Record<string, unknown> = {}) => {
     const idx = turns.length;
     const about = (extra.context as { scope?: string; photo_ids?: string[] } | undefined)?.scope === "photo" ? (extra.context as { photo_ids: string[] }).photo_ids[0] : undefined;
-    setTurns((ts) => [...ts, { ...initialTurn(question), ...(about ? { about } : {}) }]);
+    setTurns((ts) => [...ts, { ...initialTurn(question), ...(about ? { about } : {}), ...(extra.filters ? { edited: true } : {}) }]);
     abort.current = new AbortController();
     await streamAsk(
       { message: question, ...extra, ...(kept && conversation.current ? { conversation_id: conversation.current } : {}) },
@@ -129,7 +129,7 @@ function Steps({ steps, running }: { steps: Step[]; running: boolean }) {
 const NEXT_STRIP = 6;
 
 /** What the suggested word would show, before going there (ASK-UI-061): the search page's own first photos. */
-function SuggestStrip({ q }: { q: string }) {
+function SuggestStrip({ q, onGo }: { q: string; onGo?: () => void }) {
   const { t, i18n } = useTranslation();
   const [items, setItems] = useState<Array<{ id: string; ch?: string | null }>>([]);
   useEffect(() => {
@@ -148,7 +148,7 @@ function SuggestStrip({ q }: { q: string }) {
   }, [q, i18n.language]);
   if (!items.length) return null;
   return (
-    <Link to="/search" search={{ q }} aria-label={t("ask.next.preview", { q, n: items.length })} className="block">
+    <Link to="/search" search={{ q }} onClick={onGo} aria-label={t("ask.next.preview", { q, n: items.length })} className="block">
       <span data-testid="ask-next-photos" className="ask-next-photos">
         {items.map((x) => (
           <img key={x.id} src={mediaUrl(x.id, "t256", x.ch)} alt="" loading="lazy" />
@@ -173,6 +173,11 @@ export function chipLabel(t: (k: string, o?: Record<string, unknown>) => string,
 }
 
 const STRIP = 8;
+
+/** On a phone the panel covers the page a link goes to (ASK-UI-086). */
+function coversPage(): boolean {
+  return window.matchMedia?.("(max-width: 720px)").matches ?? false;
+}
 
 function Answer({ text, onPhoto, hashes }: { text: string; onPhoto?: (id: string, from: HTMLElement) => void; hashes?: Record<string, string | null> }) {
   const { t } = useTranslation();
@@ -212,6 +217,15 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
   const { t } = useTranslation();
   const [edited, setEdited] = useState<Record<string, unknown> | null>(null);
   const [noText, setNoText] = useState(false);
+  // the chip that was pressed is gone: focus goes to what comes next, not to the page (ASK-UI-087)
+  const again = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (edited !== null) again.current?.focus();
+  }, [edited]);
+  const leave = () => {
+    if (coversPage()) onOpen?.();
+  };
+  const asked = turn.photos?.asked ?? { query: turn.filters?.text ?? "", filters: turn.filters?.applied ?? {} };
   // one word, one chip: a subject that is a tag as well shows as the tag, and goes with it (ASK-UI-080)
   const applied = turn.filters?.applied ?? {};
   const tagged = ((applied.tags_any as string[] | undefined) ?? []).map((k) => turn.filters?.names?.[k]);
@@ -231,6 +245,7 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
       <p data-testid="ask-user" className="ask-bubble ask-user text-sm">
         <span className="sr-only">{t("ask.you")}：</span>
         {turn.question}
+        {turn.edited ? <span className="ask-edited">{t("ask.edited")}</span> : null}
       </p>
       <div data-testid="ask-assistant" className="ask-bubble ask-assistant space-y-2">
       <span className="sr-only">{t("ask.ai")}：</span>
@@ -239,7 +254,7 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
         <div className="flex flex-wrap items-center gap-2">
           {carried ? (
             // the subject a follow-up took over from the question before it (ASK-UI-080)
-            <button type="button" aria-label={t("ask.removeChip", { label: t("ask.chipText", { text: carried }) })} onClick={() => { setNoText(true); setEdited(filters); }} className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">
+            <button type="button" aria-label={t("ask.removeChip", { label: t("ask.chipText", { text: carried }) })} onClick={() => { setNoText(true); setEdited({ ...filters }); }} className="ask-chip">
               {t("ask.chipText", { text: carried })} ×
             </button>
           ) : null}
@@ -249,13 +264,13 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
               type="button"
               aria-label={t("ask.removeChip", { label: chipLabel(t, k, v, turn.filters?.names) })}
               onClick={() => { if (asTag && k === "tags_any") setNoText(true); setEdited(Object.fromEntries(Object.entries(filters).filter(([x]) => x !== k))); }}
-              className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs"
+              className="ask-chip"
             >
               {chipLabel(t, k, v, turn.filters?.names)} ×
             </button>
           ))}
           {edited !== null ? (
-            <button type="button" onClick={() => onRerun(edited, noText ? "" : (turn.filters?.text ?? ""))} className="rounded-[var(--radius-sm)] bg-[var(--accent)] px-2 py-0.5 text-xs text-[var(--accent-fg)]">
+            <button ref={again} type="button" onClick={() => onRerun(edited, noText ? "" : (turn.filters?.text ?? ""))} className="ask-chip ask-rerun">
               {t("ask.rerun")}
             </button>
           ) : null}
@@ -291,12 +306,12 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
           <p className="flex flex-wrap items-center gap-2">
             <span className="text-[var(--text-muted)]">{t("search.tryInstead")}</span>
             {turn.suggest.map((x) => (
-              <Link key={x.q} to="/search" search={{ q: x.q }} className="chip">
+              <Link key={x.q} to="/search" search={{ q: x.q }} onClick={leave} className="chip">
                 {t("search.tryWord", { q: x.q, n: x.n.toLocaleString() })}
               </Link>
             ))}
           </p>
-          {turn.status === "completed" ? <SuggestStrip q={turn.suggest[0]!.q} /> : null}
+          {turn.status === "completed" ? <SuggestStrip q={turn.suggest[0]!.q} onGo={leave} /> : null}
         </div>
       ) : null}
       {/* nothing found is said by the answer: 「找到 0 張」 after it said it again (round 140, ASK-UI-025) */}
@@ -317,7 +332,7 @@ export function TurnView({ turn, onRerun, onOpen, onPhoto }: { turn: Turn; onRer
               </li>
             ))}
           </ul>
-          <Link to="/search" search={{ q: turn.filters?.text || turn.question }} className="text-sm text-[var(--accent)] underline">
+          <Link to="/search" search={{ q: askedAs(asked.query, asked.filters, turn.filters?.names) || turn.question }} onClick={leave} className="text-sm text-[var(--accent)] underline">
             {t("ask.seeAll", { n: turn.photos.total.toLocaleString() })}
           </Link>
         </div>

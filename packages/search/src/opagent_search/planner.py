@@ -466,6 +466,7 @@ WEAK_PLACES = frozenset(
 _THERE = r"(?:在|去|到|於|從)"
 _IN = r"(?<![a-z])(?:in|from|at|near|to)\s+(?:the\s+)?"
 _AND = r"(?<![a-z])(?:and|or|to)\s+$|[,&]\s*$"
+_JOINS = re.compile(r"\s*(?:和|與|跟|或|到|、)\s*$")
 # 除夕 and 別人 are no no
 _NO = re.compile(
     r"(?:不(?:是|要|想|含|包括)?|沒(?:有|去過|到過|在)?|非|除了|除去|扣掉|(?<![a-z])(?:not|except|outside|without)\s+)"
@@ -560,7 +561,9 @@ def _library_place(
         if name in WEAK_PLACES:
             good = bool((there and ends) or (starts and re.match(r"拍(?=$|[\s的到攝])", after)))
         else:
-            good = bool(starts and ends)
+            # 「台北和東京哪裡拍得多」: joined to a place, it is one too, whatever follows (SRCH-PLAN-039)
+            joined = sure and (j := _JOINS.search(before)) and j.start() == sure[-1][1]
+            good = bool(starts and ends) or bool(joined)
         if good:
             sure.append((there.start() if there else a, b, name))
         elif starts and not after.startswith(_NOT_AFTER) and (name in WEAK_PLACES or len(after.strip()) >= 2):

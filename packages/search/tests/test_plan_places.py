@@ -255,3 +255,12 @@ def test_place_018_a_no_is_said_not_to_be_understood() -> None:
     assert at("不是在台北拍的", WORLD)["planner"].get("place_not") == "台北"
     assert at("台北以外的照片", WORLD)["planner"].get("place_not") == "台北"
     assert at("在台北拍的", WORLD)["planner"].get("place_not") is None
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-039")
+@pytest.mark.parametrize("q", ["台南和京都哪裡拍得多", "台南跟京都哪個多"])
+def test_plan_039_the_second_of_two_places_is_not_a_word(q: str) -> None:
+    """回歸: 「台北和東京哪裡拍得多」 looked in 台北 for 「和東京哪裡拍得多」, and said 0 photos."""
+    p = at(q)
+    assert "place" not in p["filters"] and p["planner"]["place_offers"] == ["台南", "京都"]

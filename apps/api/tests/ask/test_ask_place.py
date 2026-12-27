@@ -78,3 +78,105 @@ def test_ret_015_a_doubtful_place_is_not_said_to_have_no_photo(trips):
     assert "找不到" in said and "在台南拍的" in said  # how to ask for it
     [(f, said, _)] = _talk(trips, "從台南到京都的照片")
     assert "place" not in f["applied_filters"] and "一次只能用一個地點" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-017")
+@pytest.mark.parametrize(
+    ("q", "place"),
+    [
+        ("韓國有幾張", "韓國"),
+        ("大阪有幾張照片？", "大阪"),
+        ("在大阪拍的照片有幾張", "大阪"),
+        ("大阪的照片", "大阪"),
+        ("2024 年在大阪拍的照片有幾張", "大阪"),
+    ],
+)
+def test_ret_017_no_photo_there_is_said_however_it_is_asked(trips, q, place):
+    """回歸：「韓國有幾張」只答「共有 0 張。」，沒說是因為沒有位置在那裡的照片。"""
+    [(_f, said, _)] = _talk(trips, q)
+    assert f"沒有位置在「{place}」的照片" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-017")
+def test_ret_017_the_next_place_replaces_the_one_before(trips):
+    """回歸：「那大阪呢？」在台南的照片裡找「大阪」。"""
+    _, (f, said, _) = _talk(trips, "2024 年在台南拍了幾張照片？", "那大阪呢？")
+    assert "place" not in f["applied_filters"] and "沒有位置在「大阪」的照片" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-018")
+@pytest.mark.parametrize("q", ["不是在台南拍的照片有幾張", "不在台南拍的貓", "台南以外的照片有幾張？"])
+def test_ret_018_a_place_left_out_gets_no_number_and_no_photos(trips, q):
+    """回歸：「不是在台北拍的照片有幾張」答「共有 2 張」，列出的正是台北的。"""
+    [(_f, said, ev)] = _talk(trips, q)
+    assert "還不能排除地點" in said and "張。" not in said and "找不到" not in said
+    assert not shown(ev)
+    assert any(e == "notice" and d["code"] == "place_unused" for e, d in ev)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-019")
+@pytest.mark.parametrize("q", ["沒有位置的照片有幾張", "有幾張照片沒有位置資訊？", "沒有 GPS 的照片"])
+def test_ret_019_how_many_photos_have_no_position(trips, q):
+    """回歸：答「共有 0 張。」，別的回答卻說另有 6 張沒有位置資訊。"""
+    [(_f, said, ev)] = _talk(trips, q)
+    assert "整個圖庫有 6 張照片沒有位置資訊" in said and not shown(ev)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-019")
+def test_ret_019_where_have_i_been_is_the_map(trips):
+    [(_f, said, ev)] = _talk(trips, "我去過哪些地方？")
+    assert "找不到" not in said and "地圖" in said
+    assert any(e == "notice" and d["code"] == "place_unused" for e, d in ev)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-015")
+def test_ret_015_the_photos_nobody_can_place_were_not_looked_at(trips):
+    """回歸：「台北的貓」0 張，後面說另有 34 張無法判斷，像是有 34 張貓。"""
+    [(_f, said, _)] = _talk(trips, "在京都拍的狗")
+    assert "6 張沒有位置資訊" in said and "沒有檢查" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-015")
+def test_ret_015_a_count_of_nothing_offers_the_place_too(trips):
+    [(_f, said, _)] = _talk(trips, "台南夕陽有幾張？")
+    assert "0 張" in said and "在台南拍的" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-CONV-003")
+def test_conv_003_all_of_them_lets_the_year_go(trips):
+    """回歸：「2023 年在台南…」→「全部呢？」仍是 2023 年。"""
+    _, (f, said, _) = _talk(trips, "2023 年在台南拍了幾張照片？", "全部呢？")
+    assert "taken_at" not in f["applied_filters"] and f["applied_filters"]["place"] == {"city": "台南"}
+    assert "3 張" in said
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-RET-015")
+def test_ret_015_a_place_it_cannot_read_is_refused(trips):
+    """回歸：`filters.place` 不是地名時被靜默忽略，回答整個圖庫的張數。"""
+    r = trips.client.post(
+        "/api/v1/ask", json={"message": "x", "filters": {"place": {"country_code": "JP"}}, "text": ""}, headers=trips.ui
+    )
+    assert r.status_code == 422
+
+
+@pytest.mark.integration
+@pytest.mark.tc("ASK-UI-085")
+def test_ui_085_the_photos_say_what_was_searched(trips):
+    """回歸: the link to the search page asked for 「那京都呢？」, and showed nothing where the panel said 1."""
+    talk = _talk(trips, "2024 年在台南拍了幾張照片？", "那京都呢？", "那貓呢？", "哪一年拍最多？")
+    asked = [next(d for e, d in ev if e == "photos")["asked"] for _, _, ev in talk]
+    y24 = {"from": "2024-01-01", "to": "2025-01-01"}
+    assert asked[0] == {"query": "", "filters": {"place": {"city": "台南"}, "taken_at": y24}}
+    assert asked[1] == {"query": "", "filters": {"place": {"city": "京都"}, "taken_at": y24}}
+    assert asked[2]["query"] == "貓" and asked[2]["filters"]["place"] == {"city": "京都"}
+    y25 = {"from": "2025-01-01", "to": "2026-01-01"}  # the 6 photos of the other tests
+    assert asked[3] == {"query": "", "filters": {"taken_at": y25}} and "2025 年，共 6 張" in talk[3][1]

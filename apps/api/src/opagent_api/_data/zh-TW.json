@@ -2228,6 +2228,7 @@
     "elapsed": "{s} s",
     "removeChip": "移除條件：{label}",
     "foundAlike": "下面是 {n} 張，另外 {more} 張和它們幾乎一樣，收在一起",
+    "edited": "條件已修改",
     "rerun": "以這些條件重新執行",
     "chipDate": "日期 {from}–{to}",
     "chipTag": "標籤 {tag}",

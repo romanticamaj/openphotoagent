@@ -110,6 +110,15 @@ def among(ids: list[str]) -> Any:
     return search_doc.c.asset_id.in_(select(func.unnest(cast(ids, ARRAY(Text)))))
 
 
+_NO_POSITION = text("asset.exif->'gps'->>'lat' IS NULL")
+
+
+def unplaced(c: Any) -> int:
+    """The photos without a position."""
+    q = select(func.count()).select_from(search_doc.join(asset, asset.c.id == search_doc.c.asset_id))
+    return int(c.execute(q.where(_NO_POSITION)).scalar_one())
+
+
 def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[str, Any]:
     """How the photos on the page were found (``match``: the query's words), and how many photos that meet the other
     conditions nobody can tell, whatever the words."""
@@ -121,7 +130,7 @@ def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[st
     words = [] if match is None else [match]
     placed = count(among(found.by_position), *words) if found.by_position else 0
     everyone = count(here, *words) if found.ids else 0
-    no_position = search_doc.c.asset_id.in_(select(asset.c.id).where(text("asset.exif->'gps'->>'lat' IS NULL")))
+    no_position = search_doc.c.asset_id.in_(select(asset.c.id).where(_NO_POSITION))
     return {
         "name": found.name,
         "label": found.label,
