@@ -1,6 +1,8 @@
 // Search (05 §2, 10 §6): keyword + text-to-image results with tag/year facets as removable chips, an indexing
 // banner while vectors are being built, and selection → batch actions. "Select all" is a query handle (⌘A).
-import { SKELETON_TILES, SearchSkeleton } from "./SearchLoading";
+import { useSteady } from "./useSteady";
+import { useTileGlide } from "./useTileGlide";
+import { SearchSkeleton } from "./SearchLoading";
 import { skipToken, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -39,6 +41,7 @@ const PERSON_WORDS = /^(找|搜尋|尋)?(一個|某個)?(人|人物|人臉|臉)$
 export const searchRetry = 1;
 /** the first tiles come in one after another, 20 ms apart; the rest at once (SRCH-UI-069) */
 const ENTER_STAGGER = 24;
+const GHOSTS = 40; // as many as a large window shows
 
 export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { /** 「改用文字搜尋」: a place in the words stays a word */ words?: string; q: string; tag?: string; year?: string; name?: string; /** a memory's own name, from its card (SRCH-UI-065) */ title?: string; /** more tags from the address, comma-joined (SRCH-UI-085) */ tags?: string }) {
   // blanks alone are no query: a URL of 「　」 was titled 「「　」的搜尋結果」 over the whole library (SRCH-UI-061)
@@ -138,7 +141,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   // what was on screen when the question changed: it dims out over the placeholders instead of vanishing (MOTION-041)
   const lastShown = useRef<Array<{ id: string; ch?: string | null }>>([]);
   useEffect(() => {
-    if (hits.length) lastShown.current = hits.slice(0, SKELETON_TILES).map((h) => ({ id: h.asset_id, ch: h.ch }));
+    if (hits.length) lastShown.current = hits.slice(0, GHOSTS).map((h) => ({ id: h.asset_id, ch: h.ch }));
   });
 
   // the photos slide from where the placeholders stood; not before the words' own filters are on the page (MOTION-066)
@@ -274,6 +277,8 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   const soft = first ? softView(t, first.soft, total, chips, showWeak ? 0 : (first.weak ?? 0)) : null;
   const weak = first ? weakTail(t, first.weak_from, first.weak ?? 0, showWeak, hits.length) : null;
   const shownHits = weak ? hits.slice(0, weak.from) : hits;
+  const entering = useTileGlide(gridRef, shownHits.map((h) => h.asset_id));
+  const bar = useSteady(gridRef, count);
   // every photo here was found the same way: said once above the grid, not on each tile (SRCH-UI-067)
   const allByMeaning = shownHits.length > 0 && shownHits.every((h) => onlyByMeaning(h.matched_by));
   const loadWeak = weakNeedsMore(showWeak && Boolean(first?.weak), hits.length, total, Boolean(res.hasNextPage), res.isFetchingNextPage);
@@ -399,6 +404,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
         />
       </div>
       {count > 0 && (
+        <div ref={bar} className="batch-dock">
         <BatchBar
           count={count}
           makeSelection={handle}
@@ -406,6 +412,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
           onCompare={sel.all ? undefined : () => setComparing([...sel.ids])}
           shareIds={sel.all ? null : [...sel.ids]}
         />
+        </div>
       )}
       {comparing ? (
         <CompareView
@@ -526,10 +533,10 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
               aria-label={tileLabel(t, h)}
               tabIndex={i === active ? 0 : -1}
               data-testid="search-result"
-              data-enter={i < ENTER_STAGGER ? "true" : undefined}
+              data-enter={i < ENTER_STAGGER && entering.has(h.asset_id) ? "true" : undefined}
               data-asset={h.asset_id}
               className="tile relative aspect-square"
-              style={{ position: "relative", ...(i < ENTER_STAGGER ? { "--enter": i } : {}) } as React.CSSProperties}
+              style={{ position: "relative", ...(i < ENTER_STAGGER && entering.has(h.asset_id) ? { "--enter": entering.get(h.asset_id) } : {}) } as React.CSSProperties}
               onFocus={() => setActive(i)}
               onClick={(e) => clickHit(i, h.asset_id, e.shiftKey, e.ctrlKey || e.metaKey)}
             >

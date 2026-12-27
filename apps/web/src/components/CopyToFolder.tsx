@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
+import { MOTION, usePresence } from "../lib/motion";
 import { Button } from "./Button";
 import { folderProblem, useDestination } from "../features/organize/destinationRules";
 import { folderFor, rememberPerson, type FromPerson } from "../features/organize/fromPerson";
@@ -14,6 +15,7 @@ export function CopyToFolderButton({ select, count, person }: { count?: number; 
   const nav = useNavigate();
   const [moving, setMoving] = useState(false);
   const moveRef = useRef<HTMLSpanElement>(null);
+  const shown = usePresence(moving, MOTION.fast); // it leaves as the other questions do (MOTION-072)
   return (
     <>
       <span ref={moveRef}>
@@ -21,8 +23,9 @@ export function CopyToFolderButton({ select, count, person }: { count?: number; 
           {t("batch.moveToFolder")}
         </Button>
       </span>
-      {moving && (
+      {shown.mounted && (
         <MoveToFolder
+          closing={shown.exiting}
           count={count}
           folder={person ? folderFor(person.name) : ""}
           onCancel={() => {
@@ -45,7 +48,7 @@ type Layout = "one" | "date" | "content";
 const LAYOUTS: Array<[Layout, string]> = [["one", "batch.layoutOne"], ["date", "batch.layoutDate"], ["content", "batch.layoutContent"]];
 const EXAMPLE = { one: "", date: "/2024/2024-05", content: "/動物/2024" };
 
-function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; folder: string; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string; layout: Layout }) => Promise<void> }) {
+function MoveToFolder({ closing, onCancel, onCreate, count, folder }: { /** leaving: still drawn, out of reach */ closing: boolean; count?: number; folder: string; onCancel: () => void; onCreate: (t: { root_alias: string; sub_path: string; layout: Layout }) => Promise<void> }) {
   const { t } = useTranslation();
   const roots = useQuery({ queryKey: ["roots"], queryFn: api.roots });
   const { writable, alias, setChosen } = useDestination(roots.data);
@@ -64,7 +67,7 @@ function MoveToFolder({ onCancel, onCreate, count, folder }: { count?: number; f
   const first = useRef<HTMLSelectElement>(null);
   useEffect(() => first.current?.focus(), []);
   return (
-    <div role="dialog" aria-busy={create.isPending} aria-modal="true" aria-labelledby="mtf-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => {
+    <div role="dialog" data-exiting={closing || undefined} inert={closing || undefined} aria-busy={create.isPending} aria-modal="true" aria-labelledby="mtf-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => {
         if (e.key === "Enter" && e.repeat) e.preventDefault();
         if (e.key === "Tab") {
           const controls = e.currentTarget.querySelectorAll<HTMLElement>("input,select,button");

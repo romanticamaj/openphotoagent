@@ -253,3 +253,57 @@ test("[SRCH-UI-027] 回歸：「複製到資料夾」說原檔不動、打開時
   await expect(dlg).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
+
+test.describe("motion of the results", () => {
+  test.use({ scenario: { photos: "library", library: true, organize: "by-content-12" } });
+
+  /** Where the first photo is on the screen, frame by frame, while `act` happens. */
+  async function track(page: import("@playwright/test").Page, act: () => Promise<void>) {
+    await page.evaluate(() => {
+      const w = window as unknown as { __y: number[]; __on: boolean };
+      w.__y = [];
+      w.__on = true;
+      // what was painted: read in the task after the frame, when its resize observers have had their say
+      const after = new MessageChannel();
+      after.port1.onmessage = () => {
+        const g = document.querySelector('[data-testid="search-result"]');
+        if (g) w.__y.push(Math.round(g.getBoundingClientRect().y));
+        if (w.__on) requestAnimationFrame(f);
+      };
+      const f = () => after.port2.postMessage(0);
+      requestAnimationFrame(f);
+    });
+    await act();
+    await page.waitForTimeout(600);
+    return page.evaluate(() => { const w = window as unknown as { __y: number[]; __on: boolean }; w.__on = false; return w.__y; });
+  }
+
+  test("[MOTION-069] 選取照片時，照片留在原處：選取列出現、變高、消失都不推動格線", async ({ page }) => {
+    await page.goto("/search?q=photo");
+    const cells = page.getByTestId("search-result");
+    await expect(cells).toHaveCount(30);
+    await page.waitForTimeout(700); // the entrance is over
+    const y = await track(page, async () => {
+      await cells.nth(0).click({ modifiers: ["Control"] });
+      await expect(page.getByTestId("batch-bar")).toBeVisible();
+      await page.waitForTimeout(300);
+      await cells.nth(1).click({ modifiers: ["Control"] });
+      await page.waitForTimeout(300);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("batch-bar")).toHaveCount(0);
+    });
+    expect(Math.max(...y) - Math.min(...y)).toBeLessThanOrEqual(2);
+  });
+
+  test("[MOTION-070] 換查詢後兩次都有的照片不重新進場", async ({ page }) => {
+    await page.goto("/search?q=photo");
+    await expect(page.getByTestId("search-result")).toHaveCount(30);
+    await page.waitForTimeout(700);
+    const box = page.getByRole("search").getByRole("combobox").or(page.getByRole("search").getByRole("searchbox")).first();
+    await box.fill("art");
+    await box.press("Enter");
+    await expect(page).toHaveURL(/q=art/);
+    await expect(page.getByTestId("search-result").first()).toBeVisible();
+    expect(await page.locator('[data-testid="search-result"][data-enter]').count()).toBeLessThanOrEqual(2);
+  });
+});

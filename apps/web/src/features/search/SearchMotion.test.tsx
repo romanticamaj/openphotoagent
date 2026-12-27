@@ -98,6 +98,12 @@ describe("the motion pass's styles", () => {
     expect(rules).toMatch(/var\(--motion-(fast|base|slow)\)/);
   });
 
+  it("[MOTION-071] 進度條在兩次回報之間平滑前進，不是每一兩秒跳一格；減少動態時直接到位", () => {
+    expect(block(studio, "motion pass")).toContain(".op-fill { transition: transform var(--motion-slow) var(--ease-out); }");
+    expect(withoutMotion(studio)).not.toContain(".op-fill {");
+    expect(read("src/features/activity/OperationProgress.tsx")).toMatch(/className="op-fill /);
+  });
+
   it("[MOTION-043] 這一輪加的每一個 keyframes、animation 與 transition 都在 prefers-reduced-motion: no-preference 裡；要求減少動態的人拿到的樣式裡沒有它們", () => {
     const quiet = withoutMotion(studio);
     for (const name of NEW_FRAMES) {

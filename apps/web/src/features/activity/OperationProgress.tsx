@@ -45,9 +45,9 @@ export function OperationProgress({ op, variant = "compact", eta: showEta = true
         aria-valuenow={unknown ? undefined : pct}
         data-unknown={unknown || undefined}
         aria-label={t(`activity.type.${opTypeKey(op)}`, { defaultValue: op.type })}
-        className="h-1.5 w-full rounded bg-[var(--surface-2)]"
+        className="h-1.5 w-full overflow-hidden rounded bg-[var(--surface-2)]"
       >
-        <div className="h-full rounded bg-[var(--accent)]" style={{ width: `${pct}%` }} />
+        <div className="op-fill h-full rounded bg-[var(--accent)]" style={unknown ? undefined : { transform: `scaleX(${pct / 100})`, transformOrigin: "left" }} />
       </div>
       <div className="flex justify-between text-xs tabular-nums text-[var(--text-muted)]">
         <span>{t(`activity.status.${op.status}`, { defaultValue: op.status })}</span>
