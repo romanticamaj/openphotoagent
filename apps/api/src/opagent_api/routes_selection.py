@@ -36,6 +36,7 @@ class SelectionIn(BaseModel):
 def _resolve_query(st: AppState, query: dict[str, Any]) -> list[str]:
     from .search import SearchIn, run_search
 
+    query = {**query, "plan_places": True}  # as the page that was shown read it (SRCH-PLACE-009)
     body = SearchIn(**{**query, "limit": 500, "cursor": None, "facets": []})
     ids: list[str] = []
     while True:
