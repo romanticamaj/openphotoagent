@@ -1,5 +1,7 @@
 """Download child process (ADR-0007): progress over a pipe, and no orphan when the worker dies (DESK-006)."""
 
+import os
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -121,4 +123,39 @@ def test_desk_006_stopping_the_worker_drops_its_download_child_without_reporting
         assert not any(u.endswith("/complete") for u in posted)  # nothing reported after the stop
         assert list((tmp_path / "models").rglob("*.part"))
     finally:
+        srv.stop()
+
+
+def _yields_to_us(pid: int) -> bool:
+    """Whether the OS runs this process before ``pid`` when both want the CPU."""
+    if sys.platform != "win32":
+        return os.getpriority(os.PRIO_PROCESS, pid) > os.getpriority(os.PRIO_PROCESS, 0)
+    import ctypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.GetPriorityClass.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    try:
+        return k.GetPriorityClass(h) in (0x4000, 0x40)  # below normal, idle
+    finally:
+        k.CloseHandle(h)
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-041")
+def test_dl_041_a_download_gives_way_to_the_analysis(tmp_path):
+    """Regression (nightly DL-019): with four cores a download took 17 % of the speed of a running job."""
+    item = HfFile("big.bin", 4 * 1024 * 1024, seed=3)
+    srv = HfServer(REPO, [item], rate_bps=400_000).start()
+    files = [{"repo": REPO, "revision": "main", "path": item.path, "size": item.size, "sha256": item.sha256}]
+    child = ChildDownload(tmp_path, [srv.url], "op1", files, reserve_floor=0)
+    try:
+        deadline = time.monotonic() + 30  # noqa: TID251 - wait for our test child to start reading
+        while not srv.gets() and time.monotonic() < deadline:  # noqa: TID251
+            time.sleep(0.03)  # noqa: TID251
+        assert srv.gets() and child.proc.is_alive()
+        assert _yields_to_us(child.proc.pid)
+    finally:
+        child.close()
         srv.stop()

@@ -251,7 +251,10 @@ def test_deploy_001_compose(tmp_path):
 
         flow(Ui(base), enroll_and_start, photos, sorted_dir)
         ports = _compose(*wk, "ps", "--format", "json", env=env).stdout
-        assert all(not (json.loads(line).get("Publishers") or []) for line in ports.splitlines() if line.strip())
+        rows = [json.loads(line) for line in ports.splitlines() if line.strip()]
+        assert [r["Service"] for r in rows] == ["worker"]
+        # the image's EXPOSE is listed too, with PublishedPort 0: known to Docker, reachable from nowhere outside
+        assert [p for r in rows for p in r.get("Publishers") or [] if p["PublishedPort"]] == []
     finally:
         _compose(*wk, "down", "-v", env=env, check=False)
         _compose(*cp, "down", "-v", env=env, check=False)
