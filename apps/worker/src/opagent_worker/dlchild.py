@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import os
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -28,6 +29,20 @@ from .downloads import GITHUB
 
 PROGRESS_EVERY_S = 0.25
 STOP_WAITING_S = 0.5
+
+
+def _give_way() -> None:
+    """Run after the worker when both want the CPU (DL-041). With a free core the download is as fast as before."""
+    with contextlib.suppress(OSError):  # a sandbox may refuse; the download itself does not depend on it
+        if sys.platform != "win32":
+            os.nice(10)
+            return
+        import ctypes
+
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
 
 
 def child_main(
@@ -40,6 +55,7 @@ def child_main(
     reserve_floor: int | None = None,
     archive_base: str = GITHUB,
 ) -> None:
+    _give_way()  # before any thread starts: on Linux a thread keeps the priority it was started with
     from .downloads import CancelToken, DlFile, Downloader, DownloadError, Result
 
     token = CancelToken()
