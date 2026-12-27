@@ -20,13 +20,20 @@ from typing import Any
 
 import numpy as np
 
+from .gazetteer import COUNTRIES
+
 DATA = Path(__file__).with_name("data")
 EARTH_KM = 6371.0
 FAR_KM = 100.0  # farther than this from every town: at sea, or nowhere we can name
 MAX_RADIUS_KM = 25.0  # of the circle a town's name covers
+OFF_TAIWAN_KM = 20.0  # a boat off the coast belongs to its county
 SHORE_KM = 3.0  # the drawn borders are simplified; a beach or a pier may lie outside them
 _TW_ENDS = re.compile(r"(?:縣|市|區|鄉|鎮|\s(?:county|city|district|township))$")
 _ENDS = re.compile(r"(?<=..)(?:都|道|府|縣|県|省|州|市|區|\s(?:prefecture|province|city))$")
+
+
+# how Taiwan writes a few places that GeoNames has only in another spelling
+SAME = {"峇里島": "巴厘島", "峇里": "巴厘島", "橫濱": "横浜", "橫濱市": "横浜", "america": "usa", "u.s.a.": "usa"}
 
 
 def norm(name: str) -> str:
@@ -55,7 +62,7 @@ def _chinese(names: list[str]) -> str:
 
 def _unit(lat: Any, lon: Any) -> Any:
     la, lo = np.radians(lat), np.radians(lon)
-    return np.stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)], axis=-1).astype(np.float32)
+    return np.stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)], axis=-1)
 
 
 def _km(chord2: Any) -> Any:
@@ -64,7 +71,7 @@ def _km(chord2: Any) -> Any:
 
 
 def _radius_km(population: int) -> float:
-    return float(min(MAX_RADIUS_KM, max(3.0, 0.015 * math.sqrt(max(population, 1)))))
+    return float(min(MAX_RADIUS_KM, max(3.0, 0.008 * math.sqrt(max(population, 1)))))
 
 
 class _Township:
@@ -152,9 +159,14 @@ class Areas:
         for key, names in self._region_names.items():
             for n in names:
                 add(n, "region" if "." in key else "country", key, _ENDS)
+        for n, cc in COUNTRIES.items():  # what people type: usa, 美國
+            add(n, "country", cc, _ENDS)
         for i, (_cc, _a1, _pop, names) in enumerate(self._towns):
             for n in names:
                 add(n, "near", i, _ENDS)
+        for n, same in SAME.items():
+            if norm(same) in index:
+                index.setdefault(norm(n), index[norm(same)])
         return index
 
     # ---- coordinates → place ----
@@ -185,7 +197,8 @@ class Areas:
             town, km = self._nearest(v, self._xyz)
             edge, edge_km = self._nearest(v, self._edge_xyz)
             for n, i in enumerate(part):
-                if edge_km[n] <= SHORE_KM and edge_km[n] <= km[n] + SHORE_KM:
+                shore = OFF_TAIWAN_KM if self._towns[int(town[n])][0] == "TW" else SHORE_KM
+                if edge_km[n] <= shore and edge_km[n] <= km[n] + shore:
                     out[i] = self._townships[self._edge_of[edge[n]]].at
                 elif km[n] <= FAR_KM:
                     out[i] = self._town_at(int(town[n]))
@@ -219,28 +232,32 @@ class Areas:
         for a in {a for a in where if a is not None}:
             for key in (a.region_key, a.town_key, a.country):
                 out |= self._named.get(key, set())
-        cells = {(round(la, 2), round(lo, 2)) for (la, lo), a in zip(points, where, strict=True) if a is not None}
-        if not cells:
+        # one point for each square of 1 km and country: a library has many photos of few places
+        one = {(round(p[0], 2), round(p[1], 2), a.country): p for p, a in zip(points, where, strict=True) if a}
+        if not one:
             return frozenset(out)
-        v = _unit(*np.array(sorted(cells)).T)
+        v = _unit(*np.array(list(one.values()), dtype=float).T)
+        land = np.array([cell[2] for cell in one])
         # first the towns within the largest circle of any point, roughly; then those few exactly
         rough = np.zeros(len(self._towns), dtype=bool)
         far = math.cos((MAX_RADIUS_KM + 5) / EARTH_KM)
         for start in range(0, len(v), 256):
             rough |= (v[start : start + 256] @ self._xyz.T).max(axis=0) > far
-        near = []
         for i in np.flatnonzero(rough).tolist():
-            if _km(((v - self._xyz[i]) ** 2).sum(axis=1).min()) <= _radius_km(self._towns[i][2]):
-                near.append(i)
-        for i in near:  # its circle holds one of the points, and counts unless borders say where the name is
-            out |= {n for n in self._named.get(i, ()) if self._towns[i][0] not in self._bordered(self._index[n])}
+            cc, _, pop, _ = self._towns[i]
+            more = {n for n in self._named.get(i, ()) if n not in out and i in self._circles(self._index[n])}
+            if more and (_km(((v[land == cc] - self._xyz[i]) ** 2).sum(axis=1)) <= _radius_km(pop)).any():
+                out |= more
         return frozenset(out)
 
-    @staticmethod
-    def _bordered(means: dict[str, list[Any]]) -> set[str]:
-        """The countries whose borders say where this name is: 「台北」 is not 淡水, though that is near."""
+    def _circles(self, means: dict[str, list[Any]]) -> list[int]:
+        """The towns whose circle this name covers. None when Taiwan's borders or a country bear the name: 台東 is not
+        東京's 台東区, "Usa" not 宇佐; else those of countries where no border already says where the name is."""
         keys = [*means.get("region", ()), *means.get("town", ())]
-        return {k.replace(":", ".").split(".")[0] for k in keys} | set(means.get("country", ()))
+        if means.get("country") or any(k.startswith("TW:") for k in keys):
+            return []
+        bordered = {k.split(".")[0] for k in keys}
+        return [i for i in means.get("near", ()) if self._towns[i][0] not in bordered]
 
     def contains(self, name: str, lat: float, lon: float) -> bool:
         return self.inside(name, [(lat, lon)])[0]
@@ -249,19 +266,26 @@ class Areas:
         self, name: str, points: Sequence[tuple[float, float]], where: Sequence[At | None] | None = None
     ) -> list[bool]:
         """Which points are in a place of this name. A name that several places share means each of them."""
-        means = self._index.get(norm(name))
-        if not means:
-            return [False] * len(points)
+        key = norm(name)
         where = self.many(points) if where is None else where
+        means = self._index.get(key)
+        if not means:  # 日本東京: in both
+            for cut in range(2, len(key) - 1):
+                a, b = key[:cut], key[cut:]
+                if a in self._index and b in self._index:
+                    both = zip(self.inside(a, points, where), self.inside(b, points, where), strict=True)
+                    return [x and y for x, y in both]
+            return [False] * len(points)
         keys = {*means.get("region", ()), *means.get("town", ())}
         lands = set(means.get("country", ()))
         got = [a is not None and (a.region_key in keys or a.town_key in keys or a.country in lands) for a in where]
-        p = np.array(points, dtype=float).reshape(-1, 2)
-        bordered = self._bordered(means)
-        for i in means.get("near", ()):
-            cc, _, pop, _ = self._towns[i]
-            if cc in bordered or not points:
-                continue
-            km = _km(((_unit(p[:, 0], p[:, 1]) - self._xyz[i]) ** 2).sum(axis=1))
-            got = [g or bool(k <= _radius_km(pop)) for g, k in zip(got, km, strict=True)]
+        circles = self._circles(means) if points else []
+        if circles:
+            v = _unit(*np.array(points, dtype=float).reshape(-1, 2).T)
+            for i in circles:  # and in the town's own country: across the water from 金門 is not 金門
+                near = _km(((v - self._xyz[i]) ** 2).sum(axis=1)) <= _radius_km(self._towns[i][2])
+                got = [
+                    g or bool(n and a is not None and a.country == self._towns[i][0])
+                    for g, n, a in zip(got, near, where, strict=True)
+                ]
         return got

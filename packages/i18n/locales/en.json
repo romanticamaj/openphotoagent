@@ -1334,6 +1334,8 @@
     "placePosition": "{a} found by where they were taken. ",
     "placeWords": "{b} found by folder or caption. ",
     "placeUnknown": "{n} more have no location, so nobody can tell. ",
+    "placeZero": "No photo in “{name}” meets the other conditions. ",
+    "placeLeftOut": "Photos without a location ({n}) are left out. ",
     "placeAsWords": "Search for the word “{name}” instead",
     "placeOffer": "Only photos taken in {name}",
     "placeNone": "No photo has a location in “{name}”. These were found by the words.",

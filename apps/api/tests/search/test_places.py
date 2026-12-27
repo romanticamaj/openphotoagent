@@ -156,3 +156,32 @@ def test_place_012_an_mcp_search_does_not_read_places(s):
     s.index()
     r = run_search(s.client.app.state.opa, SearchIn(q="台南的照片", plan=True, semantic=False))
     assert "place" not in r["planner"]["filters"] and r.get("place") is None and r.get("place_none") is None
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-PLACE-016")
+def test_place_016_it_never_says_there_is_no_photo_where_there_is(s):
+    """回歸 (the review of ADR-0095)."""
+    add(s, 1, ZHONGSHAN)
+    add(s, 2, (43.7000, 7.2650))  # Nice
+    s.index()
+    for q in ("Taipei", "中山", "nice photo", "nice", "去年的台北", "turkey", "bath"):
+        assert ask(s, q)[1]["place_none"] is None, q
+    assert ask(s, "Taipei")[1]["planner"]["place_offers"] == ["taipei"]
+
+
+@pytest.mark.integration
+@pytest.mark.tc("SRCH-PLACE-017")
+def test_place_017_the_note_counts_the_photos_on_the_page(s):
+    """回歸: the title said 0 and the note 5, because the note left the words out."""
+    cat = add(s, 1, TAINAN, caption="一隻貓")
+    add(s, 2, TAINAN, caption="一隻狗")
+    add(s, 3, folder="台南", caption="一隻狗")
+    add(s, 4, caption="一隻貓")
+    s.index()
+    got, r = ask(s, "在台南拍的 貓")
+    assert got == {cat} and r["total"] == 1
+    assert (r["place"]["by_position"], r["place"]["by_words"], r["place"]["words_too"]) == (1, 0, True)
+    r = ask(s, "台南的照片")[1]
+    assert (r["place"]["by_position"], r["place"]["by_words"], r["place"]["words_too"]) == (2, 1, False)
+    assert ask(s, "在台南拍的 長頸鹿")[1]["place"]["by_position"] == 0

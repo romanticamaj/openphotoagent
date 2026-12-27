@@ -532,7 +532,8 @@ def _apply_plan(
     if p["planner"]["confidence"] < LLM_PLAN_BELOW:
         llm = _llm_plan(st, q)
         if llm is not None:
-            p = llm
+            offers = p["planner"].get("place_offers")
+            p = {**llm, "planner": {**llm["planner"], **({"place_offers": offers} if offers else {})}}
     f = body.filters.model_copy()
     pf = p["filters"]
     if p["planner"].get("source") == "llm" and any(k in pf for k in UNINDEXED):  # its text lost those words too
@@ -1058,7 +1059,7 @@ def run_search(
             if page or near_ids or maybe
             else {}
         )
-        place_out = places.summary(c, there, anywhere) if there and off == 0 else None
+        place_out = places.summary(c, there, anywhere, match if q else None) if there and off == 0 else None
         turns = (
             dict(
                 c.execute(select(asset.c.id, asset.c.rotation).where(asset.c.id.in_(page), asset.c.rotation != 0)).all()

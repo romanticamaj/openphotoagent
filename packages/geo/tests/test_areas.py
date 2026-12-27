@@ -106,3 +106,44 @@ def test_geo_005_the_names_of_a_library_are_those_that_hold_a_photo() -> None:
     A.names_of(many, where)
     secs = time.perf_counter() - t0
     assert secs < 3.0, f"{secs:.2f} s"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-GEO-006")
+def test_geo_006_one_name_is_not_another_place_nearby() -> None:
+    """回歸 (the review of ADR-0095): 「台東」 found photos of 東京 (its 台東区), 「川崎」 and 「廈門」 what is next to them."""
+    tokyo_station, manhattan, kinmen = (35.6812, 139.7671), (40.7100, -74.0000), (24.4320, 118.3170)
+    for name, p in (
+        ("台東", tokyo_station),
+        ("板橋", tokyo_station),
+        ("川崎", tokyo_station),
+        ("澤西市", manhattan),
+        ("廈門", kinmen),
+    ):
+        assert A.contains(name, *p) is False, name
+        assert name not in A.names_of([p], A.many([p])), name
+    assert (
+        A.contains("川崎", 35.5308, 139.7029) and A.contains("東京", *tokyo_station) and A.contains("紐約", *manhattan)
+    )
+    assert A.contains("台東", 22.7560, 121.1440)
+    assert A.contains("usa", *manhattan) and not A.contains("usa", 33.5320, 131.3490)  # 宇佐 is "Usa" too
+    assert A.contains("日本東京", *tokyo_station) and not A.contains("台灣東京", *tokyo_station)
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-GEO-007")
+def test_geo_007_the_same_point_is_the_same_place_in_any_company() -> None:
+    """回歸: 32-bit numbers chose another town when asked together with other points, and the answer was kept."""
+    import random
+
+    rng = random.Random(7)
+    pts = [(1.463, 103.764), *((rng.uniform(-40, 60), rng.uniform(-120, 150)) for _ in range(600))]
+    together = A.many(pts)
+    assert [A.at(*p) for p in pts] == together
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-GEO-007")
+def test_geo_007_a_boat_off_the_coast_has_its_county() -> None:
+    at = A.at(23.9700, 121.6900)  # whale watching, 5 km off 花蓮
+    assert at is not None and (at.country, at.region) == ("TW", "花蓮縣")

@@ -306,8 +306,8 @@ export type Planner = {
   text: string;
   filters: { taken_at?: { from: string; to: string }; tags_any?: string[]; [k: string]: unknown };
   unapplied: string[];
-  /** a word that may be a place where the library has photos; not applied (ADR-0095) */
-  place_offer?: string;
+  /** words that may be places where the library has photos; not applied (ADR-0095) */
+  place_offers?: string[];
 };
 export type SearchResult = {
   items: SearchHit[];
@@ -339,7 +339,7 @@ export type SearchResult = {
   today?: string;
   degraded: string[];
   /** the photos of a place: by position, by folder or caption, and how many have no position (ADR-0095) */
-  place?: { name: string; label: string; by_position: number; by_words: number; unknown: number } | null;
+  place?: { name: string; label: string; by_position: number; by_words: number; unknown: number; /** the query has other words, which the photos without a position were not asked */ words_too?: boolean } | null;
   /** a well-known place the library has no photo of: the words were searched */
   place_none?: string | null;
   planner?: Planner;

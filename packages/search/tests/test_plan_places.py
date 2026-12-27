@@ -126,7 +126,7 @@ def test_place_002_a_doubtful_one_is_offered_and_changes_nothing(q: str, offer: 
     p, plain = at(q), at(q, set())
     assert "place" not in p["filters"]
     assert (p["text"], p["filters"]) == (plain["text"], plain["filters"])
-    assert p["planner"].get("place_offer") == offer
+    assert p["planner"].get("place_offers") == ([offer] if offer else None)
 
 
 @pytest.mark.unit
@@ -135,3 +135,67 @@ def test_place_003_a_place_without_photos_stays_a_word() -> None:
     for q in ("東京的照片", "台南的照片"):
         p = at(q, {"京都"})
         assert "place" not in p["filters"] and p["text"]
+
+
+CITIES = {"台北", "台北市", "紐約", "東京", "日本", "巴黎", "中山", "台南", "taipei", "new york", "nice", "tokyo"}
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-014")
+@pytest.mark.parametrize(
+    "q",
+    [
+        "紐約時報",
+        "東京時裝",
+        "日本時間",
+        "台北玩具",
+        "台北拍賣",
+        "不在台北",
+        "不是在台北拍的",
+        "除了台北",
+        "沒去過台北",
+        "not in Taipei",
+        "台北以外",
+    ],
+)
+def test_place_014_part_of_a_word_or_a_no_is_not_a_place(q: str) -> None:
+    """回歸 (the review of ADR-0095): each of these became a place, and every photo went without a word."""
+    p, plain = at(q, CITIES), at(q, set())
+    assert "place" not in p["filters"] and p["text"] == plain["text"]
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-014")
+@pytest.mark.parametrize(
+    ("q", "place"),
+    [
+        ("去年的台北", "台北"),
+        ("台北時", "台北"),
+        ("在台北玩的照片", "台北"),
+        ("台北旅行的照片", "台北"),
+        ("在台北玩時拍的", "台北"),
+        ("日本東京的照片", "日本東京"),
+        ("在中山拍的", "中山"),
+        ("in New York", "new york"),
+    ],
+)
+def test_place_014_and_these_still_are(q: str, place: str) -> None:
+    assert at(q, CITIES)["filters"].get("place") == {"name": place}
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-015")
+@pytest.mark.parametrize("q", ["東京 巴黎", "巴黎 東京", "東京到巴黎", "從東京到巴黎", "在東京和在巴黎拍的"])
+def test_place_015_two_places_are_offered_not_half_applied(q: str) -> None:
+    p = at(q, CITIES)
+    assert "place" not in p["filters"] and p["text"] == at(q, set())["text"]
+    assert sorted(p["planner"]["place_offers"]) == sorted(["東京", "巴黎"])
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLACE-015")
+@pytest.mark.parametrize(
+    ("q", "offers"), [("Taipei", ["taipei"]), ("new york photos", ["new york"]), ("nice", None), ("中山", ["中山"])]
+)
+def test_place_015_an_english_name_alone_is_offered(q: str, offers: list[str] | None) -> None:
+    assert at(q, CITIES)["planner"].get("place_offers") == offers

@@ -98,12 +98,15 @@ export function withoutPlace(q: string, name: string): string {
   if (at < 0) return q;
   const before = q.slice(0, at).replace(/(?:[在去到於從]|\b(?:in|from|at|near)\s+)$/i, "");
   const after = q.slice(at + name.length).replace(/^(?:拍(?:攝|到)?)?的?/, "");
-  return `${before} ${after}`.replace(/\s+/g, " ").trim();
+  const rest = `${before} ${after}`.replace(/\s+/g, " ").trim();
+  return /^(?:的?(?:照片|相片|圖片)|photos?|pictures?)$/i.test(rest) ? "" : rest; // 「照片」 alone asks for nothing
 }
 
 /** The query a doubtful place becomes once the person says it is one: 「淡水夕陽」 → 「在淡水拍的 夕陽」. */
-export function takenIn(q: string, name: string): string {
-  return `在${name}拍的 ${withoutPlace(q, name)}`.trim();
+export function takenIn(q: string, name: string, offers: string[] = []): string {
+  if (/^[\x20-\x7e]+$/.test(name)) return `photos from ${name}`;
+  // of two places, the other one goes: it would be a word no photo has (SRCH-UI-105)
+  return offers.length > 1 ? `在${name}拍的照片` : `在${name}拍的 ${withoutPlace(q, name)}`.trim();
 }
 
 /** The query without a person's name: removing the 「人物」 chip takes the name out of the box too (SRCH-UI-013). */
@@ -113,8 +116,11 @@ export function withoutPerson(q: string, name: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
-export function bodyFor(q: string, chips: Chip[], planned: { text: string } | null, asWords = false): SearchBody {
+export function bodyFor(q: string, chips: Chip[], planned: { text: string; place?: boolean } | null, asWords = false): SearchBody {
   if (!planned && q) return { q, plan: true, ...(asWords ? { place_as_words: true } : {}), filters: {} };
+  // the words were a place, perhaps with a date, and the last of them is gone: asked as words, never as an empty query that lists
+  // the whole library under the old title (SRCH-UI-104)
+  if (planned?.place && !planned.text && q && !chips.length) return { q, filters: {} };
   const place = chips.find((c) => c.kind === "place")?.value;
   const tags = chips.filter((c) => c.kind === "tag").map((c) => c.value);
   const year = chips.find((c) => c.kind === "year")?.value;
@@ -179,10 +185,11 @@ export function cappedNote(t: T, n: number, capped: boolean, more: boolean): str
 }
 
 /** How the photos of a place were found, and how many nobody can tell (ADR-0095). Nothing that is 0. */
-export function placeText(t: T, p: { by_position: number; by_words: number; unknown: number }, lang: string): string {
+export function placeText(t: T, p: { name: string; by_position: number; by_words: number; unknown: number; words_too?: boolean }, lang: string): string {
   const n = (x: number) => x.toLocaleString(lang);
-  const found = p.by_position && p.by_words ? t("search.placeBoth", { a: n(p.by_position), b: n(p.by_words) }) : p.by_position ? t("search.placePosition", { a: n(p.by_position) }) : p.by_words ? t("search.placeWords", { b: n(p.by_words) }) : "";
-  return found + (p.unknown ? t("search.placeUnknown", { n: n(p.unknown) }) : "");
+  const found = p.by_position && p.by_words ? t("search.placeBoth", { a: n(p.by_position), b: n(p.by_words) }) : p.by_position ? t("search.placePosition", { a: n(p.by_position) }) : p.by_words ? t("search.placeWords", { b: n(p.by_words) }) : t("search.placeZero", { name: p.name });
+  // with other words in the query, those photos were not asked whether they show them
+  return found + (p.unknown ? t(p.words_too ? "search.placeLeftOut" : "search.placeUnknown", { n: n(p.unknown) }) : "");
 }
 
 /** What a chip says, and what its remove button names (SRCH-UI-017): never an internal key. */

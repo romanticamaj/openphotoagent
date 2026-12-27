@@ -53,10 +53,25 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
     [tag, year, tags],
   );
   const here: SearchParams = { q, ...(tag ? { tag } : {}), ...(name ? { name } : {}), ...(tags ? { tags } : {}), ...(year ? { year } : {}), ...(words ? { words } : {}) };
+  /** The same page asked another way: the button that was pressed goes with the answer, so focus goes to the title. */
+  const again = (search: SearchParams) => {
+    void nav({ to: "/search", search });
+    requestAnimationFrame(() => {
+      const h = document.getElementById("search-h");
+      h?.setAttribute("tabindex", "-1");
+      h?.focus({ preventScroll: true });
+    });
+  };
+  /** Without the place; when it was all that was asked, back to the photos, not to a search for nothing. */
+  const leavePlace = (place: string) => {
+    const left = withoutPlace(q, place);
+    if (left || tag || year || tags) void nav({ to: "/search", search: { ...here, q: left, words: undefined } });
+    else void nav({ to: "/" });
+  };
   const [chips, setChips] = useState<Chip[]>(seed);
   const [tagNames, setTagNames] = useState<Record<string, string>>({});
   // the rule planner runs once per query; its filters become chips and the rest of the words stay the query (05 §2.3)
-  const [planned, setPlanned] = useState<{ text: string; dates: string[]; chips: Chip[] } | null>(null);
+  const [planned, setPlanned] = useState<{ text: string; dates: string[]; chips: Chip[]; place?: boolean } | null>(null);
   const [sel, setSel] = useState<{ all: boolean; ids: Set<string>; anchor: number | null; multi?: boolean }>({ all: false, ids: new Set(), anchor: null });
   const [toast, setToast] = useState<string | null>(null);
   const [comparing, setComparing] = useState<string[] | null>(null);
@@ -99,7 +114,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
     if (planned || !plannerOut) return;
     const auto = chipsFrom(plannerOut);
     setChips([...auto, ...seed]); // the address's filters stand beside what the words asked for (SRCH-UI-087)
-    setPlanned({ text: plannerOut.text, dates: dateWords(plannerOut.explain), chips: auto });
+    setPlanned({ text: plannerOut.text, dates: dateWords(plannerOut.explain), chips: auto, place: auto.some((c) => c.kind === "place") });
   }, [plannerOut, planned, seed]);
   const index = useQuery({ queryKey: ["search-index"], queryFn: api.searchIndex, refetchInterval: 5000 });
   const first = res.data?.pages[0];
@@ -292,30 +307,32 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
           ) : null}
         </p>
       ) : null}
-      {first?.place && chips.some((c) => c.kind === "place") ? (
-        // which photos these are and which nobody can tell: a library often has no position for most (ADR-0095)
-        <p role="status" data-testid="place-note" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--text-muted)]">
-          <span>{placeText(t, first.place, i18n.language)}</span>
-          {q && planned?.chips.some((c) => c.kind === "place") ? (
-            <button type="button" className="chip" onClick={() => void nav({ to: "/search", search: { q, words: "1" } })}>
-              {t("search.placeAsWords", { name: first.place.name })}
-            </button>
-          ) : null}
-        </p>
-      ) : first?.place_none ? (
-        <p role="status" className="text-sm text-[var(--text-muted)]">{t(total ? "search.placeNone" : "search.placeNoneAtAll", { name: first.place_none })}</p>
-      ) : plannerOut?.place_offer && !words ? (
-        <p className="text-sm">
-          <button type="button" className="chip" onClick={() => void nav({ to: "/search", search: { q: takenIn(q, plannerOut.place_offer!) } })}>
-            {t("search.placeOffer", { name: plannerOut.place_offer })}
-          </button>
-        </p>
-      ) : null}
       {index.data && index.data.total > 0 && index.data.searchable < index.data.total && (
         <p data-testid="index-banner" role="status" className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
           {t("search.indexing", { have: index.data.searchable.toLocaleString(i18n.language), total: index.data.total.toLocaleString(i18n.language) })}
         </p>
       )}
+      {first?.place && chips.some((c) => c.kind === "place") ? (
+        // which photos these are and which nobody can tell: a library often has no position for most (ADR-0095)
+        <div data-testid="place-note" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--text-muted)]">
+          <p role="status">{placeText(t, first.place, i18n.language)}</p>
+          {q && planned?.chips.some((c) => c.kind === "place") ? (
+            <button type="button" className="chip place-action" onClick={() => again({ ...here, words: "1" })}>
+              {t("search.placeAsWords", { name: first.place.name })}
+            </button>
+          ) : null}
+        </div>
+      ) : first?.place_none ? (
+        <p role="status" className="text-sm text-[var(--text-muted)]">{t(total ? "search.placeNone" : "search.placeNoneAtAll", { name: first.place_none })}</p>
+      ) : plannerOut?.place_offers?.length && !words ? (
+        <div className="flex flex-wrap gap-2 text-sm">
+          {plannerOut.place_offers.map((name) => (
+            <button key={name} type="button" className="chip place-action" onClick={() => again({ ...here, q: takenIn(q, name, plannerOut.place_offers) })}>
+              {t("search.placeOffer", { name })}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {/* not in an empty library: there is nothing to search, by words or by picture (EMPTY-014) */}
       {isDegraded(first) && !emptyLibrary && <p role="status">{t("search.degraded")}</p>}
       {/* one row that scrolls sideways: two wrapped rows of chips made the header busy (audit round 26) */}
@@ -341,7 +358,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
                     : c.kind === "person"
                     ? void nav({ to: "/search", search: { q: withoutPerson(q, c.value) } }) // the box follows (SRCH-UI-013)
                     : c.kind === "place" && withoutPlace(q, c.value) !== q
-                    ? void nav({ to: "/search", search: { q: withoutPlace(q, c.value) } }) // and so does the place (SRCH-UI-098)
+                    ? leavePlace(c.value) // and so does the place (SRCH-UI-098)
                     : (c.kind === "range" || c.kind === "day") && planned?.dates.length && withoutWords(q, planned.dates) !== q
                       ? void nav({ to: "/search", search: { q: withoutWords(q, planned.dates) } }) // the date leaves the box too (SRCH-UI-021)
                       : setChips(chips.filter((x) => x !== c)));
@@ -424,7 +441,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
           title={t(first?.no_words ? "search.noWords" : first?.possible_total ? "search.noneSure" : "search.none")}
           // dropping a filter is advice only where one is applied (EMPTY-012)
           body={first?.no_words || first?.possible_total ? undefined : t(chips.length ? "search.noneBody" : "search.noneBodyPlain")}
-          action={PERSON_WORDS.test(q) ? { label: t("search.findPerson"), onClick: () => void nav({ to: "/people/find" }) } : chips.length && !first?.no_words ? {
+          action={PERSON_WORDS.test(q) ? { label: t("search.findPerson"), onClick: () => void nav({ to: "/people/find" }) } : chips.length && !first?.no_words && !(planned && !planned.text && !seed.length) ? {
             label: t("search.clearFilters"),
             onClick: () => {
               setChips([]);

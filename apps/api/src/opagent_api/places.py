@@ -44,7 +44,7 @@ class LibraryPlaces:
         """Rows (into ``ids``) whose position is in the place."""
         key = norm(name)
         if key not in self.found:
-            hits = Areas.shared().inside(key, self.points, self.where) if key in self.names else []
+            hits = Areas.shared().inside(key, self.points, self.where)
             self.found[key] = [i for i, h in enumerate(hits) if h]
         return self.found[key]
 
@@ -94,6 +94,7 @@ def find(st: AppState, c: Any, name: str) -> Found:
 def _label(name: str, at: list[At | None]) -> str:
     """「中山區（台北市、基隆市）」 when the photos are in several places of one name."""
     regions = [r for r, _n in Counter(a.region for a in at if a is not None and a.region).most_common()]
+    name = name.title() if name.isascii() else name
     if len(regions) < 2 or norm(name) not in Areas.shared().town_names:
         return name
     return f"{name}（{'、'.join(regions)}）"
@@ -104,15 +105,17 @@ def among(ids: list[str]) -> Any:
     return search_doc.c.asset_id.in_(select(func.unnest(cast(ids, ARRAY(Text)))))
 
 
-def summary(c: Any, found: Found, base: list[Any]) -> dict[str, Any]:
-    """How the photos were found, within the search's other conditions, and how many nobody can tell."""
+def summary(c: Any, found: Found, base: list[Any], match: Any = None) -> dict[str, Any]:
+    """How the photos on the page were found (``match``: the query's words), and how many photos that meet the other
+    conditions nobody can tell, whatever the words."""
 
     def count(*more: Any) -> int:
         return int(c.execute(select(func.count()).select_from(search_doc).where(and_(*base, *more))).scalar_one())
 
     here = among(found.ids)
-    placed = count(among(found.by_position)) if found.by_position else 0
-    everyone = count(here) if found.ids else 0
+    words = [] if match is None else [match]
+    placed = count(among(found.by_position), *words) if found.by_position else 0
+    everyone = count(here, *words) if found.ids else 0
     no_position = search_doc.c.asset_id.in_(select(asset.c.id).where(text("asset.exif->'gps'->>'lat' IS NULL")))
     return {
         "name": found.name,
@@ -120,12 +123,14 @@ def summary(c: Any, found: Found, base: list[Any]) -> dict[str, Any]:
         "by_position": placed,
         "by_words": everyone - placed,
         "unknown": count(no_position, ~here) if found.ids else count(no_position),
+        "words_too": match is not None,
     }
 
 
 def nowhere(st: AppState, c: Any, words: str) -> str | None:
     """A well-known place that was asked for on its own, where the library has no photo."""
     w = re.sub(r"\s*(?:的?(?:照片|相片|圖片)|\bphotos?\b)\s*", "", words).strip()
-    if not w or not Areas.shared().well_known(w) or not library(st, c).ids:
+    if not w or (w.isascii() and not w[0].isupper()):  # turkey, bath: said as a word
         return None
-    return w
+    lib = library(st, c)
+    return w if lib.ids and norm(w) not in lib.names and Areas.shared().well_known(w) else None
