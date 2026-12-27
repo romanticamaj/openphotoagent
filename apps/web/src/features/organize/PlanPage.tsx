@@ -12,7 +12,7 @@ import { platform } from "../../lib/platform";
 import { Blockers } from "./OrganizeWizard";
 import { FolderIcon } from "./Destination";
 import { useOutputSpace } from "./OutputSpace";
-import { ApplyProgress, DoneSummary, UndoDialog, UndoneSummary, UndoProgress } from "./PlanOutcome";
+import { ApplyProgress, DoneSummary, KeptFiles, UndoDialog, UndoneSummary, UndoProgress } from "./PlanOutcome";
 import { UndoReport } from "./UndoReport";
 import { forgetChosen } from "../videos/chosen";
 import { CopyTheRest, stoppedCopy, useVideoFrames, VideoStale } from "./VideoPlanFrames";
@@ -211,6 +211,7 @@ function PlanContent({ planId }: { planId: string }) {
           {blocked ? video ? <VideoStale /> : <ProposalWarning reason={blocked} assistant={assistant} /> : <p className="text-sm text-[var(--text-muted)]">{t("organize.verifyPlan")}</p>}
           {!blocked && frames.view}
           <PlanTree plan={p} />
+          <KeptFiles plan={p} />
           {space.view}
           {((!blocked && !space.refused && approve.error) || discard.error) && <Blockers error={discard.error ?? approve.error} />}
           <div data-testid="plan-actions" className="org-actionbar">
@@ -229,7 +230,12 @@ function PlanContent({ planId }: { planId: string }) {
       )}
       {status === "applying" && (
         <div className="space-y-3">
-          <p className={paused ? "org-run-head" : "org-busy org-run-head"} role="status">{t(video ? "videoDraft.progress" : paused ? "organize.pausedHere" : "organize.applying")}</p>
+          {paused && run?.reason ? (
+            // it stopped by itself: what to put right, and that nothing is lost (OUT-EXE-039, ORG-UI-113)
+            <p data-testid="run-stopped" className="org-run-head" role="status">{t(`organize.stopped.${run.reason}`, { defaultValue: t("organize.pausedHere") })}</p>
+          ) : (
+            <p className={paused ? "org-run-head" : "org-busy org-run-head"} role="status">{t(video ? "videoDraft.progress" : paused ? "organize.pausedHere" : "organize.applying")}</p>
+          )}
           <ApplyProgress plan={p} />
           {!video && <ApplyBoard plan={p} shown={boardAt} />}
           <div className="org-actionbar">

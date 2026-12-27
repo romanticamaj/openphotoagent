@@ -21,7 +21,7 @@ from opagent_core.operation import NullReporter
 from opagent_fs.executor import Action, Executor
 from opagent_fs.fsops import RealFs
 from opagent_fs.journal import Journal
-from opagent_fs.safepath import RootConfig, RootUnavailable, Sandbox
+from opagent_fs.safepath import RootConfig, RootUnavailable, Sandbox, within
 
 from .downloads import GITHUB
 from .scanner import HashCache, scan
@@ -444,7 +444,7 @@ class WorkerAgent:
                 **({"selection_request": selection_request} if selection_request else {}),
                 "hw": self.hw_summary(),
                 **self.doctor_report(),
-                "roots": [{"alias": r.alias, "mode": r.mode} for r in self.roots],
+                "roots": [{"alias": r.alias, "mode": r.mode, **within(r, self.roots)} for r in self.roots],
                 "protocol_version": self.protocol_version,
                 "deployment": "remote" if self.remote else "desktop",
             },
@@ -1296,7 +1296,16 @@ class WorkerAgent:
 
     def _actions(self, p: dict[str, Any]) -> list[Action]:
         eg = self.egress  # results-only with hashed paths: the CP only knows the hashes
-        return [Action(**({**a, "src_rel": eg.resolve(a["src_rel"])} if eg else a)) for a in p["actions"]]
+        if eg is None:
+            return [Action(**a) for a in p["actions"]]
+
+        def real(a: dict[str, Any]) -> dict[str, Any]:
+            out = {**a, "src_rel": eg.resolve(a["src_rel"])}
+            if keep := (a.get("payload") or {}).get("keep"):
+                out["payload"] = {**a["payload"], "keep": {**keep, "rel": eg.resolve(keep["rel"])}}
+            return out
+
+        return [Action(**real(a)) for a in p["actions"]]
 
     def _apply_output(self, p: dict[str, Any], task_id: str, executor: Executor, lease: Any) -> dict[str, Any]:
         actions = self._actions(p)

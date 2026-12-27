@@ -346,3 +346,28 @@ def test_plan_035_relative_dates_for_other_searches():
     assert relative_dates("上個月", today) == ("2026-10-01", "2026-11-01", "")
     for q in ("海邊", "七月 海邊", "2023 dog", "", "年年有餘"):
         assert relative_dates(q, today) is None, q
+
+
+@pytest.mark.unit
+@pytest.mark.tc("SRCH-PLAN-036")
+@pytest.mark.parametrize(
+    ("q", "start", "end"),
+    [
+        ("2024 年 3 月到 5 月", "2024-03-01", "2024-06-01"),
+        ("2024年11月至2025年2月", "2024-11-01", "2025-03-01"),
+        ("去年 6-8 月", "2025-06-01", "2025-09-01"),
+        ("2024 年 5 月~3 月", "2024-03-01", "2024-06-01"),
+        ("2024 年 10 月到 12 月", "2024-10-01", "2025-01-01"),
+    ],
+)
+def test_plan_036_a_range_of_months_is_all_of_them(q, start, end):
+    """回歸：「2024 年 3 月到 5 月」只用了三月，「到 5 月的」成了要找的字。"""
+    from datetime import date
+
+    from opagent_search.planner import plan
+
+    p = plan(f"{q}的貓", today=date(2026, 12, 27))
+    assert p["filters"]["taken_at"] == {"from": start, "to": end}
+    assert "月" not in p["text"] and "到" not in p["text"]
+    one = plan("2024 年 3 月的貓", today=date(2026, 12, 27))["filters"]["taken_at"]
+    assert one == {"from": "2024-03-01", "to": "2024-04-01"}

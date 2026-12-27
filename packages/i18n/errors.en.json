@@ -311,6 +311,24 @@
     "severity": "B",
     "title": "The job is {status} and cannot be cancelled"
   },
+  "KEPT_COPY_MISSING": {
+    "cta": "Make a new plan",
+    "message": "The copy to keep is no longer in its place, so the other one was not moved; these files were not touched",
+    "severity": "B",
+    "title": "The copy to keep is no longer in its place, so the other one was not moved"
+  },
+  "KEPT_COPY_SAME_FILE": {
+    "cta": "Make a new plan",
+    "message": "It is a second name of the very file to keep, and moving it would leave none, so it was not moved",
+    "severity": "B",
+    "title": "It is a second name of the very file to keep, and moving it would leave none, so it was not moved"
+  },
+  "KEPT_FOR_ANOTHER": {
+    "cta": "Make a new plan",
+    "message": "An earlier clean-up kept it for another photo that is still in the trash, so it was not moved",
+    "severity": "B",
+    "title": "An earlier clean-up kept it for another photo that is still in the trash, so it was not moved"
+  },
   "LICENSE_CONSENT_REQUIRED": {
     "cta": "Review & accept license",
     "message": "You need to accept {license} before using {model}",
@@ -616,6 +634,12 @@
     "message": "The search index was built with {old}, which differs from the current default {new}",
     "severity": "W",
     "title": "The search index was built with {old}"
+  },
+  "SELECTION_CHANGED": {
+    "cta": "Make a new plan",
+    "message": "The photos changed after they were chosen; no file was touched. Choose them again and make a new plan",
+    "severity": "B",
+    "title": "The photos changed after they were chosen"
   },
   "SELECTION_EMPTY": {
     "cta": "Broaden the filters",

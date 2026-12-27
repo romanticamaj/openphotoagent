@@ -107,3 +107,39 @@ test.describe("ask shortcut", () => {
     await expect(opener).toBeFocused();
   });
 });
+
+test.describe("the conversation", () => {
+  test.use({ scenario: { photos: "trip", library: true } });
+
+  test("[ASK-UI-083] 對話在關閉與重新整理後還在；回答裡的照片能打開，Esc 只關看圖器；追問接得上", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "✦ 問 AI" }).click();
+    const panel = page.getByTestId("ask-panel");
+    const box = panel.getByRole("textbox", { name: "問點什麼" });
+    await box.fill("有幾張照片？");
+    await box.press("Enter");
+    await expect(panel.getByTestId("ask-answer")).toContainText(/共有 [\d,]+ 張/);
+    const photo = panel.getByTestId("ask-photos").getByRole("button").nth(1);
+    await photo.click();
+    const viewer = page.getByTestId("lightbox");
+    await expect(viewer).toBeVisible();
+    expect(await page.evaluate(() => Boolean(document.elementFromPoint(innerWidth - 60, innerHeight / 2)?.closest('[data-testid="lightbox"]')))).toBe(true); // over the panel, not under it
+    if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/ask-viewer.png` });
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(photo).toBeFocused();
+    await box.fill("那 2023 年的呢？");
+    await box.press("Enter");
+    await expect(panel.getByTestId("ask-user")).toHaveCount(2);
+    await expect(panel.getByTestId("ask-answer")).toHaveCount(2);
+    if (process.env.OPAGENT_E2E_SHOTS) await page.screenshot({ path: `${process.env.OPAGENT_E2E_SHOTS}/ask-thread.png` });
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "✦ 問 AI" }).click();
+    await expect(panel.getByTestId("ask-user")).toHaveCount(2);
+    await panel.getByRole("button", { name: "新對話" }).click();
+    await expect(panel.getByTestId("ask-user")).toHaveCount(0);
+  });
+});

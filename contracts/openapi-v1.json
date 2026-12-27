@@ -357,6 +357,14 @@
             },
             "title": "Group Ids",
             "type": "array"
+          },
+          "keep": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Keep",
+            "type": "object"
           }
         },
         "required": [

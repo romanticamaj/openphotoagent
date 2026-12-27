@@ -22,6 +22,7 @@ from opagent_core.state_machine import JobStatus
 from opagent_db.schema import (
     asset,
     asset_location,
+    index_outbox,
     job,
     job_item,
     output_action,
@@ -35,7 +36,7 @@ from sqlalchemy import ARRAY, Text, any_, cast, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from . import queue as q
-from .db import offset_minutes, set_job_status, to_aware
+from .db import among, offset_minutes, set_job_status, to_aware
 from .operations import ensure_operation, set_op_status
 from .state import DEFAULT_WS
 
@@ -195,6 +196,50 @@ def upsert_entries(st: Any, c: Any, src_id: str, entries: list[dict[str, Any]]) 
                 set_={"asset_id": aid, "mtime": mtime, "size": e["size"], "missing": False, "last_seen_at": now},
             )
         )
+
+
+def mark_trashed(c: Any, action_ids: list[str], worker_id: str, back: bool = False) -> None:
+    """A file a plan moved to the trash is not in the library until it is put back (TRASH-026): waiting for the next
+    scan to notice, the duplicates page went on offering it as the copy to keep. ``action_ids``: only the files this
+    report changed, since another plan may have moved the others in between (TRASH-031)."""
+    a = output_action.c
+    rows = c.execute(select(a.src_alias, a.src_rel, a.src_hash).where(among(a.id, action_ids), a.action == "trash"))
+    _mark(c, [tuple(r) for r in rows], worker_id, missing=not back)
+
+
+def mark_kept_missing(c: Any, plan_id: str, action_ids: list[str], worker_id: str) -> None:
+    """The worker did not find the copy a clean-up keeps: it is not offered again, or a new plan would name it again
+    and fail the same way until the next scan (TRASH-030). A scan that finds it brings it back."""
+    a = output_action.c
+    named = c.execute(select(a.payload["keep"]).where(a.plan_id == plan_id, among(a.id, action_ids))).scalars()
+    _mark(c, [(k["alias"], k["rel"], k["hash"]) for k in named if k], worker_id, missing=True)
+
+
+def _mark(c: Any, files: list[tuple[str, str, str]], worker_id: str, *, missing: bool) -> None:
+    """Under every name each file has, and only while the name still stands for that photo (TRASH-033)."""
+    from . import labels
+    from .same_file import keys
+
+    file_of = keys(c)
+    wanted = {(file_of(worker_id, alias, rel), digest) for alias, rel, digest in files}
+    if not wanted:
+        return
+    loc = asset_location.c
+    rows = c.execute(
+        select(loc.id, loc.asset_id, loc.rel_path, source.c.root_alias, asset.c.content_hash)
+        .join(source, source.c.id == loc.source_id)
+        .join(asset, asset.c.id == loc.asset_id)
+        .where(
+            source.c.worker_id == worker_id,
+            loc.missing.is_not(missing),
+            among(asset.c.content_hash, {digest for _file, digest in wanted}),
+        )
+    ).all()
+    hit = [r for r in rows if (file_of(worker_id, r.root_alias, r.rel_path), r.content_hash) in wanted]
+    if hit:
+        c.execute(update(asset_location).where(among(loc.id, [r.id for r in hit])).values(missing=missing))
+        c.execute(insert(index_outbox), [{"asset_id": i} for i in sorted({r.asset_id for r in hit})])
+        labels.drain_index(c)
 
 
 def finish_scan(st: Any, c: Any, t: Any) -> None:

@@ -526,6 +526,14 @@
     "done": "Done"
   },
   "organize": {
+    "outKeptForAnother": "{n} not moved, because an earlier clean-up kept it for another photo",
+    "stopped": {
+      "DISK_INSUFFICIENT_OUTPUT": "The output drive is full, so it stopped here. Free some space and press Resume: it goes on from where it stopped.",
+      "FS_ROOT_UNAVAILABLE": "A folder this plan uses cannot be found, perhaps because its drive is not connected, so it stopped here. Connect it and press Resume: it goes on from where it stopped."
+    },
+    "outSameFile": "{n} not moved, because it is the same file as the copy to keep",
+    "willKeep": "{n} files stay",
+    "outKeptMissing": "{n} not moved, because the copy to keep is no longer in its place",
     "needModel": "The vision model {model} ({size}) has to be downloaded first",
     "needModelPlain": "The vision model {model} has to be downloaded first",
     "downloadModel": "Download ({size})",
@@ -1676,6 +1684,26 @@
     "failed": "A task failed — click to see why"
   },
   "duplicates": {
+    "nothingExtra": "Nothing in the ticked groups can go",
+    "goesElsewhere": "Moved by another group",
+    "held": "An earlier clean-up kept it for another copy: it stays",
+    "locked": "No plan was made: {folders} is read-only, so its photos cannot go to the trash. Tick only groups in other folders, or copy the file list and tidy up yourself.",
+    "pickFirst": "Tick the groups to clean up first",
+    "total": "{n} extra files, {size} in all",
+    "all": "All {n}",
+    "exactN": "Exact {n}",
+    "nearN": "Near {n}",
+    "show": "Which to show",
+    "keepThis": "Keep this one",
+    "keepFile": "Keep {file} instead",
+    "kept": "This one stays",
+    "compare": "Compare side by side",
+    "copyList": "Copy the file list",
+    "copied": "Copied the list of {n} groups",
+    "copyFailed": "The list was not copied. Try again.",
+    "listKeep": "keep",
+    "listExtra": "extra",
+    "refused": "No plan was made and no file was touched. The photos may have changed; the list is up to date again, so choose once more.",
     "enlarge": "Enlarge {file}",
     "open": "Show in folder",
     "reveal": "Show {file} in its folder",
@@ -1689,7 +1717,7 @@
     "near": "Similar",
     "makePlan": "Create clean-up plan (move {count} to trash)",
     "empty": "No duplicates found",
-    "explain": "Each group keeps its best copy (highest resolution, largest file, earliest date); the others move to the folder's trash and can be restored at any time.",
+    "explain": "In each group the best copy is set to stay (highest resolution, largest file, earliest date), and you can keep another; the rest move to the folder's trash and can be restored at any time.",
     "explainReadOnly": "Photos that are the same or nearly the same. Every folder of the library is read-only, so you can look, but copies cannot go to the trash."
   },
   "mcp": {
@@ -2152,6 +2180,13 @@
     }
   },
   "ask": {
+    "newThread": "New chat",
+    "go": {
+      "duplicates": "Open duplicates",
+      "assistant": "Open assistant settings",
+      "map": "Open the map",
+      "faces": "Open face settings"
+    },
     "open": "✦ Ask AI",
     "title": "Ask your photos",
     "close": "Close",
