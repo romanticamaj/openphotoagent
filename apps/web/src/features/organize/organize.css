@@ -241,4 +241,5 @@
 /* what was not organised: beside the summary, not hidden in the file list (ORG-UI-114) */
 .org-problems { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid color-mix(in oklch, var(--warning) 45%, var(--border)); border-radius: var(--radius-md); }
 .org-problem { display: grid; gap: 2px; }
+.org-problem > button { justify-self: start; }
 .org-problem ul { margin-top: 4px; overflow-wrap: anywhere; }
