@@ -189,3 +189,39 @@ def test_dl_042_progress_is_reported_twice_a_second_and_the_end_at_once(tmp_path
         assert posted[-1] == 100
     finally:
         w.close()
+
+
+def _suspend(pid: int) -> None:
+    if sys.platform != "win32":
+        import signal
+
+        os.kill(pid, signal.SIGSTOP)
+        return
+    import ctypes
+
+    handle = ctypes.windll.kernel32.OpenProcess(0x0800, False, pid)  # PROCESS_SUSPEND_RESUME
+    assert handle and ctypes.windll.ntdll.NtSuspendProcess(ctypes.c_void_p(handle)) == 0
+    ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-043")
+def test_dl_043_a_child_that_does_not_answer_is_ended_and_the_parts_stay(tmp_path):
+    """回歸: closing gave up after 8 s and left it running, and every later close waited for it in vain."""
+    item = HfFile("download.bin", 4 * 1024 * 1024)
+    server = HfServer(REPO, [item], rate_bps=300_000).start()
+    files = [{"repo": REPO, "revision": "main", "path": item.path, "size": item.size, "sha256": item.sha256}]
+    child = ChildDownload(tmp_path, [server.url], "op1", files, reserve_floor=0)
+    part = tmp_path / ".downloads" / "op1" / f"{item.sha256}.part"
+    try:
+        deadline = time.monotonic() + 30  # noqa: TID251 - wait for our test child to open the file
+        while not part.exists() and time.monotonic() < deadline:  # noqa: TID251
+            time.sleep(0.03)  # noqa: TID251
+        _suspend(child.proc.pid)  # stuck: it hears nothing
+        child.close()
+        assert not child.proc.is_alive()
+        assert part.exists()  # goes on from here next time
+        part.rename(part.with_suffix(".closed"))
+    finally:
+        child.proc.kill()
+        server.stop()

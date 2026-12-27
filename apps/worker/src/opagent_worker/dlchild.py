@@ -192,6 +192,9 @@ class ChildDownload:
         with self._control_lock:
             self._ctl_w.close()
         self.proc.join(8)
+        if self.proc.is_alive():  # it does not answer: what it wrote stays, as after a power cut (DL-043)
+            self.proc.kill()
+            self.proc.join(5)
         if self.proc.is_alive():
             raise TimeoutError("download child has not released its files")
         self._ev_r.close()

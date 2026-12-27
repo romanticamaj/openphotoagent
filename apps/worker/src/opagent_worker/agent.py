@@ -1499,10 +1499,12 @@ class WorkerAgent:
                 elif kind == "result":
                     return dict(data)
         finally:
-            child.close()
-            with self._dl_lock:
-                self._active_child = None
-                self._dl_idle.set()
+            try:
+                child.close()
+            finally:  # or every later close waits for it (DL-043)
+                with self._dl_lock:
+                    self._active_child = None
+                    self._dl_idle.set()
 
     def _post_embeddings(self, images: list[Any]) -> None:
         """Upload image vectors computed by the cascade (searchable right away, 05 §1.1)."""
