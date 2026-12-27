@@ -44,3 +44,25 @@ def test_vis_010_parallel_connections_share_the_rate() -> None:
         t.join(10)
     assert got == [MB] * 4
     assert secs >= 0.9, f"4 MB at 4 MB/s took {secs:.2f} s over four connections"
+
+
+@pytest.mark.unit
+@pytest.mark.tc("VIS-010")
+def test_vis_010_the_shared_rate_is_reached_at_little_cost() -> None:
+    """A sleep that ends late is made up for, and the "remote" host leaves the CPU to what is measured."""
+    parent, child = mp.Pipe()
+    t = threading.Thread(target=serve_in_child, args=(child, "o/r", [("w.onnx", 100 * MB, 1)], 100 * MB), daemon=True)
+    t.start()
+    url, served = parent.recv()
+    sends: list[int] = []
+    try:
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(f"{url}/cdn/{served[0][2]}", timeout=30) as r:
+            while piece := r.read(4 * MB):
+                sends.append(len(piece))
+        secs = time.perf_counter() - t0
+    finally:
+        parent.send("stop")
+        t.join(10)
+    assert sum(sends) == 100 * MB
+    assert 0.7 <= secs <= 1.5, f"100 MB at 100 MB/s took {secs:.2f} s"

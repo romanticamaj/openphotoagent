@@ -25,6 +25,7 @@ from typing import Any
 from .quiet_http import QuietHTTPServer
 
 _CHUNK = 64 * 1024 * 1024
+_CATCH_UP_S = 0.25  # a sleep that ended late is made up for, up to this much
 
 
 @functools.lru_cache(maxsize=16)
@@ -118,12 +119,14 @@ class HfServer:
             return self._count[key]
 
     def _uplink(self, n: int) -> float:
-        """Seconds to wait after sending ``n`` more bytes over the uplink that every connection shares."""
+        """Seconds until ``n`` more bytes have gone through the uplink that every connection shares."""
         if not self.total_bps:
             return 0.0
         with self._lock:
             now = time.monotonic()
-            self._free_at = max(now, self._free_at) + n / self.total_bps
+            if now - self._free_at > _CATCH_UP_S:  # it was idle; a shorter gap is only a sleep that ended late
+                self._free_at = now
+            self._free_at += n / self.total_bps
             return self._free_at - now
 
     def start(self) -> HfServer:
@@ -237,7 +240,7 @@ class HfServer:
                         start = int(a)
                         end = int(b) if b else len(data) - 1
                         partial = True
-                    body = data[start : end + 1]
+                    body = memoryview(data)[start : end + 1]
                     self.send_response(206 if partial else 200)
                     if partial:
                         self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
@@ -250,8 +253,9 @@ class HfServer:
                     return None
                 return self._json(404, {})
 
-            def _send_body(self, rec: dict[str, Any], body: bytes, cut: int | None) -> None:
-                chunk = 64 * 1024
+            def _send_body(self, rec: dict[str, Any], body: memoryview, cut: int | None) -> None:
+                # a host with a fixed uplink stands for a remote one: few, large writes keep its CPU use out of the test
+                chunk = 1024 * 1024 if srv.total_bps else 64 * 1024
                 t0 = time.monotonic()
                 i = 0
                 while i < len(body):
@@ -261,11 +265,11 @@ class HfServer:
                         return
                     piece = body[i : i + chunk]
                     rec.setdefault("first_byte", time.monotonic())
+                    if (wait := srv._uplink(len(piece))) > 0:
+                        time.sleep(wait)
                     self.wfile.write(piece)
                     i += len(piece)
                     rec["sent"] = i
-                    if (wait := srv._uplink(len(piece))) > 0:
-                        time.sleep(wait)
                     if srv.rate_bps:
                         ahead = i / srv.rate_bps - (time.monotonic() - t0)
                         if ahead > 0:
