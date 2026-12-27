@@ -159,3 +159,33 @@ def test_dl_041_a_download_gives_way_to_the_analysis(tmp_path):
     finally:
         child.close()
         srv.stop()
+
+
+@pytest.mark.unit
+@pytest.mark.tc("DL-042")
+def test_dl_042_progress_is_reported_twice_a_second_and_the_end_at_once(tmp_path):
+    """Regression (nightly DL-019): each report is a request and a transaction, taken from the running analysis."""
+    from opagent_testing.clock import FakeClock
+    from opagent_worker.agent import WorkerAgent
+
+    posted = []
+
+    class Client:
+        def post(self, path, json=None):
+            posted.append(json["progress"]["done"])
+            return SimpleNamespace(status_code=200, json=lambda: {})
+
+    clock = FakeClock()
+    w = WorkerAgent(Client(), roots=[], home=tmp_path / "w", clock=clock)
+    try:
+        report = w._progress_poster("t", lambda _c: None)
+        clock.advance(1)
+        for i in range(40):  # ten seconds of events, one each 250 ms, as the child sends them
+            report({"done_bytes": i, "total_bytes": 100})
+            clock.advance(0.25)
+        assert len(posted) == 20
+        report({"done_bytes": 99, "total_bytes": 100})
+        report({"done_bytes": 100, "total_bytes": 100})
+        assert posted[-1] == 100
+    finally:
+        w.close()
