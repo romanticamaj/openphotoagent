@@ -40,7 +40,7 @@ function Meter({ done, total, label, text, testId, fraction = total ? done / tot
   return (
     <div className="org-apply">
       <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={fraction * total === done ? total : 100} aria-valuenow={fraction * total === done ? done : Math.floor(100 * fraction)} aria-valuetext={text} className="org-bar">
-        <div style={{ width: `${100 * fraction}%` }} />
+        <div className="op-fill" style={{ transform: `scaleX(${fraction})`, transformOrigin: "left" }} />
       </div>
       <p data-testid={testId} className="tnum text-sm text-[var(--text-muted)]">{text}</p>
     </div>

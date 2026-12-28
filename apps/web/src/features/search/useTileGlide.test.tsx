@@ -62,3 +62,18 @@ it("[MOTION-068] 換到別的列又別的欄時在原地淡入，不斜著穿過
   page.rerender(<Grid ids={["e", "a"]} />);
   expect(animate).not.toHaveBeenCalled();
 });
+
+it("[MOTION-075] 照片從畫面上真正的亮度開始：沒有變暗過的不先壓暗再亮回來", () => {
+  function Lit({ ids, from }: { ids: string[]; from: number }) {
+    const box = useRef<HTMLDivElement>(null);
+    useTileGlide(box, ids, () => from);
+    return <div ref={box} role="grid">{ids.map((id) => <i key={id} role="gridcell" data-id={id} />)}</div>;
+  }
+  const page = render(<Lit ids={["a", "b", "c"]} from={1} />);
+  page.rerender(<Lit ids={["b", "x", "c"]} from={1} />);
+  expect(moves().b).toMatchObject({ opacity: 1, transform: "translate(100px, 0px)" });
+  expect(Object.keys(moves())).toEqual(["b"]); // c stands where it stood, as bright as it was: nothing to do
+  animate.mockReset();
+  page.rerender(<Lit ids={["x", "b", "c"]} from={0.8} />);
+  expect(moves().c.opacity).toBe(0.8);
+});

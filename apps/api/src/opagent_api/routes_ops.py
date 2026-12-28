@@ -291,7 +291,9 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             blockers = _resume_blockers(c, op)
             if blockers:
                 raise HTTPException(409, detail={"code": "PREFLIGHT_BLOCKED", "blockers": blockers})
-            set_op_status(c, st.clock, op_id, "running")
+            # a download nobody is at waits its turn, and says so; the worker that takes it makes it running (DL-046)
+            waits = op.type == "model.download" and op.status in ("paused", "interrupted") and not _leased(c, op_id)
+            set_op_status(c, st.clock, op_id, "queued" if waits else "running")
             if op.type == "job.label":  # an interrupted/paused job continues where it stopped (OP-006)
                 from opagent_core.state_machine import JobStatus
                 from opagent_db.schema import job

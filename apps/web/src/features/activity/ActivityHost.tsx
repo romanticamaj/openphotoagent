@@ -2,7 +2,7 @@
 // and the recovery card after a restart (OP-006).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { Collapse } from "../../components/Presence";
@@ -86,6 +86,12 @@ export function ActivityDrawer({ open, setOpen }: { open: boolean; setOpen: (v: 
     },
     enabled: open,
   });
+  // what has just started, stopped or ended changes that list too: with the drawer open it was read once, and a plan
+  // already carried out stayed 「整理中」 (ACT-UI-037)
+  const standing = ops.map((o) => `${o.id} ${o.status}`).join(",");
+  useEffect(() => {
+    if (open) void qc.invalidateQueries({ queryKey: ["operations", "recent"] });
+  }, [open, qc, standing]);
   return (
     <>
       <ActivityCenter

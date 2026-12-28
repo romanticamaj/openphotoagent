@@ -173,8 +173,8 @@ function Dock() {
                 {s.total ? `${num(s.done)} / ${num(s.total)}` : null}
               </span>
             </div>
-            <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pctOf(s)} aria-label={t(`dock.stage.${s.type}`)} className="h-1.5 w-full rounded bg-[var(--surface-2)]">
-              <div className="h-full rounded bg-[var(--accent)]" style={{ width: `${pctOf(s)}%` }} />
+            <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pctOf(s)} aria-label={t(`dock.stage.${s.type}`)} className="h-1.5 w-full overflow-hidden rounded bg-[var(--surface-2)]">
+              <div className="op-fill h-full rounded bg-[var(--accent)]" style={{ transform: `scaleX(${pctOf(s) / 100})`, transformOrigin: "left" }} />
             </div>
             {!s.total ? (
               // its own line: beside the stage name it squeezed both (ACT-011)

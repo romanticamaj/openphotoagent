@@ -269,3 +269,23 @@ def test_dl_044_cancelled_as_the_worker_ends_is_cancelled(env, said):
     assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "cancelled"
     with engine_for(env["dsn"]).connect() as x:
         assert x.scalar(select(worker_task.c.status).where(worker_task.c.id == op_id)) in ("done", "failed")
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-046")
+def test_dl_046_resumed_while_another_downloads_still_waits_its_turn(env):
+    """回歸：排隊中的下載按暫停再按繼續，還沒輪到它就寫「進行中」並開始計時。"""
+    c, ui = env["client"], {"X-OPA-UI": "1"}
+    ask = {"variant": "siglip2-so400m-384@onnx-fp16"}
+    op_id = c.post("/api/v1/workers/w1/installs", json=ask).json()["operation_id"]
+    c.post(f"/api/v1/operations/{op_id}/pause")
+    assert c.post(f"/api/v1/operations/{op_id}/resume").json()["status"] == "queued"
+    # stopped half-way and resumed: it waits as well, until the worker takes it
+    task = c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()
+    assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "running"
+    c.post(f"/api/v1/operations/{op_id}/pause")
+    stopped = {"ok": True, "result": {"status": "paused", "installed": []}}
+    c.post(f"/worker-api/v1/tasks/{task['id']}/complete", json=stopped, headers=ui)
+    assert c.post(f"/api/v1/operations/{op_id}/resume").json()["status"] == "queued"
+    assert op_id in str(c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()["id"])
+    assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "running"
