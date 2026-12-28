@@ -214,6 +214,29 @@ it("[REV-115] 檔案已經複製後不能在這裡復原，說明要從哪裡復
   await waitFor(() => expect(screen.getByTestId("review-photo").getAttribute("data-asset")).toBe("b"));
   fireEvent.click(await screen.findByRole("button", { name: "復原上一張" }));
   expect((await screen.findByRole("alert")).textContent).toContain("檔案已經複製好了");
+  fireEvent.click(screen.getByRole("button", { name: "帶我去看" })); // that plan, where its own undo is
+  await waitFor(() => expect(s.nav).toHaveBeenCalledWith({ to: "/plans/$planId", params: { planId: "p1" } }));
   expect(screen.queryByRole("button", { name: "復原上一張" })).toBeNull();
   expect(screen.getByTestId("review-photo").getAttribute("data-asset")).toBe("b");
+});
+
+it("[REV-118] 回歸：展開別的類別不會推走「接受建議」；Esc 收起；按下的按鈕消失後，焦點留在選項旁", async () => {
+  s.preset.mockResolvedValue({ categories: [{ key: "pets", name: "寵物" }, { key: "art", name: "藝術" }, { key: "food", name: "美食" }] });
+  s.items.push({ id: "r2", asset_id: "b", job_id: "j", suggested: { category: "pets", candidates: ["art"] } });
+  s.act.mockImplementation(async () => { s.items = s.items.slice(1); });
+  await open("j");
+  const more = screen.getByRole("button", { name: "放到別的類別" });
+  const accept = screen.getByRole("button", { name: "接受建議" });
+  expect(accept.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // the list opens under it
+  fireEvent.click(more);
+  const food = screen.getByRole("button", { name: "美食" });
+  food.focus();
+  fireEvent.keyDown(food, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "美食" })).toBeNull();
+  expect(document.activeElement).toBe(more);
+  fireEvent.click(more);
+  screen.getByRole("button", { name: "美食" }).focus();
+  fireEvent.click(screen.getByRole("button", { name: "美食" }));
+  await waitFor(() => expect(screen.getByTestId("review-photo").getAttribute("data-asset")).toBe("b"));
+  expect(document.activeElement).toBe(screen.getByTestId("review-reason")); // not the page: Tab goes on to the choices
 });

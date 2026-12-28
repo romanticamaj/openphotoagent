@@ -1448,7 +1448,7 @@
     "saved": "已確認 {n} 張",
     "skipRestTitle": "略過剩下的照片？",
     "skipRestBody": "剩下 {n} 張會放到「其他」，之後仍可在照片中修正。",
-    "keys": "1–9 選類別 · 0 其他 · Enter 接受 · S 略過 · U 復原上一張",
+    "keys": "1–9 選類別 · 0 其他 · Enter 接受 · S 略過",
     "backToPlan": "回到整理",
     "why": {
       "low_confidence": "AI 對這張的分類把握不夠，請你決定。",

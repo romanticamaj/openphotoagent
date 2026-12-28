@@ -1155,7 +1155,7 @@
     "label": "Main navigation",
     "photos": "Photos",
     "organize": "Organize",
-    "review": "Review queue",
+    "review": "To review",
     "videos": "Videos",
     "integrations": "AI connections",
     "search": "Search",
@@ -1448,7 +1448,7 @@
     "saved": "Reviewed {n} photos",
     "skipRestTitle": "Skip the remaining photos?",
     "skipRestBody": "The remaining {n} go to “Other”; you can still correct them later in Photos.",
-    "keys": "1–9 choose · 0 other · Enter accept · S skip · U undo last",
+    "keys": "1–9 choose · 0 other · Enter accept · S skip",
     "backToPlan": "Back to organize",
     "why": {
       "low_confidence": "The AI isn't sure enough about this one. Your call.",
