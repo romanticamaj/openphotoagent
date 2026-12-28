@@ -213,3 +213,32 @@ def test_rev_116_one_answer_can_be_taken_back(embedded_pg, sandbox_tree, tmp_pat
     assert late.status_code == 409 and late.json()["code"] == "REVIEW_ALREADY_APPLIED"
     assert one("rv02")["status"] == "approved"
     eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-120")
+def test_rev_120_an_answer_does_not_ask_the_database_about_every_photo(embedded_pg, sandbox_tree, tmp_path):
+    """Each answer renders the draft again: two queries a photo made one answer take 4.6 s in a library of 3,000."""
+    from opagent_api import labels
+    from sqlalchemy import event
+
+    client, j, eng = _asked(embedded_pg, sandbox_tree, tmp_path, n=24)
+    ids = [r["id"] for r in client.get(f"/api/v1/reviews?job_id={j['id']}").json()["items"]]
+    client.post(f"/api/v1/reviews/{ids[0]}", json={"action": "correct", "category": "people"})
+    client.post(f"/api/v1/reviews/{ids[1]}", json={"action": "accept"})
+    client.post(f"/api/v1/reviews/{ids[2]}", json={"action": "skip"})
+    asked: list[str] = []
+    event.listen(eng, "before_cursor_execute", lambda _c, _cur, sql, *_: asked.append(sql))
+    with eng.begin() as c:
+        got = labels.labels_for(c, j["id"])
+        n = len(asked)
+        one_by_one = {a: labels.human_label(c, a, j["id"]) for a in got}
+    assert len(got) == 24 and n <= 6
+    # and the same answers as asking one at a time
+    assert sum(h is not None for h in one_by_one.values()) == 3
+    for a, human in one_by_one.items():
+        if human:
+            assert (got[a]["category_key"], got[a]["source"]) == (human["category"], human["source"])
+        else:
+            assert "suggested" in got[a]
+    eng.dispose()

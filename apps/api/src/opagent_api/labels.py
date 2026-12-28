@@ -89,6 +89,17 @@ def _human_label(c: Any, asset_id: str, job_id: str | None, domain: _Domain) -> 
     return None
 
 
+def _human_labels(c: Any, ids: list[str], job_id: str, domain: _Domain) -> dict[str, dict[str, Any]]:
+    """``_human_label`` for all photos of a job, a page at a time: a draft is rendered after every answer (REV-120)."""
+    skipped = select(review.c.asset_id).where(review.c.job_id == job_id, review.c.status == "skipped")
+    out: dict[str, dict[str, Any]] = {a: {"category": "other", "source": "review_skip"} for a in c.scalars(skipped)}
+    for page in _pages(ids):
+        for a, answers in _answers(c, page).items():
+            if (given := _given_category(answers, domain)) is not None:
+                out[a] = given
+    return out
+
+
 def on_result(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     """Called for every new model result: review queue for needs_review, search index outbox."""
     c.execute(insert(index_outbox).values(asset_id=asset_id))
@@ -637,10 +648,11 @@ def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, d
         .join(result, result.c.id == job_item.c.result_id)
         .where(job_item.c.job_id == job_id)
     ).all()
+    human = _human_labels(c, [r.asset_id for r in rows], job_id, domain)
     out = {}
     for r in rows:
         o = model_outcome(r.raw, r.category, r.confidence, pol)
-        hl = _human_label(c, r.asset_id, job_id, domain)
+        hl = human.get(r.asset_id)
         if hl:
             out[r.asset_id] = {
                 "category_key": hl["category"],
