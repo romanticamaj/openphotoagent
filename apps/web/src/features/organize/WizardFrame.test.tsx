@@ -1,14 +1,14 @@
 // The wizard after the third audit (UX 155): the page keeps its title while a plan is being built, and the empty
 // right column shows what the chosen method will produce.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { formatDuration } from "../../lib/format";
 import i18n from "../../lib/i18n";
 import { OrganizeWizard } from "./OrganizeWizard";
 
 const s = vi.hoisted(() => ({
-  roots: vi.fn(), create: vi.fn(), nav: vi.fn(), preflight: vi.fn(), preview: vi.fn(), sample: vi.fn(), job: vi.fn(), preset: vi.fn(),
+  roots: vi.fn(), create: vi.fn(), nav: vi.fn(), preflight: vi.fn(), preview: vi.fn(), sample: vi.fn(), job: vi.fn(), preset: vi.fn(), skip: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>, useNavigate: () => s.nav,
@@ -21,7 +21,7 @@ vi.mock("../../components/FolderPicker", () => ({ FolderPicker: () => null }));
 vi.mock("../../lib/events", () => ({ useServerEvents: () => undefined }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
-  api: { roots: s.roots, createJob: s.create, preflightFull: s.preflight, createPreview: s.preview, preview: s.sample, job: s.job, preset: s.preset },
+  api: { roots: s.roots, createJob: s.create, preflightFull: s.preflight, createPreview: s.preview, preview: s.sample, job: s.job, preset: s.preset, skipRest: s.skip },
 }));
 
 beforeEach(async () => {
@@ -213,4 +213,38 @@ it("[ORG-UI-101] 回歸：建立計畫時不顯示原始代碼「unknown」、�
   expect(screen.queryByText("分析中…")).toBeNull();
   s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p" });
   await waitFor(() => expect(s.nav).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+it("[ORG-UI-122] 回歸：整理頁的「略過，全部放到其他」先問過才做，和待確認頁一樣（原本按了就執行）", async () => {
+  s.job.mockResolvedValue({ id: "j", status: "awaiting_approval", plan_id: "p", reviews_pending: 7, params: { preset: "by-content-12" } });
+  await pickFolder();
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  fireEvent.click(screen.getByRole("button", { name: "預覽" }));
+  const ask = within(await screen.findByTestId("review-banner")).getByRole("button", { name: "略過，全部放到「其他」" });
+  fireEvent.click(ask);
+  const box = screen.getByRole("dialog", { name: "略過剩下的照片？" });
+  expect(box.textContent).toContain("剩下 7 張會放到「其他」");
+  expect(s.skip).not.toHaveBeenCalled();
+  fireEvent.click(within(box).getByRole("button", { name: "取消" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(s.skip).not.toHaveBeenCalled();
+  fireEvent.click(ask);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "略過，全部放到「其他」" }));
+  await waitFor(() => expect(s.skip).toHaveBeenCalledWith("j"));
+  await waitFor(() => expect(s.nav).toHaveBeenCalledWith({ to: "/plans/$planId", params: { planId: "p" } }));
+});
+
+it("[ORG-UI-123] 回歸：勾了移動原檔，頁首不再說「原來的檔案不會動」；唯讀來源只會複製，照舊", async () => {
+  await pickFolder(); // photos is read-only
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /移動/ }));
+  expect(document.querySelector(".page-shell")!.textContent).toContain("原來的檔案不會動");
+  cleanup();
+  s.roots.mockResolvedValue([{ alias: "photos", mode: "rw" }, { alias: "sorted", mode: "rw" }]);
+  await pickFolder();
+  expect(document.querySelector(".page-shell")!.textContent).toContain("原來的檔案不會動");
+  fireEvent.click(screen.getByRole("radio", { name: /依日期/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /移動/ }));
+  expect(document.querySelector(".page-shell")!.textContent).not.toContain("原來的檔案不會動");
+  expect(document.querySelector(".page-shell")!.textContent).toContain("原來的檔案會移走");
 });

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import i18n from "../../lib/i18n";
+import { AssignmentStatus } from "./ModelAssignment";
 import { ModelCard, ModelsPage } from "./ModelsPage";
 
 const mocks = vi.hoisted(() => ({ select: vi.fn(), status: vi.fn(), model: vi.fn() }));
@@ -120,4 +121,12 @@ describe("verified desktop assignment", () => {
     expect(await screen.findByText(/工作完成/)).toBeTruthy();
     expect(screen.queryByText(/已套用/)).toBeNull();
   });
+});
+
+it("[MDL-UI-030] 回歸：「尚未核驗」說接下來會怎樣（原本只有這四個字，像警告又沒有下一步）", () => {
+  const v = { ...other, verification: "unknown" } as unknown as Parameters<typeof AssignmentStatus>[0]["variant"];
+  const view = render(<AssignmentStatus variant={v} />);
+  expect(view.container.textContent).toBe("已下載，還沒核對檔案。會自動核對，最晚在下次開啟 app 時完成。");
+  view.rerender(<AssignmentStatus variant={{ ...v, pin_state: "unpinned" }} />); // nothing to compare it with: never promised
+  expect(view.container.textContent).toBe("已下載。這個版本沒有可以比對的檔案指紋，所以不會標為已核驗。");
 });

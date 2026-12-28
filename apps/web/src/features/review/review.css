@@ -57,3 +57,16 @@
 /* the page moves the focus to its title; nothing can be pressed there, so no ring across the whole row */
 .review-page h1:focus-visible { outline:none; }
 @media (pointer:coarse) { .review-page :is(.review-keys, .review-key) { display:none; } } /* no keyboard to use them with (REV-112) */
+
+/* the job's other categories, for a photo that is none of the suggestions (REV-114) */
+.review-more > div { display:grid; grid-template-columns:repeat(auto-fill,minmax(8rem,1fr)); gap:.4rem; margin-block-start:.5rem; }
+.review-more button { min-height:var(--control-lg); padding:.45rem .7rem; border-radius:var(--radius-sm); text-align:start; font-size:.9rem; overflow-wrap:anywhere; }
+.review-more button:hover { background:var(--surface-2); }
+.review-more button[aria-disabled] { opacity:.5; }
+.review-more > div button { border:1px solid var(--border); background:var(--surface); }
+.review-more-open { color:var(--accent-ink); }
+.review-more-open .review-caret { display:inline-block; margin-inline-start:.6rem; margin-block-end:.12rem; border:.28rem solid transparent; border-block-start-color:currentColor; border-block-end-width:0; } /* not ::after: that is the touch area */
+.review-more-open[aria-expanded=true] .review-caret { transform:rotate(180deg); }
+.review-last { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .75rem; font-size:14px; color:var(--text-muted); }
+.review-last .btn .review-key { opacity:.7; font:inherit; font-size:11px; }
+@media (prefers-reduced-motion:no-preference) { .review-more > div { animation:review-in .18s var(--ease-out); } }

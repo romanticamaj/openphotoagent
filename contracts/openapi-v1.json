@@ -2895,7 +2895,8 @@
             "enum": [
               "accept",
               "correct",
-              "skip"
+              "skip",
+              "undo"
             ],
             "title": "Action",
             "type": "string"
@@ -10595,7 +10596,7 @@
     },
     "/api/v1/presets/{key}": {
       "get": {
-        "description": "Display names of a built-in organize preset's categories (Lightbox correction, review, wizard).",
+        "description": "Display names of a preset's categories, built in or imported (Lightbox correction, review, wizard).",
         "operationId": "get_preset_api_v1_presets__key__get",
         "parameters": [
           {

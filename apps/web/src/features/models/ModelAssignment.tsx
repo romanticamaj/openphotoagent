@@ -15,7 +15,7 @@ export function AssignmentStatus({ variant: v, compact }: { variant: VariantView
   }
   if (v.installation?.status !== "installed") return null;
   if (compact) return <span>{t("models.installedBadge")}</span>;
-  return <span>{v.verification === "verified" ? t("modelSelection.verified") : t("modelSelection.unknown")}</span>;
+  return <span>{t(`modelSelection.${v.verification === "verified" ? "verified" : v.pin_state === "pinned" && v.trust_remote_code === false ? "unknown" : "noDigest"}`)}</span>;
 }
 
 const errorLabels: Record<string, string> = {

@@ -699,6 +699,21 @@ def resolve(st: Any, c: Any, review_id: str, action: str, category: str | None =
     return c.execute(select(review).where(review.c.id == review_id)).first()
 
 
+def take_back(c: Any, review_id: str) -> Any:
+    """「復原上一張」 (REV-116): an answer given one at a time waits again, with nothing of it left. One confirmed in a
+    batch, or skipped with the rest, was not said about this photo alone: it stays as it is."""
+    r = c.execute(
+        update(review)
+        .where(review.c.id == review_id, review.c.status != "pending", review.c.source == "review")
+        .values(status="pending", source=None, resolved_at=None, corrected=None)
+        .returning(review.c.asset_id, review.c.job_id)
+    ).first()
+    if r is not None:
+        enqueue(c, [r.asset_id])
+        emit(c, "review.reopened", {"job_id": r.job_id, "n": 1})
+    return c.execute(select(review).where(review.c.id == review_id)).first()
+
+
 def skip_rest(st: Any, c: Any, job_id: str) -> int:
     res = c.execute(
         update(review)

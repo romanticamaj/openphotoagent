@@ -834,7 +834,8 @@
     "emptyLibraryBody": "Import a folder first, then organize it from here.",
     "emptyLibraryAction": "Import photos",
     "backToPerson": "← Back to {name}",
-    "sampleSuggested": "Suggested: {name}"
+    "sampleSuggested": "Suggested: {name}",
+    "introMove": "Organizing moves photos into the output folder, sorted by category or date. The originals leave their old place, and you can undo it all with one click afterwards."
   },
   "eta": {
     "slow": {
@@ -1447,7 +1448,7 @@
     "saved": "Reviewed {n} photos",
     "skipRestTitle": "Skip the remaining photos?",
     "skipRestBody": "The remaining {n} go to “Other”; you can still correct them later in Photos.",
-    "keys": "1–9 choose · 0 other · Enter accept · S skip",
+    "keys": "1–9 choose · 0 other · Enter accept · S skip · U undo last",
     "backToPlan": "Back to organize",
     "why": {
       "low_confidence": "The AI isn't sure enough about this one. Your call.",
@@ -1484,7 +1485,12 @@
       "applied": "The files have been copied already, so this cannot be undone here. To change that, press Undo on that plan.",
       "show": "Take me there",
       "passBroken": "Pass over these for now"
-    }
+    },
+    "more": "Another category",
+    "moreList": "Other categories",
+    "last": "The last photo went to “{name}”.",
+    "lastSkipped": "The last photo was skipped and goes to “Other”.",
+    "undoLast": "Undo last"
   },
   "batch": {
     "selected": "{n} selected",
@@ -1552,7 +1558,7 @@
     "active": "Assigned",
     "verified": "Verified",
     "checking": "Checking files…",
-    "unknown": "Not verified yet",
+    "unknown": "Downloaded, files not checked yet. This happens by itself, at the latest the next time the app opens.",
     "corrupt": "Verification failed. Reinstall this version.",
     "unassigned": "Unassigned",
     "caption": "Captions",
@@ -1571,7 +1577,8 @@
     "save": "Could not save recognition settings. Check disk space and write access.",
     "unsupported": "This version or device is unavailable. Choose a verified, compatible version.",
     "error": "Unable to confirm recognition settings. Check the current assignment again.",
-    "retry": "Check again"
+    "retry": "Check again",
+    "noDigest": "Downloaded. This version has no file fingerprints to compare with, so it is never marked as verified."
   },
   "modelHub": {
     "picksTitle": "Models you can download here",
