@@ -2008,6 +2008,13 @@ class WorkerAgent:
             freed = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) if d.exists() else 0
             shutil.rmtree(d, ignore_errors=True)
             return {"status": "done", "freed_bytes": freed}
+        if fid == "discard_download":  # one cancelled while it was paused (DL-045)
+            import re
+            import shutil
+
+            if re.fullmatch(r"[0-9a-f-]{36}", str(p.get("op_id"))):  # an id, never a path
+                shutil.rmtree(self.models_root / ".downloads" / p["op_id"], ignore_errors=True)
+            return {"status": "done"}
         return {"status": "forwarded_to_shell", "fix_id": fid}
 
     def _do_remove(self, p: dict[str, Any], task_id: str = "") -> dict[str, Any]:

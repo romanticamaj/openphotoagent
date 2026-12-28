@@ -765,13 +765,18 @@ def complete(task_id: str, body: CompleteIn, req: Request) -> dict[str, str]:
         if t.kind in TASK_OP_TYPES:
             waiting = body.result.get("status") == "waiting"
             rs = body.result.get("status")
-            if rs == "paused" and body.result.get("waiting_reason"):  # paused_auto, e.g. disk full (DL-011)
+            now = _op_now(c, t.id)
+            if t.kind == "download" and rs == "paused" and now in ("cancelling", "cancelled"):
+                from .routes_models import drop_parts
+
+                drop_parts(c, st, t.id)  # it stopped for 「暫停」 and kept them; 「取消」 came after
+            if now == "cancelling":  # it has ended, however it did: nothing else would ever end it (DL-044)
+                set_op_status(c, st.clock, t.id, "cancelled")
+            elif rs == "paused" and body.result.get("waiting_reason"):  # paused_auto, e.g. disk full (DL-011)
                 set_op_status(c, st.clock, t.id, "waiting", body.result["waiting_reason"])
             elif rs == "paused":  # resume re-queues the task and the download continues from its .part
                 set_op_status(c, st.clock, t.id, "paused", "PAUSED_BY_USER")  # confirms a pausing op
-            elif rs == "cancelled" or (
-                rs in ("partially_applied", "applied") and _op_now(c, t.id) == "cancelling"
-            ):  # the worker stopped as asked; what it finished stays (OUT-EXE-017), also when that was all of it
+            elif rs == "cancelled":  # the worker stopped as asked; what it finished stays (OUT-EXE-017)
                 set_op_status(c, st.clock, t.id, "cancelled")
             else:
                 set_op_status(

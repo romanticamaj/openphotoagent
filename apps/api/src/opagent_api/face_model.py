@@ -277,6 +277,10 @@ def _end(st: AppState, c: Any, nxt: dict[str, Any], *, download: bool = True) ->
         if download and (op := _op(c, oid)) is not None and op.status not in OVER:
             leased = c.execute(select(worker_task.c.status).where(worker_task.c.id == oid)).scalar() == "leased"
             set_op_status(c, st.clock, oid, "cancelling" if leased and op.status == "running" else "cancelled")
+            if not leased and op.status != "queued":
+                from .routes_models import drop_parts
+
+                drop_parts(c, st, oid)
         return
     keep = nxt.get("retired_at")
     c.execute(
