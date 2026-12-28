@@ -13,6 +13,12 @@ describe("activity center", () => {
     expect(container.querySelector("[data-eta]")).toBeNull();
   });
 
+  it("[MOTION-071] a bar whose progress is not known is not scaled to nothing", () => {
+    const fill = (unknown: boolean) => render(<OperationProgress op={op({ fraction: 0 })} unknown={unknown} />).container.querySelector<HTMLElement>(".op-fill")!;
+    expect(fill(true).style.transform).toBe("");
+    expect(fill(false).style.transform).toBe("scaleX(0)");
+  });
+
   it("[ACT-001] five indicator states", () => {
     expect(indicatorState([])).toEqual({ state: "idle", icon: "check", token: "--text-muted", labelKey: "activity.indicator.idle" });
     expect(indicatorState([op({})]).state).toBe("running");

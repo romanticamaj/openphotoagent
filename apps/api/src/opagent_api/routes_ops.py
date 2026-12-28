@@ -319,6 +319,10 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
         elif action == "cancel":
             held = op.status == "running" or (op.status == "waiting" and _leased(c, op_id))
             set_op_status(c, st.clock, op_id, "cancelling" if held else "cancelled")
+            if op.type == "model.download" and op.status != "queued" and not (held or _leased(c, op_id)):
+                from .routes_models import drop_parts
+
+                drop_parts(c, st, op_id)
         else:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
     if action == "cancel" and op.type in ("face.reembed", "model.download"):

@@ -463,7 +463,7 @@ export type Plan = {
   discarded?: boolean;
   /** a local video copy: where it goes, to ask for what is left again */
   video_copy?: Pick<VideoDraftRequest, "target" | "layout">;
-  summary: { copy: number; folders: number; total: number; same?: number; move?: number; trash?: number; kind?: string };
+  summary: { copy: number; folders: number; total: number; same?: number; move?: number; trash?: number; kind?: string; /** in 「其他」 because nobody settled what they are (COL-034) */ unsure?: number };
   outcome: { done: number; renamed: number; same_skipped: number; skipped: number; failed: number } | null;
   actions?: PlanAction[];
 };
@@ -724,8 +724,8 @@ export const api = {
   quickAvailable: () => req<{ available: boolean }>("GET", "/quick-suggestions"),
   quickSuggestions: (asset_ids: string[], lang: string) =>
     req<QuickReply>("POST", "/quick-suggestions", { asset_ids, lang: lang === "en" ? "en" : "zh-TW" }),
-  /** `date`: in folders by year and month under the target, not all in it (COL-033) */
-  selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }, layout?: "date") =>
+  /** in folders by year and month (COL-033) or by content (COL-034) under the target, not all in it */
+  selectionOrganize: (id: string, target: { root_alias: string; sub_path: string }, layout?: "date" | "content") =>
     req<{ plan_id: string; job_id: string }>("POST", `/selections/${id}/organize`, { target, ...(layout ? { layout } : {}) }),
   models: (worker_id: string) => req<{ items: ModelView[] }>("GET", `/models?worker_id=${encodeURIComponent(worker_id)}`),
   discoverModels: (body: HubSearch) => req<{ items: HubEntry[] }>("POST", "/models/discover", body),

@@ -242,3 +242,30 @@ def test_dl_040_resumed_at_the_moment_the_worker_says_it_has_stopped(env):
         assert x.execute(select(worker_task.c.status).where(worker_task.c.id == op_id)).scalar() == "pending"
     assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "running"
     assert op_id in str(c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()["id"])
+
+
+@pytest.mark.integration
+@pytest.mark.tc("DL-044")
+@pytest.mark.parametrize("said", ["done", "paused", "failed", "waiting"])
+def test_dl_044_cancelled_as_the_worker_ends_is_cancelled(env, said):
+    """回歸：下載剛好結束的那一刻按取消，狀態永遠停在「正在取消」，也不能再下載或移除。"""
+    from opagent_db.schema import engine_for, worker_task
+    from sqlalchemy import select
+
+    c, ui = env["client"], {"X-OPA-UI": "1"}
+    ask = {"variant": "siglip2-so400m-384@onnx-fp16"}
+    op_id = c.post("/api/v1/workers/w1/installs", json=ask).json()["operation_id"]
+    task = c.post("/worker-api/v1/lease", json={"worker_id": "w1"}, headers=ui).json()
+    c.post(f"/worker-api/v1/tasks/{task['id']}/progress", json={}, headers=ui)
+    assert c.post(f"/api/v1/operations/{op_id}/cancel").json()["status"] == "cancelling"
+    result = {
+        "done": {"status": "done", "installed": []},
+        "paused": {"status": "paused", "installed": []},
+        "failed": {"status": "failed", "error_code": "DL_CHECKSUM_MISMATCH"},
+        "waiting": {"status": "paused", "waiting_reason": "DISK_FULL", "installed": []},
+    }[said]
+    url = f"/worker-api/v1/tasks/{task['id']}/complete"
+    assert c.post(url, json={"ok": said != "failed", "result": result}, headers=ui).status_code == 200
+    assert c.get(f"/api/v1/operations/{op_id}").json()["status"] == "cancelled"
+    with engine_for(env["dsn"]).connect() as x:
+        assert x.scalar(select(worker_task.c.status).where(worker_task.c.id == op_id)) in ("done", "failed")

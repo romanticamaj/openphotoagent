@@ -540,6 +540,21 @@ def observation(body: ObservationIn, req: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
+def drop_parts(c: Any, st: AppState, op_id: str) -> None:
+    """Cancelling says that what was downloaded is deleted. A worker that is still at it does so itself; for one that
+    had stopped for 「暫停」 nobody did, and gigabytes stayed (DL-045)."""
+    where = c.execute(select(worker_task.c.worker_id, worker_task.c.kind).where(worker_task.c.id == op_id)).first()
+    if where is not None and where.kind == "download":
+        c.execute(
+            insert(worker_task).values(
+                id=uuid7(st.clock),
+                kind="fix",
+                worker_id=where.worker_id,
+                payload={"fix_id": "discard_download", "op_id": op_id},
+            )
+        )
+
+
 def on_download_complete(st: AppState, c: Any, t: Any, result: dict[str, Any]) -> None:
     p = t.payload
     if result.get("status") != "done":

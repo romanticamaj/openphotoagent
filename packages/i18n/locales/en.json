@@ -732,6 +732,7 @@
     "subfolder": "Subfolder name",
     "subHint": "Optional. Enter one folder name without slashes or reserved names.",
     "retriedBy": "Taken care of by another plan: see the result",
+    "unsure": "{n} have no settled category and go to “其他” (Other). To decide first, see Review.",
     "undated": "{n} have no date taken; they go to folders by the file’s modified time.",
     "longFolder": "The name is too long. Keep it under about 250 letters.",
     "badFolder": "Use a valid folder name without special characters, trailing dots or surrounding spaces.",
@@ -1503,6 +1504,8 @@
     "layout": "How to divide the folders",
     "layoutOne": "All in this folder",
     "layoutDate": "In folders by year and month",
+    "layoutContent": "In folders by content",
+    "layoutContentExample": "For example, photos of animals from 2024. Photos whose category is not settled go to “其他” (Other).",
     "layoutExample": "For example, photos taken in May 2024",
     "copyNote": "You approve a plan first; the photos are copied here and the originals stay untouched."
   },

@@ -218,6 +218,7 @@ function PlanContent({ planId }: { planId: string }) {
               <Link to="/review" search={{ job: p.job_id }} className="touch-row underline">{t("organize.startReview")}</Link>
             </div>
           )}
+          {(p.summary.unsure ?? 0) > 0 && <p data-testid="plan-unsure" className="org-conflicts">{t("organize.unsure", { n: p.summary.unsure!.toLocaleString(i18n.language) })}</p>}
           {undated > 0 && !video && <p data-testid="plan-undated" className="org-conflicts">{t("organize.undated", { n: undated.toLocaleString(i18n.language) })}</p>}
           {moves > 0 && !video && <p className="org-conflicts">{t("organize.moveLimits")}</p>}
           {blocked ? video ? <VideoStale /> : <ProposalWarning reason={blocked} assistant={assistant} /> : <p className="text-sm text-[var(--text-muted)]">{t("organize.verifyPlan")}</p>}

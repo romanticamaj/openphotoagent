@@ -154,8 +154,12 @@ test.describe("downloads", () => {
     await row.getByRole("button", { name: /^繼續下載/ }).click();
     await row.getByRole("button", { name: /^取消下載/ }).click();
     await row.getByRole("button", { name: "確定取消" }).click();
+    // called off while it is still slow: faster at once, it could be installed before 「取消」 arrived (DL-044)
+    const again = page.getByRole("button", { name: /^下載(其餘|推薦的) \d 個模型/ });
+    await expect(again).toBeVisible({ timeout: 15_000 });
+    await expect(row).not.toContainText("已安裝");
     await request.post("/__e2e/slow-downloads", { data: { rate_bps: 50_000_000 } });
-    await page.getByRole("button", { name: /^下載(其餘|推薦的) \d 個模型/ }).click({ timeout: 30_000 });
+    await again.click({ timeout: 30_000 });
     await expect(row).toContainText("已安裝", { timeout: 60_000 });
     await row.getByRole("link").first().click();
     await page.getByRole("button", { name: /^移除 / }).click();

@@ -142,6 +142,28 @@ def test_dl_037_paused_while_the_server_is_silent_goes_on_where_it_was(x):
 
 
 @pytest.mark.integration
+@pytest.mark.tc("DL-045")
+@pytest.mark.parametrize("stopped", [True, False], ids=["already paused", "pausing"])
+def test_dl_045_cancelling_a_paused_download_deletes_what_was_downloaded(x, stopped):
+    """回歸：畫面說「已下載的會刪除」，先暫停再取消時卻留在磁碟上。另一個暫停中的下載不受影響。"""
+    client, w, srv, sql, vid = x
+    keep = w.models_root / ".downloads" / "another" / "f.part"
+    keep.parent.mkdir(parents=True)
+    keep.write_bytes(b"x")
+    r = client.post("/api/v1/workers/w1/installs", json={"variant": f"{PLAIN}@{vid}"}, headers=UI)
+    op = r.json()["operation_id"]
+    read = lambda: sql("select status, progress from operation where id=:o", o=op)[0]
+    until(lambda: (read().progress or {}).get("done", 0) > 500_000, 30)
+    client.post(f"/api/v1/operations/{op}/pause", headers=UI)
+    if stopped:
+        until(lambda: w._active_child is None, 5)
+        assert list((w.models_root / ".downloads" / op).rglob("*.part"))
+    assert client.post(f"/api/v1/operations/{op}/cancel", headers=UI).json()["status"] == "cancelled"
+    until(lambda: w._active_child is None and not (w.models_root / ".downloads" / op).exists(), 10)
+    assert keep.exists()
+
+
+@pytest.mark.integration
 @pytest.mark.tc("DL-038")
 def test_dl_038_cancelled_before_it_began_never_begins(embedded_pg):
     client = TestClient(create_app(dsn=embedded_pg.dsn), base_url="http://127.0.0.1:8080")

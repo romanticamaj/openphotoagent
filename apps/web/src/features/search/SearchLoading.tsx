@@ -32,7 +32,7 @@ export function SearchSkeleton({ references, ghost, top, tilesRef }: { reference
         <div className="search-reserve-reason" />
       </div>
       <div ref={tiles} data-testid="search-skeleton" aria-busy="true" className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-0.5">
-        {Array.from({ length: SKELETON_TILES }, (_, i) => (
+        {Array.from({ length: Math.max(SKELETON_TILES, ghost?.length ?? 0) }, (_, i) => (
           // --i: the shimmer passes in reading order, left to right and top to bottom (MOTION-040)
           <div key={i} className="search-skeleton aspect-square" style={{ "--i": i } as CSSProperties}>
             {ghost?.[i] ? <img className="search-ghost" src={mediaUrl(ghost[i].id, "t256", ghost[i].ch)} alt="" aria-hidden="true" /> : null}
