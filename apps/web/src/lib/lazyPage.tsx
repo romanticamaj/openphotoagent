@@ -3,7 +3,7 @@
 // and the page then renders at once instead of suspending into an empty fallback.
 import { createElement, lazy, useState, type ComponentProps, type ComponentType, type ReactElement } from "react";
 
-export type LazyPage<P> = ((props: P) => ReactElement) & { ready: () => Promise<void> };
+export type LazyPage<P> = ((props: P) => ReactElement) & { ready: () => Promise<void>; /** its code is here: it is drawn at once */ here: () => boolean };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any component, its props kept
 export function lazyPage<M, C extends ComponentType<any>>(load: () => Promise<M>, pick: (m: M) => C): LazyPage<ComponentProps<C>> {
@@ -26,7 +26,7 @@ export function lazyPage<M, C extends ComponentType<any>>(load: () => Promise<M>
     return createElement(C, props);
   }
   // a loader never rejects: drawn, the page raises the error where the app's boundary reports it
-  return Object.assign(Page, { ready: () => fetch().then(() => undefined, () => undefined) });
+  return Object.assign(Page, { ready: () => fetch().then(() => undefined, () => undefined), here: () => got !== null });
 }
 
 /**

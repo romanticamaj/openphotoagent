@@ -85,9 +85,22 @@ export function closePath(on: { reduced: boolean; native: boolean; tileOnScreen:
   return on.tileOnScreen ? "shrink" : "fade";
 }
 let latest = 0;
-export function withTransition(update: () => void, from?: Element | null, toSelector = "[data-testid=lightbox-stage]") {
+/** Give up waiting for the viewer's code after this: its own placeholder says the rest. */
+const CODE_WAIT_MS = 1500;
+/** `code`: what the viewer still waits for. The photo flies when it is there; the page is not frozen for it (MOTION-074). */
+export function withTransition(update: () => void, from?: Element | null, toSelector = "[data-testid=lightbox-stage]", code?: Promise<unknown> | null) {
   const current = ++latest;
   holdArrows();
+  if (code) {
+    const go = () => {
+      if (current === latest) fliesTo(current, update, from, toSelector); // another photo was pressed meanwhile: that one
+    };
+    void Promise.race([code, new Promise((r) => setTimeout(r, CODE_WAIT_MS))]).then(go);
+    return;
+  }
+  fliesTo(current, update, from, toSelector);
+}
+function fliesTo(current: number, update: () => void, from: Element | null | undefined, toSelector: string) {
   if (reducedMotion()) return update();
   const doc = document as unknown as VT;
   if (typeof doc.startViewTransition === "function") {

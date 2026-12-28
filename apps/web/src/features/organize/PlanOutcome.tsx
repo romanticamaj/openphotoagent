@@ -40,7 +40,7 @@ function Meter({ done, total, label, text, testId, fraction = total ? done / tot
   return (
     <div className="org-apply">
       <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={fraction * total === done ? total : 100} aria-valuenow={fraction * total === done ? done : Math.floor(100 * fraction)} aria-valuetext={text} className="org-bar">
-        <div style={{ width: `${100 * fraction}%` }} />
+        <div className="op-fill" style={{ transform: `scaleX(${fraction})`, transformOrigin: "left" }} />
       </div>
       <p data-testid={testId} className="tnum text-sm text-[var(--text-muted)]">{text}</p>
     </div>
@@ -61,12 +61,14 @@ export function useApplyRun(plan: Plan) {
   const unnamed = applies.filter((o) => !named(o));
   const op = applies.find((o) => named(o) === plan.id) ?? (unnamed.length === 1 ? unnamed[0] : undefined);
   const live = (op?.progress as { done?: number } | null | undefined)?.done ?? 0;
-  return { done: Math.min(total, Math.max(rows, live)), total, op };
+  // looked at and not written, by their place in the plan; a long list is only counted (ORG-UI-121)
+  const { left_n: leftN = 0, left } = (op?.progress ?? {}) as { left_n?: number; left?: number[] };
+  return { done: Math.min(total, Math.max(rows, live)), total, op, leftN, left };
 }
 
 export function ApplyProgress({ plan }: { plan: Plan }) {
   const { t, i18n } = useTranslation();
-  const { done, total, op } = useApplyRun(plan);
+  const { done, total, op, leftN } = useApplyRun(plan);
   const { bytes_done: there, bytes_total: all, fraction } = (op?.progress ?? {}) as { bytes_done?: number; bytes_total?: number; fraction?: number };
   if (plan.origin === "video") {
     const count = t("videoDraft.applyCount", { done, total });
@@ -75,7 +77,7 @@ export function ApplyProgress({ plan }: { plan: Plan }) {
     const size = checking ? t("videoDraft.applyCheck", { total: formatBytes(all, i18n.language) }) + " · " : all ? t("videoDraft.applyBytes", { done: formatBytes(there ?? 0, i18n.language), total: formatBytes(all, i18n.language) }) + " · " : "";
     return <Meter done={done} total={total} fraction={all ? fraction : undefined} testId="apply-count" label={t("videoDraft.progress")} text={size + count} />;
   }
-  return <Meter done={done} total={total} testId="apply-count" label={t("organize.applyProgressLabel")} text={t("organize.applyCount", { done, total })} />;
+  return <Meter done={done} total={total} testId="apply-count" label={t("organize.applyProgressLabel")} text={leftN ? t("organize.applyCountLeft", { done, total, n: leftN }) : t("organize.applyCount", { done, total })} />;
 }
 
 /** While undoing: the server's own restored / total. */

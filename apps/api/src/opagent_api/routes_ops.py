@@ -44,7 +44,7 @@ def list_operations(
 def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
     """A job's row carries where the job is and how it ended (ACT-016): a 依日期 preview is an organize job waiting
     for approval, and its row said 「整理 完成」. The page names it from `job_status` and `outcome`."""
-    from opagent_db.schema import job, output_plan, review
+    from opagent_db.schema import job, output_action, output_plan, review
 
     ids = [o["subject"]["id"] for o in ops if (o.get("subject") or {}).get("kind") == "job" and o["subject"].get("id")]
     if not ids:
@@ -60,6 +60,23 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
         )
     ).all()
     by_id = {p.id: p for p in plans}
+    # photos a finished plan really wrote, where that is not all of them: 「20 張 → sorted 已完成」 was 4 (ACT-UI-038)
+    over = [p.id for p in plans if p.status in ("applied", "partially_applied")]
+    wrote = {
+        r.plan_id: r.written
+        for r in c.execute(
+            select(
+                output_action.c.plan_id,
+                func.count(func.distinct(output_action.c.asset_id)).label("photos"),
+                func.count(func.distinct(output_action.c.asset_id))
+                .filter(output_action.c.status == "done")
+                .label("written"),
+            )
+            .where(output_action.c.plan_id.in_(over))
+            .group_by(output_action.c.plan_id)
+        )
+        if r.written < r.photos
+    }
     by_job: dict[str, list[Any]] = {}
     for p in plans:
         by_job.setdefault(p.job_id, []).append(p)
@@ -92,6 +109,8 @@ def _with_job_state(c: Any, ops: list[dict[str, Any]]) -> None:
             status = plan.status if plan is not None else "discarded"
             discarded = status == "draft" and p.get("outcome") == "discarded"
             extra |= {"plan_kind": kind, "plan_status": "discarded" if discarded else status}
+            if plan_id in wrote:
+                extra["written"] = wrote[plan_id]
             if status == "draft" and not discarded and unanswered.get(r.id):
                 extra["reviews_pending"] = unanswered[r.id]  # answered first, approved after (ACT-029)
         state[r.id] = (r.status, {k: v for k, v in extra.items() if v is not None})
@@ -291,7 +310,9 @@ def control(op_id: str, action: str, req: Request) -> dict[str, Any]:
             blockers = _resume_blockers(c, op)
             if blockers:
                 raise HTTPException(409, detail={"code": "PREFLIGHT_BLOCKED", "blockers": blockers})
-            set_op_status(c, st.clock, op_id, "running")
+            # a download nobody is at waits its turn, and says so; the worker that takes it makes it running (DL-046)
+            waits = op.type == "model.download" and op.status in ("paused", "interrupted") and not _leased(c, op_id)
+            set_op_status(c, st.clock, op_id, "queued" if waits else "running")
             if op.type == "job.label":  # an interrupted/paused job continues where it stopped (OP-006)
                 from opagent_core.state_machine import JobStatus
                 from opagent_db.schema import job

@@ -28,7 +28,8 @@ const BANNER_WAIT_MS = 300;
 // 300 ms, with the page frozen in the photo's transition (MOTION-073)
 const TimelineBatch = lazyPage(() => withLanguage(import("./TimelineBatch")), (m) => m.default);
 const Lightbox = lazyPage(() => withLanguage(import("./Lightbox")), (m) => m.Lightbox);
-/** Fetched as the pointer or the keyboard reaches a photo. Not at start: it is no part of the first load (PERF-003). */
+/** Fetched as the pointer or the keyboard reaches a photo; a finger only presses, and the photo waits for it
+ * (MOTION-074). Not at start: it is no part of the first load (PERF-003). */
 const readyViewer = () => {
   void Lightbox.ready();
   void TimelineBatch.ready();
@@ -155,7 +156,7 @@ export function PhotosPage() {
         onPickAll={() => setSel(all())}
         onScrolledAway={setScrolledAway}
         // (the photo the viewer last closed on is forgotten: closing on it again is a new return, VIEW-153)
-        onOpen={(pos, grid) => withTransition(() => (setBack(null), setOpen({ ord: grid.ordinal(pos), grid })), document.activeElement)}
+        onOpen={(pos, grid) => withTransition(() => (setBack(null), setOpen({ ord: grid.ordinal(pos), grid })), document.activeElement, undefined, Lightbox.here() ? null : Lightbox.ready())}
       />
       </div>
       {open && (

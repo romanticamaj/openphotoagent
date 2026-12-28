@@ -146,6 +146,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
 
   // the photos slide from where the placeholders stood; not before the words' own filters are on the page (MOTION-066)
   const { waiting, grid: gridRef } = useSettle(res.isPending ? "asking" : hits.length && (planned || !plannerOut) ? "settled" : "answered");
+  const lit = useRef(1); // how bright the last answer's photos were when this one came (MOTION-075)
   // where the photos begin: the next question's placeholders begin there too (SRCH-UI-096)
   const lastTop = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -155,6 +156,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   const [active, setActive] = useState(0);
   const [focusAt, setFocusAt] = useState<number | null>(null); // the first new photo after 載入更多 (SRCH-UI-041)
   const [viewing, setViewing] = useState<number | null>(null);
+  const [picking, setPicking] = useState(false); // 「選取照片」: a finger has no Ctrl (SRCH-UI-109)
   const tiles = () => [...(gridRef.current?.querySelectorAll<HTMLElement>('[role="gridcell"]') ?? [])];
   const focusTile = (i: number) => {
     const all = tiles();
@@ -194,7 +196,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   );
   // Esc clears the selection wherever focus is but a text field, as on the timeline (SRCH-UI-026: after 復原 focus
   // was on the page and Esc did nothing, so the next Ctrl-clicks took photos out instead of adding them)
-  const choosingNow = sel.all || sel.ids.size > 0;
+  const choosingNow = sel.all || sel.ids.size > 0 || picking;
   useEffect(() => {
     if (!choosingNow || viewing !== null) return;
     const esc = (e: KeyboardEvent) => {
@@ -204,6 +206,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
       const fromBar = Boolean((e.target as HTMLElement | null)?.closest?.('[data-testid="batch-bar"]'));
       // the bar's own empty fields too: Esc in 標籤… did nothing (audit round 128, SRCH-UI-056); a field elsewhere keeps it
       if (typingIn(e.target) && !(fromBar && !(e.target as HTMLInputElement).value)) return;
+      setPicking(false);
       setSel({ all: false, ids: new Set(), anchor: null });
       if (fromBar)
         window.setTimeout(() => {
@@ -221,6 +224,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
       return;
     }
     if (e.key === "Escape") {
+      setPicking(false);
       setSel({ all: false, ids: new Set(), anchor: null });
       return;
     }
@@ -258,9 +262,9 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
       const ids = new Set(sel.multi ? sel.ids : []);
       ids.add(id);
       setSel({ all: false, ids, anchor: i, multi: true });
-    } else if (sel.all || sel.multi) {
+    } else if (sel.all || sel.multi || picking) {
       // already choosing photos: a click adds or removes one, as in Google Photos (SRCH-UI-011)
-      const ids = new Set(sel.all ? [] : sel.ids);
+      const ids = new Set(sel.all || !sel.multi ? [] : sel.ids);
       if (ids.has(id)) ids.delete(id);
       else ids.add(id);
       setSel({ all: false, ids, anchor: i, multi: true });
@@ -277,7 +281,11 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   const soft = first ? softView(t, first.soft, total, chips, showWeak ? 0 : (first.weak ?? 0)) : null;
   const weak = first ? weakTail(t, first.weak_from, first.weak ?? 0, showWeak, hits.length) : null;
   const shownHits = weak ? hits.slice(0, weak.from) : hits;
-  const entering = useTileGlide(gridRef, shownHits.map((h) => h.asset_id));
+  const entering = useTileGlide(gridRef, shownHits.map((h) => h.asset_id), () => {
+    const now = lit.current;
+    lit.current = 1; // told once: an answer that needed no wait finds them as they are
+    return now;
+  });
   const bar = useSteady(gridRef, count);
   // every photo here was found the same way: said once above the grid, not on each tile (SRCH-UI-067)
   const allByMeaning = shownHits.length > 0 && shownHits.every((h) => onlyByMeaning(h.matched_by));
@@ -302,6 +310,12 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
             {headerCount(t, rolledTotal, first.weak ?? 0, Boolean(first.total_capped), i18n.language, first.meaning_only || total === 0 ? [] : first.relaxed)}
             {first.collapsed ? ` · ${t("search.collapsed", { n: first.collapsed.toLocaleString(i18n.language) })}` : ""}
           </span>
+        ) : null}
+        {hits.length ? (
+          // while photos are chosen the bar has the way out; the room stays, so the page does not move
+          <button type="button" className="desk-pick ml-auto" style={count ? { visibility: "hidden" } : undefined} aria-pressed={picking} onClick={() => setPicking(!picking)}>
+            {t(picking ? "photoDesk.reset" : "photoDesk.choose")}
+          </button>
         ) : null}
       </div>
       {soft?.note ? (
@@ -407,6 +421,10 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
         <div ref={bar} className="batch-dock">
         <BatchBar
           count={count}
+          onClear={() => {
+            setPicking(false);
+            setSel({ all: false, ids: new Set(), anchor: null, multi: false });
+          }}
           makeSelection={handle}
           onDone={(n) => setToast(t("batch.updated", { n: n.toLocaleString(i18n.language) }))}
           onCompare={sel.all ? undefined : () => setComparing([...sel.ids])}
@@ -431,7 +449,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
       ) : null}
       {res.isPending ? (
         // room is kept for the rows the answer brings, so the grid does not drop when it comes (SRCH-UI-078)
-        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} top={lastTop.current} tilesRef={waiting} />
+        <SearchSkeleton references={Boolean(caps.data?.single_user && q)} ghost={allowsMotion() ? lastShown.current : undefined} top={lastTop.current} tilesRef={waiting} lit={lit} />
       ) : null}
       {res.isSuccess && hits.length > 0 && first?.suggest?.length ? (
         // one or two found: the related words too, 跳房子 had 1 doubtful photo and no next step (round 148, SRCH-UI-066)
@@ -680,12 +698,15 @@ export function BatchBar({
   count,
   makeSelection,
   onDone,
+  onClear,
   onCompare,
   shareIds = null,
 }: {
   count: number;
   makeSelection: () => Promise<{ id: string; count: number }>;
   onDone: (n: number) => void;
+  /** 「完成選取」, always at hand with the bar (SRCH-UI-109) */
+  onClear?: () => void;
   onCompare?: () => void;
   /** the chosen photos one by one, for 分享 (ADR-0054); null when all are selected */
   shareIds?: string[] | null;
@@ -718,6 +739,7 @@ export function BatchBar({
   return (
     <div data-testid="batch-bar" className="toolbar flex flex-wrap items-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3">
       <strong className="tnum">{t("batch.selected", { n: rolled.toLocaleString(i18n.language) })}</strong>
+      {onClear ? <Button variant="ghost" onClick={onClear}>{t("photoDesk.reset")}</Button> : null}
       {readOnlyDemo() ? <AskSelection ids={shareIds} /> : <>
       <Button
         variant="ghost"

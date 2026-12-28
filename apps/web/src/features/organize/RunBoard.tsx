@@ -87,19 +87,26 @@ export function RunBoard({ board, at, held, reason, after = later, cap = MAX_FLI
 /** While applying: the run's own count (the operation the sidebar card shows), held unless that run is running. */
 export function ApplyBoard({ plan, shown }: { plan: Plan; /** what the board last drew, for the recap if the run ends ahead of it */ shown?: { current: number | null } }) {
   const { t } = useTranslation();
-  const { done, op } = useApplyRun(plan);
-  const board = useMemo(() => boardOf(plan.actions ?? []), [plan.actions]);
+  const { done, op, leftN, left } = useApplyRun(plan);
+  // a skipped file lands in no folder (ORG-UI-121)
+  const named = (left ?? []).join(" ");
+  const board = useMemo(() => {
+    const out = new Set(named ? named.split(" ").map(Number) : []);
+    return boardOf((plan.actions ?? []).filter((_, i) => !out.has(i)));
+  }, [plan.actions, named]);
+  const at = Math.max(0, done - leftN);
+  const unnamed = leftN > 0 && !left;
   useEffect(() => {
-    if (shown && board.cards.length) shown.current = done;
-  }, [shown, done, board]);
-  if (!board.cards.length) return null;
+    if (shown && board.cards.length && !unnamed) shown.current = at;
+  }, [shown, at, board, unnamed]);
+  if (!board.cards.length || unnamed) return null;
   const held = Boolean(op && op.status !== "running");
   const why = op?.waiting_reason;
   // paused by the person: the page says so above, with 「繼續」 under it (ORG-UI-108)
   const reason = held && op && !(op.status === "paused" && why === "PAUSED_BY_USER")
     ? [t(`activity.status.${op.status}`, { defaultValue: op.status }), why && (why === "SOURCE_OFFLINE" ? t("organize.waitingSource") : t(`waiting.${why}.text`, { defaultValue: why }))].filter(Boolean).join(t("organize.outJoin"))
     : null;
-  return <RunBoard board={board} at={done} held={held} reason={reason} />;
+  return <RunBoard board={board} at={at} held={held} reason={reason} />;
 }
 
 /** The rows an undo empties: what was written, and what the undo has already taken back. */
@@ -119,7 +126,7 @@ export function UndoBoard({ plan, shown }: { plan: Plan; shown?: { current: numb
   return <RunBoard board={board} at={written.length - p.restored} held={p.state !== "running"} />;
 }
 
-const recapRows = (plan: Plan, kind: "apply" | "undo") => (kind === "undo" ? writtenOf(plan) : (plan.actions ?? []));
+const recapRows = (plan: Plan, kind: "apply" | "undo") => (kind === "undo" ? writtenOf(plan) : (plan.actions ?? []).filter((a) => a.status === "done" || a.status === "planned"));
 
 /** The board as the run left it, for the 200 ms it fades out under the summary that replaces it (MOTION-060). */
 export function BoardGhost({ plan, kind }: { plan: Plan; kind: "apply" | "undo" }) {

@@ -102,6 +102,7 @@ def resume_apply(
     actions: list[Action],
     confirmed: bool,
     control: Callable[[], str | None],
+    heard: Callable[[ActionResult], None] | None = None,
 ) -> ApplyReport:
     """Do not repeat a rename or move if a process lost the final acknowledgement. A file whose record cannot be
     closed now (it is in use) stays open for the undo or the next start and costs only itself (OUT-EXE-030, 038)."""
@@ -122,11 +123,14 @@ def resume_apply(
     except (KeyError, TypeError, ValueError, OSError):
         return ApplyReport([ActionResult(a.action_id, "failed", error="PLAN_STALE") for a in actions], "failed")
     done |= {aid: ActionResult(aid, "failed", error="APPLY_INTERRUPTED") for aid in pending}
+    if heard is not None:
+        for aid in pending:
+            heard(done[aid])
     remaining = [a for a in actions if a.action_id not in done]
     if stop and remaining:
         ended = "partially_applied" if done else "cancelled"
         return ApplyReport(list(done.values()), "paused" if stop == "pause" else ended)
-    report = executor.apply(plan_id, remaining, move_confirmed=confirmed, control=control)
+    report = executor.apply(plan_id, remaining, move_confirmed=confirmed, control=control, heard=heard)
     if (done and report.status in ("failed", "cancelled")) or (pending and report.status == "applied"):
         report.status = "partially_applied"
     done.update({r.action_id: r for r in report.results})

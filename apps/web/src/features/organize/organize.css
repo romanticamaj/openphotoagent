@@ -95,8 +95,8 @@
   .org-samples img { animation:org-develop .32s ease-out; }
   .org-banner, .org-tree details[open] ul, .org-output, .org-tree details { animation:org-reveal .2s cubic-bezier(.2,0,0,1); }
   .org-work [data-status=running] [data-unknown] > div { animation:org-seek 1.4s ease-in-out infinite alternate; }
-  .org-work [role=progressbar]:not([data-unknown]) > div { transition:width .2s cubic-bezier(.2,0,0,1); }
-  .org-meter > span, .org-plan [role=progressbar] > div { transition:width .2s cubic-bezier(.2,0,0,1); }
+  .org-work [role=progressbar]:not([data-unknown]) > div { transition:width var(--motion-base) var(--ease-out),transform var(--motion-slow) var(--ease-out); }
+  .org-meter > span, .org-plan [role=progressbar] > div { transition:width var(--motion-base) var(--ease-out),transform var(--motion-slow) var(--ease-out); }
   .org-skeleton > div { animation:org-pulse 1.4s ease-in-out infinite; }
   /* completion, once, for a run this page watched finish (ORG-UI-068): the mark pops, the summary rows rise in turn */
   .org-done-title[data-celebrate=true] > span { animation:org-pop .36s cubic-bezier(.3,1.4,.5,1) both; }

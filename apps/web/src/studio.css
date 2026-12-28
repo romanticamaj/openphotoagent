@@ -348,7 +348,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
      shimmer in reading order, the last answer dimming out in place, and results developing out of the placeholder grey */
   .studio-search[data-busy]::after { content: ""; position: absolute; inset: auto 12px -1px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat -67% 0 / 40% 100%; animation: field-sweep 1.1s var(--ease-move) 150ms infinite backwards; pointer-events: none; }
   .search-progress .search-skeleton { animation-delay: calc(var(--i, 0) * 45ms); }
-  .search-ghost { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; visibility: visible; animation: ghost-out var(--motion-slow) var(--ease-in) both; }
+  .search-ghost { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; visibility: visible; animation: ghost-out var(--motion-slow) var(--ease-in) var(--motion-base) both; }
   .studio-results .tile[data-enter]::before { animation: tile-develop var(--motion-slow) var(--ease-out) both; animation-delay: calc(var(--enter, 0) * 20ms + 60ms); }
   /* between two reports the bar goes on, it does not jump (MOTION-071) */
   .op-fill { transition: transform var(--motion-slow) var(--ease-out); }

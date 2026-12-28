@@ -786,6 +786,7 @@
     "planRead": "{n} files read",
     "applyProgressLabel": "Apply progress",
     "applyCount": "{done} of {total} files done",
+    "applyCountLeft": "{done} of {total} files handled, {n} of them not written",
     "doneCopy": "Copied {n} photos to {dest}",
     "doneMove": "Moved {n} photos to {dest}. Originals from writable sources are kept in .opagent-trash/; originals from read-only sources are still in place.",
     "doneTrash": "Moved {n} files to the trash (.opagent-trash/). You can undo this.",
@@ -1003,6 +1004,8 @@
       "default": "“Resume all” continues where it stopped."
     },
     "planTo": "{n} → {target}",
+    "planPartTo": "{done} of {n} → {target}",
+    "planPartN": "{done} of {n} photos",
     "planN": "{n} photos",
     "planKind": {
       "selection": "Copy to folder",

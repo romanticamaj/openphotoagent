@@ -786,6 +786,7 @@
     "planRead": "已讀取 {n} 個檔案",
     "applyProgressLabel": "套用進度",
     "applyCount": "已完成 {done}／{total} 個檔案",
+    "applyCountLeft": "已處理 {done}／{total} 個檔案，其中 {n} 個沒有寫入",
     "doneCopy": "已複製 {n} 張到 {dest}",
     "doneMove": "已移動 {n} 張到 {dest}。可寫入來源的原檔已移入 .opagent-trash/ 保留；唯讀來源的原檔仍在原處。",
     "doneTrash": "已把 {n} 個檔案移到垃圾桶（.opagent-trash/），可以復原。",
@@ -1003,6 +1004,8 @@
       "default": "「全部繼續」會從中斷的地方接著做。"
     },
     "planTo": "{n} 張 → {target}",
+    "planPartTo": "{n} 張中的 {done} 張 → {target}",
+    "planPartN": "{n} 張中的 {done} 張",
     "planN": "{n} 張",
     "planKind": {
       "selection": "複製到資料夾",

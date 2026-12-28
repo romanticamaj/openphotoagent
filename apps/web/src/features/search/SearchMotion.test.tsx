@@ -76,6 +76,20 @@ describe("searching", () => {
     // the page hands them over only where motion is allowed
     expect(readFileSync(`${process.cwd()}/src/features/search/SearchPage.tsx`, "utf-8")).toContain("ghost={allowsMotion() ? lastShown.current : undefined}");
   });
+
+  it("[MOTION-075] 佔位格離開時，說出照片當時有多亮；沒有上一批照片時是全亮", () => {
+    const real = window.getComputedStyle;
+    const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((el, p) => (el instanceof Element && el.classList.contains("search-ghost") ? ({ opacity: "0.7" } as CSSStyleDeclaration) : real(el, p)));
+    const lit = { current: 1 };
+    const view = render(<SearchSkeleton references={false} ghost={[{ id: "a1", ch: null }]} lit={lit} />);
+    view.unmount();
+    expect(lit.current).toBe(0.7);
+    render(<SearchSkeleton references={false} lit={lit} />).unmount();
+    expect(lit.current).toBe(1);
+    styles.mockRestore();
+    // a quick answer does not dim them at all
+    expect(readFileSync(`${process.cwd()}/src/studio.css`, "utf-8")).toMatch(/\.search-ghost \{[^}]*animation: ghost-out var\(--motion-slow\) var\(--ease-in\) var\(--motion-base\) both/);
+  });
 });
 
 describe("the motion pass's styles", () => {

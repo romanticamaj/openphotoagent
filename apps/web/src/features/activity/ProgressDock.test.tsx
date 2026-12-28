@@ -245,3 +245,12 @@ describe("an organize that asks no model (audit round 72)", () => {
     expect(stagesOf([op()])[0].type).toBe("job.label"); // no flag: an analysis
   });
 });
+
+it("[MOTION-076] 同一個工作的進度條都用同一種動法：左下角的卡片和計畫頁不改寬度，用 transform", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (f: string) => readFileSync(`${process.cwd()}/src/features/${f}`, "utf-8");
+  for (const f of ["activity/ProgressDock.tsx", "organize/PlanOutcome.tsx"]) {
+    expect(read(f), f).toMatch(/className="op-fill[^"]*"[^>]*scaleX/);
+    expect(read(f), f).not.toMatch(/style=\{\{ width: /);
+  }
+});

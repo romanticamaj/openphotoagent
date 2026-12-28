@@ -64,7 +64,7 @@ export function ActivityCenter({
   };
   /** one finished or waiting row: what it was, which plan, how many and where to, and a way back to it */
   const row = ({ op, times }: { op: Row; times: number }) => {
-      const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; target?: string; plan_kind?: string; reviews_pending?: number };
+      const sub = (op.subject ?? {}) as { plan_id?: string; photos?: number; written?: number; target?: string; plan_kind?: string; reviews_pending?: number };
       // what kind of plan (ACT-026): a copy and a 依日期 plan read alike
       const kind = sub.plan_kind ? t(`activity.planKind.${sub.plan_kind}`, { defaultValue: "" }) : "";
       // in the user's words (ACT-UI-023): 「掃描／套用／復原」 alone named the machinery, not what happened
@@ -73,7 +73,7 @@ export function ActivityCenter({
       const name = times > 1 ? t("activity.repeated", { name: typeName, n: times }) : typeName;
       const planState = planStateKey(op);
       // which plan, how many and where to, and a way back to it (ACT-022)
-      const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, target: sub.target })}` : ""}${sub.reviews_pending ? ` · ${t("organize.stillToAnswer", { n: sub.reviews_pending })}` : ""}`;
+      const detail = `${kind ? ` · ${kind}` : ""}${sub.photos != null ? ` · ${t(sub.written != null ? (sub.target ? "activity.planPartTo" : "activity.planPartN") : sub.target ? "activity.planTo" : "activity.planN", { n: sub.photos, done: sub.written, target: sub.target })}` : ""}${sub.reviews_pending ? ` · ${t("organize.stillToAnswer", { n: sub.reviews_pending })}` : ""}`;
       const when = (
         <span className="tnum whitespace-nowrap text-xs text-[var(--text-muted)]">
           {planState ? t(planState, { defaultValue: op.status }) : t(`activity.status.${opStatusKey(op)}`, { defaultValue: op.status })}
@@ -105,7 +105,9 @@ export function ActivityCenter({
   // …and only there: a plan the server says is still a draft is not finished (ACT-UI-030). A row from a server that
   // does not say where its plan stands stays in the list below as before
   const stillDraft = new Set(waiting.filter((op) => (op.subject as { plan_status?: string } | undefined)?.plan_status === "draft"));
-  const finished = oneRowPerPlan(recent).filter((op) => !stillDraft.has(op));
+  // nor is one that is being carried out: its run is above, paused or not (ACT-UI-038)
+  const running = new Set(ops.map((op) => (op.subject as { run_of?: string } | undefined)?.run_of).filter(Boolean));
+  const finished = oneRowPerPlan(recent).filter((op) => !stillDraft.has(op) && !running.has((op.subject as { plan_id?: string } | undefined)?.plan_id));
   return (
     <aside ref={box} tabIndex={-1} role="dialog" aria-modal="false" aria-label={t("activity.title")} className="activity-center" data-exiting={shown.exiting || undefined} inert={shown.exiting || undefined}>
       <h2 className="section-heading">{t("activity.title")}</h2>

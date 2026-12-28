@@ -52,6 +52,7 @@ class _InvalidVideoCopy(Exception):
 
 
 TEXT_EPOCH = "text-2"  # 2: SigLIP2 text is lowercased as upstream does (2026-12-22)
+LEFT_NAMED = 500  # files a run left out that its reports name one by one (OUT-EXE-042)
 VIDEO_HEARTBEAT_S = 20.0
 WATCH_SYNC_S = 15.0
 CLUSTER_CHECK_S = 60.0
@@ -1315,6 +1316,13 @@ class WorkerAgent:
         before = {e["action_id"] for e in entries if e["phase"] == "done"}  # by an attempt that was cut off
         sizes = {a.action_id: int((a.payload or {}).get("size_bytes") or 0) for a in actions} if lease else {}
         todo = [a.action_id for a in actions if a.action_id not in before]
+        place = {a.action_id: i for i, a in enumerate(actions)}
+        left: list[int] = []  # looked at and not written: skipped or failed (OUT-EXE-042)
+
+        def heard(r: Any) -> None:
+            if r.status != "done":
+                left.append(place[r.action_id])
+
         at = [-2 if resuming else -1]  # the file of ``todo`` being worked on; a resumed run asks once before the first
 
         def now() -> dict[str, Any]:
@@ -1326,6 +1334,8 @@ class WorkerAgent:
                 there = whole - sum(sizes[a] for a in todo[n:])
                 there += min(lease.copied(), sizes[todo[n]]) if n < len(todo) else 0
                 progress |= {"bytes_done": there, "bytes_total": whole, "fraction": there / whole}
+            if left:  # which ones while they are few: this is sent before every file
+                progress |= {"left_n": len(left), **({"left": list(left)} if len(left) <= LEFT_NAMED else {})}
             return progress
 
         def control() -> str | None:
@@ -1348,9 +1358,11 @@ class WorkerAgent:
         if resuming:
             from .output_resume import resume_apply
 
-            rep = resume_apply(executor, p["plan_id"], actions, confirmed, control)
+            rep = resume_apply(executor, p["plan_id"], actions, confirmed, control, heard)
         else:
-            rep = executor.apply(p["plan_id"], actions, move_confirmed=confirmed, control=control if task_id else None)
+            rep = executor.apply(
+                p["plan_id"], actions, move_confirmed=confirmed, control=control if task_id else None, heard=heard
+            )
         return {
             "results": [r.__dict__ for r in rep.results],
             "status": rep.status,

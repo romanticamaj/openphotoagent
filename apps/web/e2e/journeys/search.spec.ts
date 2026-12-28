@@ -330,3 +330,56 @@ test("[MOTION-073] 回歸：第一次打開照片不停住：游標到照片上�
   // it stood still for 317 ms: React shows a component that is loaded late no sooner than 300 ms after its placeholder
   expect(ms).toBeLessThan(290);
 });
+
+test("[MOTION-074] 回歸：一載入就點第一張照片，頁面也不停住（手機沒有「游標移到照片上」）", async ({ page }) => {
+  await page.goto("/");
+  const tile = page.locator('[role="gridcell"]').first();
+  await expect(tile).toBeVisible();
+  const ms = await tile.evaluate((el) => new Promise<number>((done) => {
+    let last = 0, worst = 0, end = 0;
+    const f = (now: number) => {
+      worst = Math.max(worst, now - last);
+      last = now;
+      if (now < end) requestAnimationFrame(f);
+      else done(worst);
+    };
+    requestAnimationFrame((now) => {
+      last = now;
+      end = now + 1200;
+      requestAnimationFrame(f);
+      (el as HTMLElement).focus({ preventScroll: true });
+      (el as HTMLElement).click(); // in the same frame: nothing had the time to arrive
+    });
+  }));
+  await expect(page.getByTestId("lightbox")).toBeVisible();
+  test.info().annotations.push({ type: "longest frame", description: `${Math.round(ms)} ms` });
+  expect(ms).toBeLessThan(290);
+});
+
+test.describe("choosing results on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("[SRCH-UI-109] 手機上搜尋結果可以選取：按「選取照片」後點選，再按一次結束", async ({ page }) => {
+    await page.goto("/search?q=photo");
+    const cells = page.getByTestId("search-result");
+    await expect(cells.first()).toBeVisible();
+    await page.getByRole("button", { name: "選取照片" }).tap();
+    await cells.nth(0).tap();
+    await cells.nth(1).tap();
+    await expect(page.getByTestId("lightbox")).toHaveCount(0);
+    await expect(page.getByTestId("batch-bar")).toContainText("2");
+    // at hand wherever the page is: with the bar, not at the top of the results
+    await cells.nth(20).scrollIntoViewIfNeeded();
+    const done = page.getByTestId("batch-bar").getByRole("button", { name: "完成選取" });
+    await expect(done).toBeInViewport();
+    await done.tap();
+    // Escape leaves choosing too, not only what was chosen
+    await page.getByRole("button", { name: "選取照片" }).tap();
+    await cells.nth(20).tap();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "選取照片" })).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("batch-bar")).toHaveCount(0);
+    await cells.nth(20).tap();
+    await expect(page.getByTestId("lightbox")).toBeVisible();
+  });
+});

@@ -232,3 +232,20 @@ describe("the undo question leaves", () => {
     expect(api.undo).not.toHaveBeenCalled();
   });
 });
+
+it("[ORG-UI-121] 回歸：執行中略過的檔案不算進資料夾，也不說「已完成」；太多時不畫資料夾，不猜是哪一個", async () => {
+  const { ApplyBoard } = await import("./RunBoard");
+  const { ApplyProgress } = await import("./PlanOutcome");
+  const plan = { id: "p1", actions: actions(FIVE) } as never;
+  const run = (progress: Record<string, unknown>) => api.operations.mockResolvedValue([{ id: "o1", type: "output.apply", status: "running", subject: { plan_id: "p1" }, progress: { total: 5, unit: "files", ...progress } }]);
+  run({ done: 4, left: [1, 2], left_n: 2 });
+  const draw = () => render(<QueryClientProvider client={new QueryClient()}><ApplyProgress plan={plan} /><ApplyBoard plan={plan} /></QueryClientProvider>);
+  const view = draw();
+  await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toBe("已處理 4／5 個檔案，其中 2 個沒有寫入"));
+  expect(cardTexts().sort()).toEqual(["sorted/藝術1 張", "sorted/風景1 張"]);
+  view.unmount();
+  run({ done: 4, left_n: 2 }); // more than the report can name
+  draw();
+  await waitFor(() => expect(screen.getByTestId("apply-count").textContent).toContain("2 個沒有寫入"));
+  expect(screen.queryByTestId("run-board")).toBeNull();
+});
