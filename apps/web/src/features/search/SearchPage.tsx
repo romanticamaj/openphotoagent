@@ -196,7 +196,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
   );
   // Esc clears the selection wherever focus is but a text field, as on the timeline (SRCH-UI-026: after 復原 focus
   // was on the page and Esc did nothing, so the next Ctrl-clicks took photos out instead of adding them)
-  const choosingNow = sel.all || sel.ids.size > 0;
+  const choosingNow = sel.all || sel.ids.size > 0 || picking;
   useEffect(() => {
     if (!choosingNow || viewing !== null) return;
     const esc = (e: KeyboardEvent) => {
@@ -206,6 +206,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
       const fromBar = Boolean((e.target as HTMLElement | null)?.closest?.('[data-testid="batch-bar"]'));
       // the bar's own empty fields too: Esc in 標籤… did nothing (audit round 128, SRCH-UI-056); a field elsewhere keeps it
       if (typingIn(e.target) && !(fromBar && !(e.target as HTMLInputElement).value)) return;
+      setPicking(false);
       setSel({ all: false, ids: new Set(), anchor: null });
       if (fromBar)
         window.setTimeout(() => {
@@ -223,6 +224,7 @@ export function SearchPage({ q: asked, tag, year, name, title, tags, words }: { 
       return;
     }
     if (e.key === "Escape") {
+      setPicking(false);
       setSel({ all: false, ids: new Set(), anchor: null });
       return;
     }

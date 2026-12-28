@@ -203,3 +203,40 @@ def test_out_exe_034_pause_pressed_on_the_last_file(embedded_pg, sandbox_tree, t
         w.client.post = real
     assert client.get(f"/api/v1/output-plans/{pid}").json()["status"] == "applied"
     assert client.get(f"/api/v1/operations/{seen[0]}").json()["status"] == "succeeded"
+
+
+@pytest.mark.integration
+@pytest.mark.tc("OUT-EXE-042")
+def test_files_that_were_not_written_are_not_counted_as_written(embedded_pg, sandbox_tree, tmp_path):
+    """回歸：核准後有來源檔不見了，執行中的頁面把略過的也算成已寫入，活動列寫「20 張 → sorted 已完成」，其實只複製了幾張。"""
+    client, w, src = _setup(embedded_pg.dsn, sandbox_tree.roots, sandbox_tree.photos, tmp_path / "w")
+    jid, pid = _plan(client, w, src)
+    actions = client.get(f"/api/v1/output-plans/{pid}").json()["actions"]
+    gone = [2, 3, 7]
+    for i in gone:
+        (sandbox_tree.photos / actions[i]["src_rel"]).unlink()
+    seen, post = [], w.client.post
+
+    def watch(url, **kw):
+        if url.endswith("/progress"):
+            seen.append(kw["json"]["progress"])
+        return post(url, **kw)
+
+    w.client.post = watch
+    try:
+        client.post(f"/api/v1/output-plans/{pid}/approve", json={})
+        while w.run_once():
+            pass
+    finally:
+        w.client.post = post
+    at = {p["done"]: p for p in seen if p.get("unit") == "files" and p["total"] == len(actions)}
+    assert "left" not in at[2]  # nothing was left out yet: the report is as it was
+    assert (at[3]["left"], at[3]["left_n"]) == ([2], 1)
+    assert (at[19]["left"], at[19]["left_n"]) == (gone, 3)
+    assert client.get(f"/api/v1/output-plans/{pid}").json()["outcome"]["done"] == 17
+    row = next(
+        o["subject"]
+        for o in client.get("/api/v1/operations", params={"status": "all"}).json()
+        if (o.get("subject") or {}).get("id") == jid
+    )
+    assert (row["photos"], row["written"]) == (20, 17)

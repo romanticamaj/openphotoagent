@@ -107,12 +107,16 @@ class Executor:
         actions: list[Action],
         move_confirmed: bool = False,
         control: Callable[[], str | None] | None = None,
+        heard: Callable[[ActionResult], None] | None = None,
     ) -> ApplyReport:
         """Apply actions in order. ``control()`` is consulted between actions: ``pause`` stops with status
         ``paused``; ``cancel`` stops with ``partially_applied`` (OUT-EXE-017/018). A full disk or an unplugged
-        target stops with ``waiting`` and a ``waiting_reason`` (OUT-EXE-014/015); re-running resumes."""
+        target stops with ``waiting`` and a ``waiting_reason`` (OUT-EXE-014/015); re-running resumes.
+        ``heard`` is told each result as it comes: a skipped file is not in the journal (OUT-EXE-042)."""
         rep = ApplyReport()
         for a in actions:
+            if heard is not None and rep.results:
+                heard(rep.results[-1])
             if control is not None:
                 c = control()
                 if c in ("pause", "cancel"):

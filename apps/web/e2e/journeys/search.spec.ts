@@ -373,6 +373,11 @@ test.describe("choosing results on a phone", () => {
     const done = page.getByTestId("batch-bar").getByRole("button", { name: "完成選取" });
     await expect(done).toBeInViewport();
     await done.tap();
+    // Escape leaves choosing too, not only what was chosen
+    await page.getByRole("button", { name: "選取照片" }).tap();
+    await cells.nth(20).tap();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "選取照片" })).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("batch-bar")).toHaveCount(0);
     await cells.nth(20).tap();
     await expect(page.getByTestId("lightbox")).toBeVisible();

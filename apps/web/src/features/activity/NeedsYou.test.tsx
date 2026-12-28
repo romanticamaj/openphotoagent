@@ -28,6 +28,15 @@ const plan = (id: string, plan_status: string, extra: Record<string, unknown> = 
 const scan = { id: "s1", type: "scan", status: "succeeded", finished_at: "2026-12-21T21:50:00+08:00" };
 
 describe("plans that wait for the person", () => {
+  it("[ACT-UI-038] 回歸：只寫入一部分的計畫寫出實際張數；還在執行的計畫不列在「最近完成」", () => {
+    const run = { id: "a1", type: "output.apply", status: "paused", progress: { done: 4, total: 20 }, subject: { kind: "task", run_of: "p-j3" } };
+    render(<ActivityCenter open ops={[run as never]} recent={[plan("j1", "applied", { written: 4 }), plan("j2", "applied"), plan("j3", "applying")]} onClose={() => {}} onOpenPlan={() => {}} />);
+    const rows = within(screen.getByRole("list", { name: "最近完成" })).getAllByRole("listitem").map((r) => r.textContent);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("20 張中的 4 張 → sorted");
+    expect(rows[1]).toContain(" · 20 張 → sorted");
+  });
+
   it("[ACT-UI-027] 等你核准的計畫列在最上面的「需要你」，寫出哪一種、幾張、到哪裡，按下開啟那份計畫；已核准或已復原的不算", () => {
     const open = vi.fn();
     render(<ActivityCenter open ops={[]} recent={[scan, plan("j1", "draft"), plan("j2", "applied"), plan("j3", "undone")]} onClose={() => {}} onOpenPlan={open} />);

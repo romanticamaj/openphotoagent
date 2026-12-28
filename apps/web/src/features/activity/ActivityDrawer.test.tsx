@@ -24,7 +24,7 @@ const plan = (plan_status: string) => ({
 });
 
 it("[ACT-UI-037] 回歸：活動開著時工作結束，「最近完成」跟著更新，不會一直寫「整理中」", async () => {
-  s.active = [{ id: "a1", type: "output.apply", status: "running", progress: { done: 3, total: 20 }, subject: { kind: "task", run_of: "p1" } }];
+  s.active = [{ id: "a1", type: "output.apply", status: "running", progress: { done: 3, total: 20 }, subject: { kind: "task" } }];
   s.rows = [plan("applying")];
   // as in the app: nothing is asked again only because time has passed
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
