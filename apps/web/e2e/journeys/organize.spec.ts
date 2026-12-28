@@ -135,6 +135,35 @@ test.describe("reviews", () => {
     expect(by[ids[3]].status).toBe("skipped");
   });
 
+  test("[REV-117] 建議都不對時放到別的類別，按錯時復原上一張；計畫跟著變，檔案都還沒動", async ({ page, request }) => {
+    const before = snapshot(tree().sorted);
+    const src = (await (await request.post("/api/v1/sources", { data: { root_alias: "photos", sub_path: "trip" } })).json()).id;
+    const j = await (await request.post("/api/v1/jobs", { data: { kind: "organize", preset: "by-content-12", source_id: src, target: { root_alias: "sorted", sub_path: "" } } })).json();
+    await expect.poll(async () => (await (await request.get(`/api/v1/jobs/${j.id}`)).json()).status as string, { timeout: 60_000 }).toMatch(/^awaiting/);
+    await page.goto(`/review?job=${j.id}`);
+    const img = page.getByTestId("review-photo");
+    const first = (await img.getAttribute("data-asset"))!;
+    const folder = async () => {
+      const job = await (await request.get(`/api/v1/jobs/${j.id}`)).json();
+      const plan = await (await request.get(`/api/v1/output-plans/${job.plan_id}`)).json();
+      return (plan.actions as Array<{ asset_id: string; dst_rel: string }>).find((a) => a.asset_id === first)!.dst_rel.split("/")[0];
+    };
+    expect(await folder()).toBe("其他"); // still asked about
+    await page.getByRole("button", { name: "放到別的類別" }).click();
+    const other = page.getByRole("group", { name: "別的類別" }).getByRole("button").last();
+    const name = (await other.textContent())!;
+    expect((await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+    await other.click();
+    await expect(img).not.toHaveAttribute("data-asset", first);
+    await expect(page.getByTestId("review-last")).toContainText(`上一張已分到「${name}」`);
+    expect(await folder()).toBe(name);
+    await page.keyboard.press("u");
+    await expect(img).toHaveAttribute("data-asset", first); // back in front of the person
+    await expect(page.getByTestId("review-last")).toHaveCount(0);
+    expect(await folder()).toBe("其他");
+    expect(snapshot(tree().sorted)).toEqual(before);
+  });
+
   test("[REV-099] 一類一類看：點掉一張、確認其餘、復原；計畫跟著變，檔案都還沒動；最後一批之後可以回到計畫", async ({ page, request }) => {
     const t = tree();
     const before = snapshot(t.sorted);

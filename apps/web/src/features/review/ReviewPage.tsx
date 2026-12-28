@@ -6,10 +6,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
-import { api, mediaUrl, type Review } from "../../lib/api";
+import { ApiError, api, mediaUrl, type Review } from "../../lib/api";
 import { waitForJob } from "../organize/OrganizeWizard";
 import { WaitingPlans } from "../organize/WaitingPlans";
 import { ReviewBatch } from "./ReviewBatch";
+import { SkipRest } from "./SkipRest";
 import { waitingOf } from "./pages";
 import "./review.css";
 import { PageShell, PageTitle } from "../../components/PageShell";
@@ -54,7 +55,6 @@ export function ReviewPage({ jobId }: { jobId: string }) {
     },
     refetchInterval: 1000,
   });
-  const preset = useQuery({ queryKey: ["preset", "by-content-12", i18n.language], queryFn: () => api.preset("by-content-12", i18n.language) });
   const [how, setHow] = useState<How | null>(recall);
   if (!how && list.data) setHow(list.data.count >= MANY ? "batch" : "one"); // once: it does not change as they are answered
   const look = (h: How) => {
@@ -79,17 +79,40 @@ export function ReviewPage({ jobId }: { jobId: string }) {
   );
   const currentJobId = jobId || cur?.job_id || "";
   const job = useQuery({ queryKey: ["job", currentJobId], queryFn: () => api.job(currentJobId), enabled: Boolean(currentJobId) });
+  // 自訂類別 has its own list; an imported way of organizing has its own names (REV-114)
+  const way = job.data?.params?.preset as string | undefined;
+  const wayKey = way && way !== "custom" ? way : "by-content-12";
+  const preset = useQuery({ queryKey: ["preset", wayKey, i18n.language], queryFn: () => api.preset(wayKey, i18n.language) });
   const names = new Map((preset.data?.categories ?? []).map((c) => [c.key, c.name]));
   const custom = (job.data?.params?.categories as Array<{ key: string; name: string }> | undefined) ?? [];
   for (const c of custom) names.set(c.key, c.name);
   const cands = cur ? candidateKeys(cur) : [];
   const loadingNames = Boolean(currentJobId && !job.data && cands.some((key) => !names.has(key)));
+  const others = (way === "custom" ? custom : preset.data?.categories ?? []).filter((c) => c.key !== "other" && !cands.includes(c.key));
+  const [moreFor, setMoreFor] = useState<string | null>(null); // the photo whose other categories are open
+  // what was answered here, the latest last: each can be taken back, one at a time (REV-115)
+  const [past, setPast] = useState<Array<{ review: Review; said: string | null }>>([]);
+  const [tooLate, setTooLate] = useState<string | null>(null); // the job whose files are there already
+  const opener = useRef<HTMLButtonElement>(null);
+  const side = useRef<HTMLElement>(null);
+  const answeredThere = useRef(false);
+  useLayoutEffect(() => {
+    // what was pressed may be gone with its photo: Tab goes on from here, not from the top of the page (REV-118)
+    if (answeredThere.current && document.activeElement === document.body) side.current?.querySelector<HTMLElement>(".review-reason")?.focus({ preventScroll: true });
+    answeredThere.current = false;
+  }, [cur?.id]);
 
   const submitting = useRef(false);
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const act = useMutation({
     mutationFn: ({ r, action, category }: { r: Review; action: "accept" | "correct" | "skip"; category?: string }) =>
       api.actReview(r.id, action, category),
+    onSuccess: (_, { r, action, category }) => {
+      const key = action === "accept" ? r.suggested?.category ?? "other" : category ?? "other";
+      const said = action === "skip" ? null : key === "other" ? t("review.other") : names.get(key) ?? key;
+      setPast((p) => [...p, { review: r, said }]);
+      setTooLate(null);
+    },
     onMutate: ({ r }) => {
       setHandled((h) => new Set(h).add(r.id));
       setFailed((ids) => {
@@ -120,6 +143,41 @@ export function ReviewPage({ jobId }: { jobId: string }) {
       }
     },
   });
+  const last = past[past.length - 1];
+  const undo = useMutation({
+    mutationFn: (r: Review) => api.actReview(r.id, "undo"),
+    onSuccess: (_, r) => {
+      setPast((p) => p.filter((x) => x.review.id !== r.id));
+      setHandled((ids) => new Set([...ids].filter((id) => id !== r.id)));
+    },
+    onError: (e, r) => {
+      if (e instanceof ApiError && e.status === 409) {
+        setTooLate(r.job_id); // the files are there already: that plan's own undo is the way back
+        setPast([]);
+      }
+    },
+    onSettled: async () => {
+      try {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["reviews", jobId] }),
+          qc.invalidateQueries({ queryKey: ["reviews", "count"] }),
+          jobId && qc.invalidateQueries({ queryKey: ["job", jobId] }),
+        ]);
+      } finally {
+        submitting.current = false;
+      }
+    },
+  });
+  const toPlan = async (id: string) => {
+    const plan = (await api.job(id).catch(() => null))?.plan_id;
+    if (plan) void nav({ to: "/plans/$planId", params: { planId: plan } });
+  };
+  const takeBack = () => {
+    if (!last || submitting.current || saving || askSkip) return;
+    submitting.current = true;
+    answeredThere.current = Boolean(side.current?.contains(document.activeElement));
+    undo.mutate(last.review);
+  };
   const skipRest = useMutation({
     onSettled: () => { submitting.current = false; },
     mutationFn: async () => {
@@ -133,16 +191,22 @@ export function ReviewPage({ jobId }: { jobId: string }) {
   const submit = (decision: Parameters<typeof act.mutate>[0]) => {
     if (submitting.current || saving || askSkip || loadingNames) return;
     submitting.current = true;
+    answeredThere.current = Boolean(side.current?.contains(document.activeElement));
     setPending({ review: decision.r, count: remaining });
     act.mutate(decision);
   };
-  const busy = saving || skipRest.isPending ? { code: "BUSY", message: t("common.working") } : null;
+  const busy = saving || undo.isPending || skipRest.isPending ? { code: "BUSY", message: t("common.working") } : null;
 
   useLayoutEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!cur || together || askSkip || e.repeat || e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (together || askSkip || e.repeat || e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,select,textarea") ||
         (e.key === "Enter" && e.target.closest("button,a,summary,[role=button]")))) return;
+      if (e.key.toLowerCase() === "u" && last) {
+        e.preventDefault();
+        return takeBack();
+      }
+      if (!cur) return;
       if (e.key === "Enter") submit({ r: cur, action: "accept" });
       else if (e.key === "0") submit({ r: cur, action: "correct", category: "other" });
       else if (/^[1-9]$/.test(e.key) && cands[Number(e.key) - 1]) submit({ r: cur, action: "correct", category: cands[Number(e.key) - 1] });
@@ -174,13 +238,25 @@ export function ReviewPage({ jobId }: { jobId: string }) {
             : undefined}
       />
   );
+  const undoLine = (
+    <>
+      {last && (
+        <p data-testid="review-last" className="review-last">
+          <span role="status">{last.said === null ? t("review.lastSkipped") : t("review.last", { name: last.said })}</span>{" "}
+          <Button variant="ghost" disabledReason={busy} onClick={takeBack}>{t("review.undoLast")} <kbd aria-hidden="true" className="review-key">U</kbd></Button>
+        </p>
+      )}
+      {tooLate ? <p className="review-error" role="alert">{t("review.batch.applied")} <Button variant="ghost" onClick={() => void toPlan(tooLate)}>{t("review.batch.show")}</Button></p> : undo.isError && <p className="review-error" role="alert">{t("review.saveError")}</p>}
+    </>
+  );
   if (only && list.isSuccess && !cur && !saving) {
     setOnly(null); // all of them answered: back to where they came from
   }
   if (list.isSuccess && !cur && !only && !(together && batched)) {
     return (
-      <PageShell width="narrow" className="space-y-4">
+      <PageShell width="narrow" className="review-page space-y-4">
         <PageTitle>{t("review.title")}</PageTitle>
+        {undoLine}
         {nothing}
         {!jobId && <WaitingPlans />}
       </PageShell>
@@ -199,7 +275,7 @@ export function ReviewPage({ jobId }: { jobId: string }) {
           ))}
         </div>
       ) : null}
-      {together ? <ReviewBatch jobId={jobId} names={names} onOne={(category, ids) => (setHandled(new Set()), setOnly({ category, ids }))} onConfirmed={() => setBatched(true)} /> : (
+      {together ? <ReviewBatch jobId={jobId} names={names} onOne={(category, ids) => (setHandled(new Set()), setOnly({ category, ids }))} onConfirmed={() => (setBatched(true), setPast([]))} /> : (
       <div className="review-studio">
       <div className="flex items-center justify-center bg-[var(--canvas)]">
         {cur && (
@@ -213,9 +289,9 @@ export function ReviewPage({ jobId }: { jobId: string }) {
           />
         )}
       </div>
-      <aside className="space-y-4">
+      <aside ref={side} className="space-y-4">
         {cur ? (
-          <p data-testid="review-reason" className="review-reason">
+          <p data-testid="review-reason" className="review-reason" tabIndex={-1}>
             {t(`review.why.${REASONS.has(cur.reason ?? "") ? cur.reason : "low_confidence"}`)}
           </p>
         ) : null}
@@ -250,6 +326,26 @@ export function ReviewPage({ jobId }: { jobId: string }) {
             </Button>
           </div>
         )}
+        {undoLine}
+        {cur && others.length > 0 && (
+          <div className="review-more" onKeyDown={(e) => {
+            if (e.key !== "Escape" || moreFor !== cur.id) return;
+            e.stopPropagation();
+            setMoreFor(null);
+            opener.current?.focus();
+          }}>
+            <button ref={opener} type="button" className="review-more-open" aria-expanded={moreFor === cur.id} onClick={() => setMoreFor(moreFor === cur.id ? null : cur.id)}>
+              {t("review.more")}<span aria-hidden="true" className="review-caret" />
+            </button>
+            {moreFor === cur.id && (
+              <div role="group" aria-label={t("review.moreList")}>
+                {others.map((c) => (
+                  <button key={c.key} type="button" aria-disabled={busy ? true : undefined} onClick={() => submit({ r: cur, action: "correct", category: c.key })}>{c.name}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {jobId && !only && (
           <Button variant="ghost" disabledReason={busy} onClick={() => { if (!submitting.current) setAskSkip(true); }}>
             {t("review.skipRest", { n: remaining })}
@@ -260,25 +356,11 @@ export function ReviewPage({ jobId }: { jobId: string }) {
       )}
       {cur ? null : nothing}
       {askSkip && (
-        <div role="dialog" aria-modal="true" aria-labelledby="skip-h" className="fixed inset-0 z-40 grid place-items-center bg-black/50" onKeyDown={(e) => e.key === "Escape" && !submitting.current && setAskSkip(false)}>
-          <div className="max-w-md space-y-4 rounded-[var(--radius-lg)] bg-[var(--surface)] p-6">
-            <h2 id="skip-h" className="section-heading">{t("review.skipRestTitle")}</h2>
-            <p>{t("review.skipRestBody", { n: remaining })}</p>
-            {skipRest.isError && <p role="alert">{t("review.saveError")}</p>}
-            <div className="flex gap-2">
-              <Button autoFocus disabledReason={busy} onClick={() => {
-                if (submitting.current) return;
-                submitting.current = true;
-                skipRest.mutate();
-              }}>
-                {t("organize.skipAllToOther")}
-              </Button>
-              <Button variant="ghost" disabledReason={busy} onClick={() => { if (!submitting.current) setAskSkip(false); }}>
-                {t("organize.close")}
-              </Button>
-            </div>
-          </div>
-        </div>
+        <SkipRest n={remaining} busy={Boolean(busy)} failed={skipRest.isError} onClose={() => setAskSkip(false)} onSkip={() => {
+          if (submitting.current) return;
+          submitting.current = true;
+          skipRest.mutate();
+        }} />
       )}
     </PageShell>
   );

@@ -102,3 +102,20 @@ def test_preset_002_malicious_import_refused_nothing_stored(env):
     r = client.post("/api/v1/presets/import", json={"text": yaml.safe_dump(clash), "rename": True})
     assert r.status_code == 201 and r.json()["key"] == "by-date-2"
     assert client.post("/api/v1/presets/import", json={"text": "x"}, headers={"X-OPA-UI": ""}).status_code == 403
+
+
+@pytest.mark.integration
+@pytest.mark.tc("PRESET-003")
+def test_preset_003_an_imported_preset_tells_its_category_names(env):
+    """待確認 showed the raw keys for a plan made with an imported preset."""
+    client, *_ = env
+    doc = yaml.safe_load(client.get("/api/v1/presets/by-content-12/export").text)
+    doc["preset"]["key"] = "my-shop"
+    food = next(c for c in doc["preset"]["categories"] if c["key"] == "food")
+    food["zh-TW"] = "菜單照"
+    r = client.post("/api/v1/presets/import", json={"text": yaml.safe_dump(doc, allow_unicode=True)})
+    assert r.status_code == 201, r.text
+    got = client.get("/api/v1/presets/my-shop?lang=zh-TW")
+    assert got.status_code == 200
+    assert {c["key"]: c["name"] for c in got.json()["categories"]}["food"] == "菜單照"
+    assert client.get("/api/v1/presets/nothing-here").status_code == 404

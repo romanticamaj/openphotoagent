@@ -175,3 +175,70 @@ def test_rev_108_an_analysis_that_moved_nothing_can_be_taken_back(embedded_pg, s
         c.execute(text("DELETE FROM output_plan"))
     assert reopen() == (200, None, 8)
     assert client.get(f"/api/v1/reviews?job_id={j['id']}&category=food").json()["count"] == 8
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-116")
+def test_rev_116_one_answer_can_be_taken_back(embedded_pg, sandbox_tree, tmp_path):
+    client, j, eng = _asked(embedded_pg, sandbox_tree, tmp_path)
+    url = "/api/v1/reviews/"
+
+    def one(rid):
+        return next(
+            r for r in client.get(f"/api/v1/reviews?job_id={j['id']}&status=all").json()["items"] if r["id"] == rid
+        )
+
+    def folder(asset_id):
+        plan = _plan(client, client.get(f"/api/v1/jobs/{j['id']}").json())
+        return next(a["dst_rel"].split("/")[0] for a in plan["actions"] if a["asset_id"] == asset_id)
+
+    before = one("rv01")
+    where = folder(before["asset_id"])
+    client.post(url + "rv01", json={"action": "correct", "category": "people"})
+    assert folder(before["asset_id"]) == "人物" != where
+    for body in ({"action": "correct", "category": "people"}, {"action": "accept"}, {"action": "skip"}):
+        assert client.post(url + "rv01", json=body).json()["status"] != "pending"
+        back = client.post(url + "rv01", json={"action": "undo"})
+        assert back.status_code == 200 and one("rv01") == before  # nothing of the answer stays
+    assert client.post(url + "rv01", json={"action": "undo"}).json()["status"] == "pending"  # asked twice: the same
+    assert folder(before["asset_id"]) == where  # the draft plan goes back with it
+    # what was confirmed as a batch is the batch's to take back
+    client.post("/api/v1/reviews/confirm", json={"category": "food", "review_ids": ["rv01"]})
+    assert client.post(url + "rv01", json={"action": "undo"}).json()["status"] == "approved"
+    # and nothing once the files are where the answer sent them
+    client.post(url + "rv02", json={"action": "accept"})
+    with eng.begin() as c:
+        c.execute(text("UPDATE output_plan SET status='applied' WHERE job_id=:j"), {"j": j["id"]})
+    late = client.post(url + "rv02", json={"action": "undo"})
+    assert late.status_code == 409 and late.json()["code"] == "REVIEW_ALREADY_APPLIED"
+    assert one("rv02")["status"] == "approved"
+    eng.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.tc("REV-120")
+def test_rev_120_an_answer_does_not_ask_the_database_about_every_photo(embedded_pg, sandbox_tree, tmp_path):
+    """Each answer renders the draft again: two queries a photo made one answer take 4.6 s in a library of 3,000."""
+    from opagent_api import labels
+    from sqlalchemy import event
+
+    client, j, eng = _asked(embedded_pg, sandbox_tree, tmp_path, n=24)
+    ids = [r["id"] for r in client.get(f"/api/v1/reviews?job_id={j['id']}").json()["items"]]
+    client.post(f"/api/v1/reviews/{ids[0]}", json={"action": "correct", "category": "people"})
+    client.post(f"/api/v1/reviews/{ids[1]}", json={"action": "accept"})
+    client.post(f"/api/v1/reviews/{ids[2]}", json={"action": "skip"})
+    asked: list[str] = []
+    event.listen(eng, "before_cursor_execute", lambda _c, _cur, sql, *_: asked.append(sql))
+    with eng.begin() as c:
+        got = labels.labels_for(c, j["id"])
+        n = len(asked)
+        one_by_one = {a: labels.human_label(c, a, j["id"]) for a in got}
+    assert len(got) == 24 and n <= 6
+    # and the same answers as asking one at a time
+    assert sum(h is not None for h in one_by_one.values()) == 3
+    for a, human in one_by_one.items():
+        if human:
+            assert (got[a]["category_key"], got[a]["source"]) == (human["category"], human["source"])
+        else:
+            assert "suggested" in got[a]
+    eng.dispose()

@@ -2895,7 +2895,8 @@
             "enum": [
               "accept",
               "correct",
-              "skip"
+              "skip",
+              "undo"
             ],
             "title": "Action",
             "type": "string"

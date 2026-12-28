@@ -1052,13 +1052,17 @@ def media(asset_id: str, req: Request, variant: Literal["t256", "t512", "p1024",
 
 
 @router.get("/presets/{key}")
-def get_preset(key: str, lang: str = "en") -> dict[str, Any]:
-    """Display names of a built-in organize preset's categories (Lightbox correction, review, wizard)."""
-    from .organize import PRESETS_DIR, preset
+def get_preset(key: str, req: Request, lang: str = "en") -> dict[str, Any]:
+    """Display names of a preset's categories, built in or imported (Lightbox correction, review, wizard)."""
+    from .organize import preset
 
-    if not re.fullmatch(r"[a-z0-9-]+", key) or not (PRESETS_DIR / f"{key}.yaml").is_file():
-        raise HTTPException(404, detail={"code": "NOT_FOUND"})
-    p = preset(key)
+    try:
+        if key == "custom" or not re.fullmatch(r"[a-z0-9-]+", key):  # 「自訂類別」 are the job's own
+            raise KeyError(key)
+        with _st(req).engine.connect() as c:
+            p = preset(key, None, c)
+    except KeyError:
+        raise HTTPException(404, detail={"code": "NOT_FOUND"}) from None
     loc = "zh-TW" if lang.lower().startswith("zh") else "en"
     return {
         "key": key,

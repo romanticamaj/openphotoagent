@@ -1383,6 +1383,8 @@
 | ORG-UI-119 | 沒有拍攝日期的照片在核准前說明 | 3 張中 2 張依檔案時間 | 「2 張沒有拍攝日期」 | C | #3 |
 | ORG-UI-120 | 依內容分的計畫說明未確定分類的張數 | 1 張未確定 | 核准前寫出張數與去處 | C | #3 |
 | ORG-UI-121 | 回歸：執行中略過的檔案不算進資料夾 | 處理 4 個，其中 2 個沒寫入；另一例多到沒有列名 | 文字說出沒寫入幾個；資料夾張數正確；不知道是哪幾個時不畫資料夾 | C | #3 |
+| ORG-UI-122 | 回歸：整理頁的「略過，全部放到其他」先問 | 7 張待確認 | 先說會影響幾張；取消不送出；確認後才執行 | C | #44 |
+| ORG-UI-123 | 回歸：移動原檔時頁首不說「原來的檔案不會動」 | 勾選移動；可寫入與唯讀來源 | 可寫入：說會移走；唯讀：只會複製，照舊 | C | #44 |
 | SHELL-018 | 最後幾個不在高度級距上的控制項 | 讀 styles.css、organize.css | `.library-folder-action` 為 `--control-md`、上下留白 4 px，整理頁不再加上下留白；`.folder-row` 與 `.facet-chip` 為 `--control-sm` | C | #— |
 | SHELL-019 | 觸控時篩選晶片與頂端搜尋框本身 44 px | 讀 studio.css 的 coarse 區塊 | `.facet-chip { min-height: var(--control-lg) }`；`.search-field input` 高度為 `--control-lg` | C | #— |
 | SHELL-020 | 核取方塊、radio、下拉選單自己畫 | 讀 studio.css | `appearance: none`；勾、圓點、箭頭的顏色都來自 token；有停用的樣子；`forced-colors: active` 時回到 `appearance: auto` | C | #— |

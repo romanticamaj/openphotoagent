@@ -89,6 +89,17 @@ def _human_label(c: Any, asset_id: str, job_id: str | None, domain: _Domain) -> 
     return None
 
 
+def _human_labels(c: Any, ids: list[str], job_id: str, domain: _Domain) -> dict[str, dict[str, Any]]:
+    """``_human_label`` for all photos of a job, a page at a time: a draft is rendered after every answer (REV-120)."""
+    skipped = select(review.c.asset_id).where(review.c.job_id == job_id, review.c.status == "skipped")
+    out: dict[str, dict[str, Any]] = {a: {"category": "other", "source": "review_skip"} for a in c.scalars(skipped)}
+    for page in _pages(ids):
+        for a, answers in _answers(c, page).items():
+            if (given := _given_category(answers, domain)) is not None:
+                out[a] = given
+    return out
+
+
 def on_result(st: Any, c: Any, job_id: str, asset_id: str, result_id: str, out: dict[str, Any]) -> None:
     """Called for every new model result: review queue for needs_review, search index outbox."""
     c.execute(insert(index_outbox).values(asset_id=asset_id))
@@ -637,10 +648,11 @@ def labels_for(c: Any, job_id: str, policy: Policy | None = None) -> dict[str, d
         .join(result, result.c.id == job_item.c.result_id)
         .where(job_item.c.job_id == job_id)
     ).all()
+    human = _human_labels(c, [r.asset_id for r in rows], job_id, domain)
     out = {}
     for r in rows:
         o = model_outcome(r.raw, r.category, r.confidence, pol)
-        hl = _human_label(c, r.asset_id, job_id, domain)
+        hl = human.get(r.asset_id)
         if hl:
             out[r.asset_id] = {
                 "category_key": hl["category"],
@@ -696,6 +708,21 @@ def resolve(st: Any, c: Any, review_id: str, action: str, category: str | None =
     c.execute(update(review).where(review.c.id == review_id).values(**vals))
     c.execute(insert(index_outbox).values(asset_id=r.asset_id))
     emit(c, "review.resolved", {"review_id": review_id, "job_id": r.job_id, "status": status})
+    return c.execute(select(review).where(review.c.id == review_id)).first()
+
+
+def take_back(c: Any, review_id: str) -> Any:
+    """「復原上一張」 (REV-116): an answer given one at a time waits again, with nothing of it left. One confirmed in a
+    batch, or skipped with the rest, was not said about this photo alone: it stays as it is."""
+    r = c.execute(
+        update(review)
+        .where(review.c.id == review_id, review.c.status != "pending", review.c.source == "review")
+        .values(status="pending", source=None, resolved_at=None, corrected=None)
+        .returning(review.c.asset_id, review.c.job_id)
+    ).first()
+    if r is not None:
+        enqueue(c, [r.asset_id])
+        emit(c, "review.reopened", {"job_id": r.job_id, "n": 1})
     return c.execute(select(review).where(review.c.id == review_id)).first()
 
 

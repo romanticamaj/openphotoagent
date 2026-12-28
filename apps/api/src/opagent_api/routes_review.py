@@ -157,7 +157,7 @@ def reopen(body: ReopenIn, req: Request) -> dict[str, Any]:
 
 
 class ReviewAction(BaseModel):
-    action: Literal["accept", "correct", "skip"]
+    action: Literal["accept", "correct", "skip", "undo"]
     category: str | None = None
 
 
@@ -167,7 +167,12 @@ def act(review_id: str, body: ReviewAction, req: Request) -> dict[str, Any]:
     if body.action == "correct" and not body.category:
         raise HTTPException(422, detail={"code": "CATEGORY_REQUIRED"})
     with st.engine.begin() as c:
-        r = labels.resolve(st, c, review_id, body.action, body.category)
+        if body.action == "undo":
+            if _carried_out(c, [review_id]):
+                raise HTTPException(409, detail={"code": "REVIEW_ALREADY_APPLIED"})
+            r = labels.take_back(c, review_id)
+        else:
+            r = labels.resolve(st, c, review_id, body.action, body.category)
         if r is None:
             raise HTTPException(404, detail={"code": "NOT_FOUND"})
         labels.drain_index(c)

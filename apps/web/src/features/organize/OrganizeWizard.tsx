@@ -13,6 +13,7 @@ import { FolderPicker } from "../../components/FolderPicker";
 import { LibraryFolders } from "../../components/LibraryFolders";
 import { EmptyState } from "../../components/EmptyState";
 import { ProblemCard, type Problem } from "../../components/ProblemCard";
+import { SkipRest } from "../review/SkipRest";
 import { WaitingPlans } from "./WaitingPlans";
 import { ApiError, api, mediaUrl, type Category, type Job, type PreviewItem, type Thresholds } from "../../lib/api";
 import { formatBytes, formatDuration } from "../../lib/format";
@@ -84,6 +85,7 @@ export function OrganizeWizard() {
   const target = alias && !problem ? { root_alias: alias, sub_path: subfolder } : null;
   const preflightKey = JSON.stringify([folder?.source, method, target]);
   const gate = preflight?.key === preflightKey ? preflight.reason : { code: "CHECKING", message: t("common.loading") };
+  const intro = t(allowMove && !readOnlySource ? "organize.introMove" : "organize.intro"); // never 「不會動」 over a move (ORG-UI-123)
   const destination = target ? [alias, subfolder].filter(Boolean).join("/") : "—";
   const source = folder ? [folder.root, folder.path].filter(Boolean).join("/") : t("organize.pickSource");
   const preset = useQuery({
@@ -190,7 +192,7 @@ export function OrganizeWizard() {
       <PageShell width="narrow" as="div" className="org-workspace org-start">
         <PageHeader>
           <PageTitle>{t("organize.title")}</PageTitle>
-          <PageLede>{t("organize.intro")}</PageLede>
+          <PageLede>{intro}</PageLede>
         </PageHeader>
         {frame(1)}
         <WaitingPlans />
@@ -246,7 +248,7 @@ export function OrganizeWizard() {
           {/* the same title row as the step before: the steps below it do not jump up while the plan is built (ORG-UI-087) */}
           <PageHeader>
             <div className="org-toolbar"><PageTitle>{t("organize.title")}</PageTitle></div>
-            <PageLede>{t("organize.intro")}</PageLede>
+            <PageLede>{intro}</PageLede>
           </PageHeader>
           {frame(3)}<JobProgress job={running} onSkipped={(planId) => void nav({ to: "/plans/$planId", params: { planId } })} />
         </PageShell>
@@ -319,7 +321,7 @@ export function OrganizeWizard() {
           ? <ActionButton primary={false} reason={busy} noteId="why-org-preview" onClick={changeSource}>{t("organize.changeSource")}</ActionButton>
           : <Button variant="ghost" disabledReason={busy} onClick={changeSource}>{t("organize.changeSource")}</Button>}
       </div>
-      <PageLede>{t("organize.intro")}</PageLede>
+      <PageLede>{intro}</PageLede>
       </PageHeader>
       {live}
       {frame(previewId ? 3 : 2)}
@@ -821,6 +823,7 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
   const { t, i18n } = useTranslation();
   const work = job.status === "awaiting_approval" ? null : job.operation;
   const { done, total } = work?.progress ?? {};
+  const [asking, setAsking] = useState(false);
   const skip = useMutation({
     mutationFn: async () => {
       await api.skipRest(job.id);
@@ -860,12 +863,13 @@ function JobProgress({ job, onSkipped }: { job: Job; onSkipped: (planId: string)
             {t("organize.startReview")}
           </Link>
           {job.status === "awaiting_approval" && (
-            <button type="button" onClick={() => skip.mutate()} className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-3">
+            <button type="button" onClick={() => setAsking(true)} className="btn btn-md rounded-[var(--radius-md)] border border-[var(--border)] px-3">
               {t("organize.skipAllToOther")}
             </button>
           )}
         </div>
       )}
+      {asking && <SkipRest n={job.reviews_pending ?? 0} busy={skip.isPending} failed={skip.isError} onSkip={() => skip.mutate()} onClose={() => setAsking(false)} />}
     </section>
   );
 }

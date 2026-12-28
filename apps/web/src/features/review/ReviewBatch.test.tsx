@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import i18n from "../../lib/i18n";
 
-const s = vi.hoisted(() => ({ groups: vi.fn(), batch: vi.fn(), confirm: vi.fn(), reopen: vi.fn(), waiting: vi.fn(), reviews: vi.fn() }));
+const s = vi.hoisted(() => ({ groups: vi.fn(), batch: vi.fn(), confirm: vi.fn(), reopen: vi.fn(), waiting: vi.fn(), reviews: vi.fn(), act: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   mediaUrl: (id: string) => `/m/${id}`,
   api: {
-    reviews: s.reviews, reviewGroups: s.groups, reviewBatch: s.batch, confirmReviews: s.confirm, reopenReviews: s.reopen, waitingReviews: s.waiting,
+    reviews: s.reviews, reviewGroups: s.groups, reviewBatch: s.batch, confirmReviews: s.confirm, reopenReviews: s.reopen, waitingReviews: s.waiting, actReview: s.act,
     preset: async () => ({ categories: [{ key: "food", name: "美食" }, { key: "pets", name: "動物" }] }),
     job: async () => ({ id: "j1", params: {} }),
   },
@@ -88,6 +88,27 @@ describe("one category at a time", () => {
     await waitFor(() => expect(screen.queryByTestId("batch-done")).toBeNull());
     await waitFor(() => expect(tiles()).toHaveLength(3)); // the one tapped away with them too
     expect(screen.queryByText(/還在等你決定/)).toBeNull();
+  });
+
+  it("[REV-119] 回歸：一張一張答過、再確認一整批之後，不再說「上一張已分到…」（那已經不是最後做的事）", async () => {
+    queue(60, 4);
+    ui();
+    await screen.findByRole("button", { name: "美食 60" });
+    press("一張一張看");
+    await screen.findByTestId("review-photo");
+    s.act.mockResolvedValue({});
+    s.reviews.mockResolvedValue({ count: 63, items: [item(2)] });
+    fireEvent.keyDown(window, { key: "0" });
+    expect((await screen.findByTestId("review-last")).textContent).toContain("上一張已分到「其他」");
+    press("一類一類看");
+    await shown(3);
+    press("這 3 張都是美食");
+    await screen.findByTestId("batch-done");
+    press("一張一張看");
+    await screen.findByTestId("review-photo");
+    expect(screen.queryByTestId("review-last")).toBeNull();
+    fireEvent.keyDown(window, { key: "u" });
+    expect(s.act).toHaveBeenCalledTimes(1); // the batch has its own 「復原」
   });
 
   it("[REV-098] 最後一批確認完，仍說得出確認了幾張、可以復原", async () => {
